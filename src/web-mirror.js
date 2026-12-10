@@ -836,6 +836,64 @@ class WebMirrorManager {
     return this.getStatus();
   }
 
+  /**
+   * Restart a running ADB mirror session on another ADB serial of the *same* device,
+   * e.g. switching between wireless and wired transports. Quality, FPS, screen-off state
+   * and attached viewers are preserved.
+   * @param {string} slot
+   * @param {string} adbSerial
+   * @param {{ onLog?: Function }} [opts]
+   * @returns {Promise<boolean|object>}
+   */
+  async switchAdbTransport(slot, adbSerial, { onLog = null } = {}) {
+    const effectiveSlot = String(slot || '').trim() || 'phone';
+    const session = this.sessions.get(effectiveSlot);
+    if (!session || !session.running || session.source !== 'adb') return false;
+    const nextSerial = String(adbSerial || '').trim();
+    if (!nextSerial || nextSerial === session.adbSerial) return true;
+
+    const viewersCopy = Array.from(session.viewers);
+    session.viewers.clear();
+    if (!this.pendingViewers.has(effectiveSlot)) {
+      this.pendingViewers.set(effectiveSlot, new Set());
+    }
+    const pendingSet = this.pendingViewers.get(effectiveSlot);
+    for (const sock of viewersCopy) {
+      if (!sock.destroyed) pendingSet.add(sock);
+    }
+
+    const saved = {
+      connector: session.connector,
+      adbManager: session.adbManager,
+      quality: session.quality,
+      fps: session.targetFps,
+      screenOff: Boolean(session.screenOff),
+      onLog: session._onLog || onLog || (() => {}),
+      onStateChange: this._onStateChange || (() => {}),
+    };
+
+    session.running = false;
+    this.sessions.delete(effectiveSlot);
+    try {
+      if (session.adbSession) session.adbSession.stop();
+    } catch (_) {
+      // ignore stop errors
+    }
+
+    saved.onLog('info', `ADB 通道切换 (${effectiveSlot}): ${session.adbSerial} → ${nextSerial}`);
+    return this.start(saved.connector, {
+      slot: effectiveSlot,
+      quality: saved.quality,
+      fps: saved.fps,
+      screenOff: saved.screenOff,
+      adbManager: saved.adbManager,
+      adbSerial: nextSerial,
+      preferAdb: true,
+      onLog: saved.onLog,
+      onStateChange: saved.onStateChange,
+    });
+  }
+
   async reconfigure(slot, { quality, fps } = {}) {
     const effectiveSlot = String(slot || '').trim() || 'phone';
     const session = this.sessions.get(effectiveSlot);

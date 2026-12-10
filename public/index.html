@@ -882,6 +882,10 @@
               <span id="padAdbStatusTag" class="tag">平板 ADB: 未连接</span>
             </div>
             <div class="toolbar" style="margin-bottom:8px;">
+              <span id="adbTransportHint" class="hint" style="margin:0;">ADB 通道：未检测</span>
+              <button id="btnAdbTransport" class="sm" onclick="toggleAdbTransport()" disabled>切换无线 ADB</button>
+            </div>
+            <div class="toolbar" style="margin-bottom:8px;">
               <select id="adbTargetSlotSelect" onchange="onAdbTargetSlotChange()">
                 <option value="pad">平板</option>
                 <option value="phone">手机</option>
@@ -1325,11 +1329,12 @@
             : '';
         const lockTag = dev.screenLocked === true ? `<span class="tag warn">当前锁屏</span>` : '';
 
-        const isWireless = String(dev.serial || '').includes(':');
+        const isWireless = dev.transport ? dev.transport === 'wireless' : String(dev.serial || '').includes(':');
+        const transportTag = `<span class="tag ${isWireless ? 'warn' : 'ok'}">${isWireless ? '无线 ADB' : '有线 ADB'}</span>`;
         return `
           <div class="device-item">
             <div>
-              <div class="device-name">${escapeHtml(dev.model || dev.serial)} <span class="tag">${typeLabel}</span></div>
+              <div class="device-name">${escapeHtml(dev.model || dev.serial)} <span class="tag">${typeLabel}</span>${transportTag}</div>
               <div class="device-meta">序列号: ${escapeHtml(dev.serial)}${dev.connbaseId ? ` · connbase_id: ${escapeHtml(dev.connbaseId)}` : ''}</div>
               <div class="device-meta" style="margin-top:4px;">${stateTag}${pkgTag}${lockTag}</div>
             </div>
@@ -1340,6 +1345,7 @@
           </div>
         `;
       }).join('');
+      renderFeatureButtons();
     }
 
     function renderLanDevices(devices) {
@@ -1465,6 +1471,7 @@
         const res = await api('/api/usb/devices');
         document.getElementById('adbPathHint').textContent = `ADB 路径: ${res.adbPath}`;
         renderUsbDevices(res.devices);
+        if (res.connections) renderConnections(res.connections);
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
       } finally {
@@ -1518,23 +1525,102 @@
 
     function findAdbForSlot(slot) {
       const online = (state.usbDevices || []).filter((d) => d.state === 'device');
+      const entry = getAllDeviceEntries().find((d) => d.slot === slot);
+      const binding = entry && entry.adb;
+      if (binding && binding.serial) {
+        const exact = online.find((d) => d.serial === binding.serial);
+        if (exact) return exact;
+      }
       const c = state.connections && state.connections[slot];
       const otherIps = new Set(
         getAllDeviceEntries()
           .filter((d) => d.slot !== slot && d.ip)
           .map((d) => d.ip)
       );
+      // 同一台设备同时存在有线和无线通道时，默认优先有线
+      const preferUsb = (candidates) => {
+        const wireless = candidates.find((d) => d.transport === 'wireless');
+        const hardwareId = wireless && wireless.hardwareId;
+        if (hardwareId) {
+          const usb = online.find((d) => d.transport === 'usb' && d.hardwareId === hardwareId);
+          if (usb) return usb;
+        }
+        return candidates.find((d) => d.transport === 'usb') || candidates[0];
+      };
       if (c && c.status === 'connected') {
         if (c.serial) { const m = online.find((d) => d.serial === c.serial); if (m) return m; }
-        if (c.ip) return online.find((d) => String(d.serial || '').startsWith(`${c.ip}:`)) || null;
+        if (c.ip) {
+          const matched = online.filter((d) => String(d.serial || '').startsWith(`${c.ip}:`));
+          return matched.length ? preferUsb(matched) : null;
+        }
         return null;
       }
       const baseType = isPadSlot(slot) ? 'pad' : 'phone';
-      return online.find((d) => {
+      const candidates = online.filter((d) => {
         if (d.deviceType !== baseType) return false;
         const serIp = String(d.serial || '').split(':')[0];
         return !otherIps.has(serIp);
-      }) || null;
+      });
+      return candidates.length ? preferUsb(candidates) : null;
+    }
+
+    function adbTransportLabel(dev) {
+      if (!dev) return '';
+      return dev.transport === 'wireless' ? '无线' : '有线';
+    }
+
+    function currentAdbBinding() {
+      const sel = document.getElementById('adbTargetSlotSelect');
+      const slot = sel ? sel.value : 'phone';
+      const entry = getAllDeviceEntries().find((d) => d.slot === slot);
+      return { slot, adb: (entry && entry.adb) || null };
+    }
+
+    function updateAdbTransportControls() {
+      const btn = document.getElementById('btnAdbTransport');
+      const hint = document.getElementById('adbTransportHint');
+      if (!btn || !hint) return;
+      const { slot, adb } = currentAdbBinding();
+      const name = slotName(slot);
+      if (!adb || !adb.transport) {
+        btn.disabled = true;
+        btn.textContent = '切换无线 ADB';
+        btn.title = '';
+        hint.textContent = `${name}：未检测到 ADB 通道`;
+        return;
+      }
+      const wireless = adb.transport === 'wireless';
+      hint.textContent = `${name}：当前 ${wireless ? '无线' : '有线'} ADB · ${adb.serial}`;
+      if (wireless) {
+        btn.disabled = !adb.usbSerial;
+        btn.textContent = '切换有线 ADB';
+        btn.title = adb.usbSerial ? `切换为有线 ${adb.usbSerial}` : '请先插入 USB 数据线';
+      } else {
+        btn.disabled = !adb.wirelessSerial;
+        btn.textContent = '切换无线 ADB';
+        btn.title = adb.wirelessSerial ? `切换为无线 ${adb.wirelessSerial}` : '未检测到同一设备的无线 ADB';
+      }
+    }
+
+    async function toggleAdbTransport() {
+      const { slot, adb } = currentAdbBinding();
+      if (!adb || !adb.transport) return;
+      const next = adb.transport === 'wireless' ? 'auto' : 'wireless';
+      try {
+        const res = await api('/api/adb/transport', 'POST', { slot, transport: next });
+        if (res.connections) renderConnections(res.connections);
+        if (Array.isArray(res.usbDevices)) renderUsbDevices(res.usbDevices);
+        updateAdbTransportControls();
+        showToast(
+          next === 'wireless' ? `已切换 ${slotName(slot)} 为无线 ADB` : `已切换 ${slotName(slot)} 为有线优先`,
+          '',
+          null,
+          'success'
+        );
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
+        showToast(`ADB 切换失败：${err.message}`);
+      }
     }
 
     async function ensureAdbForSlot(slot) {
@@ -1955,6 +2041,7 @@
       }
       if (state.esDevices && state.esDevices.length) renderEsDevices(state.esDevices);
       if (state.lanDevices && state.lanDevices.length) renderLanDevices(state.lanDevices);
+      renderFeatureButtons();
     }
 
     async function sendHeartbeat() {
@@ -2001,6 +2088,10 @@
     function initSse() {
       const es = new EventSource('/api/events');
       es.addEventListener('connections', (ev) => renderConnections(JSON.parse(ev.data)));
+      es.addEventListener('adb-devices', (ev) => {
+        renderUsbDevices(JSON.parse(ev.data) || []);
+        updateAdbTransportControls();
+      });
       es.addEventListener('state', (ev) => renderConnection(JSON.parse(ev.data)));
       es.addEventListener('step', () => {
         if (state.connection) renderConnection(state.connection);
@@ -2073,7 +2164,7 @@
             const eRun = Boolean(eSlots[slot] && eSlots[slot].running);
             const title = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机');
             const badgeText = ok ? title : (adbMatch ? `${title} (仅ADB在线)` : `${pad ? '平板' : '手机'} (未连接)`);
-            const subTag = `<span class="tag">${escapeHtml(pad ? '平板' : '手机')}</span>${adbMatch ? '<span class="tag ok" style="margin-left:4px;">ADB</span>' : ''}`;
+            const subTag = `<span class="tag">${escapeHtml(pad ? '平板' : '手机')}</span>${adbMatch ? `<span class="tag ok" style="margin-left:4px;">ADB ${adbTransportLabel(adbMatch)}</span>` : ''}`;
             return `
               <div class="feature-row" data-drop-slot="${escapeHtml(slot)}" title="可将文件直接拖拽到此行发送到 /Download/vivo办公套件">
                 <div class="feature-label">${escapeHtml(badgeText)} ${subTag}</div>
@@ -2108,13 +2199,18 @@
       const phoneAdbTag = document.getElementById('phoneAdbStatusTag');
       if (phoneAdbTag) {
         phoneAdbTag.className = phoneAdbMatch ? 'tag ok' : 'tag';
-        phoneAdbTag.textContent = phoneAdbMatch ? `手机 ADB: ${phoneAdbMatch.serial}` : '手机 ADB: 未连接';
+        phoneAdbTag.textContent = phoneAdbMatch
+          ? `手机 ADB: ${adbTransportLabel(phoneAdbMatch)} · ${phoneAdbMatch.serial}`
+          : '手机 ADB: 未连接';
       }
       const padAdbTag = document.getElementById('padAdbStatusTag');
       if (padAdbTag) {
         padAdbTag.className = padAdbMatch ? 'tag ok' : 'tag';
-        padAdbTag.textContent = padAdbMatch ? `平板 ADB: ${padAdbMatch.serial}` : '平板 ADB: 未连接';
+        padAdbTag.textContent = padAdbMatch
+          ? `平板 ADB: ${adbTransportLabel(padAdbMatch)} · ${padAdbMatch.serial}`
+          : '平板 ADB: 未连接';
       }
+      updateAdbTransportControls();
       const pmRun = Boolean(mSlots.phone && mSlots.phone.running);
       const dmRun = Boolean(mSlots.pad && mSlots.pad.running);
       const btnPhoneAdbMirror = document.getElementById('btnPhoneAdbMirror');
@@ -2219,6 +2315,7 @@
       if (ipInput && targetConn && targetConn.ip) {
         ipInput.value = targetConn.ip;
       }
+      updateAdbTransportControls();
     }
 
     function toggleAdbPairRow() {

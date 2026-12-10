@@ -131,6 +131,12 @@ function createAppServer({
   const sseClients = new Set();
   const transferTasks = [];
   let lastUsbDevices = [];
+  const adbPrefs = new Map(); // slot -> 'wireless' manual override; absent means auto (wired first)
+  const adbBindings = new Map(); // slot -> { hardwareId, serial, transport, pref, usbSerial, wirelessSerial }
+  let adbUsbPresent = new Set();
+  let lastAdbStateSig = '';
+  let adbPollTimer = null;
+  let adbBusy = false;
   let lastLanDevices = [];
   let lastEsDevices = [];
   let qrStatus = { status: 'idle' };
@@ -232,6 +238,7 @@ function createAppServer({
           clipReadyId[slot] = snapshot.connectionId;
           clipboardSync.onConnectorConnected(slot);
         }
+        refreshAdbDevices().catch(() => {});
       }
       broadcastConnections();
     });
@@ -316,6 +323,30 @@ function createAppServer({
     });
   }
 
+  /**
+   * Drop a slot whose connect attempt failed: reset its connector and remove dynamic
+   * `phone-N` / `pad-N` slots, so a failed attempt never leaves a ghost device behind.
+   */
+  async function releaseFailedSlot(slot, connector) {
+    const target = connector || registry.get(slot);
+    if (target) {
+      try {
+        await target.disconnect(true);
+      } catch (_) {
+        // ignore cleanup errors
+      }
+    }
+    registry.removeExtraSlot(slot);
+    adbPrefs.delete(slot);
+    adbBindings.delete(slot);
+    const failed = registry.get(slot);
+    if (activeSlot === slot && (!failed || failed.status !== 'connected')) {
+      const nextConnected = registry.entries().find(([, c]) => c && c.status === 'connected');
+      activeSlot = nextConnected ? nextConnected[0] : 'phone';
+    }
+    broadcastConnections();
+  }
+
   function getActiveConnector() {
     return registry.get(activeSlot) || registry.get('phone') || registry.values()[0];
   }
@@ -335,8 +366,175 @@ function createAppServer({
     return {
       activeSlot,
       ...map,
-      devices: registry.getDeviceList(),
+      devices: registry.getDeviceList().map((d) => ({ ...d, adb: adbBindings.get(d.slot) || null })),
     };
+  }
+
+  /**
+   * Resolve the ADB transport group (USB + wireless) belonging to one slot's device.
+   * Correlation uses the shared hardware identity (`ro.serialno`), so two different
+   * devices are never mixed together.
+   */
+  function findAdbGroupForSlot(slot, devices) {
+    const conn = registry.get(slot);
+    if (!conn) return null;
+    const online = (devices || []).filter((d) => d && d.state === 'device');
+    if (!online.length) return null;
+
+    let anchor = null;
+    if (conn.serial) anchor = online.find((d) => d.serial === conn.serial) || null;
+    if (!anchor && conn.ip) {
+      anchor =
+        online.find((d) => d.transport === 'wireless' && String(d.serial || '').startsWith(`${conn.ip}:`)) || null;
+    }
+    if (!anchor) {
+      const dInfo = conn.deviceInfo || {};
+      const baseType = registry.inferBaseType({
+        slot,
+        deviceType: dInfo.deviceType || conn.deviceType,
+        product: dInfo.product,
+      });
+      const sameType = online.filter((d) => d.deviceType === baseType);
+      const name = String(dInfo.mobileDeviceName || '').toLowerCase();
+      if (name) {
+        anchor =
+          sameType.find((d) => {
+            const model = String(d.model || '').toLowerCase();
+            return model && (name.includes(model) || model.includes(name));
+          }) || null;
+      }
+      if (!anchor && sameType.length === 1) anchor = sameType[0];
+    }
+    if (!anchor) return null;
+
+    const hardwareId = String(anchor.hardwareId || '');
+    if (!hardwareId) {
+      return {
+        hardwareId: '',
+        usb: anchor.transport === 'usb' ? anchor : null,
+        wireless: anchor.transport === 'wireless' ? anchor : null,
+      };
+    }
+    const group = online.filter((d) => String(d.hardwareId || '') === hardwareId);
+    return {
+      hardwareId,
+      usb: group.find((d) => d.transport === 'usb') || null,
+      wireless: group.find((d) => d.transport === 'wireless') || null,
+    };
+  }
+
+  /**
+   * Store the freshly listed ADB devices, refresh per-slot bindings, broadcast UI updates and
+   * move running ADB mirror sessions to the preferred transport of the *same* device only.
+   */
+  function applyAdbDevices(devices) {
+    const list = Array.isArray(devices) ? devices : [];
+    lastUsbDevices = list;
+
+    const prevUsb = adbUsbPresent;
+    adbUsbPresent = new Set(list.filter((d) => d.transport === 'usb' && d.hardwareId).map((d) => d.hardwareId));
+
+    for (const [slot] of registry.entries()) {
+      const group = findAdbGroupForSlot(slot, list);
+      if (!group) {
+        adbBindings.delete(slot);
+        continue;
+      }
+      const hardwareId = String(group.hardwareId || '');
+      let prefEntry = adbPrefs.get(slot);
+      // A manual wireless choice only applies to the device it was made for.
+      if (prefEntry && prefEntry.hardwareId && hardwareId && prefEntry.hardwareId !== hardwareId) {
+        adbPrefs.delete(slot);
+        prefEntry = null;
+      }
+      // The same device just showed up over USB while being used wirelessly: switch to wired.
+      if (group.usb && hardwareId && !prevUsb.has(hardwareId) && prefEntry) {
+        adbPrefs.delete(slot);
+        prefEntry = null;
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'ADB',
+          message: `${slot} 已接入有线 ADB，自动切换为有线连接`,
+        });
+      }
+      const preferWireless = Boolean(prefEntry && prefEntry.mode === 'wireless');
+      const effective = preferWireless ? group.wireless || group.usb : group.usb || group.wireless;
+      adbBindings.set(slot, {
+        hardwareId,
+        serial: effective ? effective.serial : '',
+        transport: effective ? effective.transport : '',
+        pref: preferWireless ? 'wireless' : 'auto',
+        usbSerial: group.usb ? group.usb.serial : '',
+        wirelessSerial: group.wireless ? group.wireless.serial : '',
+      });
+    }
+
+    // Follow transport switches for running ADB mirror sessions, but only for the same device.
+    for (const [slot, binding] of adbBindings.entries()) {
+      const session = webMirror.sessions && webMirror.sessions.get(slot);
+      if (!session || !session.running || session.source !== 'adb' || !binding.serial) continue;
+      if (!session.adbSerial || session.adbSerial === binding.serial) continue;
+      const currentHw = adbManager.getIdentity(session.adbSerial);
+      if (!currentHw || currentHw !== binding.hardwareId) continue;
+      webMirror.switchAdbTransport(slot, binding.serial).catch((err) => {
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'warn',
+          tag: 'ADB',
+          message: `ADB 通道切换失败 (${slot}): ${err.message}`,
+        });
+      });
+    }
+
+    const sig = JSON.stringify({
+      devices: list.map((d) => `${d.serial}|${d.state}|${d.transport}|${d.hardwareId || ''}`),
+      bindings: Array.from(adbBindings.entries()),
+    });
+    if (sig !== lastAdbStateSig) {
+      lastAdbStateSig = sig;
+      broadcastSse('adb-devices', list);
+      broadcastConnections();
+    }
+  }
+
+  /**
+   * Re-list ADB devices (cheap quick pass, upgrading to full enrichment when a new serial
+   * appears) and refresh transport bindings.
+   */
+  async function refreshAdbDevices({ quick = true } = {}) {
+    if (adbBusy) return lastUsbDevices;
+    adbBusy = true;
+    try {
+      let devices;
+      try {
+        devices = await adbManager.listDevices({ quick });
+      } catch (_) {
+        return lastUsbDevices;
+      }
+      if (quick && devices.some((d) => d.state === 'device' && !d.hardwareId)) {
+        try {
+          devices = await adbManager.listDevices();
+        } catch (_) {
+          // keep the quick list when enrichment fails
+        }
+      }
+      applyAdbDevices(devices);
+      return devices;
+    } finally {
+      adbBusy = false;
+    }
+  }
+
+  function startAdbPolling() {
+    if (adbPollTimer) return;
+    adbPollTimer = setInterval(() => {
+      const anyConnected = registry.values().some((c) => c && c.status === 'connected');
+      const anyAdbSession = Array.from(webMirror.sessions.values()).some((s) => s && s.running && s.source === 'adb');
+      if (!anyConnected && !anyAdbSession && !lastUsbDevices.length) return;
+      refreshAdbDevices().catch(() => {});
+    }, 5000);
+    if (typeof adbPollTimer.unref === 'function') adbPollTimer.unref();
   }
 
   function broadcastConnections() {
@@ -518,13 +716,14 @@ function createAppServer({
         deviceType: reqInfo.deviceType || registry.inferBaseType({ slot }),
         preferredScheme: 'auto',
       })
-      .catch((err) => {
+      .catch(async (err) => {
         pushLog({
           time: new Date().toISOString(),
           level: 'error',
           tag: 'PASSIVE',
           message: `被动建链失败: ${err.message}`,
         });
+        await releaseFailedSlot(slot, targetConn);
       });
   });
   callbackServer.on('connect-device-request', async ({ deviceId, eventId, requestSource, respond }) => {
@@ -560,6 +759,9 @@ function createAppServer({
       return;
     }
 
+    let finalSlot = slot;
+    let finalConn = targetConn;
+
     try {
       if (!dev) {
         try {
@@ -585,8 +787,9 @@ function createAppServer({
         deviceType: dev && dev.deviceType,
         deviceId,
       });
-      const finalSlot = finalAlloc.slot;
-      const finalConn = finalAlloc.connector;
+      finalSlot = finalAlloc.slot;
+      finalConn = finalAlloc.connector;
+      if (slot !== finalSlot) registry.removeExtraSlot(slot);
       const auth = getActiveAuth();
       await finalConn.connect({
         mode: 'es-preconnect',
@@ -608,6 +811,7 @@ function createAppServer({
         tag: '9199',
         message: `/connectDevice 建链失败 (${deviceId}): ${err.message}`,
       });
+      await releaseFailedSlot(finalSlot, finalConn);
       await vivoesBridge.reportConnectCenterEvent(eventId, 1000, err.message);
       respond({ code: 1000, reason: err.message });
     }
@@ -680,13 +884,14 @@ function createAppServer({
         vivoesBridge,
         preferredScheme: 'auto',
       })
-      .catch((err) => {
+      .catch(async (err) => {
         pushLog({
           time: new Date().toISOString(),
           level: 'error',
           tag: 'QR',
           message: `扫码建链失败: ${err.message}`,
         });
+        await releaseFailedSlot(slot, targetConn);
       });
   });
 
@@ -1012,9 +1217,9 @@ function createAppServer({
         const body = await readJsonBody(req);
         const result = await adbManager.connectWireless(body.ip, body.port);
         const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
-        lastUsbDevices = devices;
+        applyAdbDevices(devices);
         pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `无线 ADB 已连接: ${result.serial}` });
-        sendJson(res, 200, { ...result, devices });
+        sendJson(res, 200, { ...result, devices, connections: getConnectionsPayload() });
         return;
       }
 
@@ -1023,6 +1228,56 @@ function createAppServer({
         const result = await adbManager.enableTcpip(body.serial, body.port || 5555);
         pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `已开启设备 TCP/IP ADB (${body.serial}:${result.port})` });
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/transport') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || '').trim() || activeSlot || 'phone';
+        const target = registry.get(slot);
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: `未知设备通道: ${slot}` });
+          return;
+        }
+        const mode = body.transport === 'wireless' ? 'wireless' : 'auto';
+        if (mode === 'wireless') {
+          let binding = adbBindings.get(slot);
+          if (!binding || !binding.wirelessSerial) {
+            if (target.ip) {
+              try {
+                await adbManager.connectWireless(target.ip, 5555);
+              } catch (err) {
+                pushLog({
+                  time: new Date().toISOString(),
+                  level: 'warn',
+                  tag: 'ADB',
+                  message: `${slot} 无线 ADB 自动连接失败: ${err.message}`,
+                });
+              }
+            }
+            await refreshAdbDevices({ quick: false });
+            binding = adbBindings.get(slot);
+          }
+          if (!binding || !binding.wirelessSerial) {
+            sendJson(res, 409, {
+              ok: false,
+              error: '未找到该设备可用的无线 ADB 连接，请先在连接中心完成无线调试配对',
+            });
+            return;
+          }
+          adbPrefs.set(slot, { mode: 'wireless', hardwareId: (binding && binding.hardwareId) || '' });
+        } else {
+          adbPrefs.delete(slot);
+        }
+        // Apply the choice to the current device list immediately, then refresh from adb.
+        applyAdbDevices(lastUsbDevices);
+        await refreshAdbDevices({ quick: false });
+        sendJson(res, 200, {
+          ok: true,
+          adb: adbBindings.get(slot) || null,
+          usbDevices: lastUsbDevices,
+          connections: getConnectionsPayload(),
+        });
         return;
       }
 
@@ -1482,32 +1737,38 @@ function createAppServer({
         }
         activeSlot = slot;
         const auth = getActiveAuth();
-        const snapshot = await targetConn.connect({
-          mode: body.mode,
-          deviceId: String(body.deviceId),
-          deviceType: body.deviceType || (cached && cached.deviceType) || registry.inferBaseType({ slot }),
-          connectType: body.connectType !== undefined ? String(body.connectType) : ((cached && cached.connectType) || ''),
-          isConnected: body.isConnected !== undefined ? Boolean(body.isConnected) : (cached ? cached.isConnected : true),
-          openid: auth.openid || (cached && cached.raw && cached.raw.openId) || '',
-          pcLoginAccount: auth.pcLoginAccount || (cached && cached.account) || '',
-          vivoesBridge,
-          preferredScheme: body.scheme || 'auto',
-          token: body.token || '',
-        });
+        let snapshot;
+        try {
+          snapshot = await targetConn.connect({
+            mode: body.mode,
+            deviceId: String(body.deviceId),
+            deviceType: body.deviceType || (cached && cached.deviceType) || registry.inferBaseType({ slot }),
+            connectType: body.connectType !== undefined ? String(body.connectType) : ((cached && cached.connectType) || ''),
+            isConnected: body.isConnected !== undefined ? Boolean(body.isConnected) : (cached ? cached.isConnected : true),
+            openid: auth.openid || (cached && cached.raw && cached.raw.openId) || '',
+            pcLoginAccount: auth.pcLoginAccount || (cached && cached.account) || '',
+            vivoesBridge,
+            preferredScheme: body.scheme || 'auto',
+            token: body.token || '',
+          });
+        } catch (err) {
+          await releaseFailedSlot(slot, targetConn);
+          throw err;
+        }
         sendJson(res, 200, { ok: true, slot, connection: snapshot });
         return;
       }
 
       if (req.method === 'GET' && pathname === '/api/usb/devices') {
         const devices = await adbManager.listDevices();
-        lastUsbDevices = devices;
+        applyAdbDevices(devices);
         pushLog({
           time: new Date().toISOString(),
           level: 'info',
           tag: 'ADB',
           message: `刷新 USB 设备完成，发现 ${devices.length} 台设备`,
         });
-        sendJson(res, 200, { ok: true, adbPath: adbManager.adbPath, devices });
+        sendJson(res, 200, { ok: true, adbPath: adbManager.adbPath, devices, connections: getConnectionsPayload() });
         return;
       }
 
@@ -1525,16 +1786,22 @@ function createAppServer({
         });
         activeSlot = slot;
         const auth = getActiveAuth();
-        const snapshot = await targetConn.connect({
-          mode: 'usb',
-          serial: String(body.serial),
-          deviceType: body.deviceType || registry.inferBaseType({ slot }),
-          openid: auth.openid,
-          pcLoginAccount: auth.pcLoginAccount,
-          adbManager,
-          preferredScheme: body.scheme || 'auto',
-          token: body.token || '',
-        });
+        let snapshot;
+        try {
+          snapshot = await targetConn.connect({
+            mode: 'usb',
+            serial: String(body.serial),
+            deviceType: body.deviceType || registry.inferBaseType({ slot }),
+            openid: auth.openid,
+            pcLoginAccount: auth.pcLoginAccount,
+            adbManager,
+            preferredScheme: body.scheme || 'auto',
+            token: body.token || '',
+          });
+        } catch (err) {
+          await releaseFailedSlot(slot, targetConn);
+          throw err;
+        }
         sendJson(res, 200, { ok: true, slot, connection: snapshot });
         return;
       }
@@ -1579,16 +1846,22 @@ function createAppServer({
         });
         activeSlot = slot;
         const auth = getActiveAuth();
-        const snapshot = await targetConn.connect({
-          mode: 'lan',
-          ip: String(body.ip).trim(),
-          port: Number(body.port) || 10380,
-          deviceType: body.deviceType || registry.inferBaseType({ slot }),
-          openid: auth.openid,
-          pcLoginAccount: auth.pcLoginAccount,
-          token: body.token || '',
-          preferredScheme: body.scheme || 'auto',
-        });
+        let snapshot;
+        try {
+          snapshot = await targetConn.connect({
+            mode: 'lan',
+            ip: String(body.ip).trim(),
+            port: Number(body.port) || 10380,
+            deviceType: body.deviceType || registry.inferBaseType({ slot }),
+            openid: auth.openid,
+            pcLoginAccount: auth.pcLoginAccount,
+            token: body.token || '',
+            preferredScheme: body.scheme || 'auto',
+          });
+        } catch (err) {
+          await releaseFailedSlot(slot, targetConn);
+          throw err;
+        }
         sendJson(res, 200, { ok: true, slot, connection: snapshot });
         return;
       }
@@ -1681,12 +1954,17 @@ function createAppServer({
     socket.destroy();
   });
 
+  startAdbPolling();
+
   return {
     server,
     connector: connectors.phone,
     connectors,
     registry,
     adbManager,
+    adbBindings,
+    applyAdbDevices,
+    refreshAdbDevices,
     ssdpScanner,
     vivoesBridge,
     callbackServer,

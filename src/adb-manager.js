@@ -10,6 +10,41 @@ const { execFile } = require('child_process');
 class AdbManager {
   constructor(adbPath) {
     this.adbPath = adbPath || AdbManager.resolveAdbPath();
+    // serial -> hardware identity (ro.serialno), used to correlate USB and wireless transports
+    this._identityCache = new Map();
+  }
+
+  /**
+   * Classify an ADB serial as a wired (USB) or wireless (tcp/ip) transport.
+   * @param {string} serial
+   * @returns {'usb'|'wireless'}
+   */
+  static classifyTransport(serial) {
+    return /:\d+$/.test(String(serial || '')) ? 'wireless' : 'usb';
+  }
+
+  /**
+   * Cached hardware identity for an ADB serial (empty when unknown).
+   * @param {string} serial
+   * @returns {string}
+   */
+  getIdentity(serial) {
+    return this._identityCache.get(String(serial || '')) || '';
+  }
+
+  /**
+   * Query and cache the hardware identity (`ro.serialno`) of one ADB serial.
+   * @param {string} serial
+   * @returns {Promise<string>}
+   */
+  async resolveIdentity(serial) {
+    const key = String(serial || '').trim();
+    if (!key) return '';
+    if (this._identityCache.has(key)) return this._identityCache.get(key);
+    let value = (await this._safeShell(key, ['getprop', 'ro.serialno'])).trim();
+    if (!value) value = (await this._safeShell(key, ['getprop', 'ro.boot.serialno'])).trim();
+    if (value) this._identityCache.set(key, value);
+    return value;
   }
 
   /**
@@ -73,10 +108,13 @@ class AdbManager {
   }
 
   /**
-   * List connected USB ADB devices with model, type, connbase_id, lock state, and pcsuite package check.
+   * List connected ADB devices with transport (`usb` / `wireless`), model, type, connbase_id,
+   * lock state and pcsuite package check. `quick` skips the shell enrichment and only uses
+   * the cached hardware identity, which keeps polling cheap.
+   * @param {{ quick?: boolean }} [opts]
    * @returns {Promise<Array<object>>}
    */
-  async listDevices() {
+  async listDevices({ quick = false } = {}) {
     const { stdout } = await this.runAdb(['devices', '-l'], 8000);
     const lines = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const rawDevices = [];
@@ -95,23 +133,33 @@ class AdbManager {
       rawDevices.push({ serial, state, meta });
     }
 
+    const baseDevice = ({ serial, state, meta }) => {
+      const modelName = meta.model || serial;
+      return {
+        serial,
+        state,
+        transport: AdbManager.classifyTransport(serial),
+        hardwareId: this.getIdentity(serial),
+        model: modelName,
+        brand: '',
+        deviceType: /\bpad\b|^IPA|^DPD/i.test(modelName) ? 'pad' : 'phone',
+        sdkVer: null,
+        androidVersion: '',
+        connbaseId: '',
+        pcsuiteInstalled: null,
+        screenLocked: null,
+        usbOfficeSuite: '',
+      };
+    };
+
+    if (quick) {
+      return rawDevices.map(baseDevice);
+    }
+
     const enriched = await Promise.all(
       rawDevices.map(async ({ serial, state, meta }) => {
-        if (state !== 'device') {
-          return {
-            serial,
-            state,
-            model: meta.model || serial,
-            brand: '',
-            deviceType: 'phone',
-            sdkVer: null,
-            androidVersion: '',
-            connbaseId: '',
-            pcsuiteInstalled: null,
-            screenLocked: null,
-            usbOfficeSuite: '',
-          };
-        }
+        const base = baseDevice({ serial, state, meta });
+        if (state !== 'device') return base;
 
         const [
           marketName,
@@ -124,6 +172,7 @@ class AdbManager {
           connbaseRaw,
           pmPath,
           policyOut,
+          hardwareId,
         ] = await Promise.all([
           this._safeShell(serial, ['getprop', 'ro.vivo.market.name']),
           this._safeShell(serial, ['getprop', 'ro.product.model']),
@@ -135,21 +184,24 @@ class AdbManager {
           this._safeShell(serial, ['settings', 'get', 'secure', 'connbase_id']),
           this._safeShell(serial, ['pm', 'path', 'com.vivo.pcsuite']),
           this._safeShell(serial, ['dumpsys', 'window', 'policy']),
+          this.resolveIdentity(serial),
         ]);
 
         const connbaseVal = connbaseRaw && connbaseRaw !== 'null' ? connbaseRaw : '';
         return {
-          serial,
-          state,
+          ...base,
           model: marketName || modelProp || meta.model || serial,
           brand: (brandProp || '').toLowerCase(),
-          deviceType: devTypeProp === 'tablet' || /\bpad\b|^IPA|^DPD/i.test(`${marketName} ${modelProp}`) ? 'pad' : 'phone',
+          deviceType:
+            devTypeProp === 'tablet' || /\bpad\b|^IPA|^DPD/i.test(`${marketName} ${modelProp}`) ? 'pad' : 'phone',
           sdkVer: sdkProp ? parseInt(sdkProp, 10) : null,
           androidVersion: releaseProp || '',
           connbaseId: connbaseVal,
           pcsuiteInstalled: pmPath.includes('package:'),
           screenLocked: policyOut ? policyOut.includes('mIsShowing=true') : null,
           usbOfficeSuite: suiteProp || '',
+          // hardware identity shared by USB and wireless transports of the same device
+          hardwareId: hardwareId || base.hardwareId || connbaseVal,
         };
       })
     );
@@ -361,32 +413,44 @@ class AdbManager {
 
   /**
    * Find best matching online ADB device for a slot/IP/model.
+   * When one physical device exposes both USB and wireless transports, the wired transport is
+   * preferred unless `preferTransport === 'wireless'`; an explicit `serial` is honored as-is.
    * @param {Array<object>} devices
-   * @param {{ slot?: string, ip?: string, model?: string, product?: string, serial?: string }} criteria
+   * @param {{ slot?: string, ip?: string, model?: string, product?: string, serial?: string, preferTransport?: string }} criteria
    */
-  findMatchingDevice(devices, { slot = '', ip = '', model = '', product = '', serial = '' } = {}) {
+  findMatchingDevice(
+    devices,
+    { slot = '', ip = '', model = '', product = '', serial = '', preferTransport = '' } = {}
+  ) {
     const online = (devices || []).filter((d) => d && d.state === 'device');
     if (!online.length) return null;
     if (serial) {
       const exact = online.find((d) => d.serial === serial);
       if (exact) return exact;
     }
+    let anchor = null;
     if (ip) {
-      const byIp = online.find((d) => String(d.serial || '').startsWith(`${ip}:`));
-      if (byIp) return byIp;
+      anchor = online.find((d) => String(d.serial || '').startsWith(`${ip}:`)) || null;
     }
-    if (slot) {
+    if (!anchor && slot) {
       const sLower = String(slot).toLowerCase();
       const baseType = sLower === 'pad' || sLower.startsWith('pad-') || sLower.startsWith('pad_') ? 'pad' : 'phone';
-      const byType = online.find((d) => d.deviceType === slot || d.deviceType === baseType);
-      if (byType) return byType;
+      anchor = online.find((d) => d.deviceType === slot || d.deviceType === baseType) || null;
     }
-    if (model || product) {
+    if (!anchor && (model || product)) {
       const targetModel = String(model || product).toLowerCase();
-      const byModel = online.find((d) => String(d.model || '').toLowerCase().includes(targetModel));
-      if (byModel) return byModel;
+      anchor = online.find((d) => String(d.model || '').toLowerCase().includes(targetModel)) || null;
     }
-    return null;
+    if (!anchor) return null;
+
+    // Prefer the wired transport of the same physical device (shared hardwareId).
+    const hardwareId = String(anchor.hardwareId || '');
+    if (!hardwareId) return anchor;
+    const group = online.filter((d) => String(d.hardwareId || '') === hardwareId);
+    if (preferTransport === 'wireless') {
+      return group.find((d) => d.transport === 'wireless') || group.find((d) => d.transport === 'usb') || anchor;
+    }
+    return group.find((d) => d.transport === 'usb') || group.find((d) => d.transport === 'wireless') || anchor;
   }
 }
 

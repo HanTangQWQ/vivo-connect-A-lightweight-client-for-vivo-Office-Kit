@@ -2745,6 +2745,169 @@ async function testPhoneToPcFileTransReceiveEndToEnd() {
   }
 }
 
+async function testFailedConnectReleasesSlot() {
+  const { VivoConnector } = require('../src/vivo-connector');
+  const originalConnect = VivoConnector.prototype.connect;
+  const app = createAppServer({ callbackPort: 0 });
+  await app.callbackServer.start();
+  const port = await listenWithRetry(app.server, 0);
+  const postJson = (p, body) =>
+    new Promise((resolve, reject) => {
+      const data = JSON.stringify(body);
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } },
+        (res) => {
+          let raw = '';
+          res.on('data', (c) => (raw += c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(raw) }));
+        }
+      );
+      req.on('error', reject);
+      req.end(data);
+    });
+  const getJson = (p) =>
+    new Promise((resolve, reject) => {
+      http.get(`http://127.0.0.1:${port}${p}`, (res) => {
+        let raw = '';
+        res.on('data', (c) => (raw += c));
+        res.on('end', () => resolve(JSON.parse(raw)));
+      }).on('error', reject);
+    });
+
+  try {
+    // Occupy both primary slots so the failed USB attempt has to allocate a dynamic slot.
+    app.registry.get('phone').status = 'connected';
+    app.registry.get('pad').status = 'connected';
+    VivoConnector.prototype.connect = async () => {
+      throw new Error('mock connect failure');
+    };
+
+    const res = await postJson('/api/usb/connect', { serial: 'MOCK-FAIL-SERIAL', deviceType: 'pad' });
+    assert.strictEqual(res.statusCode, 500);
+    assert.ok(/mock connect failure/.test(res.data.error));
+
+    // The dynamic slot must be cleaned up and the primary slots keep their placeholders only.
+    assert.deepStrictEqual(app.registry.keys(), ['phone', 'pad']);
+    const status = await getJson('/api/status');
+    assert.strictEqual(status.connections.devices.length, 2);
+    assert.deepStrictEqual(
+      status.connections.devices.map((d) => d.slot).sort(),
+      ['pad', 'phone']
+    );
+    assert.strictEqual(status.activeSlot, 'phone');
+  } finally {
+    VivoConnector.prototype.connect = originalConnect;
+    await app.registry.get('phone').disconnect(true).catch(() => {});
+    await app.registry.get('pad').disconnect(true).catch(() => {});
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
+async function testAdbTransportDetectionAndSelection() {
+  assert.strictEqual(AdbManager.classifyTransport('ABC123'), 'usb');
+  assert.strictEqual(AdbManager.classifyTransport('192.168.6.240:5555'), 'wireless');
+
+  const adb = new AdbManager('adb');
+  // listDevices(quick) must not run shell commands, but still label the transport.
+  adb.runAdb = async (args) => {
+    assert.deepStrictEqual(args, ['devices', '-l']);
+    return {
+      stdout:
+        'List of devices attached\n' +
+        'ABC123 device usb:1-1 product:PD2301 model:vivo_X300\n' +
+        '192.168.6.240:5555 device product:PD2301 model:vivo_X300\n',
+      stderr: '',
+    };
+  };
+  const quick = await adb.listDevices({ quick: true });
+  assert.deepStrictEqual(quick.map((d) => d.transport), ['usb', 'wireless']);
+
+  const devices = [
+    { serial: 'ABC123', state: 'device', transport: 'usb', hardwareId: 'HW1', deviceType: 'phone', model: 'vivo X300' },
+    { serial: '192.168.6.240:5555', state: 'device', transport: 'wireless', hardwareId: 'HW1', deviceType: 'phone', model: 'vivo X300' },
+    { serial: '192.168.6.99:5555', state: 'device', transport: 'wireless', hardwareId: 'HW2', deviceType: 'phone', model: 'vivo X300 Pro' },
+  ];
+  // Same device: wired wins by default.
+  assert.strictEqual(adb.findMatchingDevice(devices, { ip: '192.168.6.240' }).serial, 'ABC123');
+  // Explicit serial (manual wireless switch) is honored.
+  assert.strictEqual(adb.findMatchingDevice(devices, { serial: '192.168.6.240:5555' }).serial, '192.168.6.240:5555');
+  assert.strictEqual(adb.findMatchingDevice(devices, { ip: '192.168.6.240', preferTransport: 'wireless' }).serial, '192.168.6.240:5555');
+  // A different device without a USB transport keeps its wireless connection.
+  assert.strictEqual(adb.findMatchingDevice(devices, { ip: '192.168.6.99' }).serial, '192.168.6.99:5555');
+}
+
+async function testAdbTransportBindingSameDeviceOnly() {
+  const app = createAppServer({ callbackPort: 0 });
+  const devices = [];
+  app.adbManager.listDevices = async () => devices.map((d) => ({ ...d }));
+  const port = await listenWithRetry(app.server, 0);
+  const postJson = (p, body) =>
+    new Promise((resolve, reject) => {
+      const data = JSON.stringify(body);
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } },
+        (res) => {
+          let raw = '';
+          res.on('data', (c) => (raw += c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(raw) }));
+        }
+      );
+      req.on('error', reject);
+      req.end(data);
+    });
+
+  const usbPhone = { serial: 'ABC123', state: 'device', transport: 'usb', hardwareId: 'HW1', deviceType: 'phone', model: 'vivo X300' };
+  const wlPhone = { serial: '192.168.6.240:5555', state: 'device', transport: 'wireless', hardwareId: 'HW1', deviceType: 'phone', model: 'vivo X300' };
+  const wlPad = { serial: '192.168.6.99:5555', state: 'device', transport: 'wireless', hardwareId: 'HW2', deviceType: 'pad', model: 'vivo Pad5' };
+
+  try {
+    const phone = app.registry.get('phone');
+    phone.status = 'connected';
+    phone.ip = '192.168.6.240';
+    const pad = app.registry.get('pad');
+    pad.status = 'connected';
+    pad.ip = '192.168.6.99';
+
+    devices.push(usbPhone, wlPhone, wlPad);
+    app.applyAdbDevices(devices);
+    // Same device exposes USB + wireless: wired is used automatically.
+    assert.strictEqual(app.adbBindings.get('phone').transport, 'usb');
+    assert.strictEqual(app.adbBindings.get('pad').transport, 'wireless');
+
+    // Manual switch to wireless for the phone.
+    const res = await postJson('/api/adb/transport', { slot: 'phone', transport: 'wireless' });
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(res.data.adb.transport, 'wireless');
+    assert.strictEqual(app.adbBindings.get('phone').serial, '192.168.6.240:5555');
+
+    // The tablet's wireless channel (different hardware) is untouched.
+    assert.strictEqual(app.adbBindings.get('pad').transport, 'wireless');
+    assert.strictEqual(app.adbBindings.get('pad').serial, '192.168.6.99:5555');
+
+    // Unplug the phone cable: phone stays wireless.
+    devices.length = 0;
+    devices.push(wlPhone, wlPad);
+    app.applyAdbDevices(devices);
+    assert.strictEqual(app.adbBindings.get('phone').transport, 'wireless');
+
+    // Plug the same phone back in: it returns to wired, the tablet stays wireless.
+    devices.push(usbPhone);
+    app.applyAdbDevices(devices);
+    assert.strictEqual(app.adbBindings.get('phone').transport, 'usb');
+    assert.strictEqual(app.adbBindings.get('phone').serial, 'ABC123');
+    assert.strictEqual(app.adbBindings.get('pad').transport, 'wireless');
+    assert.strictEqual(app.adbBindings.get('pad').serial, '192.168.6.99:5555');
+  } finally {
+    await app.registry.get('phone').disconnect(true).catch(() => {});
+    await app.registry.get('pad').disconnect(true).catch(() => {});
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
 async function run() {
   await testMockPhoneHandshakeAndFallback();
   console.log('[PASS] testMockPhoneHandshakeAndFallback');
@@ -2800,7 +2963,13 @@ async function run() {
   console.log('[PASS] testRecorderDualSourceSyncAndInlinePlayback');
   await testPhoneToPcFileTransReceiveEndToEnd();
   console.log('[PASS] testPhoneToPcFileTransReceiveEndToEnd');
-  console.log('ALL TESTS PASSED (27/27)');
+  await testFailedConnectReleasesSlot();
+  console.log('[PASS] testFailedConnectReleasesSlot');
+  await testAdbTransportDetectionAndSelection();
+  console.log('[PASS] testAdbTransportDetectionAndSelection');
+  await testAdbTransportBindingSameDeviceOnly();
+  console.log('[PASS] testAdbTransportBindingSameDeviceOnly');
+  console.log('ALL TESTS PASSED (30/30)');
 }
 
 run().catch((err) => {

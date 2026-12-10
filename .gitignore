@@ -3,6 +3,18 @@ node_modules/
 dist/
 out/
 build/
+release/
+resources/
+*.asar
+
+# 二进制与安装包（源码仓库不收录）
+*.exe
+*.dll
+*.node
+*.msi
+*.apk
+*.zip
+*.7z
 
 # 日志、缓存与临时文件
 *.log
@@ -11,15 +23,24 @@ logs/
 tmp/
 temp/
 .cache/
+coverage/
+.nyc_output/
 
 # 账号凭据与本地敏感配置
 .env
 .env.*
+*.local
 *.key
 *.pem
 *account*.json
 !package.json
 !package-lock.json
+
+# 本地截图与备份
+screenshots/
+*.bak
+*.tmp
+*~
 
 # 系统与编辑器文件
 .DS_Store

@@ -2,6 +2,20 @@
   "name": "vivo-connect-v1",
   "version": "0.1.0",
   "description": "Lightweight vivo phone/tablet interconnection prototype (USB ADB + LAN SSDP + Port 10380 HTTP/WSS)",
+  "author": "HanTangQWQ",
+  "private": true,
+  "keywords": [
+    "vivo",
+    "electron",
+    "adb",
+    "scrcpy",
+    "screen-mirror",
+    "android",
+    "pcsuite"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",

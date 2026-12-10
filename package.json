@@ -1,0 +1,20 @@
+{
+  "name": "vivo-connect-v1",
+  "version": "0.1.0",
+  "description": "Lightweight vivo phone/tablet interconnection prototype (USB ADB + LAN SSDP + Port 10380 HTTP/WSS)",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "serve": "node src/server.js --open",
+    "test": "node test/protocol.test.js",
+    "pack": "node scripts/build-exe.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "@electron/packager": "^18.4.0"
+  },
+  "license": "MIT"
+}

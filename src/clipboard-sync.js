@@ -1,0 +1,265 @@
+'use strict';
+
+/**
+ * Parse incoming `CLIPBOARD_TEXT:...` payload from 10380 WebSocket.
+ * @param {string} rawMsg
+ * @returns {string|null}
+ */
+function parseIncomingClipboardPayload(rawMsg) {
+  if (typeof rawMsg !== 'string' || !rawMsg.startsWith('CLIPBOARD_TEXT:')) {
+    return null;
+  }
+  const body = rawMsg.slice('CLIPBOARD_TEXT:'.length);
+  if (!body) return null;
+  const trimmed = body.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === 'object') {
+        const extracted = obj.text || obj.value || obj.content || '';
+        return extracted ? String(extracted) : null;
+      }
+    } catch (_) {
+      // plain text happens to look like JSON; preserve original body
+    }
+  }
+  return body;
+}
+
+/**
+ * Independent dual-device (phone / pad) clipboard sync over 10380 WS (`RELAY_CONNECT_STATUS:0` + `CLIPBOARD_TEXT:`).
+ */
+class ClipboardSyncManager {
+  constructor({
+    connectors,
+    readText = () => '',
+    writeText = () => false,
+    pollIntervalMs = 600,
+    onLog = () => {},
+    onStateChange = () => {},
+  }) {
+    this.connectors = connectors || {};
+    this.readText = typeof readText === 'function' ? readText : () => '';
+    this.writeText = typeof writeText === 'function' ? writeText : () => false;
+    this.pollIntervalMs = Math.max(250, Number(pollIntervalMs) || 600);
+    this.onLog = typeof onLog === 'function' ? onLog : () => {};
+    this.onStateChange = typeof onStateChange === 'function' ? onStateChange : () => {};
+
+    this.slots = {
+      phone: { enabled: false, lastSyncAt: null, lastDirection: '', lastPreview: '', syncCount: 0 },
+      pad: { enabled: false, lastSyncAt: null, lastDirection: '', lastPreview: '', syncCount: 0 },
+    };
+    this.history = [];
+    this._lastPcText = '';
+    this._pollTimer = null;
+  }
+
+  _safeReadText() {
+    try {
+      return String(this.readText() || '');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  _safeWriteText(text) {
+    try {
+      return Boolean(this.writeText(text));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  _ensureSlotState(slot) {
+    const key = String(slot || '').trim() || 'phone';
+    if (!this.slots[key]) {
+      this.slots[key] = { enabled: false, lastSyncAt: null, lastDirection: '', lastPreview: '', syncCount: 0 };
+    }
+    return { key, st: this.slots[key] };
+  }
+
+  _slotLabel(slot) {
+    const conn = this.connectors && this.connectors[slot];
+    const name = conn && conn.deviceInfo && conn.deviceInfo.mobileDeviceName;
+    if (name) return name;
+    return String(slot || '').toLowerCase().startsWith('pad') ? '平板' : '手机';
+  }
+
+  _recordSync(slot, direction, text) {
+    const preview = text.length > 60 ? `${text.slice(0, 60)}...` : text;
+    const now = new Date().toISOString();
+    const { st } = this._ensureSlotState(slot);
+    if (st) {
+      st.lastSyncAt = now;
+      st.lastDirection = direction;
+      st.lastPreview = preview;
+      st.syncCount += 1;
+    }
+    this.history.unshift({
+      time: now,
+      slot,
+      direction,
+      length: text.length,
+      preview,
+    });
+    if (this.history.length > 10) this.history.length = 10;
+  }
+
+  _sendRelayReady(slot) {
+    const conn = this.connectors[slot];
+    if (!conn || conn.status !== 'connected') return false;
+    try {
+      conn.sendWsMessage('RELAY_CONNECT_STATUS:0');
+      this.onLog('info', `已向${this._slotLabel(slot)}发送剪贴板通道就绪信号 (RELAY_CONNECT_STATUS:0)`);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  _sendClipboardToSlot(slot, text) {
+    const conn = this.connectors[slot];
+    if (!conn || conn.status !== 'connected') return false;
+    try {
+      conn.sendWsMessage(`CLIPBOARD_TEXT:${text}`);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  _ensurePolling() {
+    const anyEnabled = Object.values(this.slots).some((s) => Boolean(s && s.enabled));
+    if (anyEnabled && !this._pollTimer) {
+      this._pollTimer = setInterval(() => this._pollPcClipboard(), this.pollIntervalMs);
+      if (typeof this._pollTimer.unref === 'function') {
+        this._pollTimer.unref();
+      }
+    } else if (!anyEnabled && this._pollTimer) {
+      clearInterval(this._pollTimer);
+      this._pollTimer = null;
+    }
+  }
+
+  setSlotEnabled(slot, enabled) {
+    const { key: target, st } = this._ensureSlotState(slot);
+    const next = Boolean(enabled);
+    st.enabled = next;
+    if (next) {
+      this._lastPcText = this._safeReadText();
+      this._sendRelayReady(target);
+      this.onLog('info', `已开启${this._slotLabel(target)}剪贴板同步`);
+    } else {
+      this.onLog('info', `已关闭${this._slotLabel(target)}剪贴板同步`);
+    }
+    this._ensurePolling();
+    this.onStateChange(this.getStatus());
+    return this.getStatus();
+  }
+
+  onConnectorConnected(slot) {
+    const { key: target, st } = this._ensureSlotState(slot);
+    if (st && st.enabled) {
+      this._sendRelayReady(target);
+    }
+    this.onStateChange(this.getStatus());
+  }
+
+  handleDeviceMessage(slot, rawMsg) {
+    const text = parseIncomingClipboardPayload(rawMsg);
+    if (!text) return false;
+    const { key: target, st } = this._ensureSlotState(slot);
+    if (!st || !st.enabled) {
+      return false;
+    }
+
+    // Update _lastPcText BEFORE writeText to prevent echoing back to devices on the next poll
+    this._lastPcText = text;
+    this._safeWriteText(text);
+    this._recordSync(target, 'device->pc', text);
+    this.onLog('info', `收到${this._slotLabel(target)}剪贴板 (${text.length} 字符)，已写入电脑`);
+
+    for (const otherSlot of Object.keys(this.slots)) {
+      if (otherSlot === target) continue;
+      if (this.slots[otherSlot] && this.slots[otherSlot].enabled) {
+        if (this._sendClipboardToSlot(otherSlot, text)) {
+          this._recordSync(otherSlot, 'relay', text);
+          this.onLog('info', `已跨端转发剪贴板到${this._slotLabel(otherSlot)} (${text.length} 字符)`);
+        }
+      }
+    }
+
+    this.onStateChange(this.getStatus());
+    return true;
+  }
+
+  _pollPcClipboard() {
+    const enabledSlots = Object.keys(this.slots).filter((s) => this.slots[s] && this.slots[s].enabled);
+    if (!enabledSlots.length) return;
+    const current = this._safeReadText();
+    if (!current || current === this._lastPcText) return;
+    this._lastPcText = current;
+
+    let pushed = false;
+    for (const s of enabledSlots) {
+      if (this._sendClipboardToSlot(s, current)) {
+        this._recordSync(s, 'pc->device', current);
+        this.onLog('info', `电脑剪贴板变化 (${current.length} 字符)，已同步至${this._slotLabel(s)}`);
+        pushed = true;
+      }
+    }
+    if (pushed) {
+      this.onStateChange(this.getStatus());
+    }
+  }
+
+  pushNow(slot = 'both', explicitText = '') {
+    const text = explicitText ? String(explicitText) : this._safeReadText();
+    if (!text) {
+      throw new Error('当前电脑剪贴板为空（仅支持文本同步）');
+    }
+    const allSlots = Array.from(new Set([...Object.keys(this.slots), ...Object.keys(this.connectors || {})]));
+    const targets = slot && slot !== 'both' && slot !== 'all' ? [slot] : allSlots;
+    const pushedSlots = [];
+    this._lastPcText = text;
+    for (const s of targets) {
+      const conn = this.connectors[s];
+      if (!conn || conn.status !== 'connected') continue;
+      this._ensureSlotState(s);
+      this._sendRelayReady(s);
+      if (this._sendClipboardToSlot(s, text)) {
+        this._recordSync(s, 'pc->device', text);
+        pushedSlots.push(s);
+      }
+    }
+    if (!pushedSlots.length) {
+      throw new Error('目标设备未连接');
+    }
+    this.onLog('info', `已手动推送剪贴板 (${text.length} 字符) 至: ${pushedSlots.join(', ')}`);
+    this.onStateChange(this.getStatus());
+    return { pushedSlots, length: text.length };
+  }
+
+  getStatus() {
+    const slots = {};
+    for (const key of Object.keys(this.slots)) {
+      slots[key] = { ...this.slots[key] };
+    }
+    return {
+      slots,
+      history: this.history.slice(),
+    };
+  }
+
+  stop() {
+    if (this._pollTimer) {
+      clearInterval(this._pollTimer);
+      this._pollTimer = null;
+    }
+  }
+}
+
+module.exports = {
+  ClipboardSyncManager,
+  parseIncomingClipboardPayload,
+};

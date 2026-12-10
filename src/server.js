@@ -1,0 +1,1765 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { AdbManager } = require('./adb-manager');
+const { SsdpScanner } = require('./ssdp-scanner');
+const { VivoEsBridge } = require('./vivoes-bridge');
+const { PcsuiteCallbackServer } = require('./callback-server');
+const { VivoConnector, getLocalIpv4s } = require('./vivo-connector');
+const { DeviceRegistry } = require('./device-registry');
+const { VivoAccountManager } = require('./vivo-account');
+const { QrConnectManager } = require('./qr-connect');
+const { ScreenMirrorManager } = require('./screen-mirror');
+const { WebMirrorManager } = require('./web-mirror');
+const { ExtScreenManager } = require('./ext-screen');
+const { FileManagerClient, resolvePcReceiveDir } = require('./file-manager');
+const { ClipboardSyncManager } = require('./clipboard-sync');
+const { VivoNotesManager } = require('./vivo-notes');
+const { VivoCalendarManager } = require('./vivo-calendar');
+const { VivoRecorderManager } = require('./vivo-recorder');
+
+const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
+const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 1024 * 1024) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function readRawBuffer(req, maxBytes = 200 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Upload payload exceeds limit'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function openDesktopWindow(url) {
+  const edgeCandidates = [
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  ];
+  const edgePath = edgeCandidates.find((p) => fs.existsSync(p));
+  if (edgePath) {
+    const child = spawn(edgePath, [`--app=${url}`, '--window-size=1180,780'], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    return;
+  }
+  const fallback = spawn('cmd', ['/c', 'start', '', url], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  fallback.unref();
+}
+
+function createAppServer({
+  callbackPort = 9199,
+  accountManager = null,
+  serviceManager = null,
+  qrConnect = null,
+  clipboardAdapter = null,
+  onOpenLoginWindow = null,
+  onOpenMirrorWindow = null,
+  onCloseMirrorWindow = null,
+} = {}) {
+  const adbManager = new AdbManager();
+  const ssdpScanner = new SsdpScanner();
+  const vivoesBridge = new VivoEsBridge();
+  let activeSlot = 'phone';
+  const activeAccountMgr = accountManager || new VivoAccountManager();
+  const activeQrConnect = qrConnect || new QrConnectManager();
+  const screenMirror = new ScreenMirrorManager();
+  const webMirror = new WebMirrorManager();
+  const extScreen = new ExtScreenManager();
+  const fileManager = new FileManagerClient();
+  const notesManager = new VivoNotesManager({ accountManager: activeAccountMgr });
+  const calendarManager = new VivoCalendarManager({ accountManager: activeAccountMgr });
+  const recorderManager = new VivoRecorderManager({ accountManager: activeAccountMgr, fileManager });
+
+  const logs = [];
+  const sseClients = new Set();
+  const transferTasks = [];
+  let lastUsbDevices = [];
+  let lastLanDevices = [];
+  let lastEsDevices = [];
+  let qrStatus = { status: 'idle' };
+  let customReceiveDir = '';
+  const recentPhoneTransKeys = new Map();
+
+  function handlePhoneFileTransMessage(slot, conn, msg) {
+    const str = String(msg || '');
+    let prefix = '';
+    let sourceType = 'FROM_PC_FILE_MANAGER';
+    if (str.startsWith('FILE_TRANS_TAG:')) {
+      prefix = 'FILE_TRANS_TAG:';
+    } else if (str.startsWith('SHARE_TRANS_FILE:')) {
+      prefix = 'SHARE_TRANS_FILE:';
+      sourceType = 'FROM_VIVO_SHARE_FILE';
+    } else {
+      return;
+    }
+
+    let items = null;
+    try {
+      items = JSON.parse(str.slice(prefix.length).trim());
+    } catch (_) {
+      return;
+    }
+    if (!Array.isArray(items) || items.length === 0) return;
+
+    const first = items[0] || {};
+    const dedupeKey = `${slot}:${first.fileId || first.filePath || first.path || first.fileName || str.slice(0, 80)}`;
+    const now = Date.now();
+    const prevTs = recentPhoneTransKeys.get(dedupeKey) || 0;
+    if (now - prevTs < 2500) return;
+    recentPhoneTransKeys.set(dedupeKey, now);
+    if (recentPhoneTransKeys.size > 100) {
+      for (const [k, ts] of recentPhoneTransKeys.entries()) {
+        if (now - ts > 15000) recentPhoneTransKeys.delete(k);
+      }
+    }
+
+    const devName = (conn && conn.deviceInfo && conn.deviceInfo.mobileDeviceName) || slot;
+    const { saveDir } = resolvePcReceiveDir(customReceiveDir);
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: 'FILE-RECV',
+      message: `收到设备推送 (${devName}) ${items.length} 个文件，正在自动下载至: ${saveDir}`,
+    });
+
+    fileManager
+      .receiveFilesFromPhone(conn, items, {
+        saveDir,
+        sourceType,
+        onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+      })
+      .then((res) => {
+        const names = (res.savedPaths || []).map((p) => path.basename(p)).join(', ');
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'FILE-RECV',
+          message: `已接收来自 ${devName} 的文件 -> ${res.saveDir}${names ? ` (${names})` : ''}`,
+        });
+      })
+      .catch((err) => {
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'error',
+          tag: 'FILE-RECV',
+          message: `接收设备文件失败 (${devName}): ${err && err.message ? err.message : String(err)}`,
+        });
+      });
+  }
+
+  const clipReadyId = {};
+  const attachedConnectors = new WeakSet();
+  function attachConnectorListeners(slot, conn) {
+    if (!conn || attachedConnectors.has(conn)) return;
+    attachedConnectors.add(conn);
+    notesManager.attachConnector(slot, conn);
+    conn.on('log', (entry) => pushLog({ ...entry, slot }));
+    conn.on('step', (payload) => {
+      if (slot === activeSlot) broadcastSse('step', payload);
+      broadcastConnections();
+    });
+    conn.on('state', (snapshot) => {
+      if (snapshot && snapshot.status === 'disconnected') {
+        clipReadyId[slot] = '';
+        webMirror.stop(slot);
+        screenMirror.stop(slot);
+        extScreen.stop(slot);
+        if (onCloseMirrorWindow) onCloseMirrorWindow(slot);
+        broadcastFeatures();
+      } else if (snapshot && snapshot.status === 'connected') {
+        const curActive = registry.get(activeSlot);
+        if (!curActive || curActive.status !== 'connected') {
+          activeSlot = slot;
+        }
+        if (clipReadyId[slot] !== snapshot.connectionId) {
+          clipReadyId[slot] = snapshot.connectionId;
+          clipboardSync.onConnectorConnected(slot);
+        }
+      }
+      broadcastConnections();
+    });
+    conn.on('ws-message', (msg) => {
+      broadcastSse('ws-message', { time: Date.now(), slot, msg });
+      clipboardSync.handleDeviceMessage(slot, msg);
+      handlePhoneFileTransMessage(slot, conn, msg);
+      handleConnectCenterMsg(slot, conn, msg);
+    });
+  }
+
+  const registry = new DeviceRegistry({
+    onRegister: (slot, conn) => attachConnectorListeners(slot, conn),
+  });
+  const connectors = registry.connectors;
+  for (const [slot, conn] of registry.entries()) {
+    attachConnectorListeners(slot, conn);
+  }
+
+  const callbackServer = new PcsuiteCallbackServer({
+    port: callbackPort,
+    connector: connectors.phone,
+    connectors,
+  });
+  const clipboardSync = new ClipboardSyncManager({
+    connectors,
+    readText: clipboardAdapter && clipboardAdapter.readText ? clipboardAdapter.readText : () => '',
+    writeText: clipboardAdapter && clipboardAdapter.writeText ? clipboardAdapter.writeText : () => false,
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'CLIPBOARD', message }),
+    onStateChange: () => broadcastFeatures(),
+  });
+
+  notesManager.on('relay', (relay) => {
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: 'NOTE-RELAY',
+      message: relay.active
+        ? `便签接力 (${relay.deviceName}): 正在查看「${relay.title}」`
+        : `便签接力 (${relay.deviceName}): 已离开笔记详情`,
+    });
+    broadcastSse('note-relay', relay);
+  });
+  notesManager.on('sync-complete', (evt) => {
+    broadcastSse('note-sync-complete', evt);
+  });
+
+  function upsertTransferProgress(task) {
+    const idx = transferTasks.findIndex((t) => t.id === task.id);
+    if (idx >= 0) {
+      transferTasks[idx] = { ...transferTasks[idx], ...task, updatedAt: Date.now() };
+    } else {
+      transferTasks.unshift({ ...task, updatedAt: Date.now() });
+      if (transferTasks.length > 20) transferTasks.length = 20;
+    }
+    broadcastSse('transfer-progress', transferTasks[idx >= 0 ? idx : 0]);
+  }
+
+  function resolveSlotAllocation({ slot = '', deviceType = '', deviceId = '', product = '', ip = '', port = 0, serial = '' } = {}) {
+    let inferredType = deviceType;
+    if (!inferredType && product && /^(DPD|IPA)/i.test(String(product))) inferredType = 'pad';
+    if (!inferredType && deviceId) {
+      const idStr = String(deviceId);
+      const cached =
+        lastEsDevices.find((d) => d.deviceId === idStr) ||
+        lastLanDevices.find((d) => d.deviceId === idStr) ||
+        lastUsbDevices.find((d) => d.serial === idStr);
+      if (cached && String(cached.deviceType || '').toLowerCase() === 'pad') inferredType = 'pad';
+    }
+    if (!inferredType && ip) {
+      const lan = lastLanDevices.find((d) => d.ip === String(ip).trim());
+      if (lan && String(lan.deviceType || '').toLowerCase() === 'pad') inferredType = 'pad';
+    }
+    return registry.allocateSlot({
+      slot,
+      deviceType: inferredType,
+      deviceId,
+      serial,
+      ip,
+      port,
+      product,
+    });
+  }
+
+  function getActiveConnector() {
+    return registry.get(activeSlot) || registry.get('phone') || registry.values()[0];
+  }
+
+  function getTargetConnector(slot = '') {
+    const s = String(slot || '').trim();
+    if (s && registry.has(s)) return registry.get(s);
+    const act = registry.get(activeSlot);
+    if (act && act.status === 'connected') return act;
+    const anyConnected = registry.values().find((c) => c && c.status === 'connected');
+    if (anyConnected) return anyConnected;
+    return act || registry.get('phone');
+  }
+
+  function getConnectionsPayload() {
+    const map = registry.getSnapshotsMap();
+    return {
+      activeSlot,
+      ...map,
+      devices: registry.getDeviceList(),
+    };
+  }
+
+  function broadcastConnections() {
+    broadcastSse('connections', getConnectionsPayload());
+    const active = getActiveConnector();
+    if (active) broadcastSse('state', active.getSnapshot());
+  }
+
+  function getActiveAuth() {
+    const raw = activeAccountMgr.getRawAccount();
+    if (raw && raw.openId) {
+      return { openid: raw.openId, pcLoginAccount: raw.phone || '' };
+    }
+    return { openid: '', pcLoginAccount: '' };
+  }
+
+  function pushLog(entry) {
+    logs.push(entry);
+    if (logs.length > 300) logs.shift();
+    broadcastSse('log', entry);
+  }
+
+  function broadcastSse(event, data) {
+    const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const res of sseClients) {
+      try {
+        res.write(msg);
+      } catch (_) {
+        sseClients.delete(res);
+      }
+    }
+  }
+
+  function getCombinedMirrorStatus() {
+    const w = webMirror.getStatus();
+    const n = screenMirror.getStatus();
+    const keys = Array.from(
+      new Set([
+        'phone',
+        'pad',
+        ...registry.keys(),
+        ...Object.keys((w && w.slots) || {}),
+        ...Object.keys((n && n.slots) || {}),
+      ])
+    );
+    const mergeSlot = (s) => {
+      const ws = (w && w.slots && w.slots[s]) || {};
+      const ns = (n && n.slots && n.slots[s]) || {};
+      return {
+        running: Boolean(ws.running || ns.running),
+        engine: ws.running ? 'web' : ns.running ? 'native' : 'web',
+        deviceName: ws.deviceName || ns.deviceName || '',
+        width: ws.width || 0,
+        height: ws.height || 0,
+        fps: ws.fps || 0,
+        screenOff: Boolean(ws.screenOff),
+        screenOffMode: ws.screenOffMode || '',
+        pid: ns.pid || null,
+      };
+    };
+    const slots = {};
+    for (const k of keys) {
+      slots[k] = mergeSlot(k);
+    }
+    return {
+      running: Object.values(slots).some((x) => x.running),
+      available: true,
+      nativeAvailable: n.available,
+      slots,
+    };
+  }
+
+  function broadcastFeatures() {
+    broadcastSse('features', {
+      screenMirror: getCombinedMirrorStatus(),
+      extScreen: extScreen.getStatus(),
+      clipboard: clipboardSync.getStatus(),
+    });
+  }
+
+  function handleConnectCenterMsg(slot, targetConn, msg) {
+    if (typeof msg !== 'string' || !msg.startsWith('connectCenterMsg:')) return;
+    let payload;
+    try {
+      payload = JSON.parse(msg.slice('connectCenterMsg:'.length).trim());
+    } catch (_) {
+      return;
+    }
+    const { name, msgId } = payload || {};
+    if (!name || !msgId) return;
+
+    const reply = (code, reason = '') => {
+      if (targetConn.status === 'connected') {
+        try {
+          targetConn.sendWsMessage(`connectCenterResult:${JSON.stringify({ name, msgId, data: { code, reason } })}`);
+        } catch (_) {
+          // ignore send errors
+        }
+      }
+    };
+
+    if (name === 'openVivoScreen') {
+      webMirror
+        .start(targetConn, {
+          slot,
+          onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message }),
+          onStateChange: broadcastFeatures,
+        })
+        .then(() => {
+          if (onOpenMirrorWindow) {
+            const dInfo = targetConn.deviceInfo || {};
+            onOpenMirrorWindow({
+              slot,
+              deviceType: dInfo.deviceType || targetConn.deviceType || '',
+              url: `/mirror.html?slot=${encodeURIComponent(slot)}`,
+              title: `${dInfo.mobileDeviceName || (String(slot).startsWith('pad') ? '平板' : '手机')} · 投屏`,
+            });
+          }
+          broadcastFeatures();
+          reply(0, '');
+        })
+        .catch((err) => {
+          pushLog({ time: new Date().toISOString(), level: 'error', tag: 'MIRROR', message: `控制中心拉起投屏失败: ${err.message}` });
+          reply(1, err.message);
+        });
+    } else if (name === 'closeVivoScreen') {
+      webMirror.stop(slot);
+      screenMirror.stop(slot);
+      if (onCloseMirrorWindow) onCloseMirrorWindow(slot);
+      broadcastFeatures();
+      reply(0, '');
+    } else if (name === 'openExtScreen') {
+      extScreen
+        .start(targetConn, {
+          slot,
+          direction: 90,
+          isClone: false,
+          ipcPort: callbackServer.port || 9199,
+          vivoesBridge,
+          onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'EXTSCR', message }),
+          onStateChange: broadcastFeatures,
+        })
+        .then(() => {
+          broadcastFeatures();
+          reply(0, '');
+        })
+        .catch((err) => {
+          pushLog({ time: new Date().toISOString(), level: 'error', tag: 'EXTSCR', message: `控制中心拉起扩展屏失败: ${err.message}` });
+          reply(1, err.message);
+        });
+    } else if (name === 'closeExtScreen') {
+      extScreen.stop(slot);
+      broadcastFeatures();
+      reply(0, '');
+    }
+  }
+
+  callbackServer.on('log', (entry) => pushLog(entry));
+  callbackServer.on('incoming-connect', (reqInfo) => {
+    const { slot, connector: targetConn } = resolveSlotAllocation({
+      deviceType: reqInfo.deviceType,
+      deviceId: reqInfo.bleId,
+      ip: reqInfo.ip,
+      port: reqInfo.port || 10380,
+    });
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: '9199',
+      message: `设备主动连接 (${reqInfo.source}/${slot}): ${reqInfo.deviceName || 'vivo'} -> ${reqInfo.ip}:${reqInfo.port}`,
+    });
+    targetConn
+      .connect({
+        mode: 'passive',
+        ip: reqInfo.ip,
+        port: reqInfo.port || 10380,
+        token: reqInfo.token || '',
+        deviceId: reqInfo.bleId || '',
+        deviceType: reqInfo.deviceType || registry.inferBaseType({ slot }),
+        preferredScheme: 'auto',
+      })
+      .catch((err) => {
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'error',
+          tag: 'PASSIVE',
+          message: `被动建链失败: ${err.message}`,
+        });
+      });
+  });
+  callbackServer.on('connect-device-request', async ({ deviceId, eventId, requestSource, respond }) => {
+    const existingConnected = registry.values().find(
+      (c) => c.status === 'connected' && c.connectedDeviceId === deviceId && c.ws && c.ws.readyState === 1
+    );
+    if (existingConnected) {
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'info',
+        tag: '9199',
+        message: `设备 (${deviceId}) 已处于连接状态，直接回报成功`,
+      });
+      await vivoesBridge.reportConnectCenterEvent(eventId, 0, '');
+      respond({ code: 0, reason: '' });
+      return;
+    }
+
+    let dev = lastEsDevices.find((d) => d.deviceId === deviceId);
+    const { slot, connector: targetConn } = resolveSlotAllocation({
+      deviceType: dev && dev.deviceType,
+      deviceId,
+    });
+
+    if (targetConn.status === 'connecting') {
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'warn',
+        tag: '9199',
+        message: `忽略重复 /connectDevice (${deviceId}, eventId=${eventId})：${slot} 通道正在建链中`,
+      });
+      respond({ code: 1001, reason: 'already connecting' });
+      return;
+    }
+
+    try {
+      if (!dev) {
+        try {
+          const scanned = await vivoesBridge.scanPreconnect((level, message) => {
+            pushLog({ time: new Date().toISOString(), level, tag: 'ES-PRE', message });
+          });
+          if (scanned.length > 0) {
+            lastEsDevices = scanned;
+            broadcastSse('es-devices', lastEsDevices);
+            dev = scanned.find((d) => d.deviceId === deviceId);
+          }
+        } catch (scanErr) {
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'warn',
+            tag: 'ES-PRE',
+            message: `补充扫描预连接设备失败: ${scanErr.message}`,
+          });
+        }
+      }
+
+      const finalAlloc = resolveSlotAllocation({
+        deviceType: dev && dev.deviceType,
+        deviceId,
+      });
+      const finalSlot = finalAlloc.slot;
+      const finalConn = finalAlloc.connector;
+      const auth = getActiveAuth();
+      await finalConn.connect({
+        mode: 'es-preconnect',
+        deviceId,
+        deviceType: (dev && dev.deviceType) || registry.inferBaseType({ slot: finalSlot }),
+        connectType: (dev && dev.connectType) || '',
+        isConnected: dev ? dev.isConnected : true,
+        openid: auth.openid || (dev && dev.raw && dev.raw.openId) || '',
+        pcLoginAccount: auth.pcLoginAccount || (dev && dev.account) || '',
+        eventId,
+        vivoesBridge,
+        preferredScheme: 'auto',
+      });
+      respond({ code: 0, reason: '' });
+    } catch (err) {
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'error',
+        tag: '9199',
+        message: `/connectDevice 建链失败 (${deviceId}): ${err.message}`,
+      });
+      await vivoesBridge.reportConnectCenterEvent(eventId, 1000, err.message);
+      respond({ code: 1000, reason: err.message });
+    }
+  });
+  callbackServer.on('pushed-devices', ({ route, payload }) => {
+    const items = Array.isArray(payload) ? payload : Array.isArray(payload && payload.data) ? payload.data : [];
+    if (!items.length) return;
+    const source = route === '/RH2RF_PUSH_GATT_CLIENT_LIST'
+      ? 'es-preconnect'
+      : /ble/i.test(route)
+        ? 'es-ble'
+        : 'es-ssdp';
+    let changed = false;
+    for (const raw of items) {
+      const id = String((raw && (raw.deviceId || raw.id)) || '');
+      if (!id) continue;
+      const typeVal = String((raw && raw.deviceType) || '').toLowerCase();
+      const dev = {
+        deviceId: id,
+        deviceName: String((raw && (raw.deviceName || raw.name)) || 'vivo 设备'),
+        account: String((raw && raw.account) || ''),
+        deviceType: raw.deviceType === 2 || typeVal === 'pad' || typeVal === 'tablet' ? 'pad' : 'phone',
+        connectType: String((raw && raw.connectType) || ''),
+        isConnected: Boolean(raw && raw.isConnected),
+        source,
+        raw,
+      };
+      const idx = lastEsDevices.findIndex((d) => d.deviceId === id);
+      if (idx >= 0) lastEsDevices[idx] = dev;
+      else lastEsDevices.push(dev);
+      changed = true;
+    }
+    if (changed) {
+      broadcastSse('es-devices', lastEsDevices);
+    }
+  });
+  ssdpScanner.on('device', (device) => {
+    const idx = lastLanDevices.findIndex((d) => d.ip === device.ip && d.deviceId === device.deviceId);
+    if (idx >= 0) lastLanDevices[idx] = device;
+    else lastLanDevices.push(device);
+    broadcastSse('lan-device', device);
+  });
+
+  activeQrConnect.on('scanned', (evt) => {
+    const { slot, connector: targetConn } = resolveSlotAllocation({
+      deviceType: evt.deviceType,
+      deviceId: evt.bleId,
+      ip: evt.ip,
+    });
+    activeSlot = slot;
+    qrStatus = { status: 'scanned', deviceName: evt.deviceName, ip: evt.ip };
+    broadcastSse('qr-status', qrStatus);
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: 'QR',
+      message: `设备已扫码 (${slot}): ${evt.deviceName} (${evt.ip})，正在建立 10380 连接...`,
+    });
+    const auth = getActiveAuth();
+    targetConn
+      .connect({
+        mode: 'passive',
+        ip: evt.ip,
+        port: 10380,
+        token: evt.token || '',
+        deviceId: evt.bleId || '',
+        deviceType: evt.deviceType || registry.inferBaseType({ slot }),
+        openid: auth.openid || evt.openId || '',
+        pcLoginAccount: auth.pcLoginAccount || evt.userName || '',
+        vivoesBridge,
+        preferredScheme: 'auto',
+      })
+      .catch((err) => {
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'error',
+          tag: 'QR',
+          message: `扫码建链失败: ${err.message}`,
+        });
+      });
+  });
+
+  activeQrConnect.on('expired', (evt) => {
+    qrStatus = { status: 'expired', message: (evt && evt.message) || '二维码已过期' };
+    broadcastSse('qr-status', qrStatus);
+  });
+
+  const server = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url, 'http://127.0.0.1');
+    const pathname = urlObj.pathname;
+
+    try {
+      if (req.method === 'GET' && pathname === '/') {
+        const html = await fs.promises.readFile(PUBLIC_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/mirror.html') {
+        const html = await fs.promises.readFile(MIRROR_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        sseClients.add(res);
+        res.write(`event: connections\ndata: ${JSON.stringify(getConnectionsPayload())}\n\n`);
+        res.write(`event: state\ndata: ${JSON.stringify(getActiveConnector().getSnapshot())}\n\n`);
+        res.write(`event: account\ndata: ${JSON.stringify(activeAccountMgr.getPublicAccount())}\n\n`);
+        res.write(`event: qr-status\ndata: ${JSON.stringify(qrStatus)}\n\n`);
+        res.write(
+          `event: features\ndata: ${JSON.stringify({ screenMirror: getCombinedMirrorStatus(), extScreen: extScreen.getStatus(), clipboard: clipboardSync.getStatus() })}\n\n`
+        );
+        if (notesManager.activeRelay) {
+          res.write(`event: note-relay\ndata: ${JSON.stringify(notesManager.activeRelay)}\n\n`);
+        }
+        if (transferTasks.length) {
+          res.write(`event: transfer-list\ndata: ${JSON.stringify(transferTasks)}\n\n`);
+        }
+        res.write(`event: init-logs\ndata: ${JSON.stringify(logs)}\n\n`);
+        req.on('close', () => {
+          sseClients.delete(res);
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/status') {
+        const esStatus = await vivoesBridge.queryAdapter();
+        sendJson(res, 200, {
+          ok: true,
+          adbPath: adbManager.adbPath,
+          localIps: getLocalIpv4s(),
+          es: esStatus,
+          service: serviceManager ? serviceManager.getStatus() : { mode: esStatus.available ? 'external' : 'none' },
+          account: activeAccountMgr.getPublicAccount(),
+          canNativeLogin: Boolean(onOpenLoginWindow),
+          qrStatus,
+          features: {
+            screenMirror: getCombinedMirrorStatus(),
+            extScreen: extScreen.getStatus(),
+            clipboard: clipboardSync.getStatus(),
+          },
+          callbackServer: callbackServer.getStatus(),
+          activeSlot,
+          connections: getConnectionsPayload(),
+          connection: getActiveConnector().getSnapshot(),
+          transfers: transferTasks,
+          notesStatus: notesManager.getStatus(),
+          calendarStatus: calendarManager.getStatus(),
+          usbDevices: lastUsbDevices,
+          lanDevices: lastLanDevices,
+          esDevices: lastEsDevices,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/active-slot') {
+        const body = await readJsonBody(req);
+        const reqSlot = String(body.slot || '').trim();
+        if (!reqSlot || (!registry.has(reqSlot) && reqSlot !== 'phone' && reqSlot !== 'pad')) {
+          sendJson(res, 400, { ok: false, error: `未知设备通道: ${reqSlot || '(空)'}` });
+          return;
+        }
+        registry.ensureSlot(reqSlot);
+        activeSlot = reqSlot;
+        broadcastConnections();
+        sendJson(res, 200, { ok: true, activeSlot, connections: getConnectionsPayload() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/account') {
+        sendJson(res, 200, {
+          ok: true,
+          account: activeAccountMgr.getPublicAccount(),
+          canNativeLogin: Boolean(onOpenLoginWindow),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/account/login') {
+        if (!onOpenLoginWindow) {
+          sendJson(res, 400, {
+            ok: false,
+            error: '内置账号登录仅在桌面客户端 (.exe) 中可用，当前浏览器模式下请使用免登录「局域网扫码连接」或「USB 有线」。',
+          });
+          return;
+        }
+        await onOpenLoginWindow();
+        const pub = activeAccountMgr.getPublicAccount();
+        broadcastSse('account', pub);
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'ACCOUNT',
+          message: `vivo 账号已登录: ${pub.nickName || pub.phone || pub.openId}`,
+        });
+        sendJson(res, 200, { ok: true, account: pub });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/account/logout') {
+        const pub = await activeAccountMgr.logout({ vivoesBridge });
+        broadcastSse('account', pub);
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'ACCOUNT',
+          message: '已退出 vivo 账号登录',
+        });
+        sendJson(res, 200, { ok: true, account: pub });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/qr/create') {
+        let mac = '';
+        try {
+          const adapter = await vivoesBridge.queryAdapter();
+          if (adapter && adapter.raw && adapter.raw.data && adapter.raw.data.mac) {
+            mac = String(adapter.raw.data.mac);
+          }
+        } catch (_) {
+          // adapter optional for QR code creation
+        }
+        const rawAcc = activeAccountMgr.getRawAccount();
+        const session = await activeQrConnect.createSession({
+          pcDeviceId: connectors.phone.pcDeviceId,
+          account: (rawAcc && rawAcc.phone) || '',
+          mac,
+          onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'QR', message }),
+        });
+        qrStatus = { status: 'waiting', sid: session.sid, loggedIn: session.loggedIn };
+        broadcastSse('qr-status', qrStatus);
+        sendJson(res, 200, { ok: true, ...session });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/qr/cancel') {
+        activeQrConnect.cancel();
+        qrStatus = { status: 'idle' };
+        broadcastSse('qr-status', qrStatus);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mirror/start') {
+        const body = await readJsonBody(req);
+        const requestedSlot = body.slot || '';
+        const engine = body.engine === 'native' ? 'native' : body.engine === 'auto' ? 'auto' : 'web';
+        const preferAdb = Boolean(body.preferAdb) || body.engine === 'adb';
+        const quality = body.quality !== undefined ? Number(body.quality) : 2;
+        const fps = body.fps !== undefined ? Number(body.fps) : 60;
+        const screenOff = Boolean(body.screenOff);
+        const adbSerial = body.adbSerial ? String(body.adbSerial) : '';
+        const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message });
+
+        let effectiveTargets;
+        if (requestedSlot === 'both' || requestedSlot === 'all') {
+          const allSlots = registry.keys();
+          if (preferAdb) {
+            const devs = await adbManager.listDevices().catch(() => []);
+            effectiveTargets = allSlots.filter((s) => {
+              const c = registry.get(s);
+              return (c && c.status === 'connected') || Boolean(adbManager.findMatchingDevice(devs, { slot: s }));
+            });
+          } else {
+            effectiveTargets = allSlots.filter((s) => {
+              const c = registry.get(s);
+              return c && c.status === 'connected';
+            });
+          }
+        } else {
+          const s = requestedSlot && registry.has(requestedSlot)
+            ? requestedSlot
+            : (() => {
+                const c = getTargetConnector(requestedSlot);
+                const found = registry.entries().find(([, conn]) => conn === c);
+                return found ? found[0] : (registry.inferBaseType({ slot: requestedSlot }) || 'phone');
+              })();
+          const targetConn = registry.get(s);
+          effectiveTargets = ((targetConn && targetConn.status === 'connected') || preferAdb || adbSerial) ? [s] : [];
+        }
+
+        if (!effectiveTargets.length) {
+          throw new Error('请先连接至少一台手机或平板后再开启投屏');
+        }
+
+        const mirrorUrls = [];
+        const engines = {};
+        let openInBrowser = false;
+
+        const startWebMirror = (s, targetConn, { preferAdb: useAdb = false, adbSerial: serial = adbSerial } = {}) =>
+          webMirror.start(targetConn, {
+            slot: s,
+            quality,
+            fps,
+            preferAdb: useAdb,
+            screenOff,
+            adbSerial: serial,
+            adbManager,
+            onLog,
+            onStateChange: broadcastFeatures,
+          });
+
+        for (const s of effectiveTargets) {
+          const targetConn = registry.get(s);
+          let usedEngine = engine;
+          if (engine === 'auto') {
+            try {
+              await startWebMirror(s, targetConn, { preferAdb: true });
+              usedEngine = 'adb';
+            } catch (adbErr) {
+              webMirror.stop(s);
+              onLog('warn', `[${s}] ADB 投屏不可用：${adbErr.message}，改用 WebCodecs 投屏`);
+              try {
+                await startWebMirror(s, targetConn);
+                usedEngine = 'web';
+              } catch (webErr) {
+                webMirror.stop(s);
+                onLog('warn', `[${s}] WebCodecs 投屏不可用：${webErr.message}，改用原生 vivoScreen 投屏`);
+                await screenMirror.start(targetConn, { slot: s, onLog, onStateChange: broadcastFeatures });
+                usedEngine = 'native';
+              }
+            }
+          } else if (engine === 'native') {
+            await screenMirror.start(targetConn, { slot: s, onLog, onStateChange: broadcastFeatures });
+          } else {
+            await startWebMirror(s, targetConn, { preferAdb });
+          }
+
+          engines[s] = usedEngine;
+          if (usedEngine === 'adb' || usedEngine === 'web') {
+            const url = `/mirror.html?slot=${encodeURIComponent(s)}`;
+            mirrorUrls.push({ slot: s, url });
+            if (onOpenMirrorWindow) {
+              const dInfo = (targetConn && targetConn.deviceInfo) || {};
+              onOpenMirrorWindow({
+                slot: s,
+                deviceType: dInfo.deviceType || (targetConn && targetConn.deviceType) || '',
+                url,
+                title: `${dInfo.mobileDeviceName || (String(s).startsWith('pad') ? '平板' : '手机')} · 投屏`,
+              });
+            } else {
+              openInBrowser = true;
+            }
+          }
+        }
+        broadcastFeatures();
+        sendJson(res, 200, {
+          ok: true,
+          engine,
+          engines,
+          mirrorUrls,
+          openInBrowser,
+          screenMirror: getCombinedMirrorStatus(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mirror/reconfigure') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || '').trim() || activeSlot || 'phone';
+        const status = await webMirror.reconfigure(slot, {
+          quality: body.quality !== undefined ? Number(body.quality) : undefined,
+          fps: body.fps !== undefined ? Number(body.fps) : undefined,
+        });
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, screenMirror: getCombinedMirrorStatus(), webMirror: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mirror/screen-off') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || '').trim() || activeSlot || 'phone';
+        const status = await webMirror.setScreenOff(slot, Boolean(body.enabled));
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, screenMirror: getCombinedMirrorStatus(), webMirror: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/wireless-pair') {
+        const body = await readJsonBody(req);
+        const result = await adbManager.pairWireless(body.ip, body.port, body.code);
+        pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `无线 ADB 配对成功: ${body.ip}:${body.port}` });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/wireless-connect') {
+        const body = await readJsonBody(req);
+        const result = await adbManager.connectWireless(body.ip, body.port);
+        const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+        lastUsbDevices = devices;
+        pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `无线 ADB 已连接: ${result.serial}` });
+        sendJson(res, 200, { ...result, devices });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/tcpip') {
+        const body = await readJsonBody(req);
+        const result = await adbManager.enableTcpip(body.serial, body.port || 5555);
+        pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `已开启设备 TCP/IP ADB (${body.serial}:${result.port})` });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/clipboard/status') {
+        sendJson(res, 200, { ok: true, clipboard: clipboardSync.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/clipboard/toggle') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || '').trim() || activeSlot || 'phone';
+        const status = clipboardSync.setSlotEnabled(slot, Boolean(body.enabled));
+        sendJson(res, 200, { ok: true, clipboard: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/clipboard/push') {
+        const body = await readJsonBody(req);
+        const result = clipboardSync.pushNow(body.slot || 'both', body.text || '');
+        sendJson(res, 200, { ok: true, ...result, clipboard: clipboardSync.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mirror/stop') {
+        const body = await readJsonBody(req);
+        const stopSlot = body.slot || 'all';
+        webMirror.stop(stopSlot);
+        screenMirror.stop(stopSlot);
+        if (onCloseMirrorWindow) onCloseMirrorWindow(stopSlot);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, screenMirror: getCombinedMirrorStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/extscreen/start') {
+        const body = await readJsonBody(req);
+        const requestedSlot = body.slot || '';
+        const direction = body.direction !== undefined ? Number(body.direction) : 90;
+        const isClone = Boolean(body.isClone);
+        const ipcPort = callbackServer.port || 9199;
+        const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'EXTSCR', message });
+        if (requestedSlot === 'both' || requestedSlot === 'all') {
+          const targets = registry.entries().filter(([, c]) => c && c.status === 'connected').map(([s]) => s);
+          if (!targets.length) throw new Error('请先连接至少一台平板或手机后再开启屏幕扩展');
+          for (const s of targets) {
+            await extScreen.start(registry.get(s), {
+              slot: s,
+              direction,
+              isClone,
+              ipcPort,
+              vivoesBridge,
+              onLog,
+              onStateChange: broadcastFeatures,
+            });
+          }
+          broadcastFeatures();
+          sendJson(res, 200, { ok: true, extScreen: extScreen.getStatus() });
+          return;
+        }
+        const padConn = registry.get('pad');
+        const fallbackSlot = padConn && padConn.status === 'connected' ? 'pad' : activeSlot;
+        const targetSlot = requestedSlot && registry.has(requestedSlot) ? requestedSlot : fallbackSlot;
+        const targetConn = getTargetConnector(targetSlot);
+        const status = await extScreen.start(targetConn, {
+          slot: targetSlot,
+          direction,
+          isClone,
+          ipcPort,
+          vivoesBridge,
+          onLog,
+          onStateChange: broadcastFeatures,
+        });
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, extScreen: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/extscreen/stop') {
+        const body = await readJsonBody(req);
+        extScreen.stop(body.slot || 'all');
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, extScreen: extScreen.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/auth') {
+        const body = await readJsonBody(req);
+        const authRes = await fileManager.requestPermission(getTargetConnector(body.slot));
+        sendJson(res, 200, { ok: true, ...authRes });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/list') {
+        const body = await readJsonBody(req);
+        const listRes = await fileManager.listFiles(getTargetConnector(body.slot), body);
+        sendJson(res, 200, { ok: true, ...listRes });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/fm/search') {
+        const key = urlObj.searchParams.get('key') || '';
+        const slot = urlObj.searchParams.get('slot') || '';
+        const searchRes = await fileManager.searchFiles(getTargetConnector(slot), key);
+        sendJson(res, 200, { ok: true, ...searchRes });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/mkdir') {
+        const body = await readJsonBody(req);
+        const data = await fileManager.createDirectory(getTargetConnector(body.slot), body.path || '');
+        sendJson(res, 200, { ok: true, data });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/rename') {
+        const body = await readJsonBody(req);
+        const data = await fileManager.renameFile(getTargetConnector(body.slot), body.oldPath || '', body.newName || '');
+        sendJson(res, 200, { ok: true, data });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/delete') {
+        const body = await readJsonBody(req);
+        const data = await fileManager.deleteFiles(getTargetConnector(body.slot), body.paths || []);
+        sendJson(res, 200, { ok: true, data });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/fm/download') {
+        const filePath = urlObj.searchParams.get('path') || '';
+        const slot = urlObj.searchParams.get('slot') || '';
+        const inline = urlObj.searchParams.get('inline') === '1';
+        if (!filePath) {
+          sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
+          return;
+        }
+        fileManager.streamDownload(getTargetConnector(slot), filePath, res, {
+          inline,
+          rangeHeader: req.headers.range || '',
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/upload') {
+        const targetDir = urlObj.searchParams.get('targetDir') || '/';
+        const fileName = urlObj.searchParams.get('fileName') || 'upload.bin';
+        const slot = urlObj.searchParams.get('slot') || activeSlot;
+        const targetConn = getTargetConnector(slot);
+        const buf = await readRawBuffer(req);
+        const taskId = crypto.randomUUID().replace(/-/g, '');
+        const devName = (targetConn && targetConn.deviceInfo && targetConn.deviceInfo.mobileDeviceName) || slot;
+        const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
+          files: [{ fileName, buffer: buf }],
+          targetDir,
+          taskId,
+          onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+        });
+        sendJson(res, 200, { ok: true, ...uploadRes });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/drop-send') {
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        const taskId = urlObj.searchParams.get('taskId') || crypto.randomUUID().replace(/-/g, '');
+
+        if (ct.includes('application/json')) {
+          const body = await readJsonBody(req);
+          const slot = String(body.slot || activeSlot || 'phone');
+          const targetConn = getTargetConnector(slot);
+          const targetDir = String(body.targetDir || '/Download/vivo办公套件');
+          const pathsList = Array.isArray(body.paths) ? body.paths.map(String).filter(Boolean) : [];
+          if (!pathsList.length) {
+            sendJson(res, 400, { ok: false, error: '缺少本地文件路径列表' });
+            return;
+          }
+          const devName = (targetConn && targetConn.deviceInfo && targetConn.deviceInfo.mobileDeviceName) || slot;
+          const filesPayload = pathsList.map((p) => ({
+            fileName: path.basename(p),
+            filePath: p,
+          }));
+          const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
+            files: filesPayload,
+            targetDir,
+            taskId,
+            onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+          });
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'info',
+            tag: 'DROP-SEND',
+            message: `已发送 ${uploadRes.fileCount} 个文件至 ${devName} (${uploadRes.targetDir})`,
+          });
+          sendJson(res, 200, { ok: true, taskId, ...uploadRes });
+          return;
+        }
+
+        const slot = urlObj.searchParams.get('slot') || activeSlot || 'phone';
+        const targetDir = urlObj.searchParams.get('targetDir') || '/Download/vivo办公套件';
+        const fileName = urlObj.searchParams.get('fileName') || 'upload.bin';
+        const targetConn = getTargetConnector(slot);
+        const devName = (targetConn && targetConn.deviceInfo && targetConn.deviceInfo.mobileDeviceName) || slot;
+        const buf = await readRawBuffer(req, 512 * 1024 * 1024);
+        const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
+          files: [{ fileName, buffer: buf }],
+          targetDir,
+          taskId,
+          onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+        });
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'DROP-SEND',
+          message: `已发送 ${fileName} 至 ${devName} (${uploadRes.targetDir})`,
+        });
+        sendJson(res, 200, { ok: true, taskId, ...uploadRes });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/fm/receive-config') {
+        const resolved = resolvePcReceiveDir(customReceiveDir);
+        sendJson(res, 200, { ok: true, customDir: customReceiveDir, ...resolved });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/receive-config') {
+        const body = await readJsonBody(req);
+        const nextDir = String((body && body.saveDir) || '').trim();
+        customReceiveDir = nextDir;
+        const resolved = resolvePcReceiveDir(customReceiveDir);
+        try {
+          fs.mkdirSync(resolved.saveDir, { recursive: true });
+        } catch (_) {}
+        sendJson(res, 200, { ok: true, customDir: customReceiveDir, ...resolved });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/open-folder') {
+        const body = await readJsonBody(req);
+        const targetDir = String((body && body.dirPath) || '').trim() || resolvePcReceiveDir(customReceiveDir).saveDir;
+        try {
+          fs.mkdirSync(targetDir, { recursive: true });
+          const child = spawn('explorer.exe', [targetDir], { detached: true, stdio: 'ignore' });
+          child.unref();
+          sendJson(res, 200, { ok: true, dirPath: targetDir });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+        }
+        return;
+      }
+
+      // ===== 原子笔记连续互通 API =====
+      if (req.method === 'GET' && pathname === '/api/notes/status') {
+        sendJson(res, 200, { ok: true, ...notesManager.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/sync') {
+        const data = await notesManager.syncNotesAndBooks();
+        sendJson(res, 200, { ok: true, ...data });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/notes/detail') {
+        const guid = urlObj.searchParams.get('guid') || '';
+        const note = await notesManager.getNoteDetail(guid);
+        sendJson(res, 200, { ok: true, note });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/notebook/create') {
+        const body = await readJsonBody(req);
+        const result = await notesManager.createNoteBook(body.name || '');
+        sendJson(res, 200, { ok: true, result, notebooks: notesManager.notebooks });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/save') {
+        const body = await readJsonBody(req);
+        const saved = await notesManager.saveNote(body);
+        sendJson(res, 200, { ok: true, ...saved, notes: notesManager.notes });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/delete') {
+        const body = await readJsonBody(req);
+        const result = await notesManager.deleteNotes(body.guids || []);
+        sendJson(res, 200, { ok: true, result, notes: notesManager.notes });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/take-action') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || activeSlot || 'phone');
+        const targetConn = getTargetConnector(slot);
+        const action = String(body.action || 'takePhoto');
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'NOTE-CONT',
+          message: `发起笔记连续互通 (${slot}): ${action}，请在手机/平板上完成操作...`,
+        });
+        const actionRes = await notesManager.triggerDeviceAction(targetConn, slot, {
+          action,
+          timeoutMs: Number(body.timeoutMs) || 120000,
+        });
+        sendJson(res, 200, { ok: true, ...actionRes });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname.startsWith('/api/notes/media/')) {
+        const mediaId = pathname.slice('/api/notes/media/'.length);
+        const item = notesManager.getCachedMedia(mediaId);
+        if (!item) {
+          sendJson(res, 404, { ok: false, error: '媒体文件不存在或已过期' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': item.mimeType || 'application/octet-stream',
+          'Content-Length': item.buffer.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(item.buffer);
+        return;
+      }
+
+      // ===== 日历同步 API =====
+      if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/calendar/sync') {
+        const data = await calendarManager.syncAll();
+        sendJson(res, 200, { ok: true, ...data });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/calendar/event/save') {
+        const body = await readJsonBody(req);
+        const result = await calendarManager.saveEvent(body);
+        sendJson(res, 200, {
+          ok: true,
+          result,
+          calendars: calendarManager.calendars,
+          events: calendarManager.events,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/calendar/event/delete') {
+        const body = await readJsonBody(req);
+        const result = await calendarManager.deleteEvent(body.guid || '');
+        sendJson(res, 200, { ok: true, result, events: calendarManager.events });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/calendar/export.ics') {
+        const ics = calendarManager.exportIcs();
+        res.writeHead(200, {
+          'Content-Type': 'text/calendar; charset=utf-8',
+          'Content-Disposition': `attachment; filename="vivo-calendar-${Date.now()}.ics"`,
+          'Content-Length': Buffer.byteLength(ics, 'utf8'),
+        });
+        res.end(ics);
+        return;
+      }
+
+      // ===== 录音机同步 API =====
+      if (req.method === 'POST' && pathname === '/api/recorder/sync') {
+        const result = await recorderManager.syncAll({ registry });
+        sendJson(res, 200, { ok: true, ...result, items: recorderManager.getList() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/recorder/list') {
+        const category = urlObj.searchParams.get('category') || 'all';
+        const source = urlObj.searchParams.get('source') || 'all';
+        const slot = urlObj.searchParams.get('slot') || '';
+        const items = recorderManager.getList({ category, source, slot });
+        sendJson(res, 200, {
+          ok: true,
+          items,
+          cloudCount: recorderManager.cloudRecords.length,
+          deviceCount: recorderManager.deviceRecords.length,
+          lastSyncAt: recorderManager.lastSyncAt,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/recorder/delete') {
+        const body = await readJsonBody(req);
+        if (body.source === 'cloud') {
+          const result = await recorderManager.deleteCloudRecord(body.localId, body.guid);
+          sendJson(res, 200, { ok: true, result });
+          return;
+        }
+        const targetConn = getTargetConnector(body.slot);
+        const result = await fileManager.deleteFiles(targetConn, [body.filePath]);
+        recorderManager.deviceRecords = recorderManager.deviceRecords.filter(
+          (r) => !(r.slot === body.slot && r.filePath === body.filePath)
+        );
+        sendJson(res, 200, { ok: true, result });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/es/status') {
+        const esStatus = await vivoesBridge.queryAdapter();
+        sendJson(res, 200, { ok: true, es: esStatus });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/es/scan-preconnect') {
+        const devices = await vivoesBridge.scanPreconnect((level, message) => {
+          pushLog({ time: new Date().toISOString(), level, tag: 'ES-PRE', message });
+        });
+        lastEsDevices = devices;
+        broadcastSse('es-devices', lastEsDevices);
+        sendJson(res, 200, { ok: true, devices });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/es/scan-ssdp') {
+        const body = await readJsonBody(req);
+        const durationMs = Math.min(Math.max(Number(body.durationMs) || 3500, 1000), 10000);
+        const devices = await vivoesBridge.scanSsdp(durationMs, (level, message) => {
+          pushLog({ time: new Date().toISOString(), level, tag: 'ES-SSDP', message });
+        });
+        lastEsDevices = devices;
+        sendJson(res, 200, { ok: true, devices });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/es/scan-ble') {
+        const body = await readJsonBody(req);
+        const durationMs = Math.min(Math.max(Number(body.durationMs) || 4500, 1000), 10000);
+        const devices = await vivoesBridge.scanBle(durationMs, (level, message) => {
+          pushLog({ time: new Date().toISOString(), level, tag: 'ES-BLE', message });
+        });
+        lastEsDevices = devices;
+        sendJson(res, 200, { ok: true, devices });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/es/connect') {
+        const body = await readJsonBody(req);
+        if (!body.deviceId || !['es-preconnect', 'es-ssdp', 'es-ble'].includes(body.mode)) {
+          sendJson(res, 400, { ok: false, error: '缺少参数 mode (es-preconnect/es-ssdp/es-ble) 或 deviceId' });
+          return;
+        }
+        const cached = lastEsDevices.find((d) => d.deviceId === String(body.deviceId));
+        const { slot, connector: targetConn } = resolveSlotAllocation({
+          slot: body.slot,
+          deviceType: body.deviceType || (cached && cached.deviceType) || '',
+          deviceId: String(body.deviceId),
+        });
+        if (targetConn.status === 'connecting') {
+          sendJson(res, 409, {
+            ok: false,
+            error: `${slot} 通道正在建链中，请等待响应完成（或先断开后再试）`,
+          });
+          return;
+        }
+        activeSlot = slot;
+        const auth = getActiveAuth();
+        const snapshot = await targetConn.connect({
+          mode: body.mode,
+          deviceId: String(body.deviceId),
+          deviceType: body.deviceType || (cached && cached.deviceType) || registry.inferBaseType({ slot }),
+          connectType: body.connectType !== undefined ? String(body.connectType) : ((cached && cached.connectType) || ''),
+          isConnected: body.isConnected !== undefined ? Boolean(body.isConnected) : (cached ? cached.isConnected : true),
+          openid: auth.openid || (cached && cached.raw && cached.raw.openId) || '',
+          pcLoginAccount: auth.pcLoginAccount || (cached && cached.account) || '',
+          vivoesBridge,
+          preferredScheme: body.scheme || 'auto',
+          token: body.token || '',
+        });
+        sendJson(res, 200, { ok: true, slot, connection: snapshot });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/usb/devices') {
+        const devices = await adbManager.listDevices();
+        lastUsbDevices = devices;
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'ADB',
+          message: `刷新 USB 设备完成，发现 ${devices.length} 台设备`,
+        });
+        sendJson(res, 200, { ok: true, adbPath: adbManager.adbPath, devices });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/usb/connect') {
+        const body = await readJsonBody(req);
+        if (!body.serial) {
+          sendJson(res, 400, { ok: false, error: '缺少参数 serial' });
+          return;
+        }
+        const { slot, connector: targetConn } = resolveSlotAllocation({
+          slot: body.slot,
+          deviceType: body.deviceType,
+          serial: String(body.serial),
+          deviceId: String(body.serial),
+        });
+        activeSlot = slot;
+        const auth = getActiveAuth();
+        const snapshot = await targetConn.connect({
+          mode: 'usb',
+          serial: String(body.serial),
+          deviceType: body.deviceType || registry.inferBaseType({ slot }),
+          openid: auth.openid,
+          pcLoginAccount: auth.pcLoginAccount,
+          adbManager,
+          preferredScheme: body.scheme || 'auto',
+          token: body.token || '',
+        });
+        sendJson(res, 200, { ok: true, slot, connection: snapshot });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/lan/scan') {
+        const body = await readJsonBody(req);
+        const durationMs = Math.min(Math.max(Number(body.durationMs) || 3500, 1000), 10000);
+        lastLanDevices = [];
+        const devices = await ssdpScanner.scan({
+          durationMs,
+          pcDeviceId: connectors.phone.pcDeviceId,
+          onLog: (level, message) => {
+            pushLog({
+              time: new Date().toISOString(),
+              level,
+              tag: 'SSDP',
+              message: message.replace(/^\[SSDP\]\s*/, ''),
+            });
+          },
+        });
+        lastLanDevices = devices;
+        sendJson(res, 200, { ok: true, devices, localIps: getLocalIpv4s() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/lan/devices') {
+        sendJson(res, 200, { ok: true, devices: lastLanDevices });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/lan/connect') {
+        const body = await readJsonBody(req);
+        if (!body.ip) {
+          sendJson(res, 400, { ok: false, error: '请输入手机/平板 IP 地址' });
+          return;
+        }
+        const { slot, connector: targetConn } = resolveSlotAllocation({
+          slot: body.slot,
+          deviceType: body.deviceType,
+          ip: body.ip,
+          port: Number(body.port) || 10380,
+        });
+        activeSlot = slot;
+        const auth = getActiveAuth();
+        const snapshot = await targetConn.connect({
+          mode: 'lan',
+          ip: String(body.ip).trim(),
+          port: Number(body.port) || 10380,
+          deviceType: body.deviceType || registry.inferBaseType({ slot }),
+          openid: auth.openid,
+          pcLoginAccount: auth.pcLoginAccount,
+          token: body.token || '',
+          preferredScheme: body.scheme || 'auto',
+        });
+        sendJson(res, 200, { ok: true, slot, connection: snapshot });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/disconnect') {
+        const body = await readJsonBody(req);
+        if (body.slot === 'all') {
+          await Promise.all(registry.values().map((c) => c.disconnect(false)));
+          for (const key of registry.keys()) {
+            registry.removeExtraSlot(key);
+          }
+          if (!registry.has(activeSlot)) activeSlot = 'phone';
+          broadcastConnections();
+          sendJson(res, 200, { ok: true, connections: getConnectionsPayload(), connection: getActiveConnector().getSnapshot() });
+          return;
+        }
+        const targetSlot = body.slot || activeSlot;
+        const targetConn = getTargetConnector(targetSlot);
+        const snapBefore = targetConn ? targetConn.getSnapshot() : { status: 'disconnected' };
+        if (targetConn) {
+          await targetConn.disconnect(false);
+          registry.removeExtraSlot(targetSlot);
+        }
+        if (!registry.has(activeSlot)) {
+          const nextConnected = registry.entries().find(([, c]) => c && c.status === 'connected');
+          activeSlot = nextConnected ? nextConnected[0] : 'phone';
+        }
+        broadcastConnections();
+        sendJson(res, 200, {
+          ok: true,
+          connections: getConnectionsPayload(),
+          connection: (targetConn ? targetConn.getSnapshot() : snapBefore),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ws/send') {
+        const body = await readJsonBody(req);
+        const targetConn = getTargetConnector(body.slot);
+        if (body.heartbeat) {
+          const hb = targetConn.sendHeartbeatNow();
+          sendJson(res, 200, { ok: true, heartbeat: hb });
+          return;
+        }
+        if (!body.message) {
+          sendJson(res, 400, { ok: false, error: '缺少 message 内容' });
+          return;
+        }
+        targetConn.sendWsMessage(body.message);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/http/probe') {
+        const body = await readJsonBody(req);
+        const targetConn = getTargetConnector(body.slot);
+        const probeRes = await targetConn.probeEndpoint(body.path || '/test', body.method || 'POST', body.body || {});
+        sendJson(res, 200, {
+          ok: true,
+          statusCode: probeRes.statusCode,
+          data: probeRes.data,
+          rawText: probeRes.rawText,
+        });
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: 'Not Found' });
+    } catch (err) {
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'error',
+        tag: 'API',
+        message: `${pathname} 失败: ${err.message}`,
+      });
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const urlObj = new URL(req.url, 'http://127.0.0.1');
+      if (urlObj.pathname === '/api/mirror/stream') {
+        const slot = String(urlObj.searchParams.get('slot') || '').trim() || 'phone';
+        webMirror.attachViewer(slot, req, socket, head);
+        return;
+      }
+    } catch (_) {
+      // ignore invalid URL
+    }
+    socket.destroy();
+  });
+
+  return {
+    server,
+    connector: connectors.phone,
+    connectors,
+    registry,
+    adbManager,
+    ssdpScanner,
+    vivoesBridge,
+    callbackServer,
+    accountManager: activeAccountMgr,
+    qrConnect: activeQrConnect,
+    serviceManager,
+    screenMirror,
+    webMirror,
+    extScreen,
+    fileManager,
+    clipboardSync,
+    notesManager,
+    calendarManager,
+    recorderManager,
+  };
+}
+
+function listenWithRetry(server, startPort = 18380, maxRetries = 20) {
+  return new Promise((resolve, reject) => {
+    let port = startPort;
+    const tryListen = () => {
+      const onErr = (err) => {
+        if (err.code === 'EADDRINUSE' && port - startPort < maxRetries) {
+          port += 1;
+          server.once('error', onErr);
+          server.listen(port, '127.0.0.1');
+        } else {
+          reject(err);
+        }
+      };
+      server.once('error', onErr);
+      server.listen(port, '127.0.0.1', () => {
+        server.removeListener('error', onErr);
+        resolve(server.address().port);
+      });
+    };
+    tryListen();
+  });
+}
+
+async function main() {
+  const { server, registry, callbackServer } = createAppServer();
+  await callbackServer.start();
+  const basePort = Number(process.env.PORT) || 18380;
+  const port = await listenWithRetry(server, basePort);
+  const url = `http://127.0.0.1:${port}`;
+  console.log(`[vivo-connect-v1] UI running at ${url}`);
+
+  if (process.argv.includes('--open')) {
+    openDesktopWindow(url);
+  }
+
+  const shutdown = async () => {
+    try {
+      await Promise.all(registry.values().map((c) => c.disconnect(true)));
+      await callbackServer.stop();
+    } catch (_) {
+      // ignore disconnect errors on exit
+    }
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1000).unref();
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[vivo-connect-v1] Fatal startup error:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { createAppServer, listenWithRetry };

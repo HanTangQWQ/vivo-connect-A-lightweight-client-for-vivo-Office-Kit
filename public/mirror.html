@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vivo 轻连 · 投屏窗口</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --bar: #111827;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .topbar {
+      height: 40px;
+      padding: 0 12px;
+      background: var(--bar);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #f59e0b;
+      flex-shrink: 0;
+    }
+    .dot.live { background: #22c55e; }
+    .dot.err { background: #ef4444; }
+    .device-title {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .meta-badge {
+      color: var(--muted);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    button, select {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover, select:hover { border-color: var(--accent); color: #fff; }
+    button.btn-active { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
+    .stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      padding: 6px;
+      background: #030712;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      background: #000;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .overlay-msg {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13px;
+      pointer-events: none;
+      text-align: center;
+      padding: 20px;
+    }
+    .navbar {
+      height: 42px;
+      padding: 0 12px;
+      background: var(--bar);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .navbar button {
+      min-width: 54px;
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-wrap">
+      <span id="statusDot" class="dot"></span>
+      <span id="deviceTitle" class="device-title">正在连接投屏...</span>
+      <span id="metaBadge" class="meta-badge"></span>
+    </div>
+    <div class="topbar-actions">
+      <select id="qualitySelect" title="投屏画质" onchange="onMirrorOptionChange()">
+        <option value="0">流畅 480P</option>
+        <option value="1">标清 720P</option>
+        <option value="2" selected>高清 1080P</option>
+        <option value="3">原画 2K</option>
+      </select>
+      <select id="fpsSelect" title="目标帧率" onchange="onMirrorOptionChange()">
+        <option value="30">30 FPS</option>
+        <option value="60" selected>60 FPS</option>
+        <option value="90">90 FPS</option>
+        <option value="120">120 FPS</option>
+      </select>
+      <button id="btnScreenOff" onclick="toggleScreenOff()" title="关闭设备物理屏幕，保持电脑端投屏与触控（关窗自动亮屏）">🌙 熄屏控制</button>
+      <button id="btnRefreshOrient" onclick="refreshOrientation()" title="同步设备横竖屏方向" style="display:none;">↻ 适配方向</button>
+      <button onclick="takeScreenshot()" title="保存当前画面截图">截屏</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <canvas id="screenCanvas" width="720" height="1600" tabindex="0"></canvas>
+    <div id="overlayMsg" class="overlay-msg">
+      <div>正在等待视频流 (WebCodecs)...</div>
+    </div>
+  </main>
+
+  <footer class="navbar">
+    <button onclick="tapKey(4)" title="返回 (Back)">◀ 返回</button>
+    <button onclick="tapKey(3)" title="主页 (Home)">● 主页</button>
+    <button onclick="tapKey(187)" title="多任务 (Recents)">▢ 任务</button>
+    <button onclick="tapKey(24)" title="音量加">🔊 +</button>
+    <button onclick="tapKey(25)" title="音量减">🔉 -</button>
+    <button onclick="tapKey(26)" title="电源 / 息屏">⏻ 电源</button>
+  </footer>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const slot = String(params.get('slot') || '').trim() || 'phone';
+    const canvas = document.getElementById('screenCanvas');
+    const ctx = canvas.getContext('2d');
+    const statusDot = document.getElementById('statusDot');
+    const deviceTitle = document.getElementById('deviceTitle');
+    const metaBadge = document.getElementById('metaBadge');
+    const overlayMsg = document.getElementById('overlayMsg');
+    const qualitySelect = document.getElementById('qualitySelect');
+    const fpsSelect = document.getElementById('fpsSelect');
+    const btnScreenOff = document.getElementById('btnScreenOff');
+    const btnRefreshOrient = document.getElementById('btnRefreshOrient');
+
+    let ws = null;
+    let decoder = null;
+    let currentCodec = 'avc1.42e01f';
+    let currentSource = '10381';
+    let screenOffActive = false;
+    let accelPreference = 'prefer-hardware';
+    let hasRenderedFrame = false;
+    let waitingForKeyFrame = true;
+    let deviceWidth = 1260;
+    let deviceHeight = 2800;
+    let fpsCount = 0;
+    let fpsDisplay = 0;
+    let lastFpsTick = Date.now();
+    let pointerDown = false;
+
+    function updateMetaText() {
+      const srcTag = currentSource === 'adb' ? ' · ADB' : '';
+      metaBadge.textContent = `${canvas.width}×${canvas.height}${fpsDisplay ? ` · ${fpsDisplay} FPS` : ''}${srcTag}`;
+    }
+
+    function onMirrorOptionChange() {
+      sendCtrl({
+        type: 'reconfigure',
+        quality: Number(qualitySelect.value),
+        fps: Number(fpsSelect.value),
+      });
+    }
+
+    function refreshOrientation() {
+      sendCtrl({ type: 'refresh_orientation' });
+    }
+
+    function updateScreenOffButton() {
+      if (!btnScreenOff) return;
+      btnScreenOff.textContent = screenOffActive ? '☀️ 恢复亮屏' : '🌙 熄屏控制';
+      btnScreenOff.classList.toggle('btn-active', screenOffActive);
+    }
+
+    function toggleScreenOff() {
+      screenOffActive = !screenOffActive;
+      updateScreenOffButton();
+      sendCtrl({ type: 'screen_off', enabled: screenOffActive });
+    }
+
+    function reportClientLog(level, message) {
+      sendCtrl({ type: 'client_log', level, message });
+    }
+
+    function ensureDecoder(codecStr, forceReset = false) {
+      if (typeof VideoDecoder === 'undefined') {
+        overlayMsg.innerHTML = '<div>当前环境不支持 WebCodecs VideoDecoder</div>';
+        return;
+      }
+      const nextCodec = codecStr || currentCodec || 'avc1.42e01f';
+      if (!forceReset && decoder && decoder.state === 'configured' && currentCodec === nextCodec) {
+        return;
+      }
+      currentCodec = nextCodec;
+      if (decoder && decoder.state !== 'closed') {
+        try { decoder.close(); } catch (_) {}
+      }
+      waitingForKeyFrame = true;
+      decoder = new VideoDecoder({
+        output(frame) {
+          const sizeChanged =
+            frame.displayWidth &&
+            frame.displayHeight &&
+            (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight);
+          if (sizeChanged) {
+            canvas.width = frame.displayWidth;
+            canvas.height = frame.displayHeight;
+            updateMetaText();
+          }
+          ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+          frame.close();
+          hasRenderedFrame = true;
+          overlayMsg.style.display = 'none';
+          statusDot.className = 'dot live';
+          fpsCount += 1;
+          const now = Date.now();
+          if (now - lastFpsTick >= 1000) {
+            fpsDisplay = Math.round((fpsCount * 1000) / (now - lastFpsTick));
+            fpsCount = 0;
+            lastFpsTick = now;
+            updateMetaText();
+          }
+        },
+        error(err) {
+          const errMsg = err && err.message ? err.message : String(err);
+          console.error('[WebCodecs]', err);
+          reportClientLog('warn', `VideoDecoder error (${currentCodec}, ${accelPreference}): ${errMsg}`);
+          if (!hasRenderedFrame) {
+            overlayMsg.style.display = 'flex';
+            overlayMsg.innerHTML = `<div>解码器重置中 (${currentCodec}): ${errMsg}</div>`;
+          }
+          if (accelPreference === 'prefer-hardware') {
+            accelPreference = 'prefer-software';
+          }
+          waitingForKeyFrame = true;
+        },
+      });
+      try {
+        decoder.configure({
+          codec: currentCodec,
+          optimizeForLatency: true,
+          hardwareAcceleration: accelPreference,
+        });
+      } catch (cfgErr) {
+        const cfgMsg = cfgErr && cfgErr.message ? cfgErr.message : String(cfgErr);
+        reportClientLog('warn', `VideoDecoder configure failed (${currentCodec}, ${accelPreference}): ${cfgMsg}`);
+        if (accelPreference === 'prefer-hardware') {
+          accelPreference = 'prefer-software';
+          decoder.configure({
+            codec: currentCodec,
+            optimizeForLatency: true,
+            hardwareAcceleration: accelPreference,
+          });
+        } else {
+          throw cfgErr;
+        }
+      }
+    }
+
+    function sendCtrl(obj) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(obj));
+      }
+    }
+
+    function mapToDeviceCoords(ev) {
+      const rect = canvas.getBoundingClientRect();
+      const relX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      const relY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+      let w = deviceWidth || canvas.width || 1260;
+      let h = deviceHeight || canvas.height || 2800;
+      const canvasLandscape = canvas.width > canvas.height;
+      const deviceLandscape = w > h;
+      if (canvasLandscape !== deviceLandscape) {
+        const tmp = w;
+        w = h;
+        h = tmp;
+      }
+      return {
+        point_x: Math.round(relX * w),
+        point_y: Math.round(relY * h),
+        screen_width: w,
+        screen_height: h,
+      };
+    }
+
+    canvas.addEventListener('pointerdown', (ev) => {
+      canvas.focus();
+      pointerDown = true;
+      canvas.setPointerCapture(ev.pointerId);
+      const pos = mapToDeviceCoords(ev);
+      sendCtrl({ type: 'mouse', action: 0, buttons: 1, id: 0, ...pos });
+    });
+
+    canvas.addEventListener('pointermove', (ev) => {
+      if (!pointerDown) return;
+      const pos = mapToDeviceCoords(ev);
+      sendCtrl({ type: 'mouse', action: 2, buttons: 1, id: 0, ...pos });
+    });
+
+    const endPointer = (ev) => {
+      if (!pointerDown) return;
+      pointerDown = false;
+      const pos = mapToDeviceCoords(ev);
+      sendCtrl({ type: 'mouse', action: 1, buttons: 0, id: 0, ...pos });
+    };
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+
+    canvas.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      const pos = mapToDeviceCoords(ev);
+      const vscroll = ev.deltaY === 0 ? 0 : ev.deltaY > 0 ? -1 : 1;
+      const hscroll = ev.deltaX === 0 ? 0 : ev.deltaX > 0 ? -1 : 1;
+      sendCtrl({ type: 'scroll', hscroll, vscroll, wheel_ratio: 1, ...pos });
+    }, { passive: false });
+
+    const keyMap = {
+      Enter: 66,
+      Backspace: 67,
+      Escape: 4,
+      Tab: 61,
+      ArrowUp: 19,
+      ArrowDown: 20,
+      ArrowLeft: 21,
+      ArrowRight: 22,
+      Delete: 112,
+      Home: 3,
+    };
+
+    window.addEventListener('keydown', (ev) => {
+      if (keyMap[ev.key] !== undefined) {
+        ev.preventDefault();
+        const kc = keyMap[ev.key];
+        sendCtrl({ type: 'keycode', action: 0, keycode: kc });
+        sendCtrl({ type: 'keycode', action: 1, keycode: kc });
+      } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        sendCtrl({ type: 'text', text: ev.key });
+      }
+    });
+
+    function tapKey(keycode) {
+      sendCtrl({ type: 'keycode', action: 0, keycode });
+      setTimeout(() => sendCtrl({ type: 'keycode', action: 1, keycode }), 40);
+    }
+
+    function takeScreenshot() {
+      const a = document.createElement('a');
+      a.download = `vivo-${slot}-${Date.now()}.png`;
+      a.href = canvas.toDataURL('image/png');
+      a.click();
+    }
+
+    function connectStream() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/api/mirror/stream?slot=${encodeURIComponent(slot)}`);
+      ws.binaryType = 'arraybuffer';
+
+      ws.onopen = () => {
+        ensureDecoder(currentCodec);
+        overlayMsg.innerHTML = '<div>已连接渲染通道，正在接收首帧画面...</div>';
+      };
+
+      ws.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'meta' || msg.type === 'device_info') {
+              if (msg.deviceName) {
+                deviceTitle.textContent = msg.deviceName;
+                document.title = `${msg.deviceName} · 投屏`;
+              }
+              if (msg.width && msg.height) {
+                deviceWidth = Number(msg.width);
+                deviceHeight = Number(msg.height);
+              }
+              if (msg.source) {
+                currentSource = String(msg.source);
+                if (btnRefreshOrient) btnRefreshOrient.style.display = currentSource === 'adb' ? 'inline-block' : 'none';
+              }
+              if (msg.quality !== undefined) qualitySelect.value = String(msg.quality);
+              if (msg.fps !== undefined) fpsSelect.value = String(msg.fps);
+              if (msg.screenOff !== undefined) {
+                screenOffActive = Boolean(msg.screenOff);
+                updateScreenOffButton();
+              }
+              if (msg.codec) ensureDecoder(msg.codec);
+              updateMetaText();
+            } else if (msg.type === 'config') {
+              if (msg.codec) ensureDecoder(msg.codec);
+            }
+          } catch (_) {}
+          return;
+        }
+
+        const bytes = new Uint8Array(ev.data);
+        if (bytes.length < 2) return;
+        const isKey = bytes[0] === 1;
+        const naluPayload = bytes.subarray(1);
+        ensureDecoder(currentCodec);
+        if (!decoder || decoder.state !== 'configured') return;
+        if (waitingForKeyFrame && !isKey) return;
+        waitingForKeyFrame = false;
+        try {
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: isKey ? 'key' : 'delta',
+              timestamp: Math.round(performance.now() * 1000),
+              data: naluPayload,
+            })
+          );
+        } catch (err) {
+          console.error('[Decode]', err);
+          waitingForKeyFrame = true;
+        }
+      };
+
+      ws.onclose = () => {
+        statusDot.className = 'dot err';
+        overlayMsg.style.display = 'flex';
+        overlayMsg.innerHTML = '<div>投屏连接已断开</div>';
+      };
+    }
+
+    connectStream();
+  </script>
+</body>
+</html>

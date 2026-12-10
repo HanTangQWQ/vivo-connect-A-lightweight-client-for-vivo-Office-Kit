@@ -1,0 +1,393 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+
+/**
+ * Manages USB Android device discovery, port forwarding, and AdbPortalService startup via bundled adb.exe.
+ */
+class AdbManager {
+  constructor(adbPath) {
+    this.adbPath = adbPath || AdbManager.resolveAdbPath();
+  }
+
+  /**
+   * Locate bundled adb.exe in pcsuite/adb_41 or pcsuite/adb, with env/PATH fallback.
+   * @returns {string}
+   */
+  static resolveAdbPath() {
+    if (process.env.VIVO_ADB_PATH && fs.existsSync(process.env.VIVO_ADB_PATH)) {
+      return process.env.VIVO_ADB_PATH;
+    }
+    const candidates = [
+      process.resourcesPath ? path.join(process.resourcesPath, 'adb', 'adb.exe') : '',
+      path.resolve(__dirname, '..', 'vendor', 'adb', 'adb.exe'),
+      path.resolve(__dirname, '..', '..', 'pcsuite', 'adb_41', 'adb.exe'),
+      path.resolve(__dirname, '..', '..', 'pcsuite', 'adb', 'adb.exe'),
+    ].filter(Boolean);
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return 'adb';
+  }
+
+  /**
+   * Execute adb.exe with argument array (no shell interpolation).
+   * @param {string[]} args
+   * @param {number} [timeoutMs]
+   * @returns {Promise<{stdout: string, stderr: string}>}
+   */
+  runAdb(args, timeoutMs = 10000) {
+    return new Promise((resolve, reject) => {
+      execFile(
+        this.adbPath,
+        args,
+        { timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 },
+        (err, stdout, stderr) => {
+          if (err) {
+            err.stdout = stdout || '';
+            err.stderr = stderr || '';
+            reject(err);
+            return;
+          }
+          resolve({ stdout: stdout || '', stderr: stderr || '' });
+        }
+      );
+    });
+  }
+
+  /**
+   * Safely query a single adb shell output string; returns empty string on error.
+   * @param {string} serial
+   * @param {string[]} shellArgs
+   * @returns {Promise<string>}
+   */
+  async _safeShell(serial, shellArgs) {
+    try {
+      const { stdout } = await this.runAdb(['-s', serial, 'shell', ...shellArgs], 5000);
+      return stdout.trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /**
+   * List connected USB ADB devices with model, type, connbase_id, lock state, and pcsuite package check.
+   * @returns {Promise<Array<object>>}
+   */
+  async listDevices() {
+    const { stdout } = await this.runAdb(['devices', '-l'], 8000);
+    const lines = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const rawDevices = [];
+
+    for (const line of lines) {
+      if (line.startsWith('List of devices') || line.startsWith('*')) continue;
+      const parts = line.split(/\s+/);
+      if (parts.length < 2) continue;
+      const serial = parts[0];
+      const state = parts[1];
+      const meta = {};
+      for (const token of parts.slice(2)) {
+        const idx = token.indexOf(':');
+        if (idx > 0) meta[token.slice(0, idx)] = token.slice(idx + 1);
+      }
+      rawDevices.push({ serial, state, meta });
+    }
+
+    const enriched = await Promise.all(
+      rawDevices.map(async ({ serial, state, meta }) => {
+        if (state !== 'device') {
+          return {
+            serial,
+            state,
+            model: meta.model || serial,
+            brand: '',
+            deviceType: 'phone',
+            sdkVer: null,
+            androidVersion: '',
+            connbaseId: '',
+            pcsuiteInstalled: null,
+            screenLocked: null,
+            usbOfficeSuite: '',
+          };
+        }
+
+        const [
+          marketName,
+          modelProp,
+          brandProp,
+          devTypeProp,
+          sdkProp,
+          releaseProp,
+          suiteProp,
+          connbaseRaw,
+          pmPath,
+          policyOut,
+        ] = await Promise.all([
+          this._safeShell(serial, ['getprop', 'ro.vivo.market.name']),
+          this._safeShell(serial, ['getprop', 'ro.product.model']),
+          this._safeShell(serial, ['getprop', 'ro.product.brand']),
+          this._safeShell(serial, ['getprop', 'ro.vivo.device.type']),
+          this._safeShell(serial, ['getprop', 'ro.build.version.sdk']),
+          this._safeShell(serial, ['getprop', 'ro.build.version.release']),
+          this._safeShell(serial, ['getprop', 'sys.usb.office.suite']),
+          this._safeShell(serial, ['settings', 'get', 'secure', 'connbase_id']),
+          this._safeShell(serial, ['pm', 'path', 'com.vivo.pcsuite']),
+          this._safeShell(serial, ['dumpsys', 'window', 'policy']),
+        ]);
+
+        const connbaseVal = connbaseRaw && connbaseRaw !== 'null' ? connbaseRaw : '';
+        return {
+          serial,
+          state,
+          model: marketName || modelProp || meta.model || serial,
+          brand: (brandProp || '').toLowerCase(),
+          deviceType: devTypeProp === 'tablet' || /\bpad\b|^IPA|^DPD/i.test(`${marketName} ${modelProp}`) ? 'pad' : 'phone',
+          sdkVer: sdkProp ? parseInt(sdkProp, 10) : null,
+          androidVersion: releaseProp || '',
+          connbaseId: connbaseVal,
+          pcsuiteInstalled: pmPath.includes('package:'),
+          screenLocked: policyOut ? policyOut.includes('mIsShowing=true') : null,
+          usbOfficeSuite: suiteProp || '',
+        };
+      })
+    );
+
+    return enriched;
+  }
+
+  /**
+   * Prepare USB ADB channel: start vivo pcsuite activity/AdbPortalService, setup forward/reverse ports.
+   * @param {string} serial
+   * @param {{ token: string, pcName: string, connectionId: string, onLog?: Function }} opts
+   * @returns {Promise<{ localPort: number, mappedPorts: Array<{local: number, remote: number}> }>}
+   */
+  async prepareUsbConnection(serial, { token, pcName, connectionId, onLog }) {
+    const log = onLog || (() => {});
+    const safePcName = String(pcName || 'PC').replace(/[^\w.-]/g, '-').slice(0, 32) || 'PC';
+
+    const pmPath = await this._safeShell(serial, ['pm', 'path', 'com.vivo.pcsuite']);
+    if (!pmPath.includes('package:')) {
+      throw new Error('手机未安装 vivo 办公套件组件 (com.vivo.pcsuite)');
+    }
+
+    log('info', `[ADB] 拉起手机端活动 vivo.intent.action.PCSUITE_INTENT`);
+    try {
+      await this.runAdb(
+        [
+          '-s',
+          serial,
+          'shell',
+          'am',
+          'start',
+          '-a',
+          'vivo.intent.action.PCSUITE_INTENT',
+          '-f',
+          '268435456',
+          '--ei',
+          'intent_from',
+          '1104',
+        ],
+        8000
+      );
+    } catch (err) {
+      log('warn', `[ADB] 拉起主界面提示: ${err.message}，继续尝试启动 AdbPortalService`);
+    }
+
+    const baseServiceArgs = [
+      '-n',
+      'com.vivo.pcsuite/.service.AdbPortalService',
+      '--es',
+      'from',
+      'pc',
+      '--es',
+      'pc_name',
+      safePcName,
+      '--es',
+      'token',
+      token,
+      '--es',
+      'user_name',
+      '',
+      '--es',
+      'connectionId',
+      connectionId,
+      '--ei',
+      'isTransferConnect',
+      '0',
+    ];
+
+    log('info', `[ADB] 启动 com.vivo.pcsuite/.service.AdbPortalService`);
+    let serviceStarted = false;
+    try {
+      const res = await this.runAdb(
+        ['-s', serial, 'shell', 'am', 'startservice', ...baseServiceArgs, '--ei', 'foreground', '0'],
+        8000
+      );
+      const combined = `${res.stdout}\n${res.stderr}`;
+      if (!/Error:|IllegalStateException|Not allowed/i.test(combined)) {
+        serviceStarted = true;
+      } else {
+        log('warn', `[ADB] startservice 返回受限提示，改用前台服务重试: ${combined.trim()}`);
+      }
+    } catch (err) {
+      log('warn', `[ADB] startservice 失败 (${err.message})，尝试前台服务启动`);
+    }
+
+    if (!serviceStarted) {
+      const resFg = await this.runAdb(
+        ['-s', serial, 'shell', 'am', 'start-foreground-service', ...baseServiceArgs, '--ei', 'foreground', '1'],
+        8000
+      );
+      const combinedFg = `${resFg.stdout}\n${resFg.stderr}`;
+      if (/Error:/i.test(combinedFg)) {
+        throw new Error(`启动 AdbPortalService 失败: ${combinedFg.trim()}`);
+      }
+    }
+
+    let localPort = 10380;
+    let forwarded = false;
+    for (let attempt = 0; attempt <= 5; attempt++) {
+      try {
+        await this.runAdb(['-s', serial, 'forward', `tcp:${localPort}`, 'tcp:10380'], 5000);
+        forwarded = true;
+        break;
+      } catch (err) {
+        log('warn', `[ADB] forward tcp:${localPort}->tcp:10380 失败: ${err.message}`);
+        localPort += 500;
+      }
+    }
+    if (!forwarded) {
+      throw new Error('ADB forward 10380 端口映射失败');
+    }
+
+    const mappedPorts = [{ local: localPort, remote: 10380 }];
+    const extraForwards = [
+      { local: localPort + 1, remote: 10381 },
+      { local: localPort + 2, remote: 5678 },
+      { local: localPort + 3, remote: 8903 },
+    ];
+    for (const pair of extraForwards) {
+      try {
+        await this.runAdb(['-s', serial, 'forward', `tcp:${pair.local}`, `tcp:${pair.remote}`], 4000);
+        mappedPorts.push(pair);
+      } catch (_) {
+        // best-effort auxiliary ports
+      }
+    }
+
+    for (const rPort of [5679, 8904]) {
+      try {
+        await this.runAdb(['-s', serial, 'reverse', `tcp:${rPort}`, `tcp:${rPort}`], 4000);
+      } catch (_) {
+        // best-effort reverse ports
+      }
+    }
+
+    log('info', `[ADB] 端口映射完成: ${mappedPorts.map((m) => `${m.local}->${m.remote}`).join(', ')}`);
+    await new Promise((r) => setTimeout(r, 1200));
+    return { localPort, mappedPorts };
+  }
+
+  /**
+   * Best-effort cleanup of forwarded local TCP ports.
+   * @param {string} serial
+   * @param {number} [basePort]
+   */
+  async removeForwards(serial, basePort = 10380) {
+    if (!serial) return;
+    for (let offset = 0; offset <= 3; offset++) {
+      try {
+        await this.runAdb(['-s', serial, 'forward', '--remove', `tcp:${basePort + offset}`], 3000);
+      } catch (_) {
+        // ignore missing forward rules
+      }
+    }
+  }
+
+  /**
+   * Pair a wireless ADB device (Android 11+ Developer Options -> Wireless debugging).
+   * @param {string} ip
+   * @param {number|string} port
+   * @param {string} code
+   */
+  async pairWireless(ip, port, code) {
+    const cleanIp = String(ip || '').trim();
+    const cleanPort = Number(port);
+    const cleanCode = String(code || '').trim();
+    if (!cleanIp || !cleanPort || !cleanCode) {
+      throw new Error('请填写无线调试 IP、配对端口与 6 位配对码');
+    }
+    const { stdout, stderr } = await this.runAdb(['pair', `${cleanIp}:${cleanPort}`, cleanCode], 15000);
+    const out = `${stdout}\n${stderr}`.trim();
+    if (!/successfully paired/i.test(out)) {
+      throw new Error(out || '无线 ADB 配对失败');
+    }
+    return { ok: true, message: out };
+  }
+
+  /**
+   * Connect to a wireless ADB endpoint (`ip:port`).
+   * @param {string} ip
+   * @param {number|string} port
+   */
+  async connectWireless(ip, port) {
+    const cleanIp = String(ip || '').trim();
+    const cleanPort = Number(port) || 5555;
+    if (!cleanIp) {
+      throw new Error('请填写无线调试 IP 地址');
+    }
+    const target = `${cleanIp}:${cleanPort}`;
+    const { stdout, stderr } = await this.runAdb(['connect', target], 10000);
+    const out = `${stdout}\n${stderr}`.trim();
+    if (!/connected to|already connected/i.test(out)) {
+      throw new Error(out || `无线 ADB 连接 ${target} 失败`);
+    }
+    return { ok: true, serial: target, message: out };
+  }
+
+  /**
+   * Switch a USB-connected ADB device into TCP/IP mode on the specified port.
+   * @param {string} serial
+   * @param {number} [port]
+   */
+  async enableTcpip(serial, port = 5555) {
+    if (!serial) throw new Error('缺少 ADB 设备序列号');
+    const cleanPort = Number(port) || 5555;
+    const { stdout, stderr } = await this.runAdb(['-s', serial, 'tcpip', String(cleanPort)], 8000);
+    return { ok: true, port: cleanPort, message: `${stdout}\n${stderr}`.trim() };
+  }
+
+  /**
+   * Find best matching online ADB device for a slot/IP/model.
+   * @param {Array<object>} devices
+   * @param {{ slot?: string, ip?: string, model?: string, product?: string, serial?: string }} criteria
+   */
+  findMatchingDevice(devices, { slot = '', ip = '', model = '', product = '', serial = '' } = {}) {
+    const online = (devices || []).filter((d) => d && d.state === 'device');
+    if (!online.length) return null;
+    if (serial) {
+      const exact = online.find((d) => d.serial === serial);
+      if (exact) return exact;
+    }
+    if (ip) {
+      const byIp = online.find((d) => String(d.serial || '').startsWith(`${ip}:`));
+      if (byIp) return byIp;
+    }
+    if (slot) {
+      const sLower = String(slot).toLowerCase();
+      const baseType = sLower === 'pad' || sLower.startsWith('pad-') || sLower.startsWith('pad_') ? 'pad' : 'phone';
+      const byType = online.find((d) => d.deviceType === slot || d.deviceType === baseType);
+      if (byType) return byType;
+    }
+    if (model || product) {
+      const targetModel = String(model || product).toLowerCase();
+      const byModel = online.find((d) => String(d.model || '').toLowerCase().includes(targetModel));
+      if (byModel) return byModel;
+    }
+    return null;
+  }
+}
+
+module.exports = { AdbManager };

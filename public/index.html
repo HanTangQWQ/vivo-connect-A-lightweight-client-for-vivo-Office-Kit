@@ -1,0 +1,3714 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vivo 轻连</title>
+  <style>
+    /* ===== Material You (M3) dark tokens, seed #4F8CFF ===== */
+    :root {
+      --md-primary: #aac7ff;
+      --md-on-primary: #0a305f;
+      --md-primary-container: #284777;
+      --md-on-primary-container: #d6e3ff;
+      --md-secondary-container: #3e4759;
+      --md-on-secondary-container: #dae2f9;
+      --md-tertiary: #debcdf;
+      --md-tertiary-container: #583e5b;
+      --md-on-tertiary-container: #fbd8fc;
+      --md-error: #ffb4ab;
+      --md-error-container: #93000a;
+      --md-on-error-container: #ffdad6;
+      --md-ok: #8fd99a;
+      --md-ok-container: #1c4a2a;
+      --md-warn: #f2c26b;
+      --md-warn-container: #4d3a0a;
+      --md-surface: #111318;
+      --md-surface-low: #191b20;
+      --md-surface-container: #1d2024;
+      --md-surface-high: #282a2f;
+      --md-surface-highest: #33353a;
+      --md-on-surface: #e2e2e9;
+      --md-on-surface-variant: #c4c6d0;
+      --md-outline: #8e9099;
+      --md-outline-variant: #44474e;
+      /* legacy aliases used by inline JS */
+      --text: var(--md-on-surface);
+      --muted: var(--md-on-surface-variant);
+      --border: var(--md-outline-variant);
+      --panel-2: var(--md-surface-low);
+      --primary: var(--md-primary);
+      --ok: var(--md-ok);
+      --warn: var(--md-warn);
+      --err: var(--md-error);
+      --ease: cubic-bezier(.2, 0, 0, 1);
+    }
+    * { box-sizing: border-box; }
+    :root[data-theme="light"] {
+      --md-primary: #335ea8;
+      --md-on-primary: #ffffff;
+      --md-primary-container: #d6e3ff;
+      --md-on-primary-container: #001b3e;
+      --md-secondary-container: #dae2f9;
+      --md-on-secondary-container: #131c2c;
+      --md-tertiary: #705575;
+      --md-tertiary-container: #fbd8fc;
+      --md-on-tertiary-container: #28132e;
+      --md-error: #ba1a1a;
+      --md-error-container: #ffdad6;
+      --md-on-error-container: #410002;
+      --md-ok: #1b6c32;
+      --md-ok-container: #b8f1c1;
+      --md-warn: #7a5900;
+      --md-warn-container: #ffdf9e;
+      --md-surface: #f9f9ff;
+      --md-surface-low: #f3f3fa;
+      --md-surface-container: #eceef4;
+      --md-surface-high: #e6e8ee;
+      --md-surface-highest: #e0e2e8;
+      --md-on-surface: #191c20;
+      --md-on-surface-variant: #44474e;
+      --md-outline: #74777f;
+      --md-outline-variant: #c4c6d0;
+    }
+    :root[data-theme="light"] .art-phone { background: linear-gradient(160deg, #c9ccd6, #8b909c); }
+    :root[data-theme="light"] .art-phone.off i { background: #dfe2ea; }
+    :root[data-theme="light"] button:hover:not(:disabled) { box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--md-surface);
+      color: var(--md-on-surface);
+      font-family: "Google Sans", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      overflow: hidden;
+    }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: var(--md-surface-highest); border-radius: 10px; border: 2px solid transparent; background-clip: content-box; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--md-outline-variant); background-clip: content-box; border: 2px solid transparent; }
+    .ic { width: 22px; height: 22px; fill: currentColor; flex-shrink: 0; }
+    .ic.sm { width: 18px; height: 18px; }
+
+    /* ===== Shell ===== */
+    .shell { display: grid; grid-template-columns: 248px 1fr; height: calc(100vh - 40px); }
+    .titlebar {
+      height: 40px; display: flex; align-items: center; justify-content: space-between;
+      background: var(--md-surface); -webkit-app-region: drag; user-select: none; padding-left: 16px;
+    }
+    .tb-title { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; color: var(--md-on-surface-variant); }
+    .tb-logo { width: 20px; height: 20px; border-radius: 6px; background: var(--md-primary); color: var(--md-on-primary); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+    .tb-ctl { display: none; height: 100%; -webkit-app-region: no-drag; }
+    .tb-ctl.on { display: flex; }
+    .tb-ctl button { width: 46px; height: 100%; padding: 0; border-radius: 0; background: transparent; color: var(--md-on-surface); box-shadow: none !important; filter: none !important; display: flex; align-items: center; justify-content: center; }
+    .tb-ctl button:hover { background: color-mix(in srgb, var(--md-on-surface) 10%, transparent); }
+    .tb-ctl button.close:hover { background: #e5484d; color: #fff; }
+    .tb-ctl svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.2; }
+    .drawer { overflow-y: auto; }
+    .app-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 0 4px; }
+    .nav.app-btn { flex-direction: column; height: auto; padding: 10px 0 8px; gap: 4px; border-radius: 16px; font-size: 11px; justify-content: center; }
+    .nav.app-btn .ic { width: 24px; height: 24px; }
+    .log-details > summary { cursor: pointer; list-style: none; }
+    .log-details > summary::-webkit-details-marker { display: none; }
+    .log-details > summary::before { content: "▸"; display: inline-block; margin-right: 4px; color: var(--md-outline); transition: transform .15s; }
+    .log-details[open] > summary::before { transform: rotate(90deg); }
+    .log-details pre { margin: 4px 0 6px 18px; padding: 8px 10px; background: var(--md-surface-container); border-radius: 10px; white-space: pre-wrap; word-break: break-all; font: inherit; }
+    .toast {
+      position: fixed; top: 48px; left: 50%; z-index: 80; transform: translate(-50%, -200%);
+      opacity: 0; visibility: hidden;
+      display: flex; align-items: center; gap: 12px; max-width: 80vw;
+      background: var(--md-on-surface); color: var(--md-surface); padding: 10px 12px 10px 20px;
+      border-radius: 16px; box-shadow: 0 6px 24px rgba(0,0,0,.4); font-size: 13px;
+      transition: transform .3s var(--ease), opacity .3s, visibility .3s; pointer-events: none;
+    }
+    .toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; pointer-events: auto; }
+    .toast.success { background: var(--md-ok-container); color: var(--md-ok); }
+    .toast.success button.text { color: var(--md-ok); }
+    .toast-icon { display: none; align-items: center; justify-content: center; }
+    .toast.success .toast-icon { display: inline-flex; }
+    .toast-icon .ic { width: 18px; height: 18px; }
+    .toast-close {
+      width: 28px; height: 28px; padding: 0; border-radius: 50%; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: color-mix(in srgb, currentColor 14%, transparent); color: inherit;
+    }
+    .toast-close:hover:not(:disabled) { background: color-mix(in srgb, currentColor 26%, transparent); box-shadow: none; filter: none; }
+    .toast-close .ic { width: 16px; height: 16px; }
+    button.with-icon { display: inline-flex; align-items: center; gap: 6px; }
+    .toast button.text { color: var(--md-surface); }
+    .hero-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .feature-label { flex: 0 1 420px; min-width: 0; max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tip {
+      position: fixed; z-index: 120; max-width: 360px; padding: 6px 12px; border-radius: 8px;
+      background: var(--md-on-surface); color: var(--md-surface); font-size: 12px; line-height: 1.4;
+      box-shadow: 0 4px 16px rgba(0,0,0,.35); pointer-events: none; display: none; word-break: break-all;
+    }
+    .help-wrap { position: relative; display: inline-flex; align-items: center; }
+    .help-btn {
+      width: 30px; height: 30px; padding: 0; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 13px; font-weight: 600; line-height: 1;
+      background: var(--md-surface-low); color: var(--md-on-surface-variant);
+      border: 1px solid var(--md-outline-variant);
+    }
+    .help-bubble {
+      position: absolute; top: calc(100% + 8px); right: 0; left: auto; z-index: 90;
+      width: 320px; max-width: min(320px, 76vw); padding: 10px 12px;
+      border-radius: 12px; border: 1px solid var(--md-outline-variant);
+      background: var(--md-surface-high); color: var(--md-on-surface);
+      font-size: 12px; line-height: 1.6; text-align: left;
+      box-shadow: 0 8px 24px rgba(0,0,0,.35);
+      opacity: 0; visibility: hidden; transform: translateY(-4px);
+      transition: opacity .15s var(--ease), transform .15s var(--ease), visibility .15s;
+      pointer-events: none;
+    }
+    .help-wrap:hover .help-bubble, .help-wrap:focus-within .help-bubble { opacity: 1; visibility: visible; transform: translateY(0); }
+    .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 50; }
+    .modal-back.open { display: flex; }
+    .modal { width: 420px; max-width: 92vw; background: var(--md-surface-high); border-radius: 28px; padding: 24px; box-shadow: 0 8px 32px rgba(0,0,0,.4); animation: pagein .2s var(--ease); }
+    .modal h2 { margin: 0 0 16px; font-size: 22px; font-weight: 500; }
+    .set-label { font-size: 12px; color: var(--md-on-surface-variant); margin: 14px 0 8px; }
+    .drawer {
+      background: var(--md-surface);
+      padding: 20px 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .profile { display: flex; align-items: center; gap: 12px; padding: 4px 12px 18px; }
+    .avatar {
+      width: 44px; height: 44px; border-radius: 50%;
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 600; font-size: 18px;
+    }
+    .profile-name { font-size: 15px; font-weight: 600; }
+    .profile-sub { font-size: 12px; color: var(--md-on-surface-variant); }
+    .nav-label { font-size: 12px; font-weight: 500; letter-spacing: .5px; color: var(--md-on-surface-variant); padding: 14px 16px 6px; }
+    .nav {
+      min-width: 0; overflow: hidden;
+      display: flex; align-items: center; gap: 12px;
+      height: 52px; padding: 0 16px;
+      border-radius: 28px;
+      color: var(--md-on-surface-variant);
+      background: transparent;
+      border: none;
+      font-size: 14px; font-weight: 500;
+      cursor: pointer;
+      text-align: left; width: 100%;
+      transition: background .2s var(--ease), color .2s var(--ease);
+      position: relative;
+    }
+    .nav:hover:not(:disabled) { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); }
+    .nav.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+    .nav .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--md-outline-variant); transition: background .2s; }
+    .nav-dot.on { background: var(--md-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-ok) 22%, transparent); }
+    .nav-dot.busy { background: var(--md-warn); }
+    .drawer-spacer { flex: 1; }
+    .drawer-foot { padding: 8px 16px; font-size: 11px; color: var(--md-outline); }
+
+    .main { overflow-y: auto; padding: 20px 28px 36px 8px; }
+    .page { display: none; max-width: 1080px; margin: 0 auto; animation: pagein .28s var(--ease); }
+    .page.active { display: block; }
+    @keyframes pagein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+    .page-title { font-size: 28px; font-weight: 500; margin: 0; letter-spacing: -.2px; }
+    .page-sub { font-size: 13px; color: var(--md-on-surface-variant); margin-top: 2px; }
+    .chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* ===== Components ===== */
+    .card {
+      background: var(--md-surface-container);
+      border-radius: 24px;
+      padding: 20px 22px;
+    }
+    .card + .card { margin-top: 16px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-2 > .card { margin: 0 !important; }
+    .grid-2 .span-2 { grid-column: span 2; }
+    @media (max-width: 1080px) { .grid-2 { grid-template-columns: 1fr; } .grid-2 .span-2 { grid-column: auto; } }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .card-title { font-size: 16px; font-weight: 500; margin: 0; display: flex; align-items: center; gap: 10px; }
+    .card-title .ic { color: var(--md-primary); }
+    .hint { font-size: 12px; color: var(--md-on-surface-variant); margin-bottom: 10px; word-break: break-all; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .row .badge { max-width: 190px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
+    .sub-title { font-size: 13px; font-weight: 500; margin: 0 0 8px; }
+    .divider { height: 1px; background: var(--md-outline-variant); margin: 16px 0; opacity: .6; }
+
+    button {
+      font-family: inherit;
+      border: none;
+      background: var(--md-secondary-container);
+      color: var(--md-on-secondary-container);
+      padding: 0 18px;
+      height: 36px;
+      border-radius: 18px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      transition: background .2s var(--ease), box-shadow .2s var(--ease), transform .1s;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) { box-shadow: 0 1px 3px rgba(0,0,0,.45); filter: brightness(1.12); }
+    button:active:not(:disabled) { transform: scale(.97); }
+    button:disabled { opacity: .38; cursor: not-allowed; }
+    button.primary { background: var(--md-primary); color: var(--md-on-primary); }
+    button.danger { background: color-mix(in srgb, var(--md-error-container) 70%, transparent); color: var(--md-on-error-container); }
+    button.text { background: transparent; color: var(--md-primary); padding: 0 12px; }
+    button.text:hover:not(:disabled) { background: color-mix(in srgb, var(--md-primary) 10%, transparent); box-shadow: none; filter: none; }
+    button.sm { height: 30px; padding: 0 12px; font-size: 12px; }
+    button.big { height: 44px; padding: 0 24px; font-size: 14px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; }
+
+    input:not([type=checkbox]), select {
+      font-family: inherit;
+      width: 100%;
+      background: var(--md-surface-low);
+      border: 1px solid var(--md-outline-variant);
+      color: var(--md-on-surface);
+      padding: 0 14px;
+      height: 38px;
+      border-radius: 12px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    select { width: auto; padding-right: 8px; }
+    input:not([type=checkbox]):focus, select:focus { border-color: var(--md-primary); box-shadow: 0 0 0 1px var(--md-primary); }
+    input::placeholder { color: var(--md-outline); }
+
+    /* switch */
+    .switch { position: relative; display: inline-flex; width: 52px; height: 32px; flex-shrink: 0; cursor: pointer; }
+    .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
+    .switch .track {
+      position: absolute; inset: 0; border-radius: 16px;
+      background: var(--md-surface-highest); border: 2px solid var(--md-outline);
+      transition: all .2s var(--ease);
+    }
+    .switch .track::after {
+      content: ""; position: absolute; top: 50%; left: 6px; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%;
+      background: var(--md-outline); transition: all .2s var(--ease);
+    }
+    .switch input:checked + .track { background: var(--md-primary); border-color: var(--md-primary); }
+    .switch input:checked + .track::after { left: 26px; width: 22px; height: 22px; margin-top: -11px; margin-left: -5px; background: var(--md-on-primary); }
+    .switch input:focus-visible + .track { box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 40%, transparent); }
+
+    /* badges & tags */
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 30px; padding: 0 12px; border-radius: 8px;
+      font-size: 12px; font-weight: 500;
+      background: var(--md-surface-high); color: var(--md-on-surface-variant);
+    }
+    .badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--md-outline); }
+    .badge.connected { background: var(--md-ok-container); color: var(--md-ok); }
+    .badge.connected .dot { background: var(--md-ok); }
+    .badge.connecting { background: var(--md-warn-container); color: var(--md-warn); }
+    .badge.connecting .dot { background: var(--md-warn); animation: pulse 1.2s infinite; }
+    .badge.error { background: color-mix(in srgb, var(--md-error-container) 70%, transparent); color: var(--md-error); }
+    .badge.error .dot { background: var(--md-error); }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .tag {
+      display: inline-flex; align-items: center; height: 22px; padding: 0 8px; margin-right: 4px;
+      border-radius: 6px; font-size: 11px; font-weight: 500;
+      background: var(--md-surface-highest); color: var(--md-on-surface-variant);
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .tag.ok { background: var(--md-ok-container); color: var(--md-ok); }
+    .tag.warn { background: var(--md-warn-container); color: var(--md-warn); }
+    .tag.err { background: color-mix(in srgb, var(--md-error-container) 70%, transparent); color: var(--md-error); }
+
+    /* segmented */
+    .seg { display: inline-flex; border: 1px solid var(--md-outline); border-radius: 20px; overflow: hidden; }
+    .seg button { border-radius: 0; background: transparent; color: var(--md-on-surface); height: 34px; padding: 0 16px; box-shadow: none !important; filter: none !important; }
+    .seg button + button { border-left: 1px solid var(--md-outline); }
+    .seg button.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+    .fm-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .fm-tab.chip, .fm-tabs button {
+      background: transparent; border: 1px solid var(--md-outline); color: var(--md-on-surface-variant);
+      height: 32px; border-radius: 8px; padding: 0 14px; box-shadow: none !important; filter: none !important;
+    }
+    .fm-tabs button.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); border-color: transparent; }
+
+    /* ===== Home hero ===== */
+    .hero {
+      position: relative; overflow: hidden;
+      border-radius: 32px; padding: 28px 32px; min-height: 250px;
+      background:
+        radial-gradient(900px 300px at 100% 0%, color-mix(in srgb, var(--md-primary) 24%, transparent), transparent 70%),
+        radial-gradient(500px 260px at 70% 120%, color-mix(in srgb, var(--md-tertiary) 18%, transparent), transparent 70%),
+        var(--md-surface-container);
+    }
+    .hero-main { position: relative; z-index: 1; max-width: 70%; }
+    .hero-name { font-size: 34px; font-weight: 500; line-height: 1.2; margin: 18px 0 6px; letter-spacing: -.3px; word-break: break-all; }
+    .hero-meta { color: var(--md-on-surface-variant); font-size: 14px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+    .hero-meta b { color: var(--md-primary); font-weight: 500; }
+    .hero-actions { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+    .storage-bar { height: 6px; width: 220px; border-radius: 3px; background: var(--md-surface-highest); overflow: hidden; }
+    .storage-bar i { display: block; height: 100%; width: 0; background: var(--md-primary); border-radius: 3px; transition: width .5s var(--ease); }
+    .hero-art { position: absolute; right: 56px; top: 36px; z-index: 0; }
+    .art-phone {
+      width: 150px; height: 300px; border-radius: 30px; padding: 8px;
+      background: linear-gradient(160deg, #3a3f4b, #14161b);
+      box-shadow: 0 20px 50px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.08);
+      transition: all .35s var(--ease);
+    }
+    .art-phone i {
+      display: block; width: 100%; height: 100%; border-radius: 23px;
+      background: radial-gradient(circle at 30% 20%, var(--md-primary), transparent 55%), radial-gradient(circle at 80% 90%, var(--md-tertiary), transparent 55%), #1a1c22;
+      opacity: .85;
+    }
+    .art-phone.pad { width: 270px; height: 190px; border-radius: 22px; margin-top: 50px; }
+    .art-phone.pad i { border-radius: 16px; }
+    .art-phone.off i { background: #15171c; opacity: 1; }
+    @media (max-width: 900px) { .hero-art { display: none; } .hero-main { max-width: 100%; } }
+
+    .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .info-cell { background: var(--md-surface-low); border-radius: 16px; padding: 12px 14px; }
+    .info-k { font-size: 11px; color: var(--md-on-surface-variant); }
+    .info-v { font-size: 14px; font-weight: 500; margin-top: 2px; overflow-wrap: anywhere; }
+    .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    select#schemeSelect { min-width: 190px; }
+
+    .feature-row {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      background: var(--md-surface-low); border-radius: 18px; padding: 12px 14px;
+    }
+    .feature-row + .feature-row { margin-top: 10px; }
+    .feature-label { font-size: 13px; font-weight: 500; display: block; }
+    .feature-label .ic { color: var(--md-primary); }
+    .switch-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      background: var(--md-surface-low); border-radius: 18px; padding: 12px 16px;
+    }
+    .switch-row + .switch-row { margin-top: 10px; }
+    .switch-row label.lead { display: flex; align-items: center; gap: 14px; cursor: pointer; font-weight: 500; }
+    .sw-sub { font-size: 12px; color: var(--md-on-surface-variant); font-weight: 400; }
+
+    /* device list */
+    .device-list { display: flex; flex-direction: column; gap: 10px; }
+    .device-item {
+      background: var(--md-surface-low); border-radius: 18px; padding: 12px 16px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      transition: background .2s;
+    }
+    .device-item:hover { background: var(--md-surface-high); }
+    .device-name { font-weight: 500; font-size: 14px; overflow-wrap: anywhere; word-break: break-word; }
+    .device-meta { font-size: 12px; color: var(--md-on-surface-variant); margin-top: 3px; overflow-wrap: anywhere; word-break: break-word; }
+    .cal-agenda-card {
+      background: var(--md-surface-low); border-radius: 18px; padding: 12px 16px;
+      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+      transition: background .2s;
+    }
+    .cal-agenda-card:hover { background: var(--md-surface-high); }
+    .empty {
+      color: var(--md-on-surface-variant); font-size: 12px; text-align: center; padding: 18px 12px;
+      background: var(--md-surface-low); border-radius: 18px;
+    }
+    .form-grid { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }
+    .form-row { display: flex; gap: 8px; margin-top: 8px; }
+
+    /* qr */
+    .qr-wrap { display: flex; gap: 16px; align-items: center; background: var(--md-surface-low); border-radius: 20px; padding: 14px; }
+    .qr-box {
+      width: 140px; height: 140px; border-radius: 16px; background: var(--md-surface-high);
+      display: flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0;
+    }
+    .qr-box img { width: 100%; height: 100%; object-fit: contain; background: #fff; padding: 6px; }
+
+    /* handshake steps */
+    .steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    @media (max-width: 1100px) { .steps { grid-template-columns: 1fr 1fr; } }
+    .step { background: var(--md-surface-low); border-radius: 16px; padding: 12px; min-height: 76px; border-top: 3px solid var(--md-outline-variant); }
+    .step.running { border-top-color: var(--md-warn); }
+    .step.ok { border-top-color: var(--md-ok); }
+    .step.error { border-top-color: var(--md-error); }
+    .step-title { font-size: 12px; font-weight: 600; }
+    .step-detail { font-size: 11px; color: var(--md-on-surface-variant); margin-top: 4px; word-break: break-word; }
+    .step.ok .step-title { color: var(--md-ok); }
+    .step.running .step-title { color: var(--md-warn); }
+    .step.error .step-title { color: var(--md-error); }
+    .error-banner {
+      background: color-mix(in srgb, var(--md-error-container) 60%, transparent); color: var(--md-on-error-container);
+      padding: 12px 16px; border-radius: 16px; font-size: 13px; margin-top: 12px; display: none;
+    }
+
+    /* files & logs */
+    .fm-table-wrap { max-height: calc(100vh - 380px); min-height: 220px; overflow-y: auto; border-radius: 18px; background: var(--md-surface-low); }
+    table.fm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .fm-table th, .fm-table td { padding: 10px 14px; text-align: left; border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent); }
+    .fm-table th { color: var(--md-on-surface-variant); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--md-surface-low); z-index: 1; }
+    .fm-table tr:hover td { background: color-mix(in srgb, var(--md-primary) 7%, transparent); }
+    .fm-table td button { height: 28px; padding: 0 12px; font-size: 12px; }
+    .log-box {
+      background: var(--md-surface-low); border-radius: 18px; padding: 14px;
+      height: calc(100vh - 320px); min-height: 280px; overflow-y: auto;
+      font-family: "JetBrains Mono", Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.6;
+    }
+    .log-line { margin-bottom: 3px; white-space: pre-wrap; word-break: break-all; }
+    .log-time { color: var(--md-outline); }
+    .log-tag { color: var(--md-primary); font-weight: 600; }
+    .log-warn .log-msg { color: var(--md-warn); }
+    .log-error .log-msg { color: var(--md-error); }
+
+    /* ===== Drag & Drop + Progress Widget ===== */
+    [data-drop-slot] { position: relative; transition: outline .15s, background .15s, transform .15s; }
+    .drop-over {
+      outline: 2px dashed var(--md-primary) !important;
+      outline-offset: -2px;
+      background: color-mix(in srgb, var(--md-primary-container) 36%, var(--md-surface-container)) !important;
+    }
+    .drop-zone {
+      border: 1.5px dashed var(--md-outline-variant);
+      border-radius: 18px;
+      padding: 14px 18px;
+      background: var(--md-surface-low);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      font-size: 13px; color: var(--md-on-surface-variant);
+      margin-top: 12px;
+      transition: all .2s var(--ease);
+    }
+    .drop-zone.drop-over { border-color: var(--md-primary); color: var(--md-on-surface); }
+    .transfer-dock {
+      position: fixed; right: 20px; bottom: 20px; width: 360px; max-width: calc(100vw - 32px);
+      background: var(--md-surface-high); border-radius: 22px; padding: 14px 16px;
+      box-shadow: 0 10px 32px rgba(0,0,0,.45); z-index: 65;
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+      display: none; flex-direction: column; gap: 10px;
+    }
+    .transfer-dock.open { display: flex; }
+    .transfer-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; }
+    .transfer-item { background: var(--md-surface-low); border-radius: 14px; padding: 10px 12px; font-size: 12px; }
+    .transfer-meta { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: var(--md-on-surface-variant); }
+    .transfer-bar { height: 6px; border-radius: 3px; background: var(--md-surface-highest); overflow: hidden; }
+    .transfer-bar i { display: block; height: 100%; width: 0; background: var(--md-primary); border-radius: 3px; transition: width .15s linear; }
+    .transfer-bar.ok i { background: var(--md-ok); }
+    .transfer-bar.err i { background: var(--md-error); }
+
+    /* ===== Notes Workspace ===== */
+    .relay-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      background: var(--md-primary-container); color: var(--md-on-primary-container);
+      border-radius: 18px; padding: 12px 16px; margin-bottom: 14px;
+    }
+    .relay-banner.on { display: flex; }
+    .notes-shell {
+      display: grid; grid-template-columns: 180px 260px 1fr; gap: 14px;
+      height: calc(100vh - 210px); min-height: 460px;
+    }
+    @media (max-width: 1120px) { .notes-shell { grid-template-columns: 160px 220px 1fr; } }
+    @media (max-width: 900px) { .notes-shell { grid-template-columns: 1fr; height: auto; } }
+    .notes-col {
+      background: var(--md-surface-container); border-radius: 22px; padding: 14px;
+      display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+    }
+    .notes-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding-right: 2px; }
+    .note-book-btn {
+      width: 100%; text-align: left; background: transparent; color: var(--md-on-surface-variant);
+      height: 36px; border-radius: 12px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+      flex-shrink: 0; box-shadow: none !important; filter: none !important;
+    }
+    .note-book-btn:hover { background: var(--md-surface-high); }
+    .note-book-btn.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+    .note-card {
+      background: var(--md-surface-low); border-radius: 14px; padding: 11px 13px; cursor: pointer; flex-shrink: 0;
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+      transition: background .15s, border-color .15s;
+    }
+    .note-card:hover { background: var(--md-surface-high); }
+    .note-card.active { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary-container) 35%, var(--md-surface-low)); }
+    .note-card-title { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .note-card-sub {
+      font-size: 12px; color: var(--md-on-surface-variant); margin-top: 4px;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      overflow-wrap: anywhere; word-break: break-word; line-height: 1.45;
+    }
+    .note-card-meta { font-size: 11px; color: var(--md-outline); margin-top: 6px; }
+    .note-editor {
+      flex: 1; min-height: 200px; overflow-y: auto; background: var(--md-surface-low); border-radius: 16px;
+      padding: 14px; outline: none; border: 1px solid var(--md-outline-variant); line-height: 1.65; font-size: 14px;
+    }
+    .note-editor:focus { border-color: var(--md-primary); }
+    .note-editor img { max-width: 100%; border-radius: 12px; margin: 8px 0; display: block; }
+
+    /* ===== Calendar Workspace ===== */
+    .cal-layout { display: grid; grid-template-columns: 1fr 330px; gap: 16px; }
+    @media (max-width: 1020px) { .cal-layout { grid-template-columns: 1fr; } }
+    .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+    .cal-dow { text-align: center; font-size: 12px; color: var(--md-on-surface-variant); padding: 4px 0; font-weight: 500; }
+    .cal-cell {
+      min-height: 82px; border-radius: 14px; padding: 6px 8px; background: var(--md-surface-low);
+      cursor: pointer; border: 1.5px solid transparent; display: flex; flex-direction: column; gap: 3px;
+      transition: background .15s, border-color .15s;
+    }
+    .cal-cell:hover { background: var(--md-surface-high); }
+    .cal-cell.other { opacity: .45; }
+    .cal-cell.selected { border-color: var(--md-primary); }
+    .cal-cell.today .cal-day { background: var(--md-primary); color: var(--md-on-primary); border-radius: 999px; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; }
+    .cal-day { font-size: 12px; font-weight: 600; }
+    .cal-ev-pill { font-size: 10px; border-radius: 6px; padding: 1px 5px; background: var(--md-primary-container); color: var(--md-on-primary-container); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* ===== Recorder Workspace ===== */
+    .player-bar {
+      background: var(--md-surface-high); border-radius: 20px; padding: 14px 18px;
+      display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px;
+    }
+    .player-bar audio { flex: 1; min-width: 240px; height: 36px; }
+  </style>
+</head>
+<body>
+  <div class="tip" id="tip"></div>
+  <div class="toast" id="toast"><span id="toastIcon" class="toast-icon"><svg class="ic"><use href="#i-check"/></svg></span><span id="toastMsg"></span><button id="toastAction" class="sm primary"></button><button class="toast-close" type="button" onclick="hideToast()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+  <div class="titlebar">
+    <div class="tb-title"><span class="tb-logo">V</span>vivo 轻连</div>
+    <div class="tb-ctl" id="tbCtl">
+      <button title="最小化" onclick="vivoWin.minimize()"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
+      <button title="最大化" onclick="vivoWin.toggleMaximize()"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg></button>
+      <button class="close" title="关闭" onclick="vivoWin.close()"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg></button>
+    </div>
+  </div>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/></symbol>
+    <symbol id="i-tablet" viewBox="0 0 24 24"><path d="M21 4H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-2 14H5V6h14v12z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></symbol>
+    <symbol id="i-cast" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+    <symbol id="i-display" viewBox="0 0 24 24"><path d="M21 2H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H3V4h18v12z"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24"><path d="M19 2h-4.18C14.4.84 13.3 0 12 0c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><path d="M15 7v4h1v2h-3V5h2l-3-4-3 4h2v8H8v-2.07c.7-.37 1.2-1.08 1.2-1.93 0-1.21-.99-2.2-2.2-2.2S4.8 7.79 4.8 9c0 .85.5 1.56 1.2 1.93V13c0 1.11.89 2 2 2h3v3.05c-.71.37-1.2 1.1-1.2 1.95 0 1.22.99 2.2 2.2 2.2s2.2-.98 2.2-2.2c0-.85-.49-1.58-1.2-1.95V15h3c1.11 0 2-.89 2-2v-2h1V7h-4z"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></symbol>
+    <symbol id="i-near" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></symbol>
+    <symbol id="i-shake" viewBox="0 0 24 24"><path d="M21 7.28V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-2.28c.59-.35 1-.98 1-1.72V9c0-.74-.41-1.37-1-1.72zM20 9v6h-7V9h7zM5 19V5h14v2h-6c-1.1 0-2 .9-2 2v6c0 1.1.9 2 2 2h6v2H5z"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></symbol>
+    <symbol id="i-photo" viewBox="0 0 24 24"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zM7 12h5v5H7z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></symbol>
+  </svg>
+
+  <div class="shell">
+    <!-- ===== Navigation drawer ===== -->
+    <aside class="drawer">
+      <div class="profile">
+        <div class="avatar" id="avatarLetter">V</div>
+        <div>
+          <div class="profile-name">vivo 轻连</div>
+          <div class="profile-sub" id="profileSub">游客模式</div>
+        </div>
+      </div>
+      <button class="nav active" data-page="home" onclick="navTo('home')"><svg class="ic"><use href="#i-home"/></svg>首页</button>
+      <div class="nav-label">设备（可拖拽文件发送）</div>
+      <div id="navDeviceList">
+        <button class="nav" data-page="files" data-slot="phone" data-drop-slot="phone" onclick="navDevice('phone')"><svg class="ic"><use href="#i-phone"/></svg><span class="grow" id="navPhoneName">手机</span><span class="nav-dot" id="navPhoneDot"></span></button>
+        <button class="nav" data-page="files" data-slot="pad" data-drop-slot="pad" onclick="navDevice('pad')"><svg class="ic"><use href="#i-tablet"/></svg><span class="grow" id="navPadName">平板</span><span class="nav-dot" id="navPadDot"></span></button>
+      </div>
+      <div class="nav-label">软件</div>
+      <button class="nav" data-page="notes" onclick="openAppPage('notes')" title="原子笔记连续互通"><svg class="ic"><use href="#i-note"/></svg>笔记</button>
+      <button class="nav" onclick="openAlbumPage()" title="设备相册"><svg class="ic"><use href="#i-photo"/></svg>相册</button>
+      <button class="nav" data-page="calendar" onclick="openAppPage('calendar')" title="日历同步"><svg class="ic"><use href="#i-cal"/></svg>日历</button>
+      <button class="nav" data-page="recorder" onclick="openAppPage('recorder')" title="录音机同步"><svg class="ic"><use href="#i-mic"/></svg>录音</button>
+      <div class="nav-label">工具</div>
+      <button class="nav" data-page="connect" onclick="navTo('connect')"><svg class="ic"><use href="#i-link"/></svg>连接中心</button>
+      <button class="nav" data-page="logs" onclick="navTo('logs')"><svg class="ic"><use href="#i-log"/></svg>日志</button>
+      <div class="drawer-spacer"></div>
+      <button class="nav" onclick="openSettings()"><svg class="ic"><use href="#i-settings"/></svg>设置</button>
+      <div class="drawer-foot">端口 10380 · ADB · SSDP</div>
+    </aside>
+
+    <div class="modal-back" id="settingsModal" onclick="if(event.target===this)closeSettings()">
+      <div class="modal">
+        <h2>设置</h2>
+        <div class="set-label">主题</div>
+        <div class="seg">
+          <button id="themeDark" onclick="setTheme('dark')">暗色</button>
+          <button id="themeLight" onclick="setTheme('light')">亮色</button>
+        </div>
+        <div class="switch-row" style="margin-top:18px;">
+          <label class="lead"><span class="switch"><input id="autoClipCheck" type="checkbox" onchange="setAutoClip(this.checked)" /><span class="track"></span></span>
+            <span>连接后自动开启剪贴板同步<div class="sw-sub">设备连接成功时自动打开对应设备的同步开关</div></span></label>
+        </div>
+        <div class="switch-row">
+          <label class="lead"><span class="switch"><input id="logEnabledCheck" type="checkbox" onchange="setLogEnabled(this.checked)" /><span class="track"></span></span>
+            <span>记录日志<div class="sw-sub">关闭后不再显示新日志</div></span></label>
+        </div>
+        <div class="set-label">手机发送至电脑的接收目录</div>
+        <div class="form-row">
+          <input id="receiveDirInput" type="text" placeholder="留空自动读取 vivo 办公套件配置或默认 Downloads\\vivo办公套件" />
+          <button class="sm" onclick="saveReceiveDir()">保存</button>
+          <button class="sm" onclick="openReceiveFolder()">打开</button>
+        </div>
+        <div id="receiveDirSourceHint" class="hint" style="margin-top:6px;">目录来源: 检测中...</div>
+        <div class="row" style="margin-top:22px; justify-content:flex-end;"><button class="primary" onclick="closeSettings()">完成</button></div>
+      </div>
+    </div>
+
+    <main class="main">
+      <!-- ================= HOME ================= -->
+      <section class="page active" id="page-home">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">首页</h1>
+            <div class="page-sub">手机 / 平板互联概览</div>
+          </div>
+          <div class="chips">
+            <button id="disconnectBtn" class="danger sm" onclick="disconnect((state.connections && state.connections.activeSlot) || 'phone')" disabled>断开连接</button>
+            <button id="disconnectAllBtn" class="danger sm" onclick="disconnect('all')" disabled>断开所有设备</button>
+            <span id="serviceBadge" class="badge">服务: 检测中</span>
+            <span id="accountBadge" class="badge">游客模式</span>
+            <button id="loginBtn" class="sm" onclick="openAccountLogin()">登录 vivo 账号</button>
+            <button id="logoutBtn" class="sm" onclick="logoutAccount()" style="display:none;">退出登录</button>
+          </div>
+        </div>
+
+        <div class="hero" id="heroCard" data-drop-slot="active">
+          <div class="hero-main">
+            <div class="seg" id="heroSlotSeg">
+              <button id="slotBtnPhone" class="active" onclick="switchActiveSlot('phone')">手机</button>
+              <button id="slotBtnPad" onclick="switchActiveSlot('pad')">平板</button>
+            </div>
+            <div class="hero-name" id="heroName">未连接设备</div>
+            <div class="hero-meta">
+              <span id="connBadge" class="badge"><span class="dot"></span><span id="connStateText">未连接</span></span>
+              <span id="protoBadge" class="badge" style="display:none;"></span>
+              <span id="hbBadge" class="badge" style="display:none;">心跳: 0</span>
+              <span id="heroStorage">前往「连接中心」建立连接</span>
+            </div>
+            <div class="storage-bar" style="margin-top:12px;"><i id="heroStorageBar"></i></div>
+            <div class="hero-actions">
+              <button class="primary big" id="heroMirrorBtn" onclick="heroMirror()"><svg class="ic sm"><use href="#i-cast"/></svg>投屏</button>
+              <button class="big" id="heroFilesBtn" onclick="navDevice(state.connections.activeSlot || 'phone')"><svg class="ic sm"><use href="#i-folder"/></svg>文件管理</button>
+              <button class="big" onclick="triggerDropPicker(state.connections.activeSlot || 'phone')">发送文件</button>
+              <button class="big" onclick="navTo('connect')"><svg class="ic sm"><use href="#i-link"/></svg>连接中心</button>
+            </div>
+          </div>
+          <div class="hero-art"><div class="art-phone off" id="heroArt"><i></i></div></div>
+        </div>
+        <div id="heroDropZone" class="drop-zone" data-drop-slot="active">
+          <span>拖拽任意电脑文件到此处、左侧设备或下方设备卡片，直接发送到设备 <code>/Download/vivo办公套件</code></span>
+          <button class="sm" onclick="triggerDropPicker(state.connections.activeSlot || 'phone')">选择文件发送</button>
+          <input id="dropFileInput" type="file" multiple style="display:none;" onchange="handleDropPickerSelected(this)" />
+        </div>
+
+        <div style="height:16px"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title"><svg class="ic"><use href="#i-phone"/></svg>设备信息</h2>
+              <span id="deviceSummaryHint" class="hint" style="margin:0;">连接成功后显示</span>
+            </div>
+            <div id="deviceInfoGrid" class="info-grid">
+              <div class="info-cell"><div class="info-k">设备名称</div><div class="info-v">-</div></div>
+              <div class="info-cell"><div class="info-k">品牌 / 系统</div><div class="info-v">-</div></div>
+              <div class="info-cell"><div class="info-k">屏幕分辨率</div><div class="info-v">-</div></div>
+              <div class="info-cell"><div class="info-k">可用 / 总存储</div><div class="info-v">-</div></div>
+              <div class="info-cell"><div class="info-k">设备 ID</div><div class="info-v">-</div></div>
+              <div class="info-cell"><div class="info-k">Wi-Fi / P2P</div><div class="info-v">-</div></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title"><svg class="ic"><use href="#i-paste"/></svg>剪贴板与选项</h2>
+              <button id="btnPushClipboardAll" class="sm" onclick="pushClipboardNow('both')" disabled>推送电脑剪贴板</button>
+            </div>
+            <div id="clipboardDeviceRows"></div>
+            <div class="switch-row" style="margin-top:10px;">
+              <label class="lead"><span class="switch"><input id="autoConnectCheck" type="checkbox" onchange="toggleAutoConnect(this.checked)" /><span class="track"></span></span>
+                <span>启动自动预连接<div class="sw-sub">打开应用时自动连接预连接设备</div></span></label>
+            </div>
+            <div class="switch-row">
+              <label class="lead"><span class="switch"><input id="mirrorScreenOffCheck" type="checkbox" onchange="localStorage.setItem('vivo_mirror_screen_off', this.checked ? '1' : '0')" /><span class="track"></span></span>
+                <span>投屏时熄屏<div class="sw-sub">开启投屏后熄灭设备物理屏幕</div></span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px;">
+          <div class="card-head">
+            <div class="row" style="gap:10px;">
+              <h2 class="card-title"><svg class="ic"><use href="#i-cast"/></svg>多设备投屏与拓展</h2>
+              <button class="sm with-icon" type="button" onclick="openWindowsDisplaySettings()" title="打开 Windows 设置 → 系统 → 屏幕"><svg class="ic sm"><use href="#i-display"/></svg>显示设置</button>
+            </div>
+            <div class="row">
+              <div class="help-wrap">
+                <button class="help-btn" type="button" aria-label="投屏模式说明">?</button>
+                <div class="help-bubble" role="tooltip">由于平板端vivo办公套件没有投屏端口，所以原生vivoscreen和webcodecs不支持平板投屏。平板端仅支持adb低延迟投屏，需要手动开启平板端usb(或无线)调试，并在连接中心连接平板adb后投屏。</div>
+              </div>
+              <select id="mirrorEngineSelect" title="投屏引擎">
+                <option value="web">WebCodecs (10381)</option>
+                <option value="adb">ADB 低延迟</option>
+                <option value="native">原生 vivoScreen</option>
+              </select>
+              <select id="mirrorQualitySelect" onchange="onMirrorConfigChanged()" title="投屏画质">
+                <option value="0">流畅 480P</option>
+                <option value="1">标清 720P</option>
+                <option value="2" selected>高清 1080P</option>
+                <option value="3">原画 2K</option>
+              </select>
+              <select id="mirrorFpsSelect" onchange="onMirrorConfigChanged()" title="目标帧率">
+                <option value="30">30 FPS</option>
+                <option value="60" selected>60 FPS</option>
+                <option value="90">90 FPS</option>
+                <option value="120">120 FPS</option>
+              </select>
+              <span id="featureStateHint" class="tag">连接设备后可用</span>
+            </div>
+          </div>
+
+          <div id="featureDeviceRows"></div>
+
+          <div class="row" style="margin-top:14px;" id="featureQuickCombos">
+            <span class="hint" style="margin:0;">快捷组合</span>
+            <button id="btnDualMirror" class="sm" onclick="startMirror('both', 'auto')" disabled>全部在线设备同时投屏</button>
+            <button id="btnComboMirrorExt" class="sm" onclick="startComboMirrorAndExt()" disabled>手机投屏 + 平板扩展</button>
+            <button id="btnComboPadMirrorPhoneExt" class="sm" onclick="startComboPadMirrorAndPhoneExt()" disabled>平板投屏 + 手机扩展</button>
+            <button id="btnStopAllFeatures" class="sm danger" onclick="stopAllFeatures()" style="display:none;">全部关闭</button>
+          </div>
+          <div class="hint" style="margin:10px 0 0;">扩展屏受 Windows 虚拟显示驱动单实例限制，同一时间仅支持 1 台设备扩展，切换时会自动接管；任意数量手机/平板均支持同时连接与同时投屏，也可直接拖拽文件到设备行发送到 /Download/vivo办公套件。</div>
+        </div>
+      </section>
+
+      <!-- ================= FILES (device page) ================= -->
+      <section class="page" id="page-files">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title" id="filesTitle">文件管理</h1>
+            <div class="page-sub">浏览、上传、下载与管理设备文件</div>
+          </div>
+          <div class="chips">
+            <div class="seg" id="fmSlotSeg">
+              <button id="fmSlotPhone" class="active" onclick="switchActiveSlot('phone')">手机</button>
+              <button id="fmSlotPad" onclick="switchActiveSlot('pad')">平板</button>
+            </div>
+            <button id="btnFmAuth" onclick="requestFmAuth()" disabled>请求权限</button>
+            <button id="btnFmRefresh" onclick="loadFmFiles()" disabled>刷新</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="fm-tabs">
+            <button class="fm-tab active" data-type="REQUEST_POSTS_FILELIST" onclick="switchFmTab(this)">全部存储</button>
+            <button class="fm-tab" data-type="REQUEST_POSTS_ONE_MOTH_LIST" onclick="switchFmTab(this)">最近文件</button>
+            <button class="fm-tab" data-type="REQUEST_POSTS_IMAGELIST" onclick="switchFmTab(this)">图片</button>
+            <button class="fm-tab" data-type="REQUEST_POSTS_VIDEOLIST" onclick="switchFmTab(this)">视频</button>
+            <button class="fm-tab" data-type="REQUEST_POSTS_DOCSLIST" onclick="switchFmTab(this)">文档</button>
+            <button class="fm-tab" data-type="REQUEST_POSTS_AUDIOLIST" onclick="switchFmTab(this)">音频</button>
+          </div>
+          <div class="toolbar">
+            <button id="btnFmRoot" class="sm" onclick="fmOpenDir('/')" disabled>根目录</button>
+            <button id="btnFmUp" class="sm" onclick="fmGoUp()" disabled>上级</button>
+            <input id="fmPathInput" type="text" value="/" style="flex:1; min-width:140px;" />
+            <button id="btnFmGo" class="sm" onclick="loadFmFiles()" disabled>跳转</button>
+            <button id="btnFmMkdir" class="sm" onclick="fmMkdir()" disabled>新建文件夹</button>
+            <button id="btnFmUpload" class="primary sm" onclick="triggerFmUpload()" disabled>上传文件</button>
+            <input id="fmFileInput" type="file" style="display:none;" onchange="handleFmFileSelected(this)" />
+          </div>
+          <div class="toolbar">
+            <input id="fmSearchInput" type="text" placeholder="全局搜索文件名..." style="flex:1;" onkeydown="if(event.key==='Enter')fmSearch()" />
+            <button id="btnFmSearch" class="sm" onclick="fmSearch()" disabled>搜索</button>
+          </div>
+          <div class="fm-table-wrap" id="fmDropWrap" data-drop-slot="fm-current" title="拖拽电脑文件到此处将直接上传到当前浏览的目录">
+            <div class="hint" style="margin:0 0 8px;">提示：拖拽电脑文件到此列表将直接上传至当前浏览目录（在「全部存储」中即上方输入框目录）；拖拽到首页或左侧设备栏则固定发送至 <code>/Download/vivo办公套件</code>。</div>
+            <table class="fm-table">
+              <thead><tr><th>名称</th><th style="width:100px;">大小</th><th style="width:170px;">修改时间</th><th style="width:150px;">操作</th></tr></thead>
+              <tbody id="fmListBody">
+                <tr><td colspan="4" style="text-align:center; color:var(--muted); padding:28px;">连接设备后可浏览、上传、下载和删除文件</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= CONNECTION CENTER ================= -->
+      <section class="page" id="page-connect">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">连接中心</h1>
+            <div class="page-sub">近场唤醒 · USB · 局域网 · 手动直连</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title"><svg class="ic"><use href="#i-link"/></svg>10380 端口握手流程</h2>
+            <span id="durationHint" class="hint" style="margin:0;"></span>
+          </div>
+          <div id="stepsBox" class="steps"></div>
+          <div id="errorBanner" class="error-banner"></div>
+        </div>
+
+        <div style="height:16px"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title"><svg class="ic"><use href="#i-near"/></svg>近场发现与唤醒</h2>
+              <button id="refreshEsBtn" class="sm" onclick="refreshEsStatus()">刷新状态</button>
+            </div>
+            <div id="esStatusHint" class="hint">服务状态: 检测中...</div>
+            <div id="cbStatusHint" class="hint">9199 回调监听: 检测中...</div>
+            <div class="toolbar">
+              <button id="esScanPreBtn" class="primary sm" onclick="scanEs('preconnect')">扫描预连接设备</button>
+              <button id="esScanSsdpBtn" class="sm" onclick="scanEs('ssdp')">局域网 SSDP</button>
+              <button id="esScanBleBtn" class="sm" onclick="scanEs('ble')">蓝牙 BLE</button>
+            </div>
+            <div id="esList" class="device-list">
+              <div class="empty">手机 10380 服务休眠时，可扫描并在手机端弹出授权 / 唤醒</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title"><svg class="ic"><use href="#i-usb"/></svg>USB 有线互联 (ADB)</h2>
+              <button id="refreshUsbBtn" class="sm" onclick="refreshUsbDevices()">刷新 USB 设备</button>
+            </div>
+            <div id="adbPathHint" class="hint">ADB 路径: 检测中...</div>
+            <div id="usbList" class="device-list">
+              <div class="empty">点击「刷新 USB 设备」扫描已开启 USB 调试的设备</div>
+            </div>
+            <div class="divider"></div>
+            <div class="sub-title">无线 ADB</div>
+            <div class="row" style="margin-bottom:8px;">
+              <span id="phoneAdbStatusTag" class="tag">手机 ADB: 未连接</span>
+              <span id="padAdbStatusTag" class="tag">平板 ADB: 未连接</span>
+            </div>
+            <div class="toolbar" style="margin-bottom:8px;">
+              <select id="adbTargetSlotSelect" onchange="onAdbTargetSlotChange()">
+                <option value="pad">平板</option>
+                <option value="phone">手机</option>
+              </select>
+              <input id="adbTargetIp" type="text" placeholder="设备 IP" style="width:140px;" />
+              <input id="adbTargetPort" type="text" placeholder="端口" value="5555" style="width:76px;" />
+              <button class="sm" onclick="connectTargetWirelessAdb()">连接</button>
+              <button class="sm" onclick="toggleAdbPairRow()">配对码</button>
+            </div>
+            <div class="toolbar" style="margin-bottom:0;">
+              <button id="btnPhoneAdbMirror" class="primary sm" onclick="startMirror('phone', true)">ADB 直投手机</button>
+              <button id="btnPadAdbMirror" class="primary sm" onclick="startMirror('pad', true)">ADB 直投平板</button>
+            </div>
+            <div id="adbPairRow" class="toolbar" style="display:none; margin:10px 0 0;">
+              <input id="adbPairPort" type="text" placeholder="配对端口" style="width:90px;" />
+              <input id="adbPairCode" type="text" placeholder="6 位配对码" style="width:110px;" />
+              <button class="primary sm" onclick="pairTargetWirelessAdb()">执行配对</button>
+              <span class="hint" style="margin:0;">开发者选项 → 无线调试 → 使用配对码配对</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title"><svg class="ic"><use href="#i-wifi"/></svg>局域网互联 (SSDP :2200)</h2>
+              <button id="scanLanBtn" class="sm" onclick="scanLanDevices()">扫描局域网设备</button>
+            </div>
+            <div id="localIpHint" class="hint">本机 IP: 检测中...</div>
+            <div id="lanList" class="device-list">
+              <div class="empty">点击「扫描局域网设备」广播 vivo_connect</div>
+            </div>
+            <div class="divider"></div>
+            <div class="sub-title">扫码连接</div>
+            <div class="qr-wrap">
+              <div id="qrBox" class="qr-box"><span class="hint" style="margin:0; text-align:center; padding:8px;">点击生成二维码</span></div>
+              <div style="flex:1; min-width:0;">
+                <div id="qrModeTag" class="hint" style="margin-bottom:6px;">游客模式也可扫码直连</div>
+                <div id="qrStatusText" style="font-size:13px; font-weight:500;">等待生成二维码</div>
+                <div class="hint" style="margin:6px 0 10px;">手机「vivo 办公套件 → 扫一扫」</div>
+                <div class="row">
+                  <button id="qrCreateBtn" class="primary sm" onclick="createQrCode()">生成连接二维码</button>
+                  <button id="qrCancelBtn" class="sm" onclick="cancelQrCode()" style="display:none;">取消</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title"><svg class="ic"><use href="#i-edit"/></svg>手动 IP 直连</h2>
+            </div>
+            <div class="hint">同局域网免扫码测试</div>
+            <div class="form-grid">
+              <input id="manualIp" type="text" placeholder="手机/平板局域网 IP，如 192.168.1.105" />
+              <input id="manualPort" type="number" value="10380" placeholder="端口" />
+            </div>
+            <div class="form-row">
+              <select id="manualSlotSelect" style="max-width:110px;" title="目标通道"><option value="">自动识别</option><option value="phone">手机通道</option><option value="pad">平板通道</option></select>
+              <select id="schemeSelect" style="max-width:170px;">
+                <option value="auto">自动 (HTTPS→HTTP)</option>
+                <option value="https">强制 HTTPS/WSS</option>
+                <option value="http">强制 HTTP/WS</option>
+              </select>
+              <input id="manualToken" type="text" placeholder="可选 Token（留空自动生成 SHA256）" />
+            </div>
+            <div class="row" style="margin-top:14px; justify-content:flex-end;">
+              <button id="directConnectBtn" class="primary" onclick="connectManualLan()">直连设备</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= LOGS ================= -->
+      <section class="page" id="page-logs">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">日志</h1>
+            <div class="page-sub">连通性测试与协议日志</div>
+          </div>
+          <div class="chips">
+            <button class="sm" onclick="copyLogs()">复制日志</button>
+            <button class="sm danger" onclick="clearLogs()">清空</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="toolbar">
+            <button id="btnHb" class="sm" onclick="sendHeartbeat()" disabled>发送心跳</button>
+            <button id="btnBaseInfo" class="sm" onclick="probe('/base-info')" disabled>刷新 /base-info</button>
+            <button id="btnTest" class="sm" onclick="probe('/test')" disabled>探测 /test</button>
+            <input id="customWsInput" type="text" placeholder='自定义 WS 消息，如 {"state":"normal"}' style="flex:1; min-width:180px;" />
+            <button id="btnWsSend" class="sm primary" onclick="sendCustomWs()" disabled>发送 WS</button>
+          </div>
+          <div id="logBox" class="log-box"></div>
+        </div>
+      </section>
+
+      <!-- ================= NOTES (原子笔记连续互通) ================= -->
+      <section class="page" id="page-notes">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">原子笔记 · 连续互通</h1>
+            <div class="page-sub">云端笔记同步 + 手机查看接力 + 跨端拍照 / 扫描 / 涂鸦插入</div>
+          </div>
+          <div class="chips">
+            <select id="noteContSlotSelect" style="min-width:140px;" title="连续互通目标设备"></select>
+            <button class="sm" onclick="createNewNoteBook()">新建笔记本</button>
+            <button class="sm" onclick="createNewNote()">新建笔记</button>
+            <button id="btnSyncNotes" class="primary sm" onclick="syncNotes()">同步云端笔记</button>
+          </div>
+        </div>
+
+        <div id="noteRelayBanner" class="relay-banner">
+          <div>
+            <strong id="noteRelayTitle">📱 设备正在查看笔记</strong>
+            <div id="noteRelaySub" style="font-size:12px; opacity:.85;">点击右侧按钮在电脑端接力打开查看或编辑</div>
+          </div>
+          <div class="row">
+            <button class="primary sm" onclick="openRelayNote()">在电脑继续编辑</button>
+            <button class="sm text" onclick="document.getElementById('noteRelayBanner').classList.remove('on')">忽略</button>
+          </div>
+        </div>
+
+        <div class="notes-shell">
+          <div class="notes-col">
+            <div class="sub-title">笔记本</div>
+            <div id="noteBookList" class="notes-scroll">
+              <div class="empty">点击右上角「同步云端笔记」</div>
+            </div>
+          </div>
+          <div class="notes-col">
+            <div class="toolbar" style="margin-bottom:8px;">
+              <input id="noteSearchInput" type="text" placeholder="搜索笔记标题/正文..." oninput="renderNotesList()" />
+            </div>
+            <div id="notesListBox" class="notes-scroll">
+              <div class="empty">暂无笔记</div>
+            </div>
+          </div>
+          <div class="notes-col">
+            <div class="toolbar">
+              <input id="noteTitleInput" type="text" placeholder="笔记标题" style="flex:1; min-width:160px; font-weight:600;" />
+              <select id="noteBookSelect" style="max-width:150px;"></select>
+              <button class="primary sm" onclick="saveCurrentNote()">保存同步</button>
+              <button class="danger sm" onclick="deleteCurrentNote()">删除</button>
+            </div>
+            <div class="toolbar" style="margin-bottom:8px;">
+              <span class="hint" style="margin:0;">连续互通调用设备:</span>
+              <button class="sm" onclick="triggerNoteAction('takePhoto')">📷 拍照插入</button>
+              <button class="sm" onclick="triggerNoteAction('takeDoc')">📄 文档扫描</button>
+              <button class="sm" onclick="triggerNoteAction('takeGraffiti')">🎨 手机涂鸦</button>
+              <button class="sm" onclick="triggerNoteAction('takeAlbum')">🖼 设备相册</button>
+              <span id="noteContStatus" class="hint" style="margin:0;"></span>
+            </div>
+            <div id="noteEditorBody" class="note-editor" contenteditable="true" spellcheck="false"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= CALENDAR (日历同步) ================= -->
+      <section class="page" id="page-calendar">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">日历同步</h1>
+            <div class="page-sub">vivo 云端日程双向同步 · 月视图 · ICS 导出</div>
+          </div>
+          <div class="chips">
+            <button class="sm" onclick="shiftCalMonth(-1)">‹ 上月</button>
+            <button class="sm" onclick="resetCalToday()">今天</button>
+            <button class="sm" onclick="shiftCalMonth(1)">下月 ›</button>
+            <button class="sm" onclick="exportCalendarIcs()">导出 .ics</button>
+            <button class="sm" onclick="openCalEventModal()">新建日程</button>
+            <button id="btnSyncCalendar" class="primary sm" onclick="syncCalendar()">同步云端日历</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-head" style="margin-bottom:8px;">
+            <h2 class="card-title" id="calMonthTitle">日历</h2>
+            <div id="calFilterChips" class="chips"></div>
+          </div>
+        </div>
+
+        <div class="cal-layout">
+          <div class="card">
+            <div class="cal-grid" style="margin-bottom:6px;">
+              <div class="cal-dow">日</div><div class="cal-dow">一</div><div class="cal-dow">二</div>
+              <div class="cal-dow">三</div><div class="cal-dow">四</div><div class="cal-dow">五</div><div class="cal-dow">六</div>
+            </div>
+            <div id="calMonthGrid" class="cal-grid"></div>
+          </div>
+          <div class="card" style="display:flex; flex-direction:column;">
+            <div class="card-head">
+              <h2 class="card-title" id="calSelectedDayTitle">当天日程</h2>
+              <button class="sm primary" onclick="openCalEventModal()">+ 添加</button>
+            </div>
+            <div id="calAgendaList" class="device-list" style="flex:1; overflow-y:auto; max-height:460px;">
+              <div class="empty">点击右上角「同步云端日历」拉取手机日程</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= RECORDER (录音机同步) ================= -->
+      <section class="page" id="page-recorder">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">录音机同步</h1>
+            <div class="page-sub">云端录音（含转写/纪要）+ 已连接设备本地录音直读与在线试听</div>
+          </div>
+          <div class="chips">
+            <select id="recSourceFilter" onchange="renderRecorderList()">
+              <option value="all">全部来源 (云端+设备)</option>
+              <option value="device">已连接设备本地</option>
+              <option value="cloud">vivo 云端同步</option>
+            </select>
+            <button id="btnSyncRecorder" class="primary sm" onclick="syncRecorder()">同步录音</button>
+          </div>
+        </div>
+
+        <div class="player-bar">
+          <div style="min-width:180px; max-width:300px;">
+            <div id="recPlayerTitle" style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">未选择录音</div>
+            <div id="recPlayerMeta" class="hint" style="margin:0;">点击列表中的「播放」在线试听</div>
+          </div>
+          <audio id="recAudioPlayer" controls preload="metadata"></audio>
+        </div>
+
+        <div class="card">
+          <div class="fm-tabs">
+            <button class="fm-tab active" data-rec-cat="all" onclick="switchRecCat(this)">全部</button>
+            <button class="fm-tab" data-rec-cat="record" onclick="switchRecCat(this)">录音机</button>
+            <button class="fm-tab" data-rec-cat="call" onclick="switchRecCat(this)">通话录音</button>
+            <button class="fm-tab" data-rec-cat="app" onclick="switchRecCat(this)">应用录音</button>
+          </div>
+          <div class="fm-table-wrap">
+            <table class="fm-table">
+              <thead><tr><th>标题 / 文件名</th><th style="width:150px;">来源</th><th style="width:95px;">大小</th><th style="width:165px;">修改时间</th><th style="width:185px;">操作</th></tr></thead>
+              <tbody id="recListBody">
+                <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">点击右上角「同步录音」加载设备本地录音与云端录音</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="recTranscriptBox" class="hint" style="margin-top:12px; display:none; white-space:pre-wrap; background:var(--md-surface-low); padding:12px; border-radius:14px;"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 悬浮传输进度队列 -->
+  <div id="transferDock" class="transfer-dock">
+    <div class="transfer-head">
+      <span id="transferDockTitle">文件传输进度</span>
+      <div class="row" style="gap:4px;">
+        <button class="sm text" onclick="openReceiveFolder()" title="打开电脑接收文件夹">接收目录</button>
+        <button class="sm text" onclick="clearFinishedTransfers()">清理</button>
+      </div>
+    </div>
+    <div id="transferDockList" style="display:flex; flex-direction:column; gap:8px; max-height:240px; overflow-y:auto;"></div>
+  </div>
+
+  <!-- 新建 / 编辑日程弹窗 -->
+  <div class="modal-back" id="calEventModal" onclick="if(event.target===this)closeCalEventModal()">
+    <div class="modal">
+      <h2 id="calModalHeading">新建日程</h2>
+      <div class="set-label">标题</div>
+      <input id="calInputTitle" type="text" placeholder="日程主题" />
+      <div class="set-label">开始时间 / 结束时间</div>
+      <div class="form-row">
+        <input id="calInputStart" type="datetime-local" />
+        <input id="calInputEnd" type="datetime-local" />
+      </div>
+      <div class="set-label">地点 & 备注</div>
+      <input id="calInputLoc" type="text" placeholder="地点（可选）" style="margin-bottom:8px;" />
+      <input id="calInputDesc" type="text" placeholder="备注（可选）" />
+      <div class="switch-row" style="margin-top:12px;">
+        <label class="lead"><span class="switch"><input id="calInputAllDay" type="checkbox" /><span class="track"></span></span><span>全天日程</span></label>
+      </div>
+      <div class="row" style="margin-top:18px; justify-content:flex-end;">
+        <button class="sm text" onclick="closeCalEventModal()">取消</button>
+        <button class="primary" onclick="submitCalEvent()">保存并同步</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+
+    const state = {
+      connection: null,
+      connections: { activeSlot: 'phone', phone: null, pad: null },
+      account: null,
+      canNativeLogin: false,
+      qrStatus: { status: 'idle' },
+      features: {
+        screenMirror: { running: false, slots: { phone: { running: false }, pad: { running: false } } },
+        extScreen: { running: false, slots: { phone: { running: false }, pad: { running: false } } },
+        clipboard: { slots: { phone: { enabled: false }, pad: { enabled: false } }, history: [] },
+      },
+      fm: { type: 'REQUEST_POSTS_FILELIST', path: '/', items: [] },
+      usbDevices: [],
+      lanDevices: [],
+      esDevices: [],
+      logs: [],
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function api(url, method = 'GET', body = null) {
+      const opts = { method, headers: {} };
+      if (body !== null) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      const data = await res.json();
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function formatBytes(val) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n <= 0) return '-';
+      if (n < 1024) return `${Math.round(n)} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      const gb = n / (1024 * 1024 * 1024);
+      return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function renderConnection(conn) {
+      if (!conn) return;
+      const wasConnected = state.connection && state.connection.status === 'connected';
+      state.connection = conn;
+
+      const badge = document.getElementById('connBadge');
+      const stateText = document.getElementById('connStateText');
+      const protoBadge = document.getElementById('protoBadge');
+      const hbBadge = document.getElementById('hbBadge');
+      const disconnectBtn = document.getElementById('disconnectBtn');
+      const errorBanner = document.getElementById('errorBanner');
+      const durationHint = document.getElementById('durationHint');
+
+      badge.className = 'badge ' + (conn.status || '');
+      const statusMap = {
+        disconnected: '未连接',
+        connecting: '连接中...',
+        connected: '已连接',
+        error: '连接失败',
+      };
+      stateText.textContent = statusMap[conn.status] || conn.status;
+
+      const isConnected = conn.status === 'connected';
+      const isBusy = conn.status === 'connecting';
+      disconnectBtn.disabled = !isConnected && !isBusy;
+      document.getElementById('btnHb').disabled = !isConnected;
+      document.getElementById('btnBaseInfo').disabled = !isConnected;
+      document.getElementById('btnTest').disabled = !isConnected;
+      document.getElementById('btnWsSend').disabled = !isConnected;
+      renderFeatureButtons(isConnected);
+      renderFmControls(isConnected);
+      if (isConnected && !wasConnected) {
+        loadFmFiles().catch(() => {});
+      }
+      if (state.esDevices && state.esDevices.length) {
+        renderEsDevices(state.esDevices);
+      }
+
+      if (isConnected || isBusy) {
+        protoBadge.style.display = 'inline-flex';
+        protoBadge.textContent = `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`;
+        hbBadge.style.display = 'inline-flex';
+        hbBadge.textContent = `心跳: ${conn.heartbeatCount || 0}`;
+      } else {
+        protoBadge.style.display = 'none';
+        hbBadge.style.display = 'none';
+      }
+
+      durationHint.textContent = conn.connectDurationMs ? `建链耗时 ${conn.connectDurationMs} ms` : '';
+
+      if (conn.lastError) {
+        errorBanner.style.display = 'block';
+        errorBanner.textContent = conn.lastError;
+      } else {
+        errorBanner.style.display = 'none';
+      }
+
+      // Steps
+      const stepsBox = document.getElementById('stepsBox');
+      stepsBox.innerHTML = (conn.steps || []).map((s) => `
+        <div class="step ${escapeHtml(s.status)}">
+          <div class="step-title">${escapeHtml(s.label)}</div>
+          <div class="step-detail">${escapeHtml(s.detail || '等待执行')}</div>
+        </div>
+      `).join('');
+
+      // Device info
+      const d = conn.deviceInfo || {};
+      const hintEl = document.getElementById('deviceSummaryHint');
+      hintEl.textContent = isConnected
+        ? `最近心跳: ${conn.lastHeartbeatAt ? new Date(conn.lastHeartbeatAt).toLocaleTimeString() : '-'}`
+        : '连接成功后显示';
+
+      const cells = [
+        ['设备名称', d.mobileDeviceName || '-'],
+        ['品牌 / 系统', d.mobileBrand || d.androidVersion ? `${d.mobileBrand || '-'} / Android ${d.androidVersion || '-'}` : '-'],
+        ['屏幕分辨率', d.widthPixels && d.heightPixels ? `${d.widthPixels} × ${d.heightPixels}${d.isFoldScreen ? ' (折叠屏)' : ''}` : '-'],
+        ['可用 / 总存储', d.availableByte || d.totalByte ? `${formatBytes(d.availableByte)} / ${formatBytes(d.totalByte)}` : (d.availableStorage || '-')],
+        ['设备 ID', d.mobileDeviceId || d.phoneBleId || '-'],
+        ['Wi-Fi / P2P 频段', d.netWorkFrequency || d.p2Pfrequency ? `WLAN ${d.netWorkFrequency || '-'} MHz / P2P ${d.p2Pfrequency || '-'} MHz` : '-'],
+      ];
+      document.getElementById('deviceInfoGrid').innerHTML = cells.map(([k, v]) => `
+        <div class="info-cell">
+          <div class="info-k">${escapeHtml(k)}</div>
+          <div class="info-v">${escapeHtml(v)}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderUsbDevices(devices) {
+      state.usbDevices = devices || [];
+      const box = document.getElementById('usbList');
+      if (!state.usbDevices.length) {
+        box.innerHTML = '<div class="empty">未检测到 USB ADB 设备。请用数据线连接手机并开启「开发者选项 -> USB 调试」。</div>';
+        return;
+      }
+      box.innerHTML = state.usbDevices.map((dev) => {
+        const ready = dev.state === 'device' && dev.pcsuiteInstalled !== false;
+        const typeLabel = dev.deviceType === 'pad' ? '平板' : '手机';
+        let stateTag = `<span class="tag ok">ADB 已授权</span>`;
+        if (dev.state === 'unauthorized') stateTag = `<span class="tag warn">请在手机上允许 USB 调试</span>`;
+        else if (dev.state !== 'device') stateTag = `<span class="tag err">${escapeHtml(dev.state)}</span>`;
+
+        const pkgTag = dev.pcsuiteInstalled === false
+          ? `<span class="tag err">未安装 pcsuite</span>`
+          : dev.pcsuiteInstalled === true
+            ? `<span class="tag ok">pcsuite 已安装</span>`
+            : '';
+        const lockTag = dev.screenLocked === true ? `<span class="tag warn">当前锁屏</span>` : '';
+
+        const isWireless = String(dev.serial || '').includes(':');
+        return `
+          <div class="device-item">
+            <div>
+              <div class="device-name">${escapeHtml(dev.model || dev.serial)} <span class="tag">${typeLabel}</span></div>
+              <div class="device-meta">序列号: ${escapeHtml(dev.serial)}${dev.connbaseId ? ` · connbase_id: ${escapeHtml(dev.connbaseId)}` : ''}</div>
+              <div class="device-meta" style="margin-top:4px;">${stateTag}${pkgTag}${lockTag}</div>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              ${!isWireless && dev.state === 'device' ? `<button onclick="enableDeviceTcpip('${escapeHtml(dev.serial)}')" title="开启 5555 无线 ADB 端口">转无线 5555</button>` : ''}
+              <button class="primary" onclick="connectUsb('${escapeHtml(dev.serial)}', '${dev.deviceType === 'pad' ? 'pad' : 'phone'}')" ${ready ? '' : 'disabled'}>USB 连接</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderLanDevices(devices) {
+      state.lanDevices = devices || [];
+      const box = document.getElementById('lanList');
+      if (!state.lanDevices.length) {
+        box.innerHTML = '<div class="empty">未收到 SSDP 设备广播（请确保手机在「vivo 办公套件 / 互联」页面且与电脑同网段）</div>';
+        return;
+      }
+      box.innerHTML = state.lanDevices.map((dev) => {
+        const cs = state.connections || {};
+        const devices = Array.isArray(cs.devices) ? cs.devices : ['phone', 'pad'].map((s) => ({ slot: s, ...(cs[s] || {}) }));
+        const isOn = devices.some((c) => c && c.status === 'connected' && c.ip === dev.ip);
+        return `
+        <div class="device-item">
+          <div>
+            <div class="device-name">${escapeHtml(dev.deviceName)} <span class="tag">${dev.deviceType === 'pad' ? '平板' : '手机'}</span>${isOn ? '<span class="tag ok">已连接</span>' : ''}</div>
+            <div class="device-meta">${escapeHtml(dev.ip)}:${dev.port} · ID: ${escapeHtml(dev.deviceId || '-')}</div>
+          </div>
+          <button class="primary" onclick="connectLan('${escapeHtml(dev.ip)}', ${Number(dev.port) || 10380}, '${dev.deviceType === 'pad' ? 'pad' : 'phone'}')">${isOn ? '重新连接' : '连接'}</button>
+        </div>`;
+      }).join('');
+    }
+
+    let hbLines = {};
+    const HB_RE = /^\s*\{\s*"state"\s*:\s*"normal"\s*\}\s*$/;
+    function appendLog(entry) {
+      if (localStorage.getItem('vivo_log_enabled') === '0') return;
+      const box = document.getElementById('logBox');
+      const time = (entry.time || '').slice(11, 19);
+      const slotLabel = isPadSlot(entry.slot) ? '平板' : entry.slot ? '手机' : '';
+      const isWs = /^WS[←→]/.test(entry.tag || '');
+      const tagText = (entry.tag || 'SYS') + (isWs && slotLabel ? ` · ${slotLabel}` : '');
+      const msg = String(entry.message ?? '');
+      if (isWs && HB_RE.test(msg)) {
+        const key = `${entry.slot || '-'}|${entry.tag}`;
+        const h = hbLines[key];
+        if (h && h.el.isConnected) {
+          h.count += 1;
+          h.entry.time = entry.time;
+          h.timeEl.textContent = `[${time}]`;
+          h.cntEl.textContent = `×${h.count}`;
+          return;
+        }
+        state.logs.push(entry);
+        const el = document.createElement('div');
+        el.className = 'log-line log-info';
+        el.innerHTML = `<span class="log-time">[${escapeHtml(time)}]</span> <span class="log-tag">[${escapeHtml(tagText)}]</span> <span class="log-msg">${escapeHtml(msg)}</span> <span class="tag" style="margin-left:6px;">×1</span>`;
+        box.appendChild(el);
+        hbLines[key] = { el, entry, count: 1, timeEl: el.querySelector('.log-time'), cntEl: el.querySelector('.tag') };
+        box.scrollTop = box.scrollHeight;
+        return;
+      }
+      state.logs.push(entry);
+      if (state.logs.length > 300) state.logs.shift();
+      const div = document.createElement('div');
+      div.className = `log-line log-${entry.level || 'info'}`;
+      const head = `<span class="log-time">[${escapeHtml(time)}]</span> <span class="log-tag">[${escapeHtml(tagText)}]</span> `;
+      if (/^WS[←→]/.test(entry.tag || '')) {
+        let pretty = msg;
+        try { pretty = JSON.stringify(JSON.parse(msg), null, 2); } catch (_) {}
+        const preview = msg.replace(/\s+/g, ' ').slice(0, 72) + (msg.length > 72 ? '…' : '');
+        div.innerHTML = `<details class="log-details"><summary>${head}<span class="log-msg">${escapeHtml(preview)}</span></summary><pre>${escapeHtml(pretty)}</pre></details>`;
+      } else {
+        div.innerHTML = `${head}<span class="log-msg">${escapeHtml(msg)}</span>`;
+      }
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function applyTheme(t) {
+      document.documentElement.setAttribute('data-theme', t);
+      const d = document.getElementById('themeDark'), l = document.getElementById('themeLight');
+      if (d) d.classList.toggle('active', t === 'dark');
+      if (l) l.classList.toggle('active', t === 'light');
+    }
+    function setTheme(t) { localStorage.setItem('vivo_theme', t); applyTheme(t); }
+    function setLogEnabled(on) { localStorage.setItem('vivo_log_enabled', on ? '1' : '0'); }
+    function openSettings() {
+      document.getElementById('autoClipCheck').checked = localStorage.getItem('vivo_auto_clip') !== '0';
+      document.getElementById('logEnabledCheck').checked = localStorage.getItem('vivo_log_enabled') !== '0';
+      applyTheme(localStorage.getItem('vivo_theme') || 'dark');
+      loadReceiveConfig().catch(() => {});
+      document.getElementById('settingsModal').classList.add('open');
+    }
+    function closeSettings() { document.getElementById('settingsModal').classList.remove('open'); }
+    async function loadReceiveConfig() {
+      const res = await api('/api/fm/receive-config');
+      state.receiveConfig = res;
+      const inp = document.getElementById('receiveDirInput');
+      const hint = document.getElementById('receiveDirSourceHint');
+      if (inp) inp.value = res.customDir || res.saveDir || '';
+      if (hint) {
+        const srcMap = { custom: '自定义目录', 'pcsuite-config': '已自动读取 vivo 办公套件配置', default: '系统默认 Downloads\\vivo办公套件' };
+        hint.textContent = `当前保存目录: ${res.saveDir} (${srcMap[res.source] || res.source})`;
+      }
+    }
+    async function saveReceiveDir() {
+      const val = (document.getElementById('receiveDirInput')?.value || '').trim();
+      try {
+        await api('/api/fm/receive-config', 'POST', { saveDir: val });
+        await loadReceiveConfig();
+        showToast('已更新文件接收目录');
+      } catch (err) {
+        showToast(`保存失败: ${err.message}`);
+      }
+    }
+    async function openReceiveFolder() {
+      try {
+        await api('/api/fm/open-folder', 'POST', {});
+      } catch (err) {
+        showToast(`打开目录失败: ${err.message}`);
+      }
+    }
+    applyTheme(localStorage.getItem('vivo_theme') || 'dark');
+    if (window.vivoWin) document.getElementById('tbCtl').classList.add('on');
+
+    async function refreshUsbDevices() {
+      const btn = document.getElementById('refreshUsbBtn');
+      btn.disabled = true;
+      btn.textContent = '扫描中...';
+      try {
+        const res = await api('/api/usb/devices');
+        document.getElementById('adbPathHint').textContent = `ADB 路径: ${res.adbPath}`;
+        renderUsbDevices(res.devices);
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '刷新 USB 设备';
+      }
+    }
+
+    function slotOfType(t) { return t === 'pad' ? 'pad' : 'phone'; }
+    function isPadSlot(s) {
+      const sl = String(s || '').toLowerCase();
+      const c = state.connections && state.connections[s];
+      const dt = String((c && ((c.deviceInfo && c.deviceInfo.deviceType) || c.deviceType)) || '').toLowerCase();
+      return dt === 'pad' || sl === 'pad' || sl.startsWith('pad-') || sl.startsWith('pad_');
+    }
+    function slotName(s) {
+      const c = state.connections && state.connections[s];
+      const nm = c && c.deviceInfo && c.deviceInfo.mobileDeviceName;
+      if (nm) return nm;
+      return isPadSlot(s) ? '平板' : '手机';
+    }
+    function getAllDeviceEntries() {
+      const cs = state.connections || {};
+      if (Array.isArray(cs.devices) && cs.devices.length) {
+        return cs.devices;
+      }
+      const list = [];
+      for (const s of ['phone', 'pad']) {
+        if (cs[s]) list.push({ slot: s, baseType: s, ...cs[s] });
+      }
+      return list;
+    }
+    function getVisibleDeviceSlots() {
+      const all = getAllDeviceEntries();
+      const active = all.filter((d) => d.status === 'connected' || d.status === 'connecting' || d.status === 'error');
+      return active.length ? active : all.filter((d) => d.slot === 'phone' || d.slot === 'pad');
+    }
+    function showToast(message, actionText, actionFn, variant) {
+      const el = document.getElementById('toast');
+      document.getElementById('toastMsg').textContent = message;
+      el.classList.toggle('success', variant === 'success');
+      const btn = document.getElementById('toastAction');
+      btn.style.display = actionText ? 'inline-block' : 'none';
+      btn.textContent = actionText || '';
+      btn.onclick = () => { hideToast(); if (actionFn) actionFn(); };
+      el.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(hideToast, 9000);
+    }
+    function hideToast() { document.getElementById('toast').classList.remove('show'); }
+
+    function findAdbForSlot(slot) {
+      const online = (state.usbDevices || []).filter((d) => d.state === 'device');
+      const c = state.connections && state.connections[slot];
+      const otherIps = new Set(
+        getAllDeviceEntries()
+          .filter((d) => d.slot !== slot && d.ip)
+          .map((d) => d.ip)
+      );
+      if (c && c.status === 'connected') {
+        if (c.serial) { const m = online.find((d) => d.serial === c.serial); if (m) return m; }
+        if (c.ip) return online.find((d) => String(d.serial || '').startsWith(`${c.ip}:`)) || null;
+        return null;
+      }
+      const baseType = isPadSlot(slot) ? 'pad' : 'phone';
+      return online.find((d) => {
+        if (d.deviceType !== baseType) return false;
+        const serIp = String(d.serial || '').split(':')[0];
+        return !otherIps.has(serIp);
+      }) || null;
+    }
+
+    async function ensureAdbForSlot(slot) {
+      try {
+        const r = await api('/api/usb/devices');
+        renderUsbDevices(r.devices || []);
+      } catch (_) {}
+      let m = findAdbForSlot(slot);
+      if (m) return m;
+      const c = state.connections && state.connections[slot];
+      const ips = [];
+      if (c && c.ip) ips.push(c.ip);
+      const sel = document.getElementById('adbTargetSlotSelect');
+      const typed = (document.getElementById('adbTargetIp').value || '').trim();
+      if (typed && sel && sel.value === slot) ips.push(typed);
+      if (!(c && c.status === 'connected')) {
+        const baseType = isPadSlot(slot) ? 'pad' : 'phone';
+        for (const d of state.lanDevices || []) if (slotOfType(d.deviceType) === baseType && d.ip) ips.push(d.ip);
+      }
+      for (const ip of Array.from(new Set(ips))) {
+        try {
+          const r = await api('/api/adb/wireless-connect', 'POST', { ip, port: 5555 });
+          if (Array.isArray(r.devices)) renderUsbDevices(r.devices);
+          m = findAdbForSlot(slot);
+          if (m) return m;
+        } catch (err) {
+          appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'ADB', message: `${slotName(slot)}无线 ADB 自动连接 ${ip} 失败: ${err.message}` });
+        }
+      }
+      return null;
+    }
+
+    async function connectUsb(serial, deviceType = '') {
+      const scheme = document.getElementById('schemeSelect').value;
+      const token = document.getElementById('manualToken').value.trim();
+      try {
+        await api('/api/usb/connect', 'POST', { serial, scheme, token, deviceType });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'USB', message: err.message });
+      }
+    }
+
+    function renderLocalIps(ips) {
+      const formatted = (ips || []).map((ip) => ip.startsWith('198.18.') ? `${ip} (代理TUN)` : ip);
+      document.getElementById('localIpHint').textContent = `本机 IP: ${formatted.join(', ') || '未检测到'}`;
+    }
+
+    function renderCallbackStatus(cb) {
+      const el = document.getElementById('cbStatusHint');
+      if (!cb) return;
+      if (cb.listening) {
+        el.innerHTML = `<span class="tag ok">9199 回调就绪</span> 手机端搜到电脑后可直接点击连接`;
+      } else {
+        el.innerHTML = `<span class="tag err">9199 监听失败</span> ${escapeHtml(cb.error || '端口被占用')}`;
+      }
+    }
+
+    function renderEsStatus(es) {
+      const el = document.getElementById('esStatusHint');
+      const preBtn = document.getElementById('esScanPreBtn');
+      const ssdpBtn = document.getElementById('esScanSsdpBtn');
+      const bleBtn = document.getElementById('esScanBleBtn');
+      if (!es || !es.available) {
+        el.innerHTML = `<span class="tag err">vivoesService 未连接</span> ${escapeHtml((es && es.error) || '请确认 vivoesService 系统服务正在运行')}`;
+        preBtn.disabled = true;
+        ssdpBtn.disabled = true;
+        bleBtn.disabled = true;
+        return;
+      }
+      const wlanTag = es.wlanEnable ? '<span class="tag ok">WLAN 就绪</span>' : '<span class="tag warn">WLAN 未开</span>';
+      const bleTag = es.bleEnable ? '<span class="tag ok">蓝牙就绪</span>' : '<span class="tag warn">蓝牙未开</span>';
+      el.innerHTML = `<span class="tag ok">服务在线 (:9197)</span> ${wlanTag} ${bleTag}`;
+      preBtn.disabled = false;
+      ssdpBtn.disabled = false;
+      bleBtn.disabled = false;
+    }
+
+    function renderEsDevices(devices) {
+      state.esDevices = devices || [];
+      const box = document.getElementById('esList');
+      if (!state.esDevices.length) {
+        box.innerHTML = '<div class="empty">未发现可唤醒的 vivo 设备。请确保手机开启蓝牙/同局域网并打开互联开关，点击上方按钮扫描。</div>';
+        return;
+      }
+      box.innerHTML = state.esDevices.map((dev) => {
+        const matchedEntry = getAllDeviceEntries().find(
+          (c) => c.connectedDeviceId === dev.deviceId || (c.deviceInfo && c.deviceInfo.phoneBleId === dev.deviceId)
+        );
+        const isSlotConnecting = Boolean(matchedEntry && matchedEntry.status === 'connecting');
+        const isThisConnected = Boolean(matchedEntry && matchedEntry.status === 'connected');
+        const typeLabel = dev.deviceType === 'pad' ? '平板' : '手机';
+        const srcLabel = dev.source === 'es-preconnect'
+          ? `PreConnect${dev.connectType ? ` (${dev.connectType})` : ''}`
+          : dev.source === 'es-ble'
+            ? 'BLE 蓝牙'
+            : 'SSDP 局域网';
+        const onlineTag = isThisConnected
+          ? `<span class="tag ok">已连接 (${escapeHtml(matchedEntry.slot)})</span>`
+          : dev.source === 'es-preconnect'
+            ? (dev.isConnected ? '<span class="tag ok">已预连</span>' : '<span class="tag warn">待唤醒</span>')
+            : '';
+        return `
+          <div class="device-item">
+            <div>
+              <div class="device-name">${escapeHtml(dev.deviceName)} <span class="tag">${typeLabel}</span><span class="tag ok">${escapeHtml(srcLabel)}</span>${onlineTag}</div>
+              <div class="device-meta">ID: ${escapeHtml(dev.deviceId)}${dev.account ? ` · 账号: ${escapeHtml(dev.account)}` : ''}</div>
+            </div>
+            <button class="primary" onclick="connectEs('${escapeHtml(dev.source)}', '${escapeHtml(dev.deviceId)}')" ${isSlotConnecting ? 'disabled' : ''}>${isSlotConnecting ? '建链中...' : isThisConnected ? '重新连接' : '唤醒并连接'}</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderServiceBadge(service, es) {
+      const el = document.getElementById('serviceBadge');
+      if (!el) return;
+      const mode = (service && service.mode) || (es && es.available ? 'external' : 'none');
+      if (mode === 'bundled') {
+        el.textContent = '服务: 精简内置';
+        el.className = 'badge connected';
+      } else if (mode === 'external') {
+        el.textContent = '服务: 系统复用';
+        el.className = 'badge connected';
+      } else {
+        el.textContent = '服务: 未启动';
+        el.className = 'badge';
+      }
+    }
+
+    function renderAccount(acc, canNativeLogin) {
+      if (typeof canNativeLogin === 'boolean') state.canNativeLogin = canNativeLogin;
+      if (acc) state.account = acc;
+      const badge = document.getElementById('accountBadge');
+      const loginBtn = document.getElementById('loginBtn');
+      const logoutBtn = document.getElementById('logoutBtn');
+      const qrHint = document.getElementById('qrModeTag');
+      if (state.account && state.account.loggedIn) {
+        const label = state.account.nickName || state.account.phone || state.account.openId;
+        badge.textContent = `vivo 账号: ${label}`;
+        badge.className = 'badge connected';
+        loginBtn.style.display = 'none';
+        logoutBtn.style.display = 'inline-block';
+        if (qrHint) qrHint.textContent = `当前模式: 已登录 (${label})，扫码或近场均可自动携带账号态`;
+      } else {
+        badge.textContent = '游客模式 (可扫码/USB)';
+        badge.className = 'badge';
+        loginBtn.style.display = 'inline-block';
+        loginBtn.disabled = !state.canNativeLogin;
+        loginBtn.title = state.canNativeLogin ? '打开 vivo 官方登录窗口' : '请通过 vivo-connect.exe 桌面端使用内置账号登录';
+        logoutBtn.style.display = 'none';
+        if (qrHint) qrHint.textContent = '当前模式: 游客模式 (免登录也可扫码/USB直连；登录账号后支持控制中心同步)';
+      }
+    }
+
+    function renderQrStatus(st) {
+      if (!st) return;
+      state.qrStatus = st;
+      const textEl = document.getElementById('qrStatusText');
+      const cancelBtn = document.getElementById('qrCancelBtn');
+      const createBtn = document.getElementById('qrCreateBtn');
+      if (st.status === 'waiting') {
+        textEl.textContent = '二维码已生成，等待手机端扫码确认...';
+        textEl.style.color = '#fcd34d';
+        cancelBtn.style.display = 'inline-block';
+        createBtn.textContent = '刷新二维码';
+      } else if (st.status === 'scanned') {
+        textEl.textContent = `已扫码: ${st.deviceName || 'vivo 设备'} (${st.ip || ''})，正在建链...`;
+        textEl.style.color = '#86efac';
+        cancelBtn.style.display = 'none';
+        createBtn.textContent = '生成连接二维码';
+      } else if (st.status === 'expired') {
+        textEl.textContent = st.message || '二维码已过期，请重新生成';
+        textEl.style.color = '#fca5a5';
+        cancelBtn.style.display = 'none';
+        createBtn.textContent = '重新生成二维码';
+      } else {
+        textEl.textContent = '等待生成二维码';
+        textEl.style.color = 'var(--text)';
+        cancelBtn.style.display = 'none';
+        createBtn.textContent = '生成连接二维码';
+      }
+    }
+
+    async function openAccountLogin() {
+      const btn = document.getElementById('loginBtn');
+      btn.disabled = true;
+      btn.textContent = '登录窗口已打开...';
+      try {
+        const res = await api('/api/account/login', 'POST', {});
+        renderAccount(res.account, true);
+        await refreshEsStatus();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'ACCOUNT', message: err.message });
+      } finally {
+        btn.disabled = !state.canNativeLogin;
+        btn.textContent = '登录 vivo 账号';
+      }
+    }
+
+    async function logoutAccount() {
+      try {
+        const res = await api('/api/account/logout', 'POST', {});
+        renderAccount(res.account);
+        await refreshEsStatus();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ACCOUNT', message: err.message });
+      }
+    }
+
+    async function createQrCode() {
+      const btn = document.getElementById('qrCreateBtn');
+      const box = document.getElementById('qrBox');
+      btn.disabled = true;
+      btn.textContent = '生成中...';
+      try {
+        const res = await api('/api/qr/create', 'POST', {});
+        box.innerHTML = `<img src="${escapeHtml(res.qrDataUrl)}" alt="vivo 连接二维码" />`;
+        renderQrStatus({ status: 'waiting', sid: res.sid, loggedIn: res.loggedIn });
+      } catch (err) {
+        renderQrStatus({ status: 'expired', message: err.message });
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'QR', message: err.message });
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function cancelQrCode() {
+      try {
+        await api('/api/qr/cancel', 'POST', {});
+        document.getElementById('qrBox').innerHTML = '<span style="font-size:12px; color:var(--muted); text-align:center; padding:8px;">已取消</span>';
+        renderQrStatus({ status: 'idle' });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'QR', message: err.message });
+      }
+    }
+
+    async function refreshEsStatus() {
+      try {
+        const res = await api('/api/status');
+        renderServiceBadge(res.service, res.es);
+        renderAccount(res.account, res.canNativeLogin);
+        renderEsStatus(res.es);
+        renderCallbackStatus(res.callbackServer);
+      } catch (err) {
+        renderEsStatus({ available: false, error: err.message });
+      }
+    }
+
+    async function scanEs(kind) {
+      const btnMap = {
+        preconnect: 'esScanPreBtn',
+        ssdp: 'esScanSsdpBtn',
+        ble: 'esScanBleBtn',
+      };
+      const endpointMap = {
+        preconnect: '/api/es/scan-preconnect',
+        ssdp: '/api/es/scan-ssdp',
+        ble: '/api/es/scan-ble',
+      };
+      const tagMap = {
+        preconnect: 'ES-PRE',
+        ssdp: 'ES-SSDP',
+        ble: 'ES-BLE',
+      };
+      const btn = document.getElementById(btnMap[kind]);
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = kind === 'preconnect' ? '扫描预连接中...' : kind === 'ble' ? '蓝牙扫描中 (4.5s)...' : '局域网扫描中 (3.5s)...';
+      try {
+        const res = await api(endpointMap[kind], 'POST', { durationMs: kind === 'ble' ? 4500 : 3500 });
+        renderEsDevices(res.devices);
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: tagMap[kind], message: err.message });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+
+    async function connectEs(mode, deviceId) {
+      const scheme = document.getElementById('schemeSelect').value;
+      const token = document.getElementById('manualToken').value.trim();
+      try {
+        await api('/api/es/connect', 'POST', { mode, deviceId, scheme, token });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ES', message: err.message });
+      }
+    }
+
+    async function scanLanDevices() {
+      const btn = document.getElementById('scanLanBtn');
+      btn.disabled = true;
+      btn.textContent = '广播扫描中 (3.5s)...';
+      try {
+        const res = await api('/api/lan/scan', 'POST', { durationMs: 3500 });
+        if (res.localIps) renderLocalIps(res.localIps);
+        renderLanDevices(res.devices);
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'SSDP', message: err.message });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '扫描局域网设备';
+      }
+    }
+
+    async function connectLan(ip, port = 10380, deviceType = '', slot = '') {
+      document.getElementById('manualIp').value = ip;
+      document.getElementById('manualPort').value = port;
+      const scheme = document.getElementById('schemeSelect').value;
+      const token = document.getElementById('manualToken').value.trim();
+      try {
+        await api('/api/lan/connect', 'POST', { ip, port, scheme, token, deviceType, slot: slot || undefined });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'LAN', message: err.message });
+      }
+    }
+
+    function connectManualLan() {
+      const ip = document.getElementById('manualIp').value.trim();
+      const port = Number(document.getElementById('manualPort').value) || 10380;
+      if (!ip) {
+        alert('请先输入手机或平板的局域网 IP');
+        return;
+      }
+      connectLan(ip, port, '', document.getElementById('manualSlotSelect').value);
+    }
+
+    async function disconnect(slot = 'all') {
+      try {
+        await api('/api/disconnect', 'POST', { slot });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'CONN', message: err.message });
+      }
+    }
+
+    async function switchActiveSlot(slot) {
+      try {
+        const res = await api('/api/active-slot', 'POST', { slot });
+        if (res.connections) renderConnections(res.connections);
+        state.fm.path = '/';
+        const fmPathInput = document.getElementById('fmPathInput');
+        if (fmPathInput) fmPathInput.value = '/';
+        const conn = state.connections[slot];
+        if (conn && conn.status === 'connected') {
+          loadFmFiles().catch(() => {});
+        }
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'UI', message: err.message });
+      }
+    }
+
+    function renderConnections(payload) {
+      if (!payload) return;
+      state.connections = payload;
+      const activeSlot = payload.activeSlot || 'phone';
+      const entries = getAllDeviceEntries();
+      const visible = getVisibleDeviceSlots();
+
+      // 侧边栏动态设备列表（均支持拖拽文件发送）
+      const navList = document.getElementById('navDeviceList');
+      if (navList) {
+        navList.innerHTML = visible.map((d) => {
+          const icon = isPadSlot(d.slot) ? '#i-tablet' : '#i-phone';
+          const on = d.status === 'connected';
+          const busy = d.status === 'connecting';
+          const dotCls = 'nav-dot' + (on ? ' on' : busy ? ' busy' : '');
+          const name = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (d.slot === 'phone' ? '手机' : d.slot === 'pad' ? '平板' : d.slot);
+          return `<button class="nav" data-page="files" data-slot="${escapeHtml(d.slot)}" data-drop-slot="${escapeHtml(d.slot)}" onclick="navDevice('${escapeHtml(d.slot)}')" title="点击进入文件管理，或直接拖入文件发送到此设备"><svg class="ic"><use href="${icon}"/></svg><span class="grow">${escapeHtml(name)}</span><span class="${dotCls}"></span></button>`;
+        }).join('');
+      }
+
+      // Hero 与文件页动态设备分段器
+      const segHtml = visible.map((d, idx) => {
+        const fallback = isPadSlot(d.slot) ? '平板' : '手机';
+        const nm = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || '';
+        const short = nm ? nm.slice(0, 10) : `${fallback}${d.slot.includes('-') ? ' ' + d.slot.split('-')[1] : ''}`;
+        return `<button class="${d.slot === activeSlot ? 'active' : ''}" data-slot-tab="${escapeHtml(d.slot)}" onclick="switchActiveSlot('${escapeHtml(d.slot)}')">${escapeHtml(short)}</button>`;
+      }).join('');
+      const heroSeg = document.getElementById('heroSlotSeg');
+      if (heroSeg) heroSeg.innerHTML = segHtml;
+      const fmSeg = document.getElementById('fmSlotSeg');
+      if (fmSeg) fmSeg.innerHTML = segHtml;
+
+      // 同步连接中心/笔记页面的设备下拉选择
+      const adbSel = document.getElementById('adbTargetSlotSelect');
+      if (adbSel) {
+        const cur = adbSel.value;
+        adbSel.innerHTML = visible.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))} (${escapeHtml(d.slot)})</option>`).join('');
+        if (visible.some((d) => d.slot === cur)) adbSel.value = cur;
+      }
+      const manualSel = document.getElementById('manualSlotSelect');
+      if (manualSel) {
+        const cur = manualSel.value;
+        manualSel.innerHTML = '<option value="">自动分配通道</option>' + visible.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))} (${escapeHtml(d.slot)})</option>`).join('');
+        if (cur === '' || visible.some((d) => d.slot === cur)) manualSel.value = cur;
+      }
+      const noteSel = document.getElementById('noteContSlotSelect');
+      if (noteSel) {
+        const cur = noteSel.value;
+        const connectedList = entries.filter((d) => d.status === 'connected');
+        noteSel.innerHTML = connectedList.length
+          ? connectedList.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))}</option>`).join('')
+          : '<option value="phone">无已连接设备</option>';
+        if (connectedList.some((d) => d.slot === cur)) noteSel.value = cur;
+      }
+
+      const anyBusyOrConnected = entries.some((c) => c && (c.status === 'connected' || c.status === 'connecting'));
+      const activeConn = payload[activeSlot] || entries.find((c) => c.status === 'connected') || payload.phone || payload.pad;
+      if (activeConn) renderConnection(activeConn);
+      const disconnectBtn = document.getElementById('disconnectBtn');
+      if (disconnectBtn) {
+        const actOk = activeConn && (activeConn.status === 'connected' || activeConn.status === 'connecting');
+        disconnectBtn.disabled = !actOk && !anyBusyOrConnected;
+      }
+      const disconnectAllBtn = document.getElementById('disconnectAllBtn');
+      if (disconnectAllBtn) {
+        disconnectAllBtn.disabled = !anyBusyOrConnected;
+      }
+      if (state.esDevices && state.esDevices.length) renderEsDevices(state.esDevices);
+      if (state.lanDevices && state.lanDevices.length) renderLanDevices(state.lanDevices);
+    }
+
+    async function sendHeartbeat() {
+      try {
+        await api('/api/ws/send', 'POST', { heartbeat: true });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'WS', message: err.message });
+      }
+    }
+
+    async function sendCustomWs() {
+      const input = document.getElementById('customWsInput');
+      const message = input.value.trim();
+      if (!message) return;
+      try {
+        await api('/api/ws/send', 'POST', { message });
+        input.value = '';
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'WS', message: err.message });
+      }
+    }
+
+    async function probe(reqPath) {
+      try {
+        await api('/api/http/probe', 'POST', { path: reqPath, method: 'POST', body: {} });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'PROBE', message: err.message });
+      }
+    }
+
+    function clearLogs() {
+      state.logs = [];
+      hbLines = {};
+      document.getElementById('logBox').innerHTML = '';
+    }
+
+    function copyLogs() {
+      const text = state.logs.map((e) => `[${e.time}] [${e.tag}] ${e.message}`).join('\n');
+      navigator.clipboard.writeText(text).then(() => {
+        appendLog({ time: new Date().toISOString(), level: 'info', tag: 'UI', message: '已复制全部日志到剪贴板' });
+      }).catch(() => {});
+    }
+
+    function initSse() {
+      const es = new EventSource('/api/events');
+      es.addEventListener('connections', (ev) => renderConnections(JSON.parse(ev.data)));
+      es.addEventListener('state', (ev) => renderConnection(JSON.parse(ev.data)));
+      es.addEventListener('step', () => {
+        if (state.connection) renderConnection(state.connection);
+      });
+      es.addEventListener('log', (ev) => appendLog(JSON.parse(ev.data)));
+      es.addEventListener('init-logs', (ev) => {
+        clearLogs();
+        for (const item of JSON.parse(ev.data)) appendLog(item);
+      });
+      es.addEventListener('lan-device', (ev) => {
+        const dev = JSON.parse(ev.data);
+        const idx = state.lanDevices.findIndex((d) => d.ip === dev.ip && d.deviceId === dev.deviceId);
+        if (idx >= 0) state.lanDevices[idx] = dev;
+        else state.lanDevices.push(dev);
+        renderLanDevices(state.lanDevices);
+      });
+      es.addEventListener('es-devices', (ev) => {
+        renderEsDevices(JSON.parse(ev.data));
+      });
+      es.addEventListener('account', (ev) => {
+        renderAccount(JSON.parse(ev.data));
+      });
+      es.addEventListener('qr-status', (ev) => {
+        renderQrStatus(JSON.parse(ev.data));
+      });
+      es.addEventListener('features', (ev) => {
+        state.features = JSON.parse(ev.data);
+        renderFeatureButtons();
+      });
+      es.addEventListener('transfer-progress', (ev) => {
+        upsertTransferTask(JSON.parse(ev.data));
+      });
+      es.addEventListener('transfer-list', (ev) => {
+        state.transfers = JSON.parse(ev.data) || [];
+        renderTransferDock();
+      });
+      es.addEventListener('note-relay', (ev) => {
+        renderNoteRelayBanner(JSON.parse(ev.data));
+      });
+      es.addEventListener('note-sync-complete', (ev) => {
+        const d = JSON.parse(ev.data);
+        appendLog({ time: new Date().toISOString(), level: 'info', tag: 'NOTES', message: `收到设备笔记变更通知 (${d.slot || ''})` });
+        if (currentPage === 'notes' || state.notes.loaded) {
+          syncNotes(true).catch(() => {});
+        }
+      });
+    }
+
+    function toggleAutoConnect(checked) {
+      localStorage.setItem('vivo_auto_connect', checked ? '1' : '0');
+    }
+
+    function renderFeatureButtons() {
+      const entries = getVisibleDeviceSlots();
+      const onlineEntries = entries.filter((d) => d.status === 'connected');
+      const mSlots = (state.features && state.features.screenMirror && state.features.screenMirror.slots) || {};
+      const eSlots = (state.features && state.features.extScreen && state.features.extScreen.slots) || {};
+
+      const rowsEl = document.getElementById('featureDeviceRows');
+      if (rowsEl) {
+        if (!entries.length) {
+          rowsEl.innerHTML = '<div class="empty">暂无设备，请前往连接中心连接手机或平板</div>';
+        } else {
+          rowsEl.innerHTML = entries.map((d) => {
+            const slot = d.slot;
+            const pad = isPadSlot(slot);
+            const ok = d.status === 'connected';
+            const adbMatch = findAdbForSlot(slot);
+            const mRun = Boolean(mSlots[slot] && mSlots[slot].running);
+            const eRun = Boolean(eSlots[slot] && eSlots[slot].running);
+            const title = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机');
+            const badgeText = ok ? title : (adbMatch ? `${title} (仅ADB在线)` : `${pad ? '平板' : '手机'} (未连接)`);
+            const subTag = `<span class="tag">${escapeHtml(pad ? '平板' : '手机')}</span>${adbMatch ? '<span class="tag ok" style="margin-left:4px;">ADB</span>' : ''}`;
+            return `
+              <div class="feature-row" data-drop-slot="${escapeHtml(slot)}" title="可将文件直接拖拽到此行发送到 /Download/vivo办公套件">
+                <div class="feature-label">${escapeHtml(badgeText)} ${subTag}</div>
+                <div class="toolbar" style="margin:0;">
+                  <button class="primary sm" data-mirror-btn="${escapeHtml(slot)}" onclick="startMirror('${escapeHtml(slot)}')" ${(!ok && !adbMatch) || mRun ? 'disabled' : ''}>投屏</button>
+                  <button class="sm" onclick="startMirror('${escapeHtml(slot)}', true)" ${!adbMatch || mRun ? 'disabled' : ''}>ADB直投</button>
+                  <button class="danger sm" onclick="stopMirror('${escapeHtml(slot)}')" style="display:${mRun ? 'inline-block' : 'none'};">关闭投屏</button>
+                  <span style="width:1px; height:22px; background:var(--border);"></span>
+                  <button class="sm" onclick="startExtScreen('${escapeHtml(slot)}')" ${!ok || eRun ? 'disabled' : ''}>扩展屏</button>
+                  <button class="danger sm" onclick="stopExtScreen('${escapeHtml(slot)}')" style="display:${eRun ? 'inline-block' : 'none'};">关闭扩展</button>
+                  <button class="sm" onclick="triggerDropPicker('${escapeHtml(slot)}')" ${!ok ? 'disabled' : ''} title="发送电脑文件到 /Download/vivo办公套件">发文件</button>
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      const phoneConn = state.connections && state.connections.phone;
+      const padConn = state.connections && state.connections.pad;
+      const phoneAdbMatch = findAdbForSlot('phone');
+      const padAdbMatch = findAdbForSlot('pad');
+
+      const adbSlotSel = document.getElementById('adbTargetSlotSelect');
+      const adbIpInput = document.getElementById('adbTargetIp');
+      if (adbIpInput && !adbIpInput.value.trim()) {
+        const selSlot = adbSlotSel ? adbSlotSel.value : 'pad';
+        const targetConn = (state.connections && state.connections[selSlot]) || (selSlot === 'phone' ? phoneConn : padConn);
+        if (targetConn && targetConn.ip) adbIpInput.value = targetConn.ip;
+      }
+
+      const phoneAdbTag = document.getElementById('phoneAdbStatusTag');
+      if (phoneAdbTag) {
+        phoneAdbTag.className = phoneAdbMatch ? 'tag ok' : 'tag';
+        phoneAdbTag.textContent = phoneAdbMatch ? `手机 ADB: ${phoneAdbMatch.serial}` : '手机 ADB: 未连接';
+      }
+      const padAdbTag = document.getElementById('padAdbStatusTag');
+      if (padAdbTag) {
+        padAdbTag.className = padAdbMatch ? 'tag ok' : 'tag';
+        padAdbTag.textContent = padAdbMatch ? `平板 ADB: ${padAdbMatch.serial}` : '平板 ADB: 未连接';
+      }
+      const pmRun = Boolean(mSlots.phone && mSlots.phone.running);
+      const dmRun = Boolean(mSlots.pad && mSlots.pad.running);
+      const btnPhoneAdbMirror = document.getElementById('btnPhoneAdbMirror');
+      if (btnPhoneAdbMirror) btnPhoneAdbMirror.disabled = pmRun || !phoneAdbMatch;
+      const btnPadAdbMirror = document.getElementById('btnPadAdbMirror');
+      if (btnPadAdbMirror) btnPadAdbMirror.disabled = dmRun || !padAdbMatch;
+
+      const mirrorCapable = entries.filter((d) => d.status === 'connected' || findAdbForSlot(d.slot));
+      const anyPhone = entries.find((d) => !isPadSlot(d.slot) && (d.status === 'connected' || findAdbForSlot(d.slot)));
+      const anyPad = entries.find((d) => isPadSlot(d.slot) && (d.status === 'connected' || findAdbForSlot(d.slot)));
+      const dualBtn = document.getElementById('btnDualMirror');
+      if (dualBtn) dualBtn.disabled = mirrorCapable.length < 2;
+      const combo1 = document.getElementById('btnComboMirrorExt');
+      if (combo1) combo1.disabled = !(anyPhone && anyPad && anyPad.status === 'connected');
+      const combo2 = document.getElementById('btnComboPadMirrorPhoneExt');
+      if (combo2) combo2.disabled = !(anyPad && anyPhone && anyPhone.status === 'connected');
+
+      const runningM = Object.keys(mSlots).filter((k) => mSlots[k] && mSlots[k].running);
+      const runningE = Object.keys(eSlots).filter((k) => eSlots[k] && eSlots[k].running);
+      const anyRunning = runningM.length > 0 || runningE.length > 0;
+      const stopAllBtn = document.getElementById('btnStopAllFeatures');
+      if (stopAllBtn) stopAllBtn.style.display = anyRunning ? 'inline-block' : 'none';
+
+      const hint = document.getElementById('featureStateHint');
+      if (hint) {
+        if (!onlineEntries.length && !mirrorCapable.length) hint.textContent = '连接设备后可用';
+        else if (anyRunning) {
+          const parts = [];
+          if (runningM.length) parts.push(`投屏:${runningM.map((s) => slotName(s)).join(',')}`);
+          if (runningE.length) parts.push(`扩展:${runningE.map((s) => slotName(s)).join(',')}`);
+          hint.textContent = `运行中 (${parts.join(' / ')})`;
+        } else hint.textContent = `已就绪 (${onlineEntries.length} 台设备在线)`;
+      }
+
+      renderClipboardSection(entries);
+    }
+
+    function renderClipboardSection(entries) {
+      const listDevices = Array.isArray(entries) ? entries : getVisibleDeviceSlots();
+      const clip = (state.features && state.features.clipboard) || { slots: {}, history: [] };
+      const slotsMap = clip.slots || {};
+
+      const box = document.getElementById('clipboardDeviceRows');
+      if (box) {
+        box.innerHTML = listDevices.map((d) => {
+          const s = d.slot;
+          const st = slotsMap[s] || {};
+          const ok = d.status === 'connected';
+          const count = st.syncCount || 0;
+          const sub = st.enabled ? `已开启 · 同步 ${count} 次` : (ok ? '未开启同步' : '等待设备连接');
+          return `
+            <div class="switch-row">
+              <label class="lead">
+                <span class="switch"><input type="checkbox" ${st.enabled ? 'checked' : ''} onchange="toggleClipboardSync('${escapeHtml(s)}', this.checked)" /><span class="track"></span></span>
+                <span>${escapeHtml(slotName(s))}剪贴板<div class="sw-sub">${escapeHtml(sub)}</div></span>
+              </label>
+              <button class="sm" onclick="pushClipboardNow('${escapeHtml(s)}')" ${!ok ? 'disabled' : ''}>推送到设备</button>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const pushAllBtn = document.getElementById('btnPushClipboardAll');
+      if (pushAllBtn) {
+        pushAllBtn.disabled = !listDevices.some((d) => d.status === 'connected');
+      }
+    }
+
+    function getMirrorOptions() {
+      const qEl = document.getElementById('mirrorQualitySelect');
+      const fEl = document.getElementById('mirrorFpsSelect');
+      const sEl = document.getElementById('mirrorScreenOffCheck');
+      return {
+        quality: Number(qEl ? qEl.value : 2),
+        fps: Number(fEl ? fEl.value : 60),
+        screenOff: Boolean(sEl && sEl.checked),
+      };
+    }
+
+    async function onMirrorConfigChanged() {
+      const { quality, fps } = getMirrorOptions();
+      localStorage.setItem('vivo_mirror_quality', String(quality));
+      localStorage.setItem('vivo_mirror_fps', String(fps));
+      const mSlots = (state.features && state.features.screenMirror && state.features.screenMirror.slots) || {};
+      for (const slot of Object.keys(mSlots)) {
+        if (mSlots[slot] && mSlots[slot].running) {
+          try {
+            const res = await api('/api/mirror/reconfigure', 'POST', { slot, quality, fps });
+            state.features.screenMirror = res.screenMirror;
+            renderFeatureButtons();
+          } catch (err) {
+            appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'MIRROR', message: `热切换参数失败 (${slot}): ${err.message}` });
+          }
+        }
+      }
+    }
+
+    function onAdbTargetSlotChange() {
+      const selSlot = document.getElementById('adbTargetSlotSelect').value;
+      const targetConn = state.connections && state.connections[selSlot];
+      const ipInput = document.getElementById('adbTargetIp');
+      if (ipInput && targetConn && targetConn.ip) {
+        ipInput.value = targetConn.ip;
+      }
+    }
+
+    function toggleAdbPairRow() {
+      const row = document.getElementById('adbPairRow');
+      if (row) row.style.display = row.style.display === 'none' ? 'flex' : 'none';
+    }
+
+    async function pairTargetWirelessAdb() {
+      const ip = (document.getElementById('adbTargetIp').value || '').trim();
+      const port = (document.getElementById('adbPairPort').value || '').trim();
+      const code = (document.getElementById('adbPairCode').value || '').trim();
+      try {
+        const res = await api('/api/adb/wireless-pair', 'POST', { ip, port, code });
+        appendLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: res.message || '配对成功' });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
+      }
+    }
+
+    async function connectTargetWirelessAdb() {
+      const ip = (document.getElementById('adbTargetIp').value || '').trim();
+      const port = (document.getElementById('adbTargetPort').value || '5555').trim();
+      try {
+        const res = await api('/api/adb/wireless-connect', 'POST', { ip, port });
+        if (Array.isArray(res.devices)) renderUsbDevices(res.devices);
+        renderFeatureButtons();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
+      }
+    }
+
+    async function enableDeviceTcpip(serial) {
+      try {
+        const res = await api('/api/adb/tcpip', 'POST', { serial, port: 5555 });
+        appendLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: res.message || '已开启无线 ADB 5555 端口' });
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
+      }
+    }
+
+    async function toggleClipboardSync(slot, enabled) {
+      try {
+        const res = await api('/api/clipboard/toggle', 'POST', { slot, enabled });
+        state.features.clipboard = res.clipboard;
+        renderFeatureButtons();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'CLIPBOARD', message: err.message });
+      }
+    }
+
+    async function pushClipboardNow(slot) {
+      try {
+        const res = await api('/api/clipboard/push', 'POST', { slot });
+        state.features.clipboard = res.clipboard;
+        renderFeatureButtons();
+        const pushed = Array.isArray(res.pushedSlots) ? res.pushedSlots : [];
+        if (slot === 'both' || slot === 'all') {
+          showToast(`已推送电脑剪贴板到 ${pushed.length} 台设备`, '', null, 'success');
+        } else {
+          showToast(`已推送电脑剪贴板到 ${slotName(pushed[0] || slot)}`, '', null, 'success');
+        }
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'CLIPBOARD', message: err.message });
+      }
+    }
+
+    function openWindowsDisplaySettings() {
+      const bridge = window.vivoWin;
+      if (bridge && typeof bridge.openExternal === 'function') {
+        Promise.resolve(bridge.openExternal('ms-settings:display')).catch(() => {
+          showToast('无法自动打开系统设置，请手动打开 Windows 设置 → 系统 → 屏幕');
+        });
+        return;
+      }
+      showToast('请手动打开 Windows 设置 → 系统 → 屏幕');
+    }
+
+    async function startMirror(slot = 'phone', preferAdb = false) {
+      const isAuto = preferAdb === 'auto';
+      const isMulti = slot === 'both' || slot === 'all';
+      const btn = isMulti
+        ? document.getElementById('btnDualMirror')
+        : (document.querySelector(`[data-mirror-btn="${slot}"]`) || document.getElementById(slot === 'pad' ? 'btnPadAdbMirror' : 'btnPhoneAdbMirror'));
+      const origText = btn ? btn.textContent : '';
+      const engineEl = document.getElementById('mirrorEngineSelect');
+      const engine = isAuto ? 'auto' : (engineEl ? engineEl.value : 'web');
+      const { quality, fps, screenOff } = getMirrorOptions();
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = isPadSlot(slot) ? '启动平板投屏...' : '等待授权...';
+      }
+      let adbSerial = '';
+      if (isAuto) {
+        // 快捷组合：先尝试 ADB，失败时由服务端依次回退 WebCodecs / 原生 vivoScreen
+        preferAdb = true;
+        const targets = isMulti
+          ? getVisibleDeviceSlots().filter((d) => d.status === 'connected' || findAdbForSlot(d.slot)).map((d) => d.slot)
+          : [slot];
+        for (const s of targets) {
+          const m = await ensureAdbForSlot(s);
+          if (m && !isMulti) adbSerial = m.serial;
+        }
+      } else if (preferAdb || engine === 'adb') {
+        preferAdb = true;
+        const targets = isMulti
+          ? getVisibleDeviceSlots().filter((d) => d.status === 'connected' || findAdbForSlot(d.slot)).map((d) => d.slot)
+          : [slot];
+        const failed = [];
+        for (const s of targets) {
+          const m = await ensureAdbForSlot(s);
+          if (m) { if (!isMulti) adbSerial = m.serial; } else failed.push(s);
+        }
+        if (!targets.length || failed.length === targets.length) {
+          if (btn) btn.textContent = origText;
+          renderFeatureButtons();
+          showToast(`${failed.map(slotName).join('、') || '设备'}的 ADB 无线调试自动连接失败，请前往连接中心手动连接 ADB`, '前往连接中心', () => navTo('connect'));
+          return;
+        }
+        if (failed.length) {
+          showToast(`${failed.map(slotName).join('、')}的 ADB 未连接，已跳过；可在连接中心手动连接`, '前往连接中心', () => navTo('connect'));
+        }
+      }
+      try {
+        const res = await api('/api/mirror/start', 'POST', { slot, engine, quality, fps, preferAdb, screenOff, adbSerial });
+        state.features.screenMirror = res.screenMirror;
+        if (res.openInBrowser && Array.isArray(res.mirrorUrls)) {
+          for (const item of res.mirrorUrls) {
+            window.open(item.url, `vivo_mirror_${item.slot}`, isPadSlot(item.slot) ? 'width=780,height=560' : 'width=420,height=860');
+          }
+        }
+        renderFeatureButtons();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'MIRROR', message: err.message });
+        renderFeatureButtons();
+      } finally {
+        if (btn && document.body.contains(btn)) btn.textContent = origText;
+      }
+    }
+
+    async function stopMirror(slot = 'all') {
+      try {
+        const res = await api('/api/mirror/stop', 'POST', { slot });
+        state.features.screenMirror = res.screenMirror;
+        renderFeatureButtons();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'MIRROR', message: err.message });
+      }
+    }
+
+    async function startExtScreen(slot = 'pad') {
+      // 扩展屏方向与模式已固定为默认（平板左侧扩展 / 手机上方竖屏，扩展模式）
+      const direction = isPadSlot(slot) ? 90 : 0;
+      const isClone = false;
+      try {
+        const res = await api('/api/extscreen/start', 'POST', { slot, direction, isClone });
+        state.features.extScreen = res.extScreen;
+        renderFeatureButtons();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'EXTSCR', message: err.message });
+        renderFeatureButtons();
+      }
+    }
+
+    async function stopExtScreen(slot = 'all') {
+      try {
+        const res = await api('/api/extscreen/stop', 'POST', { slot });
+        state.features.extScreen = res.extScreen;
+        renderFeatureButtons();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'EXTSCR', message: err.message });
+      }
+    }
+
+    async function startComboMirrorAndExt() {
+      const list = getVisibleDeviceSlots();
+      const phone = list.find((d) => !isPadSlot(d.slot) && (d.status === 'connected' || findAdbForSlot(d.slot)));
+      const pad = list.find((d) => isPadSlot(d.slot) && d.status === 'connected');
+      if (phone) await startMirror(phone.slot, 'auto');
+      if (pad) await startExtScreen(pad.slot);
+    }
+
+    async function startComboPadMirrorAndPhoneExt() {
+      const list = getVisibleDeviceSlots();
+      const pad = list.find((d) => isPadSlot(d.slot) && (d.status === 'connected' || findAdbForSlot(d.slot)));
+      const phone = list.find((d) => !isPadSlot(d.slot) && d.status === 'connected');
+      if (pad) await startMirror(pad.slot, 'auto');
+      if (phone) await startExtScreen(phone.slot);
+    }
+
+    async function stopAllFeatures() {
+      await stopMirror('all');
+      await stopExtScreen('all');
+    }
+
+    function renderFmControls(isConnected) {
+      for (const id of ['btnFmAuth', 'btnFmRefresh', 'btnFmRoot', 'btnFmUp', 'btnFmGo', 'btnFmMkdir', 'btnFmUpload', 'btnFmSearch']) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !isConnected;
+      }
+    }
+
+    function getActiveInnerRoot() {
+      const raw = (state.connection && state.connection.deviceInfo && state.connection.deviceInfo.innerRoot) || '/storage/emulated/0';
+      return String(raw).trim().replace(/\/+$/, '') || '/storage/emulated/0';
+    }
+
+    function switchFmTab(btn) {
+      document.querySelectorAll('.fm-tab').forEach((el) => el.classList.remove('active'));
+      btn.classList.add('active');
+      state.fm.type = btn.getAttribute('data-type') || 'REQUEST_POSTS_FILELIST';
+      if (state.fm.type === 'REQUEST_POSTS_FILELIST') {
+        document.getElementById('fmPathInput').value = state.fm.path || '/';
+      }
+      if (state.connection && state.connection.status === 'connected') {
+        loadFmFiles();
+      }
+    }
+
+    async function requestFmAuth() {
+      try {
+        await api('/api/fm/auth', 'POST', {});
+        appendLog({ time: new Date().toISOString(), level: 'info', tag: 'FM', message: '已发送文件管理权限请求' });
+        await loadFmFiles();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'FM', message: err.message });
+      }
+    }
+
+    function renderFmItems(items) {
+      state.fm.items = items || [];
+      const tbody = document.getElementById('fmListBody');
+      if (!state.fm.items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--muted); padding:20px;">当前目录为空（若首次访问请先点击「请求权限」并在手机端允许）</td></tr>';
+        return;
+      }
+      tbody.innerHTML = state.fm.items.map((item, idx) => {
+        const isDir = Boolean(item.isDirectory || item.isDir || item.fileType === 1 || item.type === 'dir');
+        const name = item.fileName || item.name || (item.savePath ? item.savePath.split('/').pop() : '未知');
+        const sizeText = isDir ? '-' : formatBytes(item.fileSize || item.size || 0);
+        const mtime = item.date || item.modifyTime || item.modifiedTime;
+        const timeText = mtime ? new Date(Number(mtime) || mtime).toLocaleString() : '-';
+        const actionHtml = isDir
+          ? `<button class="sm" onclick="fmOpenByIdx(${idx})">进入</button>`
+          : `<button class="sm primary" onclick="fmDownloadByIdx(${idx})">下载</button>`;
+        return `
+          <tr>
+            <td>${isDir ? '📁' : '📄'} ${escapeHtml(name)}</td>
+            <td>${escapeHtml(sizeText)}</td>
+            <td>${escapeHtml(timeText)}</td>
+            <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
+              ${actionHtml}
+              <button class="sm danger" onclick="fmDeleteByIdx(${idx})">删除</button>
+            </div></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function getFmItemFullPath(item) {
+      if (!item) return '';
+      if (item.savePath || item.path) return item.savePath || item.path;
+      const name = item.fileName || item.name || '';
+      const base = (state.fm.path || '/').replace(/\/$/, '');
+      return `${base}/${name}`;
+    }
+
+    function fmOpenByIdx(idx) {
+      const fullPath = getFmItemFullPath((state.fm.items || [])[idx]);
+      if (fullPath) fmOpenDir(fullPath);
+    }
+
+    function fmDownloadByIdx(idx) {
+      const item = (state.fm.items || [])[idx];
+      if (!item) return;
+      const fullPath = getFmItemFullPath(item);
+      const name = item.fileName || item.name || (fullPath ? fullPath.split('/').pop() : 'download.bin');
+      fmDownload(fullPath, name, item.fileSize || item.size || 0);
+    }
+
+    function fmDeleteByIdx(idx) {
+      const fullPath = getFmItemFullPath((state.fm.items || [])[idx]);
+      if (fullPath) fmDelete(fullPath);
+    }
+
+    async function loadFmFiles() {
+      const pathVal = document.getElementById('fmPathInput').value.trim() || '/';
+      state.fm.path = pathVal;
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      const reqBody = {
+        slot,
+        type: state.fm.type,
+        pageIndex: 0,
+        pageNumber: 500,
+      };
+      if (state.fm.type === 'REQUEST_POSTS_FILELIST') {
+        reqBody.path = pathVal;
+      }
+      try {
+        const res = await api('/api/fm/list', 'POST', reqBody);
+        if (state.fm.type === 'REQUEST_POSTS_FILELIST' && res.resolvedPath) {
+          state.fm.path = res.resolvedPath;
+          document.getElementById('fmPathInput').value = res.resolvedPath;
+        }
+        renderFmItems(res.items || []);
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'FM', message: err.message });
+      }
+    }
+
+    function fmOpenDir(dirPath) {
+      document.querySelectorAll('.fm-tab').forEach((el) => el.classList.remove('active'));
+      const fileTab = document.querySelector('.fm-tab[data-type="REQUEST_POSTS_FILELIST"]');
+      if (fileTab) fileTab.classList.add('active');
+      state.fm.type = 'REQUEST_POSTS_FILELIST';
+      document.getElementById('fmPathInput').value = dirPath;
+      loadFmFiles();
+    }
+
+    function fmGoUp() {
+      const cur = (document.getElementById('fmPathInput').value.trim() || '/').replace(/\/+$/, '');
+      const innerRoot = getActiveInnerRoot();
+      if (!cur || cur === '/' || cur === innerRoot || innerRoot.startsWith(cur + '/')) {
+        fmOpenDir('/');
+        return;
+      }
+      const idx = cur.lastIndexOf('/');
+      let parent = idx <= 0 ? '/' : cur.slice(0, idx);
+      if (parent === innerRoot || innerRoot.startsWith(parent + '/')) {
+        parent = '/';
+      }
+      fmOpenDir(parent);
+    }
+
+    async function fmSearch() {
+      const key = document.getElementById('fmSearchInput').value.trim();
+      if (!key) return loadFmFiles();
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      try {
+        const res = await api(`/api/fm/search?slot=${encodeURIComponent(slot)}&key=${encodeURIComponent(key)}`);
+        renderFmItems(res.items || []);
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'FM', message: err.message });
+      }
+    }
+
+    async function fmMkdir() {
+      const name = prompt('请输入新建文件夹名称:');
+      if (!name || !name.trim()) return;
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      let base = (document.getElementById('fmPathInput').value.trim() || '/').replace(/\/+$/, '');
+      if (!base || base === '/') {
+        base = getActiveInnerRoot();
+      }
+      const target = `${base}/${name.trim()}`.replace(/^\/\//, '/');
+      try {
+        await api('/api/fm/mkdir', 'POST', { slot, path: target });
+        await new Promise((r) => setTimeout(r, 350));
+        await loadFmFiles();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'FM', message: err.message });
+      }
+    }
+
+    async function fmDownload(filePath, fileName = '', fileSize = 0) {
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      const name = fileName || String(filePath || 'download.bin').split('/').pop() || 'download.bin';
+      const url = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(filePath)}`;
+      const taskId = `dl_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
+      const startedAt = Date.now();
+      upsertTransferTask({
+        id: taskId,
+        direction: 'receive',
+        slot,
+        deviceName: slotName(slot),
+        fileName: name,
+        fileCount: 1,
+        sentBytes: 0,
+        totalBytes: Number(fileSize) || 0,
+        percent: 0,
+        speedBps: 0,
+        status: 'downloading',
+      });
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const total = Number(res.headers.get('content-length')) || Number(fileSize) || 0;
+        const chunks = [];
+        let received = 0;
+        let lastEmit = 0;
+        if (res.body && res.body.getReader) {
+          const reader = res.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              chunks.push(value);
+              received += value.length;
+              const now = Date.now();
+              if (now - lastEmit >= 80) {
+                lastEmit = now;
+                const elapsed = Math.max(0.1, (now - startedAt) / 1000);
+                upsertTransferTask({
+                  id: taskId,
+                  sentBytes: received,
+                  totalBytes: total || received,
+                  percent: total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 50,
+                  speedBps: Math.round(received / elapsed),
+                  status: 'downloading',
+                });
+              }
+            }
+          }
+        } else {
+          const ab = await res.arrayBuffer();
+          chunks.push(new Uint8Array(ab));
+          received = ab.byteLength;
+        }
+        const blob = new Blob(chunks);
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        const elapsed = Math.max(0.1, (Date.now() - startedAt) / 1000);
+        upsertTransferTask({
+          id: taskId,
+          sentBytes: received,
+          totalBytes: total || received,
+          percent: 100,
+          speedBps: Math.round(received / elapsed),
+          status: 'completed',
+        });
+      } catch (err) {
+        upsertTransferTask({ id: taskId, status: 'error', error: err.message });
+        showToast(`下载失败: ${err.message}`);
+      }
+    }
+
+    async function fmDelete(filePath) {
+      if (!confirm(`确认删除手机端文件？\n${filePath}`)) return;
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      try {
+        await api('/api/fm/delete', 'POST', { slot, paths: [filePath] });
+        await new Promise((r) => setTimeout(r, 300));
+        await loadFmFiles();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'FM', message: err.message });
+      }
+    }
+
+    function triggerFmUpload() {
+      document.getElementById('fmFileInput').click();
+    }
+
+    async function handleFmFileSelected(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      const targetDir = state.fm.type === 'REQUEST_POSTS_FILELIST'
+        ? (document.getElementById('fmPathInput').value.trim() || '/')
+        : '/Download/vivo办公套件';
+      const btn = document.getElementById('btnFmUpload');
+      btn.disabled = true;
+      btn.textContent = '上传中...';
+      try {
+        const buf = await file.arrayBuffer();
+        const res = await fetch(`/api/fm/upload?slot=${encodeURIComponent(slot)}&targetDir=${encodeURIComponent(targetDir)}&fileName=${encodeURIComponent(file.name)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: buf,
+        });
+        const data = await res.json();
+        if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+        appendLog({ time: new Date().toISOString(), level: 'info', tag: 'FM', message: `文件上传成功: ${file.name} -> ${data.targetDir || targetDir}` });
+        await new Promise((r) => setTimeout(r, 450));
+        await loadFmFiles();
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'FM', message: `上传失败: ${err.message}` });
+      } finally {
+        input.value = '';
+        btn.disabled = false;
+        btn.textContent = '上传文件';
+      }
+    }
+
+    async function boot() {
+      const autoSaved = localStorage.getItem('vivo_auto_connect');
+      const autoEnabled = autoSaved === null ? true : autoSaved === '1';
+      const autoCheck = document.getElementById('autoConnectCheck');
+      if (autoCheck) autoCheck.checked = autoEnabled;
+
+      const savedQ = localStorage.getItem('vivo_mirror_quality');
+      const savedFps = localStorage.getItem('vivo_mirror_fps');
+      const savedScreenOff = localStorage.getItem('vivo_mirror_screen_off');
+      const qEl = document.getElementById('mirrorQualitySelect');
+      const fEl = document.getElementById('mirrorFpsSelect');
+      const sEl = document.getElementById('mirrorScreenOffCheck');
+      if (qEl && savedQ !== null) qEl.value = savedQ;
+      if (fEl && savedFps !== null) fEl.value = savedFps;
+      if (sEl && savedScreenOff !== null) sEl.checked = savedScreenOff === '1';
+
+      initSse();
+      try {
+        const status = await api('/api/status');
+        document.getElementById('adbPathHint').textContent = `ADB 路径: ${status.adbPath}`;
+        if (status.features) state.features = status.features;
+        renderServiceBadge(status.service, status.es);
+        renderAccount(status.account, status.canNativeLogin);
+        renderQrStatus(status.qrStatus);
+        renderLocalIps(status.localIps);
+        renderEsStatus(status.es);
+        renderCallbackStatus(status.callbackServer);
+        renderEsDevices(status.esDevices);
+        state.transfers = status.transfers || [];
+        renderTransferDock();
+        if (status.connections) renderConnections(status.connections);
+        else renderConnection(status.connection);
+        renderUsbDevices(status.usbDevices);
+        renderLanDevices(status.lanDevices);
+        refreshUsbDevices();
+
+        if (autoEnabled && status.es && status.es.available) {
+          try {
+            appendLog({ time: new Date().toISOString(), level: 'info', tag: 'AUTO', message: '正在自动扫描预连接设备...' });
+            let devs = [];
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const scanRes = await api('/api/es/scan-preconnect', 'POST', {});
+              devs = scanRes.devices || [];
+              if (devs.length > 0 || attempt === 2) break;
+              await new Promise((r) => setTimeout(r, 1500));
+            }
+            renderEsDevices(devs);
+            const currentEntries = getAllDeviceEntries();
+            const targets = devs.filter((d) => {
+              if (!d.isConnected) return false;
+              const already = currentEntries.some((c) => c.status === 'connected' && (c.connectedDeviceId === d.deviceId || (c.deviceInfo && c.deviceInfo.phoneBleId === d.deviceId)));
+              return !already;
+            });
+            for (const target of targets) {
+              appendLog({ time: new Date().toISOString(), level: 'info', tag: 'AUTO', message: `自动发起预连接 (${target.deviceType === 'pad' ? '平板' : '手机'}): ${target.deviceName} (${target.deviceId})` });
+              await connectEs(target.source || 'es-preconnect', target.deviceId);
+            }
+          } catch (autoErr) {
+            appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'AUTO', message: `自动预连接跳过: ${autoErr.message}` });
+          }
+        }
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'BOOT', message: err.message });
+      }
+    }
+
+    /* ===== Material You shell: navigation & hero ===== */
+    let currentPage = 'home';
+    function navTo(page) {
+      currentPage = page;
+      document.querySelectorAll('.page').forEach((p) => p.classList.toggle('active', p.id === `page-${page}`));
+      syncNav();
+    }
+    function syncNav() {
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      document.querySelectorAll('.nav').forEach((n) => {
+        const pg = n.getAttribute('data-page');
+        const s = n.getAttribute('data-slot');
+        n.classList.toggle('active', pg === currentPage && (!s || s === slot));
+      });
+      const t = document.getElementById('filesTitle');
+      if (t) t.textContent = `${slotName(slot)} · 文件管理`;
+    }
+    async function navDevice(slot) {
+      navTo('files');
+      await switchActiveSlot(slot);
+      syncNav();
+    }
+    function heroMirror() {
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      const running = state.features && state.features.screenMirror && state.features.screenMirror.slots
+        && state.features.screenMirror.slots[slot] && state.features.screenMirror.slots[slot].running;
+      return running ? stopMirror(slot) : startMirror(slot);
+    }
+    function renderHero() {
+      const c = state.connections || {};
+      const slot = c.activeSlot || 'phone';
+      const conn = c[slot] || state.connection || {};
+      const ok = conn.status === 'connected';
+      const d = conn.deviceInfo || {};
+      const isPad = isPadSlot(slot);
+      const label = isPad ? '平板' : '手机';
+      const nameEl = document.getElementById('heroName');
+      if (nameEl) nameEl.textContent = ok ? (d.mobileDeviceName || conn.ip || `已连接${label}`) : conn.status === 'connecting' ? `正在连接${label}…` : `${label}未连接`;
+      const dcBtn = document.getElementById('disconnectBtn');
+      if (dcBtn) {
+        dcBtn.textContent = `断开此${label}`;
+        dcBtn.disabled = !(conn.status === 'connected' || conn.status === 'connecting');
+      }
+      const dcAllBtn = document.getElementById('disconnectAllBtn');
+      if (dcAllBtn) {
+        const anyAlive = getAllDeviceEntries().some((x) => x && (x.status === 'connected' || x.status === 'connecting'));
+        dcAllBtn.disabled = !anyAlive;
+      }
+      const total = Number(d.totalByte), avail = Number(d.availableByte);
+      const stEl = document.getElementById('heroStorage');
+      const bar = document.getElementById('heroStorageBar');
+      if (ok && total > 0) {
+        const used = Math.max(0, total - (avail || 0));
+        stEl.textContent = `存储：已用 ${formatBytes(used)} / ${formatBytes(total)}`;
+        bar.style.width = `${Math.min(100, (used / total) * 100).toFixed(1)}%`;
+      } else {
+        stEl.textContent = ok ? '已连接' : '前往「连接中心」建立连接';
+        bar.style.width = '0';
+      }
+      const art = document.getElementById('heroArt');
+      if (art) { art.classList.toggle('pad', isPad); art.classList.toggle('off', !ok); }
+      const mBtn = document.getElementById('heroMirrorBtn');
+      if (mBtn) {
+        const sl = state.features && state.features.screenMirror && state.features.screenMirror.slots;
+        const run = Boolean(sl && sl[slot] && sl[slot].running);
+        const adb = Boolean(findAdbForSlot(slot));
+        mBtn.lastChild.textContent = run ? '关闭投屏' : '投屏';
+        mBtn.disabled = !ok && !adb && !run;
+      }
+      const sub = document.getElementById('profileSub');
+      const av = document.getElementById('avatarLetter');
+      if (state.account && state.account.loggedIn) {
+        const nick = state.account.nickName || state.account.phone || state.account.openId || 'V';
+        if (sub) sub.textContent = nick;
+        if (av) av.textContent = String(nick).slice(0, 1).toUpperCase();
+      } else {
+        if (sub) sub.textContent = '游客模式';
+        if (av) av.textContent = 'V';
+      }
+      syncNav();
+    }
+    (function wrapRenderers() {
+      for (const name of ['renderConnections', 'renderConnection', 'renderFeatureButtons', 'renderAccount', 'renderUsbDevices']) {
+        const orig = window[name];
+        window[name] = function () {
+          const r = orig.apply(this, arguments);
+          try { renderHero(); } catch (_) {}
+          return r;
+        };
+      }
+    })();
+
+    (function wrapAutoClip() {
+      const orig = window.renderConnections;
+      window.renderConnections = function (p) {
+        const prev = state.connections || {};
+        const r = orig.apply(this, arguments);
+        const entries = (p && Array.isArray(p.devices)) ? p.devices : ['phone', 'pad'].map((s) => p && p[s] ? { slot: s, ...p[s] } : null).filter(Boolean);
+        for (const now of entries) {
+          const s = now.slot;
+          const was = prev[s];
+          if (now && now.status === 'connected' && (!was || was.status !== 'connected' || was.connectionId !== now.connectionId)) {
+            if (localStorage.getItem('vivo_auto_clip') !== '0') {
+              const on = state.features && state.features.clipboard && state.features.clipboard.slots && state.features.clipboard.slots[s] && state.features.clipboard.slots[s].enabled;
+              if (!on) toggleClipboardSync(s, true);
+            }
+          }
+        }
+        return r;
+      };
+    })();
+    (function initTips() {
+      const tip = document.getElementById('tip');
+      const sel = '.hero-name, .feature-label, .nav .grow, .info-v, .device-name';
+      document.addEventListener('mouseover', (e) => {
+        const el = e.target.closest && e.target.closest(sel);
+        if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+        tip.textContent = el.textContent.trim();
+        tip.style.display = 'block';
+        const r = el.getBoundingClientRect();
+        const w = tip.offsetWidth;
+        tip.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left))}px`;
+        tip.style.top = `${r.bottom + 6}px`;
+      });
+      document.addEventListener('mouseout', (e) => {
+        if (e.target.closest && e.target.closest(sel)) tip.style.display = 'none';
+      });
+    })();
+
+    function setAutoClip(on) { localStorage.setItem('vivo_auto_clip', on ? '1' : '0'); }
+
+    /* ===== 软件导航入口 (笔记 / 相册 / 日历 / 录音) ===== */
+    function openAppPage(page) {
+      navTo(page);
+      if (page === 'notes' && !state.notes.loaded) syncNotes(false).catch(() => {});
+      if (page === 'calendar' && !state.calendar.loaded) {
+        renderCalendarMonth();
+        syncCalendar(false).catch(() => {});
+      }
+      if (page === 'recorder' && !state.recorder.loaded) syncRecorder(false).catch(() => {});
+    }
+
+    function openAlbumPage() {
+      navTo('files');
+      const imgTab = document.querySelector('.fm-tab[data-type="REQUEST_POSTS_IMAGELIST"]');
+      if (imgTab) switchFmTab(imgTab);
+    }
+
+    /* ===== 拖拽任意文件到设备 /Download/vivo办公套件 与悬浮传输队列 ===== */
+    state.transfers = [];
+    let pendingDropTargetSlot = 'phone';
+
+    function upsertTransferTask(task) {
+      if (!task || !task.id) return;
+      const idx = state.transfers.findIndex((t) => t.id === task.id);
+      if (idx >= 0) state.transfers[idx] = { ...state.transfers[idx], ...task };
+      else state.transfers.unshift(task);
+      if (state.transfers.length > 20) state.transfers.length = 20;
+      renderTransferDock();
+    }
+
+    function renderTransferDock() {
+      const dock = document.getElementById('transferDock');
+      const listEl = document.getElementById('transferDockList');
+      if (!dock || !listEl) return;
+      if (!state.transfers.length) {
+        dock.classList.remove('open');
+        listEl.innerHTML = '';
+        return;
+      }
+      dock.classList.add('open');
+      listEl.innerHTML = state.transfers.map((t) => {
+        const pct = Math.max(0, Math.min(100, Number(t.percent) || 0));
+        const speed = t.speedBps > 0 ? (t.speedBps >= 1048576 ? `${(t.speedBps / 1048576).toFixed(1)} MB/s` : `${Math.round(t.speedBps / 1024)} KB/s`) : '';
+        const isRecv = t.direction === 'receive';
+        const statusTag = t.status === 'completed'
+          ? '<span class="tag ok">已完成</span>'
+          : t.status === 'error'
+            ? `<span class="tag err" title="${escapeHtml(t.error || '')}">失败</span>`
+            : `<span class="tag warn">${isRecv ? '接收 ' : ''}${pct}% ${escapeHtml(speed)}</span>`;
+        const title = t.fileCount > 1 ? `${t.fileName} 等 ${t.fileCount} 项` : t.fileName;
+        const dirText = isRecv
+          ? `${formatBytes(t.sentBytes || 0)} / ${formatBytes(t.totalBytes || 0)} ← ${t.deviceName || slotName(t.slot)}${t.targetDir ? ` · ${t.targetDir}` : ''}`
+          : `${formatBytes(t.sentBytes || 0)} / ${formatBytes(t.totalBytes || 0)} → ${t.deviceName || slotName(t.slot)}${t.targetDir ? ` (${t.targetDir})` : ''}`;
+        return `
+          <div class="transfer-item">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span style="font-weight:600; font-size:12px; min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+              ${statusTag}
+            </div>
+            <div style="font-size:11px; color:var(--md-on-surface-var); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(dirText)}">${escapeHtml(dirText)}</div>
+            ${t.error ? `<div style="font-size:11px; color:var(--md-err); margin-top:2px;">${escapeHtml(t.error)}</div>` : ''}
+            <div class="transfer-bar ${t.status === 'completed' ? 'ok' : t.status === 'error' ? 'err' : ''}"><i style="width:${pct}%;"></i></div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function clearFinishedTransfers() {
+      state.transfers = state.transfers.filter((t) => t.status === 'uploading' || t.status === 'downloading');
+      renderTransferDock();
+    }
+
+    function resolveDropSlot(attrVal) {
+      if (!attrVal || attrVal === 'active' || attrVal === 'fm-current') {
+        return (state.connections && state.connections.activeSlot) || 'phone';
+      }
+      return attrVal;
+    }
+
+    function resolveDropTargetDir(rawAttr) {
+      if (rawAttr === 'fm-current' && state.fm && state.fm.type === 'REQUEST_POSTS_FILELIST') {
+        return (document.getElementById('fmPathInput')?.value || '/').trim() || '/';
+      }
+      return '/Download/vivo办公套件';
+    }
+
+    function triggerDropPicker(slot) {
+      pendingDropTargetSlot = slot || 'active';
+      const inp = document.getElementById('dropFileInput');
+      if (inp) inp.click();
+    }
+
+    function handleDropPickerSelected(input) {
+      const files = Array.from((input && input.files) || []);
+      if (!files.length) return;
+      sendFilesToDevice(pendingDropTargetSlot, files);
+      input.value = '';
+    }
+
+    async function sendFilesToDevice(targetSlotAttr, fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      const slot = resolveDropSlot(targetSlotAttr);
+      const conn = state.connections && state.connections[slot];
+      if (!conn || conn.status !== 'connected') {
+        showToast(`${slotName(slot)}尚未连接，请先在连接中心完成连接`, '去连接', () => navTo('connect'));
+        return;
+      }
+
+      const targetDir = resolveDropTargetDir(targetSlotAttr);
+      const localPaths = [];
+      if (window.vivoFiles && typeof window.vivoFiles.getPathForFile === 'function') {
+        for (const f of files) {
+          const p = window.vivoFiles.getPathForFile(f);
+          if (p) localPaths.push(p);
+        }
+      }
+
+      if (localPaths.length === files.length && localPaths.length > 0) {
+        try {
+          const res = await api('/api/fm/drop-send', 'POST', { slot, targetDir, paths: localPaths });
+          appendLog({ time: new Date().toISOString(), level: 'info', tag: 'SEND', message: `已发送到 ${slotName(slot)} ${res.targetDir || targetDir}: ${files.map((f) => f.name).join(', ')}` });
+          if (currentPage === 'files' && state.connections.activeSlot === slot) {
+            setTimeout(() => loadFmFiles().catch(() => {}), 450);
+          }
+          return res;
+        } catch (err) {
+          appendLog({ time: new Date().toISOString(), level: 'error', tag: 'SEND', message: `发送失败: ${err.message}` });
+          showToast(`发送失败: ${err.message}`);
+          return;
+        }
+      }
+
+      // 浏览器回退模式：XHR 流式上传并更新本地进度条
+      for (const file of files) {
+        const localId = `xhr_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
+        upsertTransferTask({
+          id: localId,
+          slot,
+          deviceName: slotName(slot),
+          fileName: file.name,
+          fileCount: 1,
+          sentBytes: 0,
+          totalBytes: file.size || 0,
+          percent: 0,
+          speedBps: 0,
+          status: 'uploading',
+          targetDir,
+        });
+        await new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          const startedAt = Date.now();
+          xhr.open('POST', `/api/fm/drop-send?slot=${encodeURIComponent(slot)}&targetDir=${encodeURIComponent(targetDir)}&fileName=${encodeURIComponent(file.name)}`);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.upload.onprogress = (ev) => {
+            if (!ev.lengthComputable) return;
+            const elapsed = Math.max(0.1, (Date.now() - startedAt) / 1000);
+            upsertTransferTask({
+              id: localId,
+              sentBytes: ev.loaded,
+              totalBytes: ev.total,
+              percent: Math.round((ev.loaded / ev.total) * 100),
+              speedBps: Math.round(ev.loaded / elapsed),
+            });
+          };
+          xhr.onload = () => {
+            let ok = xhr.status >= 200 && xhr.status < 300;
+            let errMsg = '';
+            try {
+              const j = JSON.parse(xhr.responseText || '{}');
+              if (j.ok === false) { ok = false; errMsg = j.error || '发送失败'; }
+            } catch (_) {}
+            upsertTransferTask({
+              id: localId,
+              percent: ok ? 100 : 0,
+              sentBytes: ok ? (file.size || 0) : 0,
+              status: ok ? 'completed' : 'error',
+              error: errMsg || (ok ? '' : `HTTP ${xhr.status}`),
+            });
+            resolve();
+          };
+          xhr.onerror = () => {
+            upsertTransferTask({ id: localId, status: 'error', error: '网络错误' });
+            resolve();
+          };
+          xhr.send(file);
+        });
+      }
+      if (currentPage === 'files' && state.connections.activeSlot === slot) {
+        setTimeout(() => loadFmFiles().catch(() => {}), 450);
+      }
+    }
+
+    (function initDragAndDrop() {
+      let currentHover = null;
+      const clearHover = () => {
+        if (currentHover) { currentHover.classList.remove('drop-over'); currentHover = null; }
+      };
+      window.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+          e.preventDefault();
+        }
+      });
+      window.addEventListener('drop', (e) => {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          e.preventDefault();
+        }
+      });
+      document.addEventListener('dragover', (e) => {
+        const zone = e.target.closest && e.target.closest('[data-drop-slot]');
+        if (!zone) { clearHover(); return; }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (currentHover !== zone) {
+          clearHover();
+          currentHover = zone;
+          zone.classList.add('drop-over');
+        }
+      });
+      document.addEventListener('dragleave', (e) => {
+        if (currentHover && (!e.relatedTarget || !currentHover.contains(e.relatedTarget))) {
+          clearHover();
+        }
+      });
+      document.addEventListener('drop', (e) => {
+        const zone = e.target.closest && e.target.closest('[data-drop-slot]');
+        clearHover();
+        if (!zone) return;
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (!files || !files.length) return;
+        e.preventDefault();
+        sendFilesToDevice(zone.getAttribute('data-drop-slot'), files);
+      });
+    })();
+
+    /* ===== 原子笔记连续互通 ===== */
+    state.notes = { books: [], notes: [], selectedBook: '__all__', selectedGuid: '', loaded: false, relay: null };
+
+    async function syncNotes(silent = false) {
+      const btn = document.getElementById('btnSyncNotes');
+      if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
+      try {
+        const res = await api('/api/notes/sync', 'POST', {});
+        state.notes.books = res.notebooks || res.books || [];
+        state.notes.notes = res.notes || [];
+        state.notes.loaded = true;
+        renderNoteBookList();
+        renderNotesList();
+      } catch (err) {
+        if (!silent) showToast(`笔记同步失败: ${err.message}`);
+        const el = document.getElementById('noteBookList');
+        if (el && !state.notes.loaded) {
+          el.innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '同步云端笔记'; }
+      }
+    }
+
+    function renderNoteBookList() {
+      const box = document.getElementById('noteBookList');
+      const sel = document.getElementById('noteBookSelect');
+      const books = state.notes.books || [];
+      if (sel) {
+        const cur = sel.value;
+        sel.innerHTML = '<option value="">默认笔记本</option>' + books.map((b) => `<option value="${escapeHtml(b.guid)}">${escapeHtml(b.nameNew || b.name || '未命名')}</option>`).join('');
+        if (cur && books.some((b) => b.guid === cur)) sel.value = cur;
+      }
+      if (!box) return;
+      const items = [{ guid: '__all__', name: `全部笔记 (${state.notes.notes.length})` }, ...books];
+      box.innerHTML = items.map((b) => `
+        <button class="note-book-btn ${state.notes.selectedBook === b.guid ? 'active' : ''}" onclick="selectNoteBook('${escapeHtml(b.guid)}')">
+          <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(b.nameNew || b.name || '未命名笔记本')}</span>
+        </button>
+      `).join('');
+    }
+
+    function selectNoteBook(bookGuid) {
+      state.notes.selectedBook = bookGuid;
+      renderNoteBookList();
+      renderNotesList();
+    }
+
+    function renderNotesList() {
+      const box = document.getElementById('notesListBox');
+      if (!box) return;
+      const q = (document.getElementById('noteSearchInput')?.value || '').trim().toLowerCase();
+      const filtered = (state.notes.notes || []).filter((n) => {
+        if (state.notes.selectedBook && state.notes.selectedBook !== '__all__' && n.noteBookGuid !== state.notes.selectedBook) return false;
+        if (q) {
+          const hay = `${n.titleText || n.title || ''} ${n.previewText || n.preview || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      if (!filtered.length) {
+        box.innerHTML = '<div class="empty">暂无匹配的笔记</div>';
+        return;
+      }
+      box.innerHTML = filtered.map((n) => {
+        const ts = Number(n.updateTime || n.contentUpdateTime || n.createTime || 0);
+        const timeStr = ts ? new Date(ts).toLocaleString() : '';
+        return `
+          <div class="note-card ${state.notes.selectedGuid === n.guid ? 'active' : ''}" onclick="openNoteDetail('${escapeHtml(n.guid)}')">
+            <div class="note-card-title">${escapeHtml(n.titleText || n.title || '无标题笔记')}</div>
+            <div class="note-card-sub">${escapeHtml(n.previewText || n.preview || '(空白)')}</div>
+            ${timeStr ? `<div class="note-card-meta">${escapeHtml(timeStr)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function openNoteDetail(guid) {
+      state.notes.selectedGuid = guid;
+      renderNotesList();
+      try {
+        const res = await api(`/api/notes/detail?guid=${encodeURIComponent(guid)}`);
+        const n = res.note || {};
+        document.getElementById('noteTitleInput').value = n.title || '';
+        const sel = document.getElementById('noteBookSelect');
+        if (sel && n.noteBookGuid !== undefined) sel.value = n.noteBookGuid || '';
+        const editor = document.getElementById('noteEditorBody');
+        if (editor) {
+          const raw = String(n.content || n.text || '');
+          if (/<[a-z][\s\S]*>/i.test(raw)) editor.innerHTML = raw;
+          else editor.innerText = raw;
+        }
+      } catch (err) {
+        showToast(`读取笔记详情失败: ${err.message}`);
+      }
+    }
+
+    function createNewNote() {
+      state.notes.selectedGuid = '';
+      document.getElementById('noteTitleInput').value = '';
+      document.getElementById('noteEditorBody').innerHTML = '';
+      renderNotesList();
+      document.getElementById('noteTitleInput').focus();
+    }
+
+    async function createNewNoteBook() {
+      const name = prompt('请输入新建笔记本名称：');
+      if (!name || !name.trim()) return;
+      try {
+        await api('/api/notes/notebook/create', 'POST', { name: name.trim() });
+        await syncNotes();
+      } catch (err) {
+        showToast(`新建笔记本失败: ${err.message}`);
+      }
+    }
+
+    async function saveCurrentNote() {
+      const title = (document.getElementById('noteTitleInput').value || '').trim();
+      const editor = document.getElementById('noteEditorBody');
+      const content = editor ? editor.innerHTML : '';
+      const noteBookGuid = document.getElementById('noteBookSelect')?.value || '';
+      try {
+        const res = await api('/api/notes/save', 'POST', {
+          guid: state.notes.selectedGuid || undefined,
+          title,
+          content,
+          noteBookGuid,
+        });
+        if (res.note && res.note.guid) state.notes.selectedGuid = res.note.guid;
+        showToast('笔记已保存并同步到 vivo 云端');
+        await syncNotes(true);
+      } catch (err) {
+        showToast(`保存笔记失败: ${err.message}`);
+      }
+    }
+
+    async function deleteCurrentNote() {
+      if (!state.notes.selectedGuid) return;
+      if (!confirm('确认删除当前笔记并同步到云端？')) return;
+      try {
+        await api('/api/notes/delete', 'POST', { guids: [state.notes.selectedGuid] });
+        createNewNote();
+        await syncNotes(true);
+      } catch (err) {
+        showToast(`删除笔记失败: ${err.message}`);
+      }
+    }
+
+    async function triggerNoteAction(action) {
+      const slot = document.getElementById('noteContSlotSelect')?.value || (state.connections && state.connections.activeSlot) || 'phone';
+      const st = document.getElementById('noteContStatus');
+      if (st) st.textContent = `已向 ${slotName(slot)} 发送请求 (${action})，请在设备端完成操作...`;
+      try {
+        const res = await api('/api/notes/take-action', 'POST', { slot, action });
+        const mediaList = Array.isArray(res.media) ? res.media : (res.data && res.data.mediaUrl ? [{ url: res.data.mediaUrl }] : []);
+        const docText = res.docText || (res.data && res.data.docText) || '';
+        if (st) st.textContent = `已完成设备采集 (${action})`;
+        const editor = document.getElementById('noteEditorBody');
+        if (editor && (mediaList.length || docText)) {
+          for (const m of mediaList) {
+            const mediaUrl = m.url || (m.mediaId ? `/api/notes/media/${m.mediaId}` : '');
+            if (!mediaUrl) continue;
+            const img = document.createElement('img');
+            img.src = mediaUrl;
+            img.alt = m.fileName || action;
+            editor.appendChild(document.createElement('br'));
+            editor.appendChild(img);
+          }
+          if (docText) {
+            const p = document.createElement('p');
+            p.textContent = docText;
+            editor.appendChild(p);
+          }
+          editor.appendChild(document.createElement('br'));
+          showToast('已从设备采集内容并插入笔记正文');
+        }
+      } catch (err) {
+        if (st) st.textContent = `连续互通失败: ${err.message}`;
+        showToast(`设备调用失败: ${err.message}`);
+      }
+    }
+
+    function renderNoteRelayBanner(relay) {
+      state.notes.relay = relay;
+      const banner = document.getElementById('noteRelayBanner');
+      if (!banner) return;
+      if (!relay || relay.open === false || !relay.guid) {
+        banner.classList.remove('on');
+        return;
+      }
+      document.getElementById('noteRelayTitle').textContent = `📱 ${slotName(relay.slot)} 正在查看笔记${relay.title ? `: ${relay.title}` : ''}`;
+      document.getElementById('noteRelaySub').textContent = `Note GUID: ${relay.guid} · 点击右侧在电脑接力打开`;
+      banner.classList.add('on');
+    }
+
+    async function openRelayNote() {
+      const relay = state.notes.relay;
+      if (!relay || !relay.guid) return;
+      openAppPage('notes');
+      if (!state.notes.loaded) await syncNotes(true);
+      await openNoteDetail(relay.guid);
+    }
+
+    /* ===== 日历同步 ===== */
+    state.calendar = {
+      year: new Date().getFullYear(),
+      month: new Date().getMonth(),
+      selectedDate: new Date().toISOString().slice(0, 10),
+      calendars: [],
+      events: [],
+      hiddenCalendars: new Set(),
+      loaded: false,
+      editingGuid: '',
+    };
+
+    function fmtDateYmd(ts) {
+      const d = new Date(Number(ts) || ts);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    async function syncCalendar(silent = false) {
+      const btn = document.getElementById('btnSyncCalendar');
+      if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
+      try {
+        const res = await api('/api/calendar/sync', 'POST', {});
+        state.calendar.calendars = res.calendars || [];
+        state.calendar.events = res.events || [];
+        state.calendar.loaded = true;
+        renderCalendarFilters();
+        renderCalendarMonth();
+      } catch (err) {
+        if (!silent) showToast(`日历同步失败: ${err.message}`);
+        renderCalendarMonth();
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '同步云端日历'; }
+      }
+    }
+
+    function renderCalendarFilters() {
+      const box = document.getElementById('calFilterChips');
+      if (!box) return;
+      const cals = state.calendar.calendars || [];
+      box.innerHTML = cals.map((c) => {
+        const id = c.guid || c.calendarId || c.id;
+        const hidden = state.calendar.hiddenCalendars.has(id);
+        return `<button class="sm ${hidden ? 'text' : 'tonal'}" onclick="toggleCalFilter('${escapeHtml(id)}')">${escapeHtml(c.displayName || c.name || '日历')}</button>`;
+      }).join('');
+    }
+
+    function toggleCalFilter(calId) {
+      if (state.calendar.hiddenCalendars.has(calId)) state.calendar.hiddenCalendars.delete(calId);
+      else state.calendar.hiddenCalendars.add(calId);
+      renderCalendarFilters();
+      renderCalendarMonth();
+    }
+
+    function shiftCalMonth(delta) {
+      const d = new Date(state.calendar.year, state.calendar.month + delta, 1);
+      state.calendar.year = d.getFullYear();
+      state.calendar.month = d.getMonth();
+      renderCalendarMonth();
+    }
+
+    function resetCalToday() {
+      const now = new Date();
+      state.calendar.year = now.getFullYear();
+      state.calendar.month = now.getMonth();
+      state.calendar.selectedDate = fmtDateYmd(now);
+      renderCalendarMonth();
+    }
+
+    function selectCalDay(ymd) {
+      state.calendar.selectedDate = ymd;
+      const d = new Date(ymd);
+      if (!Number.isNaN(d.getTime())) {
+        state.calendar.year = d.getFullYear();
+        state.calendar.month = d.getMonth();
+      }
+      renderCalendarMonth();
+    }
+
+    function getVisibleCalEvents() {
+      return (state.calendar.events || []).filter((e) => {
+        const cid = e.calendarId || e.calendarGuid || '';
+        return !cid || !state.calendar.hiddenCalendars.has(cid);
+      });
+    }
+
+    function renderCalendarMonth() {
+      const titleEl = document.getElementById('calMonthTitle');
+      const gridEl = document.getElementById('calMonthGrid');
+      if (!gridEl) return;
+      const { year, month, selectedDate } = state.calendar;
+      if (titleEl) titleEl.textContent = `${year} 年 ${month + 1} 月`;
+
+      const first = new Date(year, month, 1);
+      const startOffset = first.getDay();
+      const startDate = new Date(year, month, 1 - startOffset);
+      const todayStr = fmtDateYmd(Date.now());
+      const visibleEvents = getVisibleCalEvents();
+
+      const byDay = new Map();
+      for (const ev of visibleEvents) {
+        const k = fmtDateYmd(ev.dtStart);
+        if (!k) continue;
+        if (!byDay.has(k)) byDay.set(k, []);
+        byDay.get(k).push(ev);
+      }
+
+      const cells = [];
+      for (let i = 0; i < 42; i += 1) {
+        const cur = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
+        const ymd = fmtDateYmd(cur);
+        const cls = ['cal-cell'];
+        if (cur.getMonth() !== month) cls.push('other');
+        if (ymd === todayStr) cls.push('today');
+        if (ymd === selectedDate) cls.push('selected');
+        const list = byDay.get(ymd) || [];
+        const pills = list.slice(0, 3).map((ev) => `<div class="cal-ev-pill">${escapeHtml(ev.title || '(无主题)')}</div>`).join('');
+        const more = list.length > 3 ? `<div style="font-size:10px;color:var(--muted);">+${list.length - 3}</div>` : '';
+        cells.push(`<div class="${cls.join(' ')}" onclick="selectCalDay('${ymd}')"><div class="cal-day">${cur.getDate()}</div>${pills}${more}</div>`);
+      }
+      gridEl.innerHTML = cells.join('');
+      renderCalendarAgenda(byDay.get(selectedDate) || []);
+    }
+
+    function renderCalendarAgenda(dayEvents) {
+      const title = document.getElementById('calSelectedDayTitle');
+      const box = document.getElementById('calAgendaList');
+      if (title) title.textContent = `${state.calendar.selectedDate} 日程 (${dayEvents.length})`;
+      if (!box) return;
+      if (!dayEvents.length) {
+        const allVis = getVisibleCalEvents();
+        if (!allVis.length) {
+          box.innerHTML = `<div class="empty">${state.calendar.loaded ? '当前账号云端暂无日程记录' : '点击右上角「同步云端日历」拉取手机日程'}</div>`;
+          return;
+        }
+        const recent = [...allVis].sort((a, b) => Number(b.dtStart || 0) - Number(a.dtStart || 0)).slice(0, 8);
+        box.innerHTML = `<div class="hint" style="margin:0 0 8px;">当日暂无日程 · 本账号共有 ${allVis.length} 条日程，点击下方最近日程可快速跳转查看：</div>` + recent.map((ev) => {
+          const ymd = fmtDateYmd(ev.dtStart);
+          return `
+            <div class="device-item" style="cursor:pointer;" onclick="selectCalDay('${escapeHtml(ymd)}')">
+              <div style="min-width:0;">
+                <div class="device-name">${escapeHtml(ev.title || '(无主题)')}</div>
+                <div class="device-meta">${escapeHtml(ymd)}</div>
+              </div>
+              <button class="sm text">查看</button>
+            </div>
+          `;
+        }).join('');
+        return;
+      }
+      box.innerHTML = dayEvents.map((ev) => {
+        const st = ev.allDay ? '全天' : `${new Date(ev.dtStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${new Date(ev.dtEnd || ev.dtStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        return `
+          <div class="cal-agenda-card">
+            <div style="min-width:0;">
+              <div class="device-name">${escapeHtml(ev.title || '(无主题)')}</div>
+              <div class="device-meta">${escapeHtml(st)}${ev.location ? ` · 📍 ${escapeHtml(ev.location)}` : ''}</div>
+              ${ev.description ? `<div class="device-meta" style="margin-top:6px;">${escapeHtml(ev.description)}</div>` : ''}
+            </div>
+            <div class="row" style="justify-content:flex-end;">
+              <button class="sm" onclick="openCalEventModal('${escapeHtml(ev.guid || ev.id)}')">编辑</button>
+              <button class="sm danger" onclick="deleteCalEvent('${escapeHtml(ev.guid || ev.id)}')">删除</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function toDatetimeLocal(ts) {
+      const d = new Date(Number(ts) || Date.now());
+      const p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
+    function openCalEventModal(guid = '') {
+      state.calendar.editingGuid = guid || '';
+      const ev = guid ? (state.calendar.events || []).find((x) => (x.guid || x.id) === guid) : null;
+      document.getElementById('calModalHeading').textContent = ev ? '编辑日程' : '新建日程';
+      document.getElementById('calInputTitle').value = ev ? (ev.title || '') : '';
+      const baseDay = state.calendar.selectedDate || fmtDateYmd(Date.now());
+      document.getElementById('calInputStart').value = ev ? toDatetimeLocal(ev.dtStart) : `${baseDay}T09:00`;
+      document.getElementById('calInputEnd').value = ev ? toDatetimeLocal(ev.dtEnd || (Number(ev.dtStart) + 3600000)) : `${baseDay}T10:00`;
+      document.getElementById('calInputLoc').value = ev ? (ev.location || '') : '';
+      document.getElementById('calInputDesc').value = ev ? (ev.description || '') : '';
+      document.getElementById('calInputAllDay').checked = Boolean(ev && ev.allDay);
+      document.getElementById('calEventModal').classList.add('open');
+    }
+
+    function closeCalEventModal() { document.getElementById('calEventModal').classList.remove('open'); }
+
+    async function submitCalEvent() {
+      const title = document.getElementById('calInputTitle').value.trim();
+      if (!title) { showToast('请输入日程主题'); return; }
+      const dtStart = new Date(document.getElementById('calInputStart').value).getTime();
+      const dtEnd = new Date(document.getElementById('calInputEnd').value).getTime();
+      const payload = {
+        guid: state.calendar.editingGuid || undefined,
+        title,
+        dtStart: Number.isFinite(dtStart) ? dtStart : Date.now(),
+        dtEnd: Number.isFinite(dtEnd) ? dtEnd : (Date.now() + 3600000),
+        location: document.getElementById('calInputLoc').value.trim(),
+        description: document.getElementById('calInputDesc').value.trim(),
+        allDay: document.getElementById('calInputAllDay').checked,
+      };
+      try {
+        await api('/api/calendar/event/save', 'POST', payload);
+        closeCalEventModal();
+        showToast('日程已保存并同步');
+        await syncCalendar(true);
+      } catch (err) {
+        showToast(`保存日程失败: ${err.message}`);
+      }
+    }
+
+    async function deleteCalEvent(guid) {
+      if (!confirm('确认删除该日程并同步到 vivo 云端？')) return;
+      try {
+        await api('/api/calendar/event/delete', 'POST', { guid });
+        await syncCalendar(true);
+      } catch (err) {
+        showToast(`删除日程失败: ${err.message}`);
+      }
+    }
+
+    function exportCalendarIcs() {
+      window.open('/api/calendar/export.ics', '_blank');
+    }
+
+    /* ===== 录音机同步 ===== */
+    state.recorder = { category: 'all', items: [], filtered: [], loaded: false };
+
+    async function syncRecorder(silent = false) {
+      const btn = document.getElementById('btnSyncRecorder');
+      if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
+      try {
+        const res = await api('/api/recorder/sync', 'POST', {});
+        state.recorder.items = res.items || [];
+        state.recorder.loaded = true;
+        renderRecorderList();
+      } catch (err) {
+        if (!silent) showToast(`录音同步失败: ${err.message}`);
+        const tbody = document.getElementById('recListBody');
+        if (tbody && !state.recorder.loaded) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--md-error); padding:24px;">${escapeHtml(err.message)}</td></tr>`;
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '同步录音'; }
+      }
+    }
+
+    function switchRecCat(btn) {
+      document.querySelectorAll('#page-recorder .fm-tab').forEach((el) => el.classList.remove('active'));
+      btn.classList.add('active');
+      state.recorder.category = btn.getAttribute('data-rec-cat') || 'all';
+      renderRecorderList();
+    }
+
+    function renderRecorderList() {
+      const tbody = document.getElementById('recListBody');
+      if (!tbody) return;
+      const src = document.getElementById('recSourceFilter')?.value || 'all';
+      const cat = state.recorder.category || 'all';
+      const filtered = (state.recorder.items || []).filter((item) => {
+        if (src !== 'all' && item.source !== src) return false;
+        if (cat !== 'all' && item.category !== cat) return false;
+        return true;
+      });
+      state.recorder.filtered = filtered;
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">暂无匹配的录音记录（云端录音需登录账号，本地录音需先连接手机/平板并授予文件权限）</td></tr>';
+        return;
+      }
+      tbody.innerHTML = filtered.map((item, idx) => {
+        const fullName = slotName(item.slot || 'phone');
+        const shortSrc = item.source === 'cloud'
+          ? '云端'
+          : `${isPadSlot(item.slot || 'phone') ? '平板' : '手机'} · ${fullName.replace(/^.+?的\s*/, '')}`;
+        const srcBadge = item.source === 'cloud'
+          ? '<span class="tag ok" style="max-width:136px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:inline-flex;">云端</span>'
+          : `<span class="tag" style="max-width:136px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:inline-flex;" title="${escapeHtml(fullName)}">${escapeHtml(shortSrc)}</span>`;
+        const ts = item.modifiedAt || item.createTime || 0;
+        const t = ts ? new Date(Number(ts) || ts).toLocaleString() : '-';
+        const sz = item.size !== undefined ? item.size : (item.fileSize || 0);
+        const dlUrl = item.downloadUrl || item.streamUrl || (item.slot && item.filePath ? `/api/fm/download?slot=${encodeURIComponent(item.slot)}&path=${encodeURIComponent(item.filePath)}` : '');
+        const canPlay = Boolean(item.streamUrl || (item.slot && item.filePath));
+        return `
+          <tr>
+            <td>🎙 ${escapeHtml(item.title || item.fileName || '未命名录音')}</td>
+            <td>${srcBadge}</td>
+            <td>${escapeHtml(formatBytes(sz))}</td>
+            <td>${escapeHtml(t)}</td>
+            <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
+              <button class="sm primary" onclick="playRecording(${idx})" ${!canPlay ? 'disabled' : ''}>播放</button>
+              ${dlUrl ? `<button class="sm" onclick="downloadRecording(${idx})">下载</button>` : ''}
+              <button class="sm danger" onclick="deleteRecording(${idx})">删除</button>
+            </div></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function downloadRecording(idx) {
+      const item = (state.recorder.filtered || [])[idx];
+      if (!item) return;
+      if (item.slot && item.filePath) {
+        const name = item.fileName || item.title || 'recording.m4a';
+        const prevActive = state.connections && state.connections.activeSlot;
+        if (state.connections && item.slot) state.connections.activeSlot = item.slot;
+        fmDownload(item.filePath, name, item.size || item.fileSize || 0).finally(() => {
+          if (state.connections && prevActive) state.connections.activeSlot = prevActive;
+        });
+        return;
+      }
+      const dlUrl = item.downloadUrl || item.streamUrl || '';
+      if (dlUrl) window.open(dlUrl, '_blank');
+    }
+
+    function playRecording(idx) {
+      const item = (state.recorder.filtered || [])[idx];
+      if (!item) return;
+      const audio = document.getElementById('recAudioPlayer');
+      const titleEl = document.getElementById('recPlayerTitle');
+      const metaEl = document.getElementById('recPlayerMeta');
+      const transBox = document.getElementById('recTranscriptBox');
+      const url = item.streamUrl || (item.slot && item.filePath ? `/api/fm/download?slot=${encodeURIComponent(item.slot)}&path=${encodeURIComponent(item.filePath)}&inline=1` : '');
+      const sz = item.size !== undefined ? item.size : (item.fileSize || 0);
+      if (titleEl) titleEl.textContent = item.title || item.fileName || '录音回放';
+      if (metaEl) metaEl.textContent = `${item.source === 'cloud' ? 'vivo 云端' : slotName(item.slot || 'phone')} · ${formatBytes(sz)}`;
+      const formatTrans = (v) => {
+        if (!v) return '';
+        if (typeof v === 'string') return v;
+        if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : (x && (x.content || x.text || x.summary || JSON.stringify(x))) || '')).filter(Boolean).join('\n');
+        return JSON.stringify(v);
+      };
+      const transcript = formatTrans(item.transcript) || formatTrans(item.organizes) || formatTrans(item.recognizes);
+      if (transBox) {
+        if (transcript) {
+          transBox.style.display = 'block';
+          transBox.textContent = `转写 / 纪要：\n${transcript}`;
+        } else {
+          transBox.style.display = 'none';
+          transBox.textContent = '';
+        }
+      }
+      if (!url) { showToast('此条云端录音仅提供元数据/转写纪要，请在设备端查看音频'); return; }
+      if (audio) { audio.src = url; audio.play().catch(() => {}); }
+    }
+
+    async function deleteRecording(idx) {
+      const item = (state.recorder.filtered || [])[idx];
+      if (!item) return;
+      if (!confirm(`确认删除录音？\n${item.title || item.fileName}`)) return;
+      try {
+        await api('/api/recorder/delete', 'POST', {
+          source: item.source,
+          slot: item.slot,
+          filePath: item.filePath,
+          localId: item.localId,
+          guid: item.guid,
+        });
+        await syncRecorder(true);
+      } catch (err) {
+        showToast(`删除录音失败: ${err.message}`);
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>

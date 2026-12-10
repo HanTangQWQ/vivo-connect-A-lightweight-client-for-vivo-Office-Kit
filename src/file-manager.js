@@ -1,0 +1,1015 @@
+'use strict';
+
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const os = require('os');
+const path = require('path');
+
+function buildTarHeader(entryName, sizeBytes, mtimeMs = Date.now()) {
+  const safeName = String(entryName || 'file.bin').replace(/^\/+/, '');
+  const header = Buffer.alloc(512, 0);
+
+  const writeStr = (offset, maxLen, str) => {
+    const b = Buffer.from(String(str), 'utf8');
+    b.copy(header, offset, 0, Math.min(b.length, maxLen));
+  };
+  const writeOctal = (offset, len, val) => {
+    const s = Math.max(0, Number(val) || 0).toString(8).padStart(len - 1, '0');
+    writeStr(offset, len - 1, s.slice(-(len - 1)));
+    header[offset + len - 1] = 0;
+  };
+
+  writeStr(0, 100, safeName);
+  writeOctal(100, 8, 0o644);
+  writeOctal(108, 8, 0);
+  writeOctal(116, 8, 0);
+  writeOctal(124, 12, Math.max(0, Number(sizeBytes) || 0));
+  writeOctal(136, 12, Math.floor((Number(mtimeMs) || Date.now()) / 1000));
+  header.fill(0x20, 148, 156); // checksum field spaces before computing
+  header[156] = 0x30; // '0' regular file
+  writeStr(257, 6, 'ustar\0');
+  writeStr(263, 2, '00');
+
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += header[i];
+  const chk = sum.toString(8).padStart(6, '0');
+  writeStr(148, 6, chk);
+  header[154] = 0;
+  header[155] = 0x20;
+  return header;
+}
+
+/**
+ * Build an uncompressed POSIX USTAR TAR archive containing one file.
+ * Matches vivo pcsuite /upload/drop_file_to_phone?type=tar streaming upload format.
+ * @param {string} fileName
+ * @param {Buffer} contentBuf
+ * @returns {Buffer}
+ */
+function createSingleFileTar(fileName, contentBuf) {
+  const safeName = path.basename(String(fileName || 'file.bin'));
+  const data = Buffer.isBuffer(contentBuf) ? contentBuf : Buffer.from(contentBuf || '');
+  const header = buildTarHeader(safeName, data.length);
+  const rem = data.length % 512;
+  const padLen = rem === 0 ? 0 : 512 - rem;
+  const pad = Buffer.alloc(padLen, 0);
+  const eof = Buffer.alloc(1024, 0);
+  return Buffer.concat([header, data, pad, eof]);
+}
+
+function guessAudioMimeType(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  if (ext === '.m4a' || ext === '.mp4') return 'audio/mp4';
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.wav') return 'audio/wav';
+  if (ext === '.aac') return 'audio/aac';
+  if (ext === '.ogg' || ext === '.opus') return 'audio/ogg';
+  if (ext === '.flac') return 'audio/flac';
+  if (ext === '.amr') return 'audio/amr';
+  return 'application/octet-stream';
+}
+
+function normalizeFileItems(payload) {
+  if (!payload || typeof payload !== 'object') return [];
+  const d = payload.data !== undefined ? payload.data : payload;
+  if (Array.isArray(d)) return d;
+
+  // Real device format: { dataList: [ ...fileObjs ] } or grouped { dataList: [{ time: "今天", dataList: { "相机 | 图片": [...] } }] }
+  if (d && Array.isArray(d.dataList)) {
+    const flat = [];
+    for (const entry of d.dataList) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.fileName !== undefined || entry.savePath !== undefined) {
+        flat.push(entry);
+      } else if (entry.dataList && typeof entry.dataList === 'object') {
+        if (Array.isArray(entry.dataList)) {
+          flat.push(...entry.dataList);
+        } else {
+          for (const [groupName, groupItems] of Object.entries(entry.dataList)) {
+            if (Array.isArray(groupItems)) {
+              for (const item of groupItems) {
+                if (item && typeof item === 'object') {
+                  flat.push({
+                    ...item,
+                    _group: groupName,
+                    _timeGroup: entry.time || '',
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return flat;
+  }
+
+  if (d && Array.isArray(d.list)) return d.list;
+  if (d && Array.isArray(d.fileList)) return d.fileList;
+  if (d && Array.isArray(d.items)) return d.items;
+  if (d && Array.isArray(d.groupList)) {
+    const flat = [];
+    for (const grp of d.groupList) {
+      if (grp && Array.isArray(grp.list)) flat.push(...grp.list);
+      else if (grp && Array.isArray(grp.items)) flat.push(...grp.items);
+    }
+    return flat;
+  }
+  return [];
+}
+
+function _cleanInnerRoot(innerRoot) {
+  const cleaned = String(innerRoot || '/storage/emulated/0').trim().replace(/\/+$/, '');
+  return cleaned || '/storage/emulated/0';
+}
+
+function normalizeListPath(dirPath, innerRoot = '/storage/emulated/0') {
+  const root = _cleanInnerRoot(innerRoot);
+  const raw = String(dirPath || '').trim();
+  if (!raw || raw === '/') return '/';
+  const cleaned = raw.replace(/\/+$/, '');
+  if (!cleaned || cleaned === '/' || cleaned === root || root.startsWith(`${cleaned}/`)) {
+    return '/';
+  }
+  if (cleaned.startsWith(`${root}/`) || cleaned.startsWith('/storage/')) {
+    return cleaned;
+  }
+  if (cleaned.startsWith('/')) {
+    return `${root}${cleaned}`;
+  }
+  return `${root}/${cleaned}`;
+}
+
+function resolvePcReceiveDir(customDir = '') {
+  const explicit = String(customDir || '').trim();
+  if (explicit) {
+    return { saveDir: explicit, source: 'custom' };
+  }
+  try {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    const pcsuiteCfgPath = path.join(appData, 'pcsuite', 'config.json');
+    if (fs.existsSync(pcsuiteCfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(pcsuiteCfgPath, 'utf8'));
+      const rp = cfg && typeof cfg.receiveFilesPath === 'string' ? cfg.receiveFilesPath.trim() : '';
+      if (rp) {
+        return { saveDir: rp, source: 'pcsuite-config' };
+      }
+    }
+  } catch (_) {
+    // fallback to default Downloads\vivo办公套件
+  }
+  const downloadsBase = path.join(os.homedir(), 'Downloads');
+  return { saveDir: path.join(downloadsBase, 'vivo办公套件'), source: 'default' };
+}
+
+function sanitizeFileName(name) {
+  const base = path.basename(String(name || 'file.bin').replace(/\\/g, '/'));
+  return base.replace(/[\r\n<>:"/\\|?*\x00-\x1f]/g, '_') || `file_${Date.now()}.bin`;
+}
+
+function getUniqueSavePath(dir, rawFileName) {
+  const safeName = sanitizeFileName(rawFileName);
+  const parsed = path.parse(safeName);
+  let candidate = path.join(dir, safeName);
+  let idx = 1;
+  while (fs.existsSync(candidate) && idx < 9999) {
+    candidate = path.join(dir, `${parsed.name} (${idx})${parsed.ext}`);
+    idx += 1;
+  }
+  return candidate;
+}
+
+function isValidTarHeader(blk) {
+  if (!Buffer.isBuffer(blk) || blk.length < 512) return false;
+  const magic = blk.toString('ascii', 257, 262);
+  if (magic === 'ustar') return true;
+  let stored = parseInt(blk.toString('ascii', 148, 156).replace(/\0.*$/, '').trim(), 8);
+  if (Number.isNaN(stored)) return false;
+  let sum = 0;
+  for (let i = 0; i < 512; i += 1) {
+    sum += i >= 148 && i < 156 ? 32 : blk[i];
+  }
+  return sum === stored;
+}
+
+/**
+ * Parse POSIX USTAR / PAX / GNU LongName TAR stream chunk-by-chunk directly into disk files.
+ */
+async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName = '', totalBytesHint = 0, onChunk = () => {} }) {
+  fs.mkdirSync(saveDir, { recursive: true });
+
+  let buf = Buffer.alloc(0);
+  let mode = 'check_first'; // 'check_first' | 'tar_header' | 'tar_data' | 'tar_pad' | 'tar_meta' | 'raw_stream'
+  let entrySize = 0;
+  let remaining = 0;
+  let padRemaining = 0;
+  let metaType = '';
+  let metaChunks = [];
+  let pendingLongName = '';
+  let writeStream = null;
+  let tempPath = '';
+  let finalPath = '';
+  let rawBytesWritten = 0;
+  const savedFiles = [];
+
+  const parsePaxPath = (text) => {
+    for (const line of String(text || '').split('\n')) {
+      const sp = line.indexOf(' ');
+      if (sp > 0) {
+        const kv = line.slice(sp + 1);
+        if (kv.startsWith('path=')) return kv.slice(5);
+      }
+    }
+    return '';
+  };
+
+  const closeCurrentStream = async (commit = true) => {
+    if (!writeStream) return;
+    const ws = writeStream;
+    const tp = tempPath;
+    const fp = finalPath;
+    writeStream = null;
+    tempPath = '';
+    finalPath = '';
+    await new Promise((res, rej) => {
+      ws.on('error', rej);
+      ws.end(() => res());
+    });
+    if (commit && tp && fp) {
+      if (fs.existsSync(fp)) {
+        const alt = getUniqueSavePath(saveDir, path.basename(fp));
+        fs.renameSync(tp, alt);
+        savedFiles.push(alt);
+      } else {
+        fs.renameSync(tp, fp);
+        savedFiles.push(fp);
+      }
+    } else if (tp && fs.existsSync(tp)) {
+      fs.unlinkSync(tp);
+    }
+  };
+
+  const startEntryWrite = (nameStr, sizeNum) => {
+    const cleanTarget = getUniqueSavePath(saveDir, nameStr || fallbackFileName || 'vivo_file.bin');
+    finalPath = cleanTarget;
+    tempPath = path.join(saveDir, `.vivo_recv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}.download`);
+    writeStream = fs.createWriteStream(tempPath);
+    entrySize = sizeNum;
+    remaining = sizeNum;
+    padRemaining = (512 - (sizeNum % 512)) % 512;
+  };
+
+  const writeToStream = (chunk) =>
+    new Promise((res, rej) => {
+      if (!writeStream) return res();
+      if (writeStream.write(chunk)) return res();
+      writeStream.once('drain', res);
+      writeStream.once('error', rej);
+    });
+
+  try {
+    for await (const chunk of upstreamRes) {
+      if (mode === 'raw_stream') {
+        await writeToStream(chunk);
+        rawBytesWritten += chunk.length;
+        onChunk({ fileName: path.basename(finalPath), receivedBytes: rawBytesWritten, totalBytes: totalBytesHint || rawBytesWritten });
+        continue;
+      }
+
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+
+      while (buf.length > 0) {
+        if (mode === 'check_first') {
+          if (buf.length < 512) break;
+          if (isValidTarHeader(buf.subarray(0, 512))) {
+            mode = 'tar_header';
+          } else {
+            mode = 'raw_stream';
+            startEntryWrite(fallbackFileName || 'vivo_transfer.bin', totalBytesHint);
+            await writeToStream(buf);
+            rawBytesWritten += buf.length;
+            onChunk({ fileName: path.basename(finalPath), receivedBytes: rawBytesWritten, totalBytes: totalBytesHint || rawBytesWritten });
+            buf = Buffer.alloc(0);
+            break;
+          }
+        }
+
+        if (mode === 'tar_header') {
+          if (buf.length < 512) break;
+          const hdr = buf.subarray(0, 512);
+          buf = buf.subarray(512);
+          if (hdr.every((b) => b === 0)) {
+            pendingLongName = '';
+            continue;
+          }
+          const typeFlag = String.fromCharCode(hdr[156] || 0x30);
+          const rawName = hdr.toString('utf8', 0, 100).replace(/\0.*$/, '');
+          const prefix = hdr.toString('utf8', 345, 500).replace(/\0.*$/, '');
+          const sizeOct = hdr.toString('ascii', 124, 136).replace(/\0.*$/, '').trim();
+          const sizeVal = parseInt(sizeOct || '0', 8) || 0;
+
+          if (typeFlag === 'L' || typeFlag === 'x' || typeFlag === 'g') {
+            metaType = typeFlag;
+            metaChunks = [];
+            remaining = sizeVal;
+            padRemaining = (512 - (sizeVal % 512)) % 512;
+            mode = 'tar_meta';
+            continue;
+          }
+          if (typeFlag === '5') {
+            // Directory entry: ignore file write, skip any padding
+            pendingLongName = '';
+            continue;
+          }
+
+          const resolvedName = pendingLongName || (prefix ? `${prefix}/${rawName}` : rawName);
+          pendingLongName = '';
+          startEntryWrite(resolvedName, sizeVal);
+          if (sizeVal === 0) {
+            await closeCurrentStream(true);
+            mode = padRemaining > 0 ? 'tar_pad' : 'tar_header';
+          } else {
+            mode = 'tar_data';
+          }
+          continue;
+        }
+
+        if (mode === 'tar_meta') {
+          const take = Math.min(remaining, buf.length);
+          if (take > 0) {
+            metaChunks.push(buf.subarray(0, take));
+            buf = buf.subarray(take);
+            remaining -= take;
+          }
+          if (remaining === 0) {
+            const metaText = Buffer.concat(metaChunks).toString('utf8').replace(/\0+$/, '');
+            if (metaType === 'L') pendingLongName = metaText;
+            else if (metaType === 'x') {
+              const paxPath = parsePaxPath(metaText);
+              if (paxPath) pendingLongName = paxPath;
+            }
+            mode = padRemaining > 0 ? 'tar_pad' : 'tar_header';
+          }
+          continue;
+        }
+
+        if (mode === 'tar_data') {
+          const take = Math.min(remaining, buf.length);
+          if (take > 0) {
+            const slice = buf.subarray(0, take);
+            buf = buf.subarray(take);
+            remaining -= take;
+            rawBytesWritten += slice.length;
+            await writeToStream(slice);
+            onChunk({
+              fileName: path.basename(finalPath),
+              receivedBytes: rawBytesWritten,
+              totalBytes: totalBytesHint || entrySize || rawBytesWritten,
+            });
+          }
+          if (remaining === 0) {
+            await closeCurrentStream(true);
+            mode = padRemaining > 0 ? 'tar_pad' : 'tar_header';
+          }
+          continue;
+        }
+
+        if (mode === 'tar_pad') {
+          const skip = Math.min(padRemaining, buf.length);
+          buf = buf.subarray(skip);
+          padRemaining -= skip;
+          if (padRemaining === 0) {
+            mode = 'tar_header';
+          }
+        }
+      }
+    }
+
+    if (mode === 'check_first' && buf.length > 0) {
+      startEntryWrite(fallbackFileName || 'vivo_transfer.bin', totalBytesHint);
+      await writeToStream(buf);
+      rawBytesWritten += buf.length;
+      buf = Buffer.alloc(0);
+    }
+    await closeCurrentStream(true);
+    return { savedFiles, totalBytes: rawBytesWritten };
+  } catch (err) {
+    await closeCurrentStream(false).catch(() => {});
+    throw err;
+  }
+}
+
+function resolvePhysicalDir(dirPath, innerRoot = '/storage/emulated/0') {
+  const root = _cleanInnerRoot(innerRoot);
+  const raw = String(dirPath || '').trim();
+  if (!raw || raw === '/') return root;
+  const cleaned = raw.replace(/\/+$/, '');
+  if (!cleaned) return root;
+  if (cleaned === root || cleaned.startsWith(`${root}/`) || cleaned.startsWith('/storage/')) {
+    return cleaned;
+  }
+  if (cleaned.startsWith('/')) {
+    return `${root}${cleaned}`;
+  }
+  return `${root}/${cleaned}`;
+}
+
+/**
+ * HTTP/HTTPS client for vivo pcsuite phone file management on port 10380.
+ */
+class FileManagerClient {
+  _getInnerRoot(connector) {
+    return _cleanInnerRoot(connector && connector.deviceInfo && connector.deviceInfo.innerRoot);
+  }
+
+  _ensureConnected(connector) {
+    if (!connector || connector.status !== 'connected') {
+      throw new Error('请先连接手机或平板');
+    }
+  }
+
+  requestPermission(connector) {
+    this._ensureConnected(connector);
+    return new Promise((resolve) => {
+      let settled = false;
+      const onMsg = (text) => {
+        if (!text || !text.startsWith('FILE_MANAGER:')) return;
+        settled = true;
+        clearTimeout(timer);
+        connector.removeListener('ws-message', onMsg);
+        resolve({ granted: true, raw: text });
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        connector.removeListener('ws-message', onMsg);
+        resolve({ granted: true, timeout: true });
+      }, 2000);
+      connector.on('ws-message', onMsg);
+      connector.sendWsMessage('FILE_MANAGER:');
+    });
+  }
+
+  async listFiles(
+    connector,
+    { path: dirPath, type = 'REQUEST_POSTS_FILELIST', pageIndex = 0, pageNumber = 500, sortCondition, groupBy } = {}
+  ) {
+    this._ensureConnected(connector);
+    const defaultConfigByType = {
+      REQUEST_POSTS_ONE_MOTH_LIST: { data: '', sortCondition: 5, groupBy: 1 },
+      REQUEST_POSTS_IMAGELIST: { data: '', sortCondition: 5, groupBy: 1 },
+      REQUEST_POSTS_VIDEOLIST: { data: '', sortCondition: 5, groupBy: 0 },
+      REQUEST_POSTS_AUDIOLIST: { data: '', sortCondition: 5, groupBy: 0 },
+      REQUEST_POSTS_DOCSLIST: { data: '[PDF, DOC, XLS, PPT, TXT, VCF,IWORK,CAD, PSD, XMIND, 其他]', sortCondition: 5, groupBy: 0 },
+      REQUEST_POSTS_FILELIST: { data: '/', sortCondition: 0, groupBy: 0 },
+    };
+    const preset = defaultConfigByType[type] || defaultConfigByType.REQUEST_POSTS_FILELIST;
+    const isFileList = type === 'REQUEST_POSTS_FILELIST';
+    const innerRoot = this._getInnerRoot(connector);
+    const resolvedData = isFileList
+      ? normalizeListPath(dirPath, innerRoot)
+      : (dirPath !== undefined && dirPath !== '/' && dirPath !== '' ? dirPath : preset.data);
+
+    const perPage = Math.max(50, Number(pageNumber) || 500);
+    const startPage = Number(pageIndex) || 0;
+    const allItems = [];
+    let firstRaw = null;
+
+    for (let page = startPage; page < startPage + 4; page += 1) {
+      const body = {
+        category: '',
+        data: resolvedData,
+        fileCount: 0,
+        sortCondition: sortCondition !== undefined ? Number(sortCondition) : preset.sortCondition,
+        groupBy: groupBy !== undefined ? Number(groupBy) : preset.groupBy,
+        type,
+        pageIndex: page,
+        pageNumber: perPage,
+        versionTag: 1,
+      };
+      const res = await connector.probeEndpoint('/pc_file_manager/channel', 'POST', body);
+      if (page === startPage) firstRaw = res.data;
+      const batch = normalizeFileItems(res.data);
+      allItems.push(...batch);
+      const totalCount = res.data && res.data.data && Number(res.data.data.totalCount);
+      if (batch.length < perPage || (!Number.isNaN(totalCount) && allItems.length >= totalCount) || pageIndex !== 0) {
+        break;
+      }
+    }
+
+    return {
+      raw: firstRaw,
+      items: allItems,
+      resolvedPath: isFileList ? resolvedData : undefined,
+      innerRoot,
+    };
+  }
+
+  async searchFiles(connector, keyword, pageNumber = 100) {
+    this._ensureConnected(connector);
+    const qs = `key=${encodeURIComponent(String(keyword || '').trim())}&type=0&pageNumber=${pageNumber}&pageIndex=0&sortCondition=5`;
+    const res = await connector.probeEndpoint(`/pc_file_manager/global_search?${qs}`, 'GET');
+    return {
+      raw: res.data,
+      items: normalizeFileItems(res.data),
+    };
+  }
+
+  async createDirectory(connector, dirPath) {
+    this._ensureConnected(connector);
+    const targetPath = resolvePhysicalDir(dirPath, this._getInnerRoot(connector));
+    const qs = `path=${encodeURIComponent(targetPath)}`;
+    const res = await connector.probeEndpoint(`/pc_file_manager/create_directory?${qs}`, 'GET');
+    return res.data;
+  }
+
+  async renameFile(connector, oldPath, newName) {
+    this._ensureConnected(connector);
+    const res = await connector.probeEndpoint('/pc_file_manager/file_rename', 'POST', {
+      oldPath,
+      newName,
+      path: oldPath,
+    });
+    return res.data;
+  }
+
+  async deleteFiles(connector, paths) {
+    this._ensureConnected(connector);
+    const list = Array.isArray(paths) ? paths : [paths];
+    const res = await connector.probeEndpoint('/pc_file_manager/delete_info', 'POST', {
+      list,
+      bucketId: [],
+    });
+    return res.data;
+  }
+
+  streamDownload(connector, filePath, res, { inline = false, rangeHeader = '' } = {}) {
+    this._ensureConnected(connector);
+    const lib = connector.scheme === 'https' ? https : http;
+    const targetPath = `/download/down_files?path=${encodeURIComponent(filePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
+    const headers = {
+      newToken: connector.token || '',
+      'X-ES-HTTP-VERSION': '1',
+    };
+    if (rangeHeader) {
+      headers.Range = rangeHeader;
+    }
+    const reqOpts = {
+      hostname: connector.ip,
+      port: connector.port,
+      path: targetPath,
+      method: 'GET',
+      headers,
+      timeout: 60000,
+    };
+    if (connector.scheme === 'https') {
+      reqOpts.rejectUnauthorized = false;
+    }
+    const proxyReq = lib.request(reqOpts, (upstreamRes) => {
+      const fileName = path.basename(String(filePath || 'download.bin'));
+      const upstreamCt = upstreamRes.headers['content-type'];
+      const contentType =
+        upstreamCt && upstreamCt !== 'application/octet-stream'
+          ? upstreamCt
+          : inline
+            ? guessAudioMimeType(filePath)
+            : 'application/octet-stream';
+      const respHeaders = {
+        'Content-Type': contentType,
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      };
+      if (upstreamRes.headers['content-length']) respHeaders['Content-Length'] = upstreamRes.headers['content-length'];
+      if (upstreamRes.headers['content-range']) respHeaders['Content-Range'] = upstreamRes.headers['content-range'];
+      if (upstreamRes.headers['accept-ranges']) respHeaders['Accept-Ranges'] = upstreamRes.headers['accept-ranges'];
+      res.writeHead(upstreamRes.statusCode || 200, respHeaders);
+      upstreamRes.pipe(res);
+    });
+    proxyReq.on('error', (err) => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      } else {
+        res.end();
+      }
+    });
+    proxyReq.end();
+  }
+
+  /**
+   * Stream one or multiple files (local disk paths or in-memory buffers) as an uncompressed TAR archive
+   * to the target device with real-time byte-level progress callbacks.
+   */
+  async uploadFilesWithProgress(
+    connector,
+    { files = [], targetDir = '/Download/vivo办公套件', taskId = '', onProgress = () => {} } = {}
+  ) {
+    this._ensureConnected(connector);
+    if (!Array.isArray(files) || files.length === 0) {
+      throw new Error('请选择要发送的文件');
+    }
+
+    const id = String(taskId || crypto.randomUUID().replace(/-/g, ''));
+    const resolvedTargetDir = resolvePhysicalDir(targetDir, this._getInnerRoot(connector));
+
+    const prepared = [];
+    let totalRawBytes = 0;
+    let totalTarBytes = 1024; // 2x512 EOF blocks
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i] || {};
+      const safeName = path.basename(String(f.fileName || (f.filePath ? path.basename(f.filePath) : `file-${i + 1}.bin`)));
+      let size = 0;
+      let buffer = null;
+      let mtimeMs = Date.now();
+      if (f.filePath) {
+        const st = await fs.promises.stat(f.filePath);
+        if (!st.isFile()) {
+          throw new Error(`暂不支持直接发送文件夹: ${safeName}`);
+        }
+        size = st.size;
+        mtimeMs = st.mtimeMs || Date.now();
+      } else {
+        buffer = Buffer.isBuffer(f.buffer) ? f.buffer : Buffer.from(f.buffer || '');
+        size = buffer.length;
+      }
+      const rem = size % 512;
+      const padLen = rem === 0 ? 0 : 512 - rem;
+      totalRawBytes += size;
+      totalTarBytes += 512 + size + padLen;
+      prepared.push({
+        index: i,
+        fileName: safeName,
+        filePath: f.filePath || '',
+        buffer,
+        size,
+        padLen,
+        mtimeMs,
+      });
+    }
+
+    // Best-effort ensure destination directory exists on device (e.g. /storage/emulated/0/Download/vivo办公套件)
+    if (resolvedTargetDir !== this._getInnerRoot(connector)) {
+      await this.createDirectory(connector, resolvedTargetDir).catch(() => {});
+    }
+
+    const startedAt = Date.now();
+    onProgress({
+      id,
+      phase: 'preparing',
+      status: 'uploading',
+      fileName: prepared[0].fileName,
+      fileCount: prepared.length,
+      currentIndex: 0,
+      sentBytes: 0,
+      totalBytes: totalRawBytes,
+      percent: 0,
+      speedBps: 0,
+      targetDir: resolvedTargetDir,
+    });
+
+    await connector.probeEndpoint(`/pc_file_manager/drop_files_info?id=${id}`, 'POST', {
+      id,
+      dropFileItems: prepared.map((p, idx) => ({
+        index: prepared.length === 1 ? -1 : idx,
+        isDirectory: false,
+        fileName: p.fileName,
+        fileSize: p.size,
+        savePath: resolvedTargetDir,
+        date: Date.now(),
+        fileType: 0,
+        mimeType: '',
+        ifDuplicated: 'rename',
+      })),
+      totalSize: totalRawBytes,
+      totalCount: prepared.length,
+      screen_w: 0,
+      screen_h: 0,
+      x: 0,
+      y: 0,
+      type: 'TO_PC_FILE_MANAGER',
+      savePath: resolvedTargetDir,
+    });
+
+    const lib = connector.scheme === 'https' ? https : http;
+    return new Promise((resolve, reject) => {
+      const reqOpts = {
+        hostname: connector.ip,
+        port: connector.port,
+        path: `/upload/drop_file_to_phone?id=${id}&type=tar`,
+        method: 'POST',
+        headers: {
+          newToken: connector.token || '',
+          'X-ES-HTTP-VERSION': '1',
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': totalTarBytes,
+        },
+        timeout: 600000,
+      };
+      if (connector.scheme === 'https') {
+        reqOpts.rejectUnauthorized = false;
+      }
+
+      let failed = false;
+      const req = lib.request(reqOpts, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const rawText = Buffer.concat(chunks).toString('utf8');
+          let data = rawText;
+          try {
+            data = rawText ? JSON.parse(rawText) : {};
+          } catch (_) {
+            // keep raw text
+          }
+          onProgress({
+            id,
+            phase: 'done',
+            status: 'completed',
+            fileName: prepared.length === 1 ? prepared[0].fileName : `${prepared[0].fileName} 等 ${prepared.length} 个文件`,
+            fileCount: prepared.length,
+            currentIndex: prepared.length - 1,
+            sentBytes: totalRawBytes,
+            totalBytes: totalRawBytes,
+            percent: 100,
+            speedBps: Math.round((totalRawBytes * 1000) / Math.max(1, Date.now() - startedAt)),
+            targetDir: resolvedTargetDir,
+          });
+          resolve({ statusCode: res.statusCode, data, targetDir: resolvedTargetDir, fileCount: prepared.length, totalBytes: totalRawBytes });
+        });
+      });
+
+      const failReq = (err) => {
+        if (failed) return;
+        failed = true;
+        onProgress({
+          id,
+          phase: 'error',
+          status: 'error',
+          fileName: prepared[0].fileName,
+          fileCount: prepared.length,
+          sentBytes: 0,
+          totalBytes: totalRawBytes,
+          percent: 0,
+          targetDir: resolvedTargetDir,
+          error: err.message,
+        });
+        reject(err);
+      };
+
+      req.on('timeout', () => {
+        req.destroy(new Error('文件上传超时'));
+      });
+      req.on('error', failReq);
+
+      const writeChunk = (buf) =>
+        new Promise((resWrite, rejWrite) => {
+          if (failed) {
+            rejWrite(new Error('Upload aborted'));
+            return;
+          }
+          const ok = req.write(buf);
+          if (ok) resWrite();
+          else req.once('drain', resWrite);
+        });
+
+      (async () => {
+        let sentRaw = 0;
+        let lastEmitAt = 0;
+        const emitProgress = (file, force = false) => {
+          const now = Date.now();
+          if (!force && now - lastEmitAt < 80) return;
+          lastEmitAt = now;
+          const elapsedMs = Math.max(1, now - startedAt);
+          const percent = totalRawBytes > 0 ? Math.min(99, Math.round((sentRaw / totalRawBytes) * 100)) : 99;
+          onProgress({
+            id,
+            phase: 'uploading',
+            status: 'uploading',
+            fileName: file.fileName,
+            fileCount: prepared.length,
+            currentIndex: file.index,
+            sentBytes: sentRaw,
+            totalBytes: totalRawBytes,
+            percent,
+            speedBps: Math.round((sentRaw * 1000) / elapsedMs),
+            targetDir: resolvedTargetDir,
+          });
+        };
+
+        try {
+          for (const item of prepared) {
+            await writeChunk(buildTarHeader(item.fileName, item.size, item.mtimeMs));
+            if (item.filePath) {
+              const stream = fs.createReadStream(item.filePath, { highWaterMark: 65536 });
+              for await (const chunk of stream) {
+                await writeChunk(chunk);
+                sentRaw += chunk.length;
+                emitProgress(item);
+              }
+            } else if (item.buffer && item.buffer.length > 0) {
+              const step = 65536;
+              for (let off = 0; off < item.buffer.length; off += step) {
+                const slice = item.buffer.subarray(off, Math.min(item.buffer.length, off + step));
+                await writeChunk(slice);
+                sentRaw += slice.length;
+                emitProgress(item);
+              }
+            }
+            if (item.padLen > 0) {
+              await writeChunk(Buffer.alloc(item.padLen, 0));
+            }
+            emitProgress(item, true);
+          }
+          await writeChunk(Buffer.alloc(1024, 0));
+          req.end();
+        } catch (err) {
+          if (!req.destroyed) req.destroy(err);
+          failReq(err);
+        }
+      })();
+    });
+  }
+
+  async uploadFile(connector, { fileName, buffer, targetDir = '/' }) {
+    return this.uploadFilesWithProgress(connector, {
+      files: [{ fileName, buffer }],
+      targetDir,
+    });
+  }
+
+  /**
+   * Receive files pushed from phone (`FILE_TRANS_TAG`) via /pc_file_manager/download_info
+   * + streaming /pc_file_manager/download TAR/file extraction into PC saveDir.
+   */
+  async receiveFilesFromPhone(
+    connector,
+    items = [],
+    { saveDir = '', taskId = '', sourceType = 'FROM_PC_FILE_MANAGER', onProgress = () => {} } = {}
+  ) {
+    this._ensureConnected(connector);
+    const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
+    if (!list.length) {
+      throw new Error('手机端未提供有效的文件传输列表');
+    }
+
+    const id = String(taskId || crypto.randomUUID().replace(/-/g, ''));
+    const resolved = saveDir ? { saveDir, source: 'explicit' } : resolvePcReceiveDir();
+    const targetSaveDir = resolved.saveDir;
+    fs.mkdirSync(targetSaveDir, { recursive: true });
+
+    const downloadList = list.map((x) => x.path || x.filePath || x.savePath || '').filter(Boolean);
+    if (!downloadList.length) {
+      throw new Error('缺少手机端文件路径');
+    }
+    const totalBytes = list.reduce((sum, x) => sum + (Number(x.fileSize || x.size) || 0), 0);
+    const firstFileName = list[0].fileName || path.basename(downloadList[0]);
+    const displayFileName = list.length === 1 ? firstFileName : `${firstFileName} 等 ${list.length} 个文件`;
+
+    const startedAt = Date.now();
+    onProgress({
+      id,
+      direction: 'receive',
+      phase: 'preparing',
+      status: 'downloading',
+      fileName: displayFileName,
+      fileCount: list.length,
+      sentBytes: 0,
+      totalBytes,
+      percent: 0,
+      speedBps: 0,
+      targetDir: targetSaveDir,
+    });
+
+    try {
+      await connector.probeEndpoint(`/pc_file_manager/download_info?id=${id}`, 'POST', {
+        downloadList,
+        type: sourceType,
+        total: totalBytes,
+      });
+
+      const lib = connector.scheme === 'https' ? https : http;
+      const reqOpts = {
+        hostname: connector.ip,
+        port: connector.port,
+        path: `/pc_file_manager/download?id=${id}`,
+        method: 'GET',
+        headers: {
+          newToken: connector.token || '',
+          'X-ES-HTTP-VERSION': '1',
+        },
+        timeout: 600000,
+      };
+      if (connector.scheme === 'https') {
+        reqOpts.rejectUnauthorized = false;
+      }
+
+      const result = await new Promise((resolve, reject) => {
+        const req = lib.request(reqOpts, (upstreamRes) => {
+          if (upstreamRes.statusCode >= 400) {
+            upstreamRes.resume();
+            reject(new Error(`手机端拒绝传输或文件不存在 (HTTP ${upstreamRes.statusCode})`));
+            return;
+          }
+          const hdrLen = Number(upstreamRes.headers['content-length']) || 0;
+          const denom = totalBytes || hdrLen;
+          let lastEmit = 0;
+
+          extractTarResponseStream(upstreamRes, {
+            saveDir: targetSaveDir,
+            fallbackFileName: firstFileName,
+            totalBytesHint: denom,
+            onChunk: ({ fileName: curName, receivedBytes }) => {
+              const now = Date.now();
+              if (now - lastEmit < 100) return;
+              lastEmit = now;
+              const elapsedMs = Math.max(1, now - startedAt);
+              const pct = denom > 0 ? Math.min(99, Math.round((receivedBytes / denom) * 100)) : 50;
+              onProgress({
+                id,
+                direction: 'receive',
+                phase: 'downloading',
+                status: 'downloading',
+                fileName: list.length === 1 ? (curName || firstFileName) : displayFileName,
+                fileCount: list.length,
+                sentBytes: receivedBytes,
+                totalBytes: denom || receivedBytes,
+                percent: pct,
+                speedBps: Math.round((receivedBytes * 1000) / elapsedMs),
+                targetDir: targetSaveDir,
+              });
+            },
+          })
+            .then(resolve)
+            .catch(reject);
+        });
+        req.on('timeout', () => req.destroy(new Error('接收手机文件超时')));
+        req.on('error', reject);
+        req.end();
+      });
+
+      const finalBytes = Math.max(totalBytes, result.totalBytes || 0);
+      const okCount = (result.savedFiles && result.savedFiles.length) || list.length;
+      if (typeof connector.sendWsMessage === 'function') {
+        try {
+          connector.sendWsMessage(`TRANS_FILE_SUCCESS:${JSON.stringify({ successCount: okCount, id })}`);
+        } catch (_) {
+          // ignore WS close race after HTTP stream completion
+        }
+      }
+      onProgress({
+        id,
+        direction: 'receive',
+        phase: 'done',
+        status: 'completed',
+        fileName: displayFileName,
+        fileCount: list.length,
+        sentBytes: finalBytes,
+        totalBytes: finalBytes,
+        percent: 100,
+        speedBps: Math.round((finalBytes * 1000) / Math.max(1, Date.now() - startedAt)),
+        targetDir: targetSaveDir,
+        savedPaths: result.savedFiles,
+      });
+
+      return {
+        id,
+        saveDir: targetSaveDir,
+        savedPaths: result.savedFiles,
+        totalBytes: finalBytes,
+      };
+    } catch (err) {
+      if (typeof connector.sendWsMessage === 'function') {
+        try {
+          connector.sendWsMessage(`TRANS_FILE_FAIL:${JSON.stringify({ failCount: list.length, successCount: 0, failCode: 0, id })}`);
+        } catch (_) {}
+      }
+      onProgress({
+        id,
+        direction: 'receive',
+        phase: 'error',
+        status: 'error',
+        fileName: displayFileName,
+        fileCount: list.length,
+        sentBytes: 0,
+        totalBytes,
+        percent: 0,
+        targetDir: targetSaveDir,
+        error: err.message,
+      });
+      throw err;
+    }
+  }
+}
+
+module.exports = {
+  FileManagerClient,
+  createSingleFileTar,
+  extractTarResponseStream,
+  resolvePcReceiveDir,
+  getUniqueSavePath,
+  normalizeFileItems,
+  normalizeListPath,
+  resolvePhysicalDir,
+};

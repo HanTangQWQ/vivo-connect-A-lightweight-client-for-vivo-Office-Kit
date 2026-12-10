@@ -1,0 +1,698 @@
+'use strict';
+
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { extractH264Nalus, buildAvcCodecString } = require('./adb-mirror');
+
+const SCRCPY_VERSION = '5.0.1';
+const SCRCPY_DEVICE_JAR_PATH = '/data/local/tmp/scrcpy-server.jar';
+const PACKET_FLAG_SESSION = 1n << 63n;
+const PACKET_FLAG_CONFIG = 1n << 62n;
+const PACKET_FLAG_KEY_FRAME = 1n << 61n;
+
+/**
+ * Locate bundled scrcpy-server.jar (env override -> packaged resources/adb -> vendor/adb).
+ * @returns {string|null}
+ */
+function resolveScrcpyServerPath() {
+  if (process.env.VIVO_SCRCPY_SERVER_PATH && fs.existsSync(process.env.VIVO_SCRCPY_SERVER_PATH)) {
+    return process.env.VIVO_SCRCPY_SERVER_PATH;
+  }
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'adb', 'scrcpy-server.jar') : '',
+    path.resolve(__dirname, '..', 'vendor', 'adb', 'scrcpy-server.jar'),
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function encodeScrcpyKeycode({ action = 0, keycode = 0, repeat = 0, metastate = 0 } = {}) {
+  const buf = Buffer.allocUnsafe(14);
+  buf.writeUInt8(0, 0);
+  buf.writeUInt8(Number(action) & 0xff, 1);
+  buf.writeInt32BE(Number(keycode) | 0, 2);
+  buf.writeInt32BE(Number(repeat) | 0, 6);
+  buf.writeInt32BE(Number(metastate) | 0, 10);
+  return buf;
+}
+
+function encodeScrcpyText(text) {
+  let utf8 = Buffer.from(String(text || ''), 'utf8');
+  if (utf8.length > 300) {
+    utf8 = utf8.subarray(0, 300);
+  }
+  const buf = Buffer.allocUnsafe(5 + utf8.length);
+  buf.writeUInt8(1, 0);
+  buf.writeUInt32BE(utf8.length, 1);
+  utf8.copy(buf, 5);
+  return buf;
+}
+
+function encodeScrcpyTouch({
+  action = 0,
+  pointerId = -2n,
+  x = 0,
+  y = 0,
+  screenW = 1260,
+  screenH = 2800,
+  pressure = 0xffff,
+  actionButton = 0,
+  buttons = 0,
+} = {}) {
+  const buf = Buffer.allocUnsafe(32);
+  buf.writeUInt8(2, 0);
+  buf.writeUInt8(Number(action) & 0xff, 1);
+  buf.writeBigInt64BE(BigInt(pointerId), 2);
+  buf.writeInt32BE(Math.round(Number(x) || 0), 10);
+  buf.writeInt32BE(Math.round(Number(y) || 0), 14);
+  buf.writeUInt16BE(Math.max(1, Math.min(0xffff, Math.round(Number(screenW) || 1260))), 18);
+  buf.writeUInt16BE(Math.max(1, Math.min(0xffff, Math.round(Number(screenH) || 2800))), 20);
+  buf.writeUInt16BE(Math.max(0, Math.min(0xffff, Math.round(Number(pressure)))), 22);
+  buf.writeUInt32BE((Number(actionButton) || 0) >>> 0, 24);
+  buf.writeUInt32BE((Number(buttons) || 0) >>> 0, 28);
+  return buf;
+}
+
+function toFixedPointI16(val) {
+  const norm = Math.max(-1, Math.min(1, (Number(val) || 0) / 16));
+  const scaled = Math.round(norm * 32767);
+  return Math.max(-32768, Math.min(32767, scaled));
+}
+
+function encodeScrcpyScroll({ x = 0, y = 0, screenW = 1260, screenH = 2800, hscroll = 0, vscroll = 0, buttons = 0 } = {}) {
+  const buf = Buffer.allocUnsafe(21);
+  buf.writeUInt8(3, 0);
+  buf.writeInt32BE(Math.round(Number(x) || 0), 1);
+  buf.writeInt32BE(Math.round(Number(y) || 0), 5);
+  buf.writeUInt16BE(Math.max(1, Math.min(0xffff, Math.round(Number(screenW) || 1260))), 9);
+  buf.writeUInt16BE(Math.max(1, Math.min(0xffff, Math.round(Number(screenH) || 2800))), 11);
+  buf.writeInt16BE(toFixedPointI16(hscroll), 13);
+  buf.writeInt16BE(toFixedPointI16(vscroll), 15);
+  buf.writeUInt32BE((Number(buttons) || 0) >>> 0, 17);
+  return buf;
+}
+
+function encodeScrcpySetDisplayPower(on) {
+  return Buffer.from([10, on ? 1 : 0]);
+}
+
+/**
+ * Stateful binary video stream parser for scrcpy v5.0.1 (`send_dummy_byte=true`, `send_stream_meta=true`, `send_frame_meta=true`).
+ */
+class ScrcpyVideoParser {
+  constructor({ expectDummyByte = false, onMeta = () => {}, onFrame = () => {}, onError = () => {} } = {}) {
+    this.expectDummyByte = Boolean(expectDummyByte);
+    this.onMeta = typeof onMeta === 'function' ? onMeta : () => {};
+    this.onFrame = typeof onFrame === 'function' ? onFrame : () => {};
+    this.onError = typeof onError === 'function' ? onError : () => {};
+
+    this._buf = Buffer.alloc(0);
+    this._gotDummy = !this.expectDummyByte;
+    this._gotCodec = false;
+    this.codecId = 0;
+    this.sps = null;
+    this.pps = null;
+    this.codec = 'avc1.42e01f';
+  }
+
+  push(chunk) {
+    if (!Buffer.isBuffer(chunk) || chunk.length === 0) return;
+    this._buf = this._buf.length > 0 ? Buffer.concat([this._buf, chunk]) : Buffer.from(chunk);
+
+    if (!this._gotDummy) {
+      if (this._buf.length < 1) return;
+      this._buf = this._buf.subarray(1);
+      this._gotDummy = true;
+    }
+
+    if (!this._gotCodec) {
+      if (this._buf.length < 4) return;
+      this.codecId = this._buf.readUInt32BE(0);
+      this._buf = this._buf.subarray(4);
+      this._gotCodec = true;
+      if (this.codecId === 0 || this.codecId === 1) {
+        this.onError(new Error(`scrcpy 视频流被禁用或初始化失败 (code=${this.codecId})`));
+        return;
+      }
+    }
+
+    while (this._buf.length >= 12) {
+      const ptsAndFlags = this._buf.readBigUInt64BE(0);
+      const isSession = (ptsAndFlags & PACKET_FLAG_SESSION) !== 0n;
+      if (isSession) {
+        const width = this._buf.readUInt32BE(4);
+        const height = this._buf.readUInt32BE(8);
+        this._buf = this._buf.subarray(12);
+        if (width > 0 && height > 0) {
+          this.onMeta({ width, height });
+        }
+        continue;
+      }
+
+      const packetSize = this._buf.readUInt32BE(8);
+      if (packetSize > 32 * 1024 * 1024) {
+        this.onError(new Error(`scrcpy 视频包长度异常: ${packetSize}`));
+        return;
+      }
+      if (this._buf.length < 12 + packetSize) return;
+
+      const payload = Buffer.from(this._buf.subarray(12, 12 + packetSize));
+      this._buf = this._buf.subarray(12 + packetSize);
+
+      const isConfig = (ptsAndFlags & PACKET_FLAG_CONFIG) !== 0n;
+      const isKey = (ptsAndFlags & PACKET_FLAG_KEY_FRAME) !== 0n;
+      const { nalus, sps, pps, hasIdr } = extractH264Nalus(payload);
+      if (sps) {
+        this.sps = Buffer.from(sps);
+        this.codec = buildAvcCodecString(this.sps);
+      }
+      if (pps) {
+        this.pps = Buffer.from(pps);
+      }
+      if (isConfig) {
+        continue;
+      }
+
+      const effectiveKey = isKey || hasIdr;
+      let annexB = payload;
+      if (effectiveKey && this.sps && this.pps) {
+        const hasSpsHere = nalus.some((n) => n.type === 7);
+        const hasPpsHere = nalus.some((n) => n.type === 8);
+        if (!hasSpsHere || !hasPpsHere) {
+          const sc = Buffer.from([0x00, 0x00, 0x00, 0x01]);
+          annexB = Buffer.concat([sc, this.sps, sc, this.pps, payload]);
+        }
+      }
+
+      this.onFrame({
+        annexB,
+        isKey: effectiveKey,
+        nalus,
+        sps: this.sps,
+        pps: this.pps,
+        codec: this.codec,
+      });
+    }
+  }
+}
+
+function getFreeLocalPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * High-performance scrcpy-server v5.0.1 ADB mirror & control session (supports true hardware screen-off control).
+ */
+class ScrcpyMirrorSession {
+  constructor({
+    adbManager,
+    serial,
+    slot = 'phone',
+    deviceName = '',
+    adbMaxSize = 1920,
+    adbBitRate = 12000000,
+    fps = 60,
+    initialWidth = 1260,
+    initialHeight = 2800,
+    screenOff = false,
+    serverPath = null,
+    onFrame = () => {},
+    onMeta = () => {},
+    onLog = () => {},
+    onExit = () => {},
+  }) {
+    this.adbManager = adbManager;
+    this.serial = serial;
+    this.slot = slot;
+    this.deviceName = deviceName || serial;
+    this.adbMaxSize = Number(adbMaxSize) || 1920;
+    this.adbBitRate = Number(adbBitRate) || 12000000;
+    this.fps = Number(fps) || 60;
+    this.width = Number(initialWidth) || 1260;
+    this.height = Number(initialHeight) || 2800;
+    this.screenOff = Boolean(screenOff);
+    this._screenOffMode = this.screenOff ? 'scrcpy-power-off' : '';
+    this._savedDisplayState = null;
+    this.serverPath = serverPath || resolveScrcpyServerPath();
+
+    this.onFrame = onFrame;
+    this.onMeta = onMeta;
+    this.onLog = onLog;
+    this.onExit = onExit;
+
+    this.running = false;
+    this._scid = '';
+    this._localPort = 0;
+    this._proc = null;
+    this._videoSocket = null;
+    this._controlSocket = null;
+    this._parser = null;
+    this._reconfiguring = false;
+  }
+
+  _connectVideoWithRetry(port, maxAttempts = 50) {
+    return new Promise((resolve, reject) => {
+      let attempt = 0;
+      const tryOnce = () => {
+        if (!this.running) {
+          reject(new Error('scrcpy 会话已取消'));
+          return;
+        }
+        attempt += 1;
+        const sock = net.connect({ host: '127.0.0.1', port });
+        let gotDummy = false;
+        let settled = false;
+
+        const retryOrFail = (err) => {
+          if (settled) return;
+          settled = true;
+          sock.destroy();
+          if (attempt >= maxAttempts || !this.running) {
+            reject(err || new Error('连接 scrcpy-server 视频通道超时'));
+            return;
+          }
+          setTimeout(tryOnce, 120);
+        };
+
+        const timer = setTimeout(() => retryOrFail(new Error('scrcpy 握手超时')), 1200);
+
+        sock.once('data', (firstChunk) => {
+          clearTimeout(timer);
+          gotDummy = true;
+          settled = true;
+          resolve({ sock, firstChunk });
+        });
+        sock.once('error', (err) => {
+          clearTimeout(timer);
+          retryOrFail(err);
+        });
+        sock.once('close', () => {
+          clearTimeout(timer);
+          if (!gotDummy) retryOrFail(new Error('scrcpy 视频通道尚未就绪'));
+        });
+      };
+      tryOnce();
+    });
+  }
+
+  _connectControlSocket(port) {
+    return new Promise((resolve, reject) => {
+      const sock = net.connect({ host: '127.0.0.1', port });
+      const timer = setTimeout(() => {
+        sock.destroy();
+        reject(new Error('scrcpy 控制通道连接超时'));
+      }, 3000);
+      sock.once('connect', () => {
+        clearTimeout(timer);
+        resolve(sock);
+      });
+      sock.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+
+  async _launchServerAndConnect() {
+    if (!this.serverPath || !fs.existsSync(this.serverPath)) {
+      throw new Error('未找到 scrcpy-server.jar');
+    }
+    await this.adbManager.runAdb(['-s', this.serial, 'push', this.serverPath, SCRCPY_DEVICE_JAR_PATH], 15000);
+
+    const scidNum = crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff;
+    this._scid = scidNum.toString(16).padStart(8, '0');
+    this._localPort = await getFreeLocalPort();
+    await this.adbManager.runAdb(
+      ['-s', this.serial, 'forward', `tcp:${this._localPort}`, `localabstract:scrcpy_${this._scid}`],
+      5000
+    );
+
+    const serverArgs = [
+      '-s',
+      this.serial,
+      'shell',
+      `CLASSPATH=${SCRCPY_DEVICE_JAR_PATH}`,
+      'app_process',
+      '/',
+      'com.genymobile.scrcpy.Server',
+      SCRCPY_VERSION,
+      `scid=${this._scid}`,
+      'log_level=info',
+      'video=true',
+      'audio=false',
+      'video_codec=h264',
+      `max_size=${this.adbMaxSize}`,
+      `video_bit_rate=${this.adbBitRate}`,
+      `max_fps=${this.fps}`,
+      'tunnel_forward=true',
+      'control=true',
+      'stay_awake=true',
+      'clipboard_autosync=false',
+      'cleanup=true',
+      'power_on=true',
+      'send_dummy_byte=true',
+      'send_device_meta=false',
+      'send_stream_meta=true',
+      'send_frame_meta=true',
+    ];
+
+    this.onLog('info', `启动 scrcpy v${SCRCPY_VERSION} 内核 (${this.slot}): ${this.serial} [max=${this.adbMaxSize}, ${this.fps}FPS]`);
+    const stderrChunks = [];
+    const proc = spawn(this.adbManager.adbPath, serverArgs, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    this._proc = proc;
+
+    proc.stderr.on('data', (c) => stderrChunks.push(c));
+    proc.on('close', (code) => {
+      if (this._proc !== proc || this._reconfiguring) return;
+      this._proc = null;
+      if (this.running) {
+        const errMsg = Buffer.concat(stderrChunks).toString('utf8').trim();
+        this.stop();
+        this.onExit(errMsg || `scrcpy-server 已退出 (code=${code})`);
+      }
+    });
+    proc.on('error', (err) => {
+      if (this._proc !== proc || this._reconfiguring) return;
+      this._proc = null;
+      if (this.running) {
+        this.stop();
+        this.onExit(`scrcpy-server 启动失败: ${err.message}`);
+      }
+    });
+
+    const { sock: videoSocket, firstChunk } = await this._connectVideoWithRetry(this._localPort);
+    this._videoSocket = videoSocket;
+    const controlSocket = await this._connectControlSocket(this._localPort);
+    this._controlSocket = controlSocket;
+    controlSocket.on('data', () => {});
+    controlSocket.on('error', () => {});
+
+    const parser = new ScrcpyVideoParser({
+      expectDummyByte: true,
+      onMeta: ({ width, height }) => {
+        if (!this.running) return;
+        this.width = width;
+        this.height = height;
+        this.onMeta({
+          deviceName: this.deviceName,
+          width,
+          height,
+          codec: parser.codec,
+        });
+      },
+      onFrame: (frame) => {
+        if (!this.running) return;
+        this.onFrame(frame);
+      },
+      onError: (err) => {
+        if (!this.running || this._reconfiguring) return;
+        this.stop();
+        this.onExit(err.message);
+      },
+    });
+    this._parser = parser;
+    parser.push(firstChunk);
+
+    videoSocket.on('data', (chunk) => {
+      if (!this.running || this._videoSocket !== videoSocket) return;
+      parser.push(chunk);
+    });
+    videoSocket.on('close', () => {
+      if (this._videoSocket !== videoSocket || this._reconfiguring) return;
+      if (this.running) {
+        this.stop();
+        this.onExit('scrcpy 视频连接已断开');
+      }
+    });
+    videoSocket.on('error', (err) => {
+      if (this._videoSocket !== videoSocket || this._reconfiguring) return;
+      if (this.running) {
+        this.stop();
+        this.onExit(err.message);
+      }
+    });
+
+    if (this.screenOff) {
+      await this._captureDisplayState();
+      this._writeControl(encodeScrcpySetDisplayPower(false));
+      this._screenOffMode = 'scrcpy-power-off';
+      this.onLog('info', `已开启硬件熄屏控制 (${this.slot}): 物理屏幕已关闭，触控与投屏保持实时响应`);
+    }
+  }
+
+  async _safeShellGet(args) {
+    if (!this.adbManager || !this.serial) return '';
+    try {
+      const res = await this.adbManager.runAdb(['-s', this.serial, 'shell', ...args], 2500);
+      return String(res?.stdout || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async _captureDisplayState() {
+    if (!this.adbManager || !this.serial) return null;
+    const [floatRaw, sysBriRaw, sysModeRaw] = await Promise.all([
+      this._safeShellGet(['cmd', 'display', 'get-brightness']),
+      this._safeShellGet(['settings', 'get', 'system', 'screen_brightness']),
+      this._safeShellGet(['settings', 'get', 'system', 'screen_brightness_mode']),
+    ]);
+    const floatVal = Number.parseFloat(floatRaw);
+    const sysVal = Number.parseInt(sysBriRaw, 10);
+    const state = {
+      floatBrightness: Number.isFinite(floatVal) && floatVal > 0.001 && floatVal <= 1 ? floatVal : null,
+      sysBrightness: Number.isFinite(sysVal) && sysVal > 0 ? sysVal : null,
+      sysMode: sysModeRaw === '0' || sysModeRaw === '1' ? sysModeRaw : null,
+    };
+    this._savedDisplayState = state;
+    return state;
+  }
+
+  async _ensurePhysicalDisplayWake(savedState) {
+    if (!this.adbManager || !this.serial) return;
+    const currentRaw = await this._safeShellGet(['cmd', 'display', 'get-brightness']);
+    const currentVal = Number.parseFloat(currentRaw);
+    const brightnessZero = !Number.isFinite(currentVal) || currentVal <= 0.001;
+    const isPadSlot = /^pad/i.test(String(this.slot || ''));
+    if (!isPadSlot && !brightnessZero) {
+      return;
+    }
+
+    await this.adbManager.runAdb(['-s', this.serial, 'shell', 'cmd', 'display', 'power-off', '0'], 2500).catch(() => {});
+    await new Promise((r) => setTimeout(r, 100));
+    await this.adbManager.runAdb(['-s', this.serial, 'shell', 'cmd', 'display', 'power-reset', '0'], 2500).catch(() => {});
+    await this.adbManager.runAdb(['-s', this.serial, 'shell', 'input', 'keyevent', '224'], 2500).catch(() => {});
+
+    if (savedState && savedState.floatBrightness != null) {
+      await this.adbManager
+        .runAdb(['-s', this.serial, 'shell', 'cmd', 'display', 'set-brightness', String(savedState.floatBrightness)], 2500)
+        .catch(() => {});
+    } else if (savedState && savedState.sysBrightness != null) {
+      await this.adbManager
+        .runAdb(['-s', this.serial, 'shell', 'settings', 'put', 'system', 'screen_brightness', String(savedState.sysBrightness)], 2500)
+        .catch(() => {});
+    }
+    if (savedState && savedState.sysMode != null) {
+      await this.adbManager
+        .runAdb(['-s', this.serial, 'shell', 'settings', 'put', 'system', 'screen_brightness_mode', savedState.sysMode], 2500)
+        .catch(() => {});
+    }
+    this.onLog('info', `已执行 LCD 背光唤醒恢复 (${this.slot})`);
+  }
+
+  _writeControl(buf) {
+    if (!this._controlSocket || this._controlSocket.destroyed || !this._controlSocket.writable) {
+      return false;
+    }
+    try {
+      this._controlSocket.write(buf);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async start() {
+    this.running = true;
+    try {
+      await this._launchServerAndConnect();
+    } catch (err) {
+      this._teardownTransport();
+      this.running = false;
+      throw err;
+    }
+  }
+
+  async setScreenOff(enabled) {
+    const next = Boolean(enabled);
+    if (next) {
+      await this._captureDisplayState();
+    }
+    if (!this._writeControl(encodeScrcpySetDisplayPower(!next))) {
+      throw new Error('scrcpy 控制通道未就绪');
+    }
+    this.screenOff = next;
+    this._screenOffMode = next ? 'scrcpy-power-off' : '';
+    if (!next) {
+      const saved = this._savedDisplayState;
+      this._savedDisplayState = null;
+      await this._ensurePhysicalDisplayWake(saved);
+    }
+    this.onLog(
+      'info',
+      next
+        ? `已开启硬件熄屏控制 (${this.slot}): 物理屏幕已关闭，触控与投屏保持实时响应`
+        : `已恢复设备物理屏幕亮屏 (${this.slot})`
+    );
+    return { screenOff: this.screenOff, mode: this._screenOffMode };
+  }
+
+  async refreshOrientation() {
+    if (!this.running) return;
+    this._writeControl(Buffer.from([17])); // TYPE_RESET_VIDEO
+  }
+
+  async reconfigure({ adbMaxSize, adbBitRate, fps } = {}) {
+    if (adbMaxSize) this.adbMaxSize = Number(adbMaxSize);
+    if (adbBitRate) this.adbBitRate = Number(adbBitRate);
+    if (fps) this.fps = Number(fps);
+    if (!this.running) return;
+    this._reconfiguring = true;
+    this._teardownTransport();
+    try {
+      await this._launchServerAndConnect();
+    } finally {
+      this._reconfiguring = false;
+    }
+  }
+
+  sendControl(cmd) {
+    if (!cmd || typeof cmd !== 'object' || !this.running) return false;
+    const screenW = Math.max(1, Number(cmd.screen_width || this.width) || 1260);
+    const screenH = Math.max(1, Number(cmd.screen_height || this.height) || 2800);
+
+    if (cmd.type === 'mouse') {
+      const action = Number(cmd.action) || 0;
+      return this._writeControl(
+        encodeScrcpyTouch({
+          action,
+          pointerId: -2n,
+          x: cmd.point_x,
+          y: cmd.point_y,
+          screenW,
+          screenH,
+          pressure: action === 1 ? 0 : 0xffff,
+          actionButton: 0,
+          buttons: 0,
+        })
+      );
+    }
+
+    if (cmd.type === 'scroll') {
+      return this._writeControl(
+        encodeScrcpyScroll({
+          x: cmd.point_x,
+          y: cmd.point_y,
+          screenW,
+          screenH,
+          hscroll: cmd.hscroll || 0,
+          vscroll: cmd.vscroll || 0,
+          buttons: 0,
+        })
+      );
+    }
+
+    if (cmd.type === 'keycode') {
+      return this._writeControl(
+        encodeScrcpyKeycode({
+          action: Number(cmd.action) || 0,
+          keycode: Number(cmd.keycode) || 0,
+          repeat: 0,
+          metastate: Number(cmd.metastate) || 0,
+        })
+      );
+    }
+
+    if (cmd.type === 'text') {
+      if (!cmd.text) return false;
+      return this._writeControl(encodeScrcpyText(cmd.text));
+    }
+
+    return false;
+  }
+
+  _teardownTransport() {
+    if (this.screenOff && !this._reconfiguring) {
+      if (this._controlSocket && !this._controlSocket.destroyed && this._controlSocket.writable) {
+        try {
+          this._controlSocket.write(encodeScrcpySetDisplayPower(true));
+        } catch (_) {
+          // ignore
+        }
+      }
+      const saved = this._savedDisplayState;
+      this._savedDisplayState = null;
+      this._ensurePhysicalDisplayWake(saved).catch(() => {});
+    }
+    if (this._videoSocket) {
+      try {
+        this._videoSocket.destroy();
+      } catch (_) {}
+      this._videoSocket = null;
+    }
+    if (this._controlSocket) {
+      try {
+        this._controlSocket.destroy();
+      } catch (_) {}
+      this._controlSocket = null;
+    }
+    const proc = this._proc;
+    this._proc = null;
+    if (proc && !proc.killed) {
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+    if (this._localPort && this.adbManager && this.serial) {
+      const portToRemove = this._localPort;
+      this._localPort = 0;
+      this.adbManager.runAdb(['-s', this.serial, 'forward', '--remove', `tcp:${portToRemove}`], 2500).catch(() => {});
+    }
+  }
+
+  stop() {
+    if (!this.running && !this._proc && !this._videoSocket) return;
+    this.running = false;
+    this._teardownTransport();
+    this.screenOff = false;
+    this._screenOffMode = '';
+  }
+}
+
+module.exports = {
+  SCRCPY_VERSION,
+  resolveScrcpyServerPath,
+  encodeScrcpyKeycode,
+  encodeScrcpyText,
+  encodeScrcpyTouch,
+  encodeScrcpyScroll,
+  encodeScrcpySetDisplayPower,
+  ScrcpyVideoParser,
+  ScrcpyMirrorSession,
+};

@@ -1,0 +1,470 @@
+'use strict';
+
+const EventEmitter = require('events');
+const crypto = require('crypto');
+const http = require('http');
+const { generateToken, getLocalIpv4s } = require('./vivo-connector');
+
+const RES_CODE = {
+  SUCCESS: '000000',
+  FAILED: '000001',
+  CONNECT_BUSY: '000100',
+  NOT_FOUND_IP: '000101',
+};
+
+function readRawBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 1024 * 1024) {
+        reject(new Error('Callback body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function safeParseJson(str) {
+  if (!str || !String(str).trim()) return {};
+  try {
+    return JSON.parse(str);
+  } catch (_) {
+    return {};
+  }
+}
+
+/**
+ * Local HTTP callback server on 127.0.0.1:9199 matching Electron RequestHandlers.
+ * Receives vivoesService notifications when a phone discovers and initiates connection to the PC.
+ */
+class PcsuiteCallbackServer extends EventEmitter {
+  /**
+   * @param {object} opts
+   * @param {number} [opts.port]
+   * @param {import('./vivo-connector').VivoConnector} opts.connector
+   */
+  constructor({ port = 9199, connector = null, connectors = null } = {}) {
+    super();
+    this.port = port;
+    this.connector = connector;
+    this.connectors = connectors || (connector ? { phone: connector } : {});
+    this.server = null;
+    this.listening = false;
+    this.bindError = '';
+    this._wsSockets = new Set();
+  }
+
+  _getAllConnectors() {
+    const seen = new Set();
+    const list = [];
+    for (const c of Object.values(this.connectors || {})) {
+      if (c && !seen.has(c)) {
+        seen.add(c);
+        list.push(c);
+      }
+    }
+    if (this.connector && !seen.has(this.connector)) {
+      list.push(this.connector);
+    }
+    return list;
+  }
+
+  _getConnectorByType(deviceType = 'phone', { ip = '', bleId = '' } = {}) {
+    const all = this._getAllConnectors();
+    const ipStr = String(ip || '').trim();
+    const bleStr = String(bleId || '').trim();
+    if (bleStr) {
+      const byId = all.find((c) => {
+        const d = c.deviceInfo || {};
+        return c.connectedDeviceId === bleStr || d.phoneBleId === bleStr || d.mobileDeviceId === bleStr;
+      });
+      if (byId) return byId;
+    }
+    if (ipStr) {
+      const byIp = all.find((c) => c.ip === ipStr);
+      if (byIp) return byIp;
+    }
+    const isPad = String(deviceType || '').toLowerCase() === 'pad';
+    const baseKey = isPad ? 'pad' : 'phone';
+    const sameTypeIdle = Object.entries(this.connectors || {}).find(([slot, c]) => {
+      if (!c || c.status === 'connected' || c.status === 'connecting') return false;
+      const d = c.deviceInfo || {};
+      const slotIsPad = slot === 'pad' || slot.startsWith('pad-') || (d.deviceType || c.deviceType) === 'pad';
+      return slotIsPad === isPad;
+    });
+    if (sameTypeIdle) return sameTypeIdle[1];
+    if (this.connectors && this.connectors[baseKey]) return this.connectors[baseKey];
+    return this.connector || all[0] || null;
+  }
+
+  _log(level, message) {
+    this.emit('log', {
+      time: new Date().toISOString(),
+      level,
+      tag: '9199←',
+      message,
+    });
+  }
+
+  getStatus() {
+    return {
+      port: this.port,
+      listening: this.listening,
+      error: this.bindError,
+    };
+  }
+
+  _buildConnectStatusPayload(deviceType = 'phone') {
+    const target = this._getConnectorByType(deviceType);
+    const snap = target ? target.getSnapshot() : { status: 'disconnected' };
+    const isConnected = snap.status === 'connected';
+    const isBusy = snap.status === 'connecting' || isConnected;
+    return {
+      isConnectBusy: isBusy,
+      deviceType: (snap.deviceInfo && snap.deviceInfo.deviceType) || deviceType,
+      connectStatus: isConnected ? 'connected' : snap.status === 'connecting' ? 'connecting' : '',
+      connectType: isConnected ? 'nearby' : '',
+    };
+  }
+
+  async _handleRequest(req, res) {
+    const urlObj = new URL(req.url, 'http://127.0.0.1');
+    const pathname = urlObj.pathname;
+    const rawBody = await readRawBody(req);
+    const body = safeParseJson(rawBody);
+
+    const quietRoutes = new Set(['/bleQueryAll', '/networkQueryAll', '/RH2RF_PUSH_GATT_CLIENT_LIST']);
+    if (!quietRoutes.has(pathname)) {
+      this._log('info', `${req.method} ${req.url}${rawBody ? ` | ${rawBody.slice(0, 300)}` : ''}`);
+    }
+
+    const reply = (payload, statusCode = 200) => {
+      const json = JSON.stringify(payload);
+      res.writeHead(statusCode, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(json, 'utf8'),
+      });
+      res.end(json);
+    };
+
+    if (pathname === '/checkServerStatus') {
+      const reqType = urlObj.searchParams.get('deviceType');
+      const isConnected = reqType
+        ? Boolean(this._getConnectorByType(reqType) && this._getConnectorByType(reqType).status === 'connected')
+        : this._getAllConnectors().some((c) => c.status === 'connected');
+      reply({ code: RES_CODE.SUCCESS, data: 'ok', connectStatus: isConnected ? 1 : 0 });
+      return;
+    }
+
+    if (pathname === '/checkAuthStatus') {
+      reply({ code: RES_CODE.SUCCESS, data: 'ok' });
+      return;
+    }
+
+    if (pathname === '/pcDeviceInfo') {
+      const firstConn = this._getAllConnectors()[0];
+      reply({
+        code: RES_CODE.SUCCESS,
+        data: {
+          deviceId: (firstConn && firstConn.pcDeviceId) || '',
+          version: '7.0.6',
+        },
+      });
+      return;
+    }
+
+    if (pathname === '/isConnectBusy') {
+      const deviceType = urlObj.searchParams.get('deviceType') || body.deviceType || 'phone';
+      reply({ code: RES_CODE.SUCCESS, data: this._buildConnectStatusPayload(deviceType) });
+      return;
+    }
+
+    if (pathname === '/getConnectedDevices') {
+      const list = [];
+      for (const c of this._getAllConnectors()) {
+        const snap = c.getSnapshot();
+        if (snap && snap.status === 'connected') {
+          const info = snap.deviceInfo || {};
+          list.push({
+            deviceId: snap.connectedDeviceId || info.mobileDeviceId || '',
+            deviceName: info.mobileDeviceName || '',
+            deviceType: snap.deviceType || info.deviceType || 'phone',
+            ip: snap.ip || '',
+          });
+        }
+      }
+      reply({ code: RES_CODE.SUCCESS, data: list });
+      return;
+    }
+
+    if (pathname === '/getDeviceConnectStatus') {
+      const deviceId = String(urlObj.searchParams.get('deviceId') || body.deviceId || '').trim();
+      const isConnected = this._getAllConnectors().some((c) => {
+        const snap = c.getSnapshot();
+        return Boolean(
+          snap &&
+            snap.status === 'connected' &&
+            (!deviceId || snap.connectedDeviceId === deviceId || (snap.deviceInfo && snap.deviceInfo.mobileDeviceId === deviceId))
+        );
+      });
+      reply({ code: RES_CODE.SUCCESS, data: { isConnected } });
+      return;
+    }
+
+    if (pathname === '/disconnectDevice') {
+      const deviceId = String(urlObj.searchParams.get('deviceId') || body.deviceId || '').trim();
+      for (const c of this._getAllConnectors()) {
+        if (
+          c.status === 'connected' &&
+          (!deviceId || c.connectedDeviceId === deviceId || (c.deviceInfo && c.deviceInfo.mobileDeviceId === deviceId))
+        ) {
+          await c.disconnect(false);
+        }
+      }
+      reply({ code: RES_CODE.SUCCESS, data: {} });
+      return;
+    }
+
+    if (pathname === '/receiveIPToConnect') {
+      const phoneIp = String(body.phoneIp || '').trim();
+      if (!phoneIp) {
+        reply({ code: RES_CODE.NOT_FOUND_IP, data: 'not found phone ip' });
+        return;
+      }
+      const targetConn = this._getConnectorByType(body.deviceType || 'phone', {
+        ip: phoneIp,
+        bleId: body.bleId || '',
+      });
+      if (targetConn && targetConn.status === 'connecting') {
+        reply({ code: RES_CODE.SUCCESS, data: { connectRes: 1 } });
+        return;
+      }
+
+      const localIps = getLocalIpv4s();
+      const token = generateToken(localIps[0] || '127.0.0.1');
+      reply({ code: RES_CODE.SUCCESS, data: { connectRes: 3, token } });
+
+      setTimeout(() => {
+        this.emit('incoming-connect', {
+          source: 'receiveIPToConnect',
+          ip: phoneIp,
+          port: Number(body.port) || 10380,
+          token,
+          deviceName: body.deviceName || '',
+          deviceType: body.deviceType || 'phone',
+          bleId: body.bleId || '',
+          connectionId: body.connectionId || '',
+          raw: body,
+        });
+      }, 250).unref();
+      return;
+    }
+
+    if (pathname === '/nfcConection') {
+      const deviceType = body.deviceType || 'phone';
+      const statusPayload = this._buildConnectStatusPayload(deviceType);
+      reply({ code: RES_CODE.SUCCESS, data: statusPayload });
+
+      const deviceIp = String(body.deviceIp || '').trim();
+      if (deviceIp && !statusPayload.isConnectBusy) {
+        setTimeout(() => {
+          this.emit('incoming-connect', {
+            source: 'nfcConection',
+            ip: deviceIp,
+            port: 10380,
+            token: '',
+            deviceName: body.deviceName || '',
+            deviceType,
+            bleId: body.addr || '',
+            raw: body,
+          });
+        }, 250).unref();
+      }
+      return;
+    }
+
+    if (pathname === '/notifyConnection') {
+      const qIp = urlObj.searchParams.get('phoneIp') || body.phoneIp || '';
+      const ips = String(qIp).split(';').map((s) => s.trim()).filter(Boolean);
+      const remoteAddr = (req.socket && req.socket.remoteAddress) || '';
+      const matchV4 = remoteAddr.match(/(\d+\.\d+\.\d+\.\d+)/);
+      const phoneIp = ips[0] || (matchV4 ? matchV4[1] : '');
+      reply({ code: RES_CODE.SUCCESS, data: 'ok' });
+
+      if (phoneIp) {
+        setTimeout(() => {
+          this.emit('incoming-connect', {
+            source: 'notifyConnection',
+            ip: phoneIp,
+            port: 10380,
+            token: urlObj.searchParams.get('token') || body.token || '',
+            deviceName: urlObj.searchParams.get('deviceName') || body.deviceName || '',
+            deviceType: urlObj.searchParams.get('deviceType') || body.deviceType || 'phone',
+            raw: body,
+          });
+        }, 150).unref();
+      }
+      return;
+    }
+
+    if (pathname === '/connectDevice') {
+      const deviceId = String(body.deviceId || '').trim();
+      if (!deviceId) {
+        reply({ code: RES_CODE.FAILED, data: 'deviceId is required' });
+        return;
+      }
+      const eventId = String(body.eventId || '');
+      const requestSource = String(body.requestSource || '');
+      this._log('info', `收到 /connectDevice 请求: deviceId=${deviceId}, source=${requestSource}, eventId=${eventId}`);
+
+      if (this.listenerCount('connect-device-request') === 0) {
+        reply({ code: RES_CODE.SUCCESS, data: { code: 0, reason: '' } });
+        return;
+      }
+
+      const result = await new Promise((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve({ code: RES_CODE.FAILED, data: 'timeout' });
+          }
+        }, 35000);
+
+        const respond = ({ code = 0, reason = '' } = {}) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({ code: RES_CODE.SUCCESS, data: { code, reason } });
+        };
+
+        this.emit('connect-device-request', {
+          deviceId,
+          eventId,
+          requestSource,
+          raw: body,
+          respond,
+        });
+      });
+
+      reply(result);
+      return;
+    }
+
+    if (
+      [
+        '/RH2RF_PUSH_GATT_CLIENT_LIST',
+        '/bleQueryAll',
+        '/networkQueryAll',
+        '/queryAll',
+        '/SSDPQueryAll',
+        '/mtpDevicesUpdate',
+      ].includes(pathname)
+    ) {
+      if (pathname === '/RH2RF_PUSH_GATT_CLIENT_LIST' && Array.isArray(body) && body.length > 0) {
+        this._log('info', `收到 vivoesService 推送设备列表: ${body.length} 台`);
+      }
+      this.emit('pushed-devices', { route: pathname, payload: body });
+      reply({ code: RES_CODE.SUCCESS, data: 'ok' });
+      return;
+    }
+
+    reply({ code: RES_CODE.SUCCESS, data: 'ok' });
+  }
+
+  /**
+   * Bind 127.0.0.1:<port> (9199 by default). Resolves cleanly even on EADDRINUSE so UI can display status.
+   */
+  start() {
+    return new Promise((resolve) => {
+      const srv = http.createServer((req, res) => {
+        this._handleRequest(req, res).catch((err) => {
+          this._log('error', `处理 ${req.url} 异常: ${err.message}`);
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ code: RES_CODE.FAILED, data: err.message }));
+          }
+        });
+      });
+
+      this.server = srv;
+
+      srv.on('upgrade', (req, socket) => {
+        const wsKey = req.headers['sec-websocket-key'];
+        if (!wsKey) {
+          socket.destroy();
+          return;
+        }
+        const accept = crypto
+          .createHash('sha1')
+          .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+          .digest('base64');
+        const protoHeader = req.headers['sec-websocket-protocol'];
+        const lines = [
+          'HTTP/1.1 101 Switching Protocols',
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Accept: ${accept}`,
+        ];
+        if (protoHeader) {
+          lines.push(`Sec-WebSocket-Protocol: ${String(protoHeader).split(',')[0].trim()}`);
+        }
+        lines.push('', '');
+        socket.write(lines.join('\r\n'));
+        this._wsSockets.add(socket);
+        this._log('info', `WS IPC 已连接: ${req.url || '/'}`);
+        const cleanup = () => this._wsSockets.delete(socket);
+        socket.once('close', cleanup);
+        socket.once('error', cleanup);
+      });
+
+      srv.once('error', (err) => {
+        this.listening = false;
+        if (err.code === 'EADDRINUSE') {
+          this.bindError = `端口 ${this.port} 已被占用（可能官方 vivo 办公套件仍在后台运行，请先彻底退出托盘进程后重启本程序）`;
+        } else {
+          this.bindError = `端口 ${this.port} 监听失败: ${err.message}`;
+        }
+        this._log('warn', this.bindError);
+        resolve(this.getStatus());
+      });
+
+      srv.listen(this.port, '127.0.0.1', () => {
+        this.port = srv.address().port;
+        this.listening = true;
+        this.bindError = '';
+        this._log('info', `本地回调服务已就绪: http://127.0.0.1:${this.port}`);
+        resolve(this.getStatus());
+      });
+    });
+  }
+
+  stop() {
+    return new Promise((resolve) => {
+      this.listening = false;
+      for (const sock of this._wsSockets) {
+        if (!sock.destroyed) sock.destroy();
+      }
+      this._wsSockets.clear();
+      if (!this.server) {
+        resolve();
+        return;
+      }
+      if (typeof this.server.closeAllConnections === 'function') {
+        this.server.closeAllConnections();
+      }
+      this.server.close(() => {
+        this.server = null;
+        resolve();
+      });
+    });
+  }
+}
+
+module.exports = { PcsuiteCallbackServer, RES_CODE };

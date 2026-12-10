@@ -1,0 +1,31 @@
+# 依赖与打包产物
+node_modules/
+dist/
+out/
+build/
+
+# 日志、缓存与临时文件
+*.log
+npm-debug.log*
+logs/
+tmp/
+temp/
+.cache/
+
+# 账号凭据与本地敏感配置
+.env
+.env.*
+*.key
+*.pem
+*account*.json
+!package.json
+!package-lock.json
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

@@ -201,15 +201,29 @@ start.bat
 # 回归测试（36 项：连接握手、v7.2.1 鉴权、投屏、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、剪贴板、文件、笔记、日历、录音等）
 npm test
 
-# 打包 Windows x64 免安装版本
+# 打包 Windows x64 免安装运行目录
 npm run pack
+
+# 打包 GitHub 公开 Release 压缩包（自动清理官方闭源二进制，保留 scrcpy-server.jar 并附带 setup-components.ps1 + .sha256）
+npm run pack:release
+
+# 打包包含全部官方组件的完整绿色版压缩包（仅建议用于个人备份或私有分发）
+npm run pack:release:full
+
+# 可选参数：跳过重新编译直接使用现有 dist/，或自定义发布版本号
+npm run pack:release -- --skip-build --tag=v0.2.0
+npm run pack:release:full -- --skip-build --tag=v0.2.0
 ```
 
 产物：
 
 ```text
 dist/vivo-connect-win32-x64/vivo-connect.exe
+release/vivo-connect-<tag>-win32-x64-nobin.zip (+ .sha256)
+release/vivo-connect-<tag>-win32-x64-full.zip  (+ .sha256)
 ```
+
+> `pack:release` / `pack:release:full` 会自动结束占用 `dist/vivo-connect-win32-x64/` 的客户端及辅助进程（以及位于 `dist/` 内的内置 `vivoesService_x64.exe`）后再打包，避免文件锁定错误。
 
 打包脚本会从 `../pcsuite` 复制精简组件到 `resources/`，并校验以下文件存在：
 

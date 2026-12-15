@@ -21,7 +21,9 @@
     "start": "electron .",
     "serve": "node src/server.js --open",
     "test": "node test/protocol.test.js",
-    "pack": "node scripts/build-exe.js"
+    "pack": "node scripts/build-exe.js",
+    "pack:release": "node scripts/pack-release.js",
+    "pack:release:full": "node scripts/pack-release.js --full"
   },
   "dependencies": {
     "qrcode": "^1.5.4"

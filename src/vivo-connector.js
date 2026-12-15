@@ -759,11 +759,12 @@ class VivoConnector extends EventEmitter {
     this._log('info', 'WS→', msg);
   }
 
-  async probeEndpoint(reqPath, method = 'POST', body = {}) {
+  async probeEndpoint(reqPath, method = 'POST', body = {}, opts = {}) {
     if (this.status !== 'connected' && !this.ip) {
       throw new Error('请先连接手机或平板');
     }
     const safePath = reqPath.startsWith('/') ? reqPath : `/${reqPath}`;
+    const timeout = Number(opts && opts.timeout) || 5000;
     const res = await this.requestJson({
       scheme: this.scheme,
       ip: this.ip,
@@ -776,7 +777,7 @@ class VivoConnector extends EventEmitter {
         Connection: 'keep-alive',
       },
       body: method.toUpperCase() === 'GET' ? null : body,
-      timeout: 5000,
+      timeout,
     });
     this._log('info', 'PROBE', `${method.toUpperCase()} ${safePath} -> [${res.statusCode}] ${JSON.stringify(res.data)}`);
     if (safePath === '/base-info' && res.data && res.data.code === '0000' && res.data.data) {

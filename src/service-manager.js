@@ -54,6 +54,16 @@ class VivoEsServiceManager {
       }
       return { running: true, mode: this.mode, adapter };
     }
+    if (adapter && adapter.serviceReachable && !adapter.available) {
+      if (this.mode !== 'bundled') {
+        this.mode = 'external';
+      }
+      onLog(
+        'warn',
+        `检测到外部 vivoesService 在线但鉴权未通过 (${adapter.authError || adapter.error || '401'})，跳过内置服务拉起`
+      );
+      return { running: true, mode: this.mode, adapter, error: adapter.error };
+    }
 
     if (!this.exePath || !fs.existsSync(this.exePath)) {
       this.mode = 'none';

@@ -1,12 +1,12 @@
 # vivo 轻连（vivo-connect-v1）
 
-基于 vivo 办公套件（`pcsuite` v7.0.6）协议研究实现的轻量桌面客户端原型：**Electron + 本地 Node.js HTTP/WS 服务**，支持多台手机 / 平板并发互联，把投屏、扩展屏、剪贴板、文件互传、笔记 / 日历 / 录音同步集中在一个 Material You 风格的界面里。借助AI，实现了分设备剪贴板同步；打开软件不再自动开启wifi蓝牙；实现了adb低延迟的手机和平板端投屏；支持双设备同时投屏与息屏操作；投屏画质帧率调整，实现了手机端调用原生接口进行屏幕拓展，同时保留了官方的投屏拓展模式。
+基于 vivo 办公套件（`pcsuite` v7.0.6 / v7.2.1）协议研究实现的轻量桌面客户端：**Electron + 本地 Node.js HTTP/WS 服务**，支持多台手机 / 平板并发互联，把投屏、手机端电脑模式、扩展屏、共享摄像头、键鼠协同、任务接力、剪贴板、文件互传与原子笔记 / 日历 / 录音同步集中在一个 Material You 风格的界面里。相比官方套件，不再启动后台常驻与强制开机自启，实现了双端分设备剪贴板同步、ADB 低延迟平板与手机并发投屏、LCD 熄屏背光恢复、手机屏幕扩展、v7.2.1 系统服务鉴权兼容以及原子笔记 OriginOS 富文本/连续互通。
 
 - 本文件：应用的使用与开发说明。
 - 协议分析、端口与报文格式的完整记录见 [`docs/protocol.md`](docs/protocol.md)。
 
 > 本项目仅用于协议研究与个人学习，与 vivo 官方无关。
-> 本项目目前非常不完善，仅适用于作为vivo 办公套件中实现电脑手机端互联的资料参考...
+> 本项目仍处于持续完善阶段，可作为 vivo 办公套件跨端互联协议与桌面端实现的参考。
 
 ---
 
@@ -14,82 +14,101 @@
 
 | 模块 | 说明 |
 | :--- | --- |
-| 多设备连接 | 以 `phone` / `pad` 为主通道，后续同类型设备自动分配 `phone_N` / `pad_N` 设备键，可同时连接任意多台设备 |
-| 连接方式 | 同账号自动预连接、扫码连接、USB（ADB）、局域网 SSDP / BLE 扫描、无线 ADB 配对 |
+| 多设备连接 | 以 `phone` / `pad` 为主通道，后续同类型设备自动分配 `phone-2` / `pad-2` 等动态槽位，可同时连接多台手机与平板 |
+| 连接方式 & v7.2.1 兼容 | 同账号自动预连接、扫码连接、USB（ADB）、局域网 SSDP / BLE 扫描、无线 ADB 配对；内置 `vivoes-auth` 命名管道与签名鉴权，兼容官方 v7.2.1 `vivoesService_x64.exe` |
 | ADB 通道 | 自动识别并标注「有线 ADB / 无线 ADB」；同一台设备两条通道同时在线时默认优先有线，可在连接中心手动切换，切换时无缝重启投屏会话 |
-| 投屏 | 三种引擎：WebCodecs（`10381` 官方通道，硬解优先，失败自动软解）、ADB 低延迟（scrcpy / screenrecord）、原生 `vivoScreen.exe`；支持画质 / 帧率调节、投屏熄屏，每台设备独立窗口 |
+| 投屏 | 三种引擎：WebCodecs（`10381` 官方通道，硬解优先，失败自动软解）、ADB 低延迟（`scrcpy-server` v5.0.1 / `screenrecord`）、原生 `vivoScreen.exe`；支持画质 / 帧率调节、OLED/LCD 兼容投屏熄屏，每台设备独立窗口 |
+| 手机端电脑模式 | 仅限手机端，封装 `PCMode.exe` 与 `pc_mode_authrity` 授权握手，在设置中支持切换声音输出设备（电脑/手机）与文件打开方式（每次询问/优先电脑应用/优先手机打开） |
+| 扩展屏 | 调用 `VivoExtScreen.exe` 生成 Windows 虚拟显示器，支持平板及手机扩展；受驱动单实例限制，同一时间仅 1 台设备扩展，切换时自动接管 |
+| 任务接力 | 支持来电接力（WebCodecs AAC-ADTS 通话语音）、验证码识别与自动复制、应用通知图标缓存与同账号手机/平板聚合去重、截图与拍照图片接力；提供独立悬浮弹窗、分设备接力开关及单条/批量清空记录 |
+| 键鼠协同 | 封装 `vivorelay.exe`（`:8904`）与 `:9199` 全双工 WS，支持平板跨屏键鼠移动、屏幕位置拖拽排列及与 `:10380` 剪贴板的互斥切换（自动隐藏不支持的手机端入口） |
+| 共享摄像头 | 封装 `vCamera.exe` 与 DirectShow 虚拟摄像头驱动（`vivo办公套件摄像头`），支持前后置及多镜头、1080P/720P（及 4K）、60/30 FPS、三档码率、水平镜像、暂停/恢复、驱动一键安装与客户端实时预览 |
 | 快捷组合 | 「全部在线设备同时投屏」「手机投屏 + 平板扩展」「平板投屏 + 手机扩展」，投屏部分自动按 **ADB → WebCodecs → 原生 vivoScreen** 降级 |
-| 扩展屏 | 调用 `VivoExtScreen.exe` 生成 Windows 虚拟显示器；受驱动单实例限制，同一时间仅 1 台设备扩展，切换时自动接管 |
-| 剪贴板 | 每台设备独立开关、多设备之间跨端转发、手动「推送到设备 / 推送电脑剪贴板」，带防回环去重，成功时绿色提示 |
-| 文件管理 | 列表 / 上传 / 下载 / 新建目录 / 重命名 / 删除 / 搜索，支持拖拽文件到设备行或导航项直接发送到 `/Download/vivo办公套件`，带传输进度 |
-| 电脑接收文件 | 手机 → 电脑的文件接收目录与进度推送 |
-| 笔记 / 日历 / 录音 | 与原「原子笔记」等设备端应用同步，日历支持导出 `.ics`，录音支持双来源同步与内联播放 |
-| 账号 | vivo 账号登录（内嵌登录窗口自动捕获登录态） |
-| 其他 | 深 / 浅色主题、实时协议日志页、显示设置快捷入口（打开 Windows 设置 → 系统 → 屏幕） |
+| 剪贴板 | 每台设备独立开关、多设备之间跨端转发、手动「推送到设备 / 推送电脑剪贴板」，带防回环去重 |
+| 文件管理与互传 | 目录浏览/实时刷新（`UPDATE_STORAGE:` 联动 + 文件夹置顶排序）/上传/下载/新建目录/重命名/删除/全局搜索；支持拖拽直接发送到 `/Download/vivo办公套件`，以及监听 `FILE_TRANS_TAG:` 自动接收手机回传文件并反馈 `TRANS_FILE_SUCCESS` |
+| 原子笔记 | 支持官方云端分类、OriginOS 富文本渲染与编辑（图标/分隔线/高亮/颜色/涂鸦/手写 `.hdw` 图层预览/`206 Range` 音频试听）、独立窗口编辑、双向保存删除，以及「调用设备」连续互通（拍照插入、文档扫描、手机涂鸦、设备相册） |
+| 日历同步 | 提供月视图 / 周视图时间轴 / 日程列表三视图、中国农历/节日/二十四节气、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
+| 录音机同步 | 同时整合 vivo 云端录音（含转写/纪要）与已连接设备 `/Recordings/Record` 直读扫描，支持 HTTP `206 Range` 在线试听与删除 |
+| 账号与外观 | vivo 账号登录（内嵌登录窗口自动捕获登录态）、可滚动侧边栏与固定左下角设置入口、深/浅色主题、实时协议日志页、Windows 显示设置快捷入口 |
 
 ---
 
 ## 架构与端口
 
-```
+```text
 Electron 主进程 (electron/main.js)
-  ├─ 主窗口  ──► http://127.0.0.1:18380        首页 / 连接中心 / 文件 / 笔记 / 日历 / 录音 / 日志
-  ├─ 投屏窗口 ─► http://127.0.0.1:18380/mirror.html?slot=...
-  └─ 登录窗口 ─► vivo passport 页面（preload 捕获 openId / token）
+  ├─ 主窗口     ──► http://127.0.0.1:18380          首页 / 连接中心 / 文件 / 笔记 / 日历 / 录音 / 共享摄像头 / 任务接力 / 日志
+  ├─ 投屏窗口   ──► http://127.0.0.1:18380/mirror.html?slot=...
+  ├─ 接力弹窗   ──► http://127.0.0.1:18380/relay-popup.html
+  ├─ 独立笔记窗 ──► 独立原子笔记编辑窗口
+  └─ 登录窗口   ──► vivo passport 页面（preload 捕获 openId / token）
 
 本地服务 (src/server.js，createAppServer)
-  ├─ HTTP + SSE  :18380  应用 API 与事件推送
-  ├─ HTTP + WS   :9199   官方组件回调 / vivoScreen / VivoExtScreen 通信
-  ├─ RPC         :9197   vivoesService（扫描、预连接、账号同步）
-  ├─ 设备控制     :10380  设备侧 HTTP/WSS 会话
-  └─ 投屏流       :10381  设备侧投屏端口（WebCodecs）
+  ├─ HTTP + SSE  :18380                         应用 API 与事件推送
+  ├─ HTTP + WS   :9199                          官方组件回调（含 Filters.dll 摄像头唤醒）与子进程 WS IPC Hub
+  ├─ HTTP + Pipe :9200 / \\.\pipe\vivo_auth_server  v7.2.1 vivoesService 鉴权密钥分发与心跳检测
+  ├─ RPC         :9197                          vivoesService（SSDP / BLE 扫描、预连接、账号同步）
+  ├─ 设备控制    :10380                         设备侧 HTTPS/WSS 会话（心跳、文件、接力、笔记互通、相机信令、电脑模式授权）
+  ├─ 投屏/桌面流 :10381                         设备侧投屏 / 电脑模式 / 共享摄像头视频流通道
+  └─ 键鼠协同    :8904 (PC) / :8903 (设备)      vivorelay 键鼠与协同剪贴板通道
 ```
 
-| 端口 | 方向 | 用途 |
+| 端口 / 管道 | 方向 | 用途 |
 | :--- | :--- | :--- |
 | `18380` | 本机 | 应用 UI 与 REST / SSE 接口（被占用时自动递增重试） |
-| `9199` | 本机 | 官方组件回调服务，`/api/mirror/stream` 的 WS 也由应用服务承载 |
-| `9197` | 本机 | `vivoesService_x64.exe` 的 `<len>#<json>` RPC |
-| `10380` | 设备 | 连接会话状态机（版本 / 基础信息 / 心跳 / 信令） |
-| `10381` | 设备 | 官方投屏通道（WebCodecs 使用） |
+| `9199` | 本机 | 官方组件回调服务与 `/api/mirror/stream` WS |
+| `9200` / `\\.\pipe\vivo_auth_server` | 本机 | v7.2.1+ `vivoesService` 签名鉴权主机网关与信任管道 |
+| `9197` | 本机 | `vivoesService_x64.exe` 的 `<len>#<json>` RPC（v7.2.1 需携带 Bearer HMAC） |
+| `10380` | 设备 | 连接会话状态机（版本 / 基础信息 / 心跳 / 业务信令） |
+| `10381` | 设备 | 官方投屏、手机端电脑模式与摄像头采集流端口 |
+| `8903` / `8904` | 双向 | `vivorelay.exe` 键鼠协同通道 |
 
 ---
 
 ## 目录结构
 
-```
+```text
 vivo-connect-v1/
+├─ docs/
+│  └─ protocol.md          协议分析、端口/报文格式与排坑记录
 ├─ electron/
-│  ├─ main.js              Electron 主进程：窗口、投屏窗口、登录窗口、退出清理
-│  ├─ main-preload.js      主窗口 preload（窗口控制、文件路径、外部链接）
+│  ├─ main.js              Electron 主进程：主窗、投屏窗、接力弹窗、独立笔记窗、登录窗、退出清理
+│  ├─ main-preload.js      主窗口 preload（窗口控制、文件路径）
+│  ├─ relay-preload.js     任务接力悬浮弹窗 preload
 │  └─ login-preload.js     登录窗口 preload（提取登录态）
 ├─ public/
 │  ├─ index.html           主界面（全部页面、样式与交互）
-│  └─ mirror.html          投屏窗口（WebCodecs / ADB 视频流与触控）
+│  ├─ mirror.html          投屏窗口（WebCodecs / ADB 视频流与触控）
+│  └─ relay-popup.html     任务接力悬浮通知 / 来电语音弹窗
 ├─ src/
-│  ├─ server.js            本地 HTTP / WS 服务与全部 API
+│  ├─ server.js            本地 HTTP / WS / SSE 服务与全部 API
 │  ├─ device-registry.js   多设备注册表（设备键、复用、身份绑定）
 │  ├─ vivo-connector.js    10380 会话状态机
-│  ├─ vivoes-bridge.js     9197 RPC 客户端
+│  ├─ vivoes-auth.js       9200 + 命名管道 v7.2.1 鉴权服务端
+│  ├─ vivoes-bridge.js     9197 RPC 客户端（自动签名与 401 刷新重试）
 │  ├─ service-manager.js   内置 vivoesService 生命周期管理
 │  ├─ callback-server.js   9199 回调与 WS Hub
 │  ├─ web-mirror.js        WebCodecs / ADB 投屏调度与会话管理
 │  ├─ screen-mirror.js     原生 vivoScreen 投屏封装
+│  ├─ pc-mode.js           手机端电脑模式管理器（PCMode.exe + 授权/IPC）
 │  ├─ ext-screen.js        原生 VivoExtScreen 扩展屏封装
-│  ├─ clipboard-sync.js    多设备剪贴板同步
-│  ├─ file-manager.js      文件管理客户端与电脑接收目录
+│  ├─ task-relay.js        任务接力引擎（来电、验证码、通知聚合、图片接力）
+│  ├─ keymouse-manager.js  键鼠协同控制器（vivorelay.exe + SHADOW_LIKE）
+│  ├─ camera-share.js      共享摄像头管理器（vCamera.exe + Filters.dll 驱动检查）
+│  ├─ clipboard-sync.js    多设备剪贴板同步（含键鼠协同互斥）
+│  ├─ file-manager.js      文件管理客户端、目录实时刷新与电脑接收目录
 │  ├─ adb-manager.js       ADB 设备发现、无线调试、配对
 │  ├─ adb-mirror.js        ADB screenrecord 备选视频流
-│  ├─ scrcpy-mirror.js     scrcpy 视频流与控制注入
+│  ├─ scrcpy-mirror.js     scrcpy 视频流、控制注入与 LCD 背光恢复
 │  ├─ ssdp-scanner.js      局域网设备发现
 │  ├─ qr-connect.js        扫码连接会话
 │  ├─ vivo-account.js      账号凭证持久化
-│  ├─ vivo-notes.js        笔记同步
-│  ├─ vivo-calendar.js     日历同步与 ICS 导出
-│  ├─ vivo-recorder.js     录音同步
+│  ├─ vivo-notes.js        原子笔记云端读写、OriginOS 富文本与连续互通
+│  ├─ vivo-calendar.js     日历三视图数据源、云端同步与 ICS 导出
+│  ├─ vivo-recorder.js     录音双源同步与在线试听
 │  └─ ws-client.js         通用 WS 客户端
-├─ scripts/build-exe.js    打包脚本（@electron/packager）
-├─ test/protocol.test.js   协议与模块回归测试
+├─ scripts/build-exe.js    打包脚本（组装 Electron 与精简原生组件）
+├─ test/protocol.test.js   协议与模块回归测试（36 项）
 ├─ vendor/adb/             scrcpy-server.jar
 └─ start.bat               免安装启动（node src/server.js --open）
 ```
@@ -103,11 +122,14 @@ vivo-connect-v1/
 - 官方组件（放在与本项目同级的 `../pcsuite/`，打包与运行时会自动查找）：
   - `pcsuite/vivoesService/x64/vivoesService_x64.exe`
   - `pcsuite/adb_41/adb.exe`（或 `pcsuite/adb/adb.exe`）
-  - `pcsuite/vivoScreen/vivoScreen.exe`
+  - `pcsuite/vivoScreen/vivoScreen.exe` 与 `pcsuite/vivoScreen/PCMode.exe`
   - `pcsuite/vivoExtScreen/VivoExtScreen.exe`
+  - `pcsuite/vivorelay/vivorelay.exe`
+  - `pcsuite/vivoCamera/vCamera.exe`（及同目录依赖 DLL）
+  - `pcsuite/drivers/plugins/x64/camera/Filters.dll`（及 `win32/camera/Filters.dll`）
   - `vendor/adb/scrcpy-server.jar`（已内置）
 
-> 本仓库**不包含**上述 vivo 官方二进制与配套 APK。请从官方 vivo 办公套件安装目录自行复制到 `../pcsuite/` 对应位置；`vendor/adb/scrcpy-server.jar` 已随仓库提供。
+> 本仓库**不包含**上述 vivo 官方二进制、驱动与配套 APK。请从官方 vivo 办公套件安装目录自行复制到 `../pcsuite/` 对应位置；`vendor/adb/scrcpy-server.jar` 已随仓库提供。
 
 ---
 
@@ -133,38 +155,40 @@ start.bat
 
 ## 使用流程
 
-1. **登录（可选）**：设置或连接页登录 vivo 账号，同账号设备可自动预连接。
+1. **登录（可选）**：设置或连接页登录 vivo 账号，同账号设备可自动预连接，并同步笔记 / 日历 / 录音。
 2. **连接设备**：进入「连接中心」，使用扫码 / 预连接扫描 / USB ADB / 局域网扫描任一方式建立连接。
-3. **投屏**：在首页「多设备投屏与拓展」的设备行点「投屏」，或使用「ADB直投」；引擎由右上角下拉框决定。
-4. **扩展屏**：点「扩展屏」生成 Windows 虚拟显示器，在 `设置 → 系统 → 屏幕` 中调整排列（卡片标题旁的「显示设置」可直接打开）。
-5. **剪贴板**：在「剪贴板与选项」中打开对应设备开关，即可双向自动同步；也可手动「推送到设备 / 推送电脑剪贴板」。
-6. **文件**：点「发文件」或直接拖拽文件到设备行 / 左侧设备导航，文件会发送到设备 `/Download/vivo办公套件`。
+3. **投屏 / 电脑模式 / 扩展屏**：
+   - 在首页卡片或设备行点「投屏」（引擎由下拉框决定）；
+   - 手机端可点击「电脑模式」进入桌面体验，并在设置中调整声音输出设备与文件打开方式；
+   - 点击「扩展屏」生成 Windows 虚拟显示器，在 `设置 → 系统 → 屏幕` 中调整排列。
+4. **键鼠协同 & 任务接力**：平板支持时可在首页开启「键鼠协同」并在「协同设置」拖拽调整屏幕位置；任务接力可在工具栏单独切换各设备的接力开关，来电 / 验证码 / 通知 / 图片会自动弹窗。
+5. **共享摄像头**：进入侧边栏「共享摄像头」，首次使用若提示未注册虚拟摄像头可点击安装驱动，随后选择手机与画面参数，即可在腾讯会议 / OBS / 微信等软件中选择「vivo办公套件摄像头」或在客户端内预览。
+6. **剪贴板与文件**：在「剪贴板与选项」控制各设备开关；拖拽文件到设备行或侧边栏设备项固定发往 `/Download/vivo办公套件`，拖拽到「文件管理」列表则上传至当前浏览目录。
 
-### 关于平板投屏
+### 关于平板投屏与电脑模式
 
-平板端 vivo 办公套件没有投屏端口，因此 **WebCodecs 与原生 vivoScreen 不支持平板投屏**。平板只能走 ADB 低延迟投屏：
-
-1. 在平板上手动开启「USB 调试」或「无线调试」；
-2. 在「连接中心」完成平板 ADB 连接；
-3. 再点平板行的「投屏」。
-
-（界面中投屏引擎左侧的 `?` 按钮悬浮可查看同一说明。）
+- 平板端 vivo 办公套件没有 `10381` 投屏端口，因此 **WebCodecs 与原生 vivoScreen 不支持平板投屏**，平板走 **ADB 低延迟投屏**（在平板开启「USB 调试」或「无线调试」并在连接中心连接 ADB 后点击「投屏」即可）。
+- 平板端固件未实现 `pc_mode_authrity` 电脑模式协议，客户端已自动仅对手机显示「电脑模式」入口。
 
 ---
 
 ## API 概览
 
-所有接口均挂在 `http://127.0.0.1:18380` 下，返回 JSON。
+所有接口均挂在 `http://127.0.0.1:18380` 下，返回 JSON（部分流/导出接口除外）。
 
 | 分组 | 接口 |
 | :--- | :--- |
 | 状态 / 连接 | `GET /api/status`、`GET /api/events`（SSE）、`POST /api/active-slot`、`POST /api/disconnect` |
 | 扫描 / 连接 | `GET /api/usb/devices`、`POST /api/usb/connect`、`GET /api/lan/devices`、`POST /api/lan/scan`、`POST /api/lan/connect`、`POST /api/es/*` |
 | 投屏 | `POST /api/mirror/start`、`POST /api/mirror/stop`、`POST /api/mirror/reconfigure`、`POST /api/mirror/screen-off`、`WS /api/mirror/stream?slot=` |
+| 手机端电脑模式 | `GET /api/pcmode/status`、`POST /api/pcmode/start`、`POST /api/pcmode/stop`、`POST /api/pcmode/settings` |
 | 扩展屏 | `POST /api/extscreen/start`、`POST /api/extscreen/stop` |
+| 键鼠协同 | `GET /api/keymouse/status`、`POST /api/keymouse/start`、`POST /api/keymouse/stop`、`POST /api/keymouse/dialog-select`、`POST /api/keymouse/positions` |
+| 共享摄像头 | `GET /api/camera/status`、`POST /api/camera/start`、`POST /api/camera/stop`、`POST /api/camera/config`、`POST /api/camera/state`、`POST /api/camera/enable-phone`、`POST /api/camera/install-driver` |
+| 任务接力 | `GET /api/relay/status`、`POST /api/relay/config`、`POST /api/relay/device-toggle`、`POST /api/relay/call/action`、`GET /api/relay/call/audio`、`POST /api/relay/history/clear`、`POST /api/relay/history/delete` |
 | 剪贴板 | `GET /api/clipboard/status`、`POST /api/clipboard/toggle`、`POST /api/clipboard/push` |
-| 文件 | `POST /api/fm/list`、`/upload`、`/download`、`/mkdir`、`/rename`、`/delete`、`/search`、`/auth`、`/drop-send`、`/receive-config`、`/open-folder` |
-| 笔记 / 日历 / 录音 | `POST /api/notes/*`、`POST /api/calendar/*`、`GET|POST /api/recorder/*` |
+| 文件 | `POST /api/fm/list`、`/upload`、`/download`、`/mkdir`、`/rename`、`/delete`、`/search`、`/auth`、`/drop-send`、`GET|POST /api/fm/receive-config`、`/open-folder` |
+| 笔记 / 日历 / 录音 | `GET|POST /api/notes/*`（含 `/open-window`、`/take-action`、`/cancel-action`、`/graffiti-save`、`/cloud-resource`、`/hdw-pages`）、`GET|POST /api/calendar/*`、`GET|POST /api/recorder/*` |
 | ADB | `POST /api/adb/wireless-connect`、`/wireless-pair`、`/tcpip`、`/transport` |
 | 账号 | `GET /api/account`、`POST /api/account/login`、`POST /api/account/logout`、`POST /api/qr/create`、`POST /api/qr/cancel` |
 | 调试 | `POST /api/ws/send`、`POST /api/http/probe` |
@@ -174,7 +198,7 @@ start.bat
 ## 测试与打包
 
 ```bash
-# 回归测试（协议握手、回调、投屏、扩展屏、剪贴板、文件、笔记、日历、录音等）
+# 回归测试（36 项：连接握手、v7.2.1 鉴权、投屏、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、剪贴板、文件、笔记、日历、录音等）
 npm test
 
 # 打包 Windows x64 免安装版本
@@ -183,7 +207,7 @@ npm run pack
 
 产物：
 
-```
+```text
 dist/vivo-connect-win32-x64/vivo-connect.exe
 ```
 
@@ -191,41 +215,33 @@ dist/vivo-connect-win32-x64/vivo-connect.exe
 
 - `resources/vivoesService/vivoesService_x64.exe`
 - `resources/adb/adb.exe`、`resources/adb/scrcpy-server.jar`
-- `resources/vivoScreen/vivoScreen.exe`
+- `resources/vivoScreen/vivoScreen.exe`、`resources/vivoScreen/PCMode.exe`
 - `resources/vivoExtScreen/VivoExtScreen.exe`
+- `resources/vivorelay/vivorelay.exe`
+- `resources/vivoCamera/vCamera.exe`
+- `resources/drivers/camera/x64/Filters.dll`
 
-> 若打包报 `EBUSY ... rmdir dist/vivo-connect-win32-x64`，说明有进程仍占用该目录（常见是应用自带的 `adb.exe`）。先执行 `dist/vivo-connect-win32-x64/resources/adb/adb.exe kill-server` 或关闭正在运行的客户端后再打包。
+> 若打包报 `EBUSY ... rmdir dist/vivo-connect-win32-x64`，说明有进程仍占用该目录（常见是客户端、`adb.exe`、`vCamera.exe`、`PCMode.exe`、`vivorelay.exe` 等）。先结束相关进程并执行 `adb.exe kill-server` 后再打包。
 
 ---
 
 ## 已知限制
 
 1. **多设备同时扩展屏不可用**：受官方 `VivoExtScreen.exe` / Windows 虚拟显示驱动单实例限制，同一时间只能有 1 台设备扩展（多设备投屏与剪贴板同步不受影响）。
-2. **平板仅支持 ADB 投屏**：平板端没有 10381 投屏端口，需手动开启调试并在连接中心连接 ADB。
+2. **平板功能差异**：平板端没有 `10381` 投屏与电脑模式服务，因此投屏需走 ADB 低延迟引擎，且「电脑模式」与「共享摄像头」仅面向手机开放。
 3. **剪贴板仅支持文本**，暂不同步图片或文件。
-4. **依赖官方二进制**：`vivoesService_x64.exe`、`vivoScreen.exe`、`VivoExtScreen.exe`、`adb.exe` 以封装方式复用，未完全自研。
-5. **VDFS 虚拟磁盘与云端跨网远程互联**尚未集成。
+4. **相册、VDFS 虚拟磁盘与云端跨网远程互联**尚未集成（图片收发可通过「文件管理」与「任务接力」完成）。
+5. **依赖官方原生组件**：`vivoesService_x64.exe`、`vivoScreen.exe`、`PCMode.exe`、`VivoExtScreen.exe`、`vivorelay.exe`、`vCamera.exe`、`Filters.dll`、`adb.exe` 以封装方式复用，未完全自研。
 
 ---
 
 ## 常见问题
 
-- **设备连不上**：确认手机 / 平板与电脑同一局域网、已登录同一 vivo 账号；首次连接需在设备端确认授权。
+- **设备连不上**：确认手机 / 平板与电脑同一局域网、已登录同一 vivo 账号；首次连接需在设备端确认授权。如本机装有官方 `vivo 办公套件 v7.2.1` 且后台运行着系统服务，请勿同时开启官方主界面（`pcsuite.exe`）抢占 `9199`/`9200` 端口。
 - **平板投屏失败**：检查平板 ADB 是否在线（设备行应有 `ADB` 标签），必要时在连接中心重新执行无线 ADB 配对。
+- **共享摄像头未出现在会议软件**：确认已在「共享摄像头」页面以管理员权限注册 `Filters.dll` 虚拟摄像头驱动；若手机弹窗未确认授权，请在手机端允许共享摄像头请求。
 - **扩展屏黑屏**：确认 Windows 已识别新增显示器（`设置 → 系统 → 屏幕`），并在显示设置中选择「扩展」。
-- **端口被占用**：应用会自动从 `18380` 起递增重试；`9199` 回调端口被占用时服务仍会启动，但官方组件回调与扩展屏通信可能异常，建议先退出占用该端口的程序（如官方办公套件）。
-
----
-
-## 已知BUG和未来方向
-- 任务接力没有移植
-- 摄像头共享没移植
-- 文件管理目录不知道为啥刷新不了，但下载可用
-- 原子笔记分类，笔记保存上传不了，其他功能不求能移植
-- 相册没做，不求能移植
-- 日历显示反人类，日程编辑上传不了，现在仅能查看
-- 设置能调的太单一
-- 多设备同时拓展屏幕
+- **端口被占用**：应用会自动从 `18380` 起递增重试；`9199` 回调端口或 `9200` 鉴权端口被官方 `pcsuite.exe` 占用时官方组件回调可能异常，建议先退出官方套件主界面。
 
 ---
 
@@ -233,5 +249,5 @@ dist/vivo-connect-win32-x64/vivo-connect.exe
 
 - 本仓库源代码以 **MIT** 许可证发布，详见 [`LICENSE`](LICENSE)。
 - [`vendor/adb/scrcpy-server.jar`](vendor/adb/scrcpy-server.jar) 来自 [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)，遵循 Apache-2.0 许可证。
-- `vivoesService_x64.exe`、`adb.exe`、`vivoScreen.exe`、`VivoExtScreen.exe` 等官方 / 第三方二进制**不随本仓库分发**，需自行从官方 vivo 办公套件获取，相关权利归原厂商所有。
+- `vivoesService_x64.exe`、`adb.exe`、`vivoScreen.exe`、`PCMode.exe`、`VivoExtScreen.exe`、`vivorelay.exe`、`vCamera.exe`、`Filters.dll` 等官方 / 第三方二进制**不随本仓库分发**，需自行从官方 vivo 办公套件获取，相关权利归原厂商所有。
 - 本项目仅用于协议研究与个人学习，与 vivo 官方无关；使用本项目的风险由使用者自行承担。

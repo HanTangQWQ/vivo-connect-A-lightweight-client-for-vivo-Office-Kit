@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 const { AdbManager } = require('./adb-manager');
 const { SsdpScanner } = require('./ssdp-scanner');
 const { VivoEsBridge } = require('./vivoes-bridge');
+const { VivoEsAuthServer } = require('./vivoes-auth');
 const { PcsuiteCallbackServer } = require('./callback-server');
 const { VivoConnector, getLocalIpv4s } = require('./vivo-connector');
 const { DeviceRegistry } = require('./device-registry');
@@ -21,9 +22,14 @@ const { ClipboardSyncManager } = require('./clipboard-sync');
 const { VivoNotesManager } = require('./vivo-notes');
 const { VivoCalendarManager } = require('./vivo-calendar');
 const { VivoRecorderManager } = require('./vivo-recorder');
+const { TaskRelayManager } = require('./task-relay');
+const { KeyMouseManager } = require('./keymouse-manager');
+const { CameraShareManager } = require('./camera-share');
+const { PcModeManager } = require('./pc-mode');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
+const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -109,13 +115,33 @@ function createAppServer({
   serviceManager = null,
   qrConnect = null,
   clipboardAdapter = null,
+  relayConfigPath = '',
+  pictureThumbDelayMs = 400,
+  keyMouseOptions = null,
+  cameraShareOptions = null,
+  pcModeOptions = null,
+  getPrimaryScreenSize = null,
+  vivoesBridge: injectedBridge = null,
+  vivoesAuthServer: injectedAuthServer = null,
   onOpenLoginWindow = null,
   onOpenMirrorWindow = null,
   onCloseMirrorWindow = null,
+  onSaveFileDialog = null,
+  onShowItemInFolder = null,
+  onFocusMainWindow = null,
+  onOpenNoteWindow = null,
 } = {}) {
   const adbManager = new AdbManager();
   const ssdpScanner = new SsdpScanner();
-  const vivoesBridge = new VivoEsBridge();
+  const vivoesAuthServer =
+    injectedAuthServer ||
+    new VivoEsAuthServer({
+      onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'ES-AUTH', message }),
+    });
+  const vivoesBridge = injectedBridge || new VivoEsBridge('http://127.0.0.1:9197/', { authServer: vivoesAuthServer });
+  if (injectedBridge && !injectedBridge.authServer) {
+    injectedBridge.setAuthServer(vivoesAuthServer);
+  }
   let activeSlot = 'phone';
   const activeAccountMgr = accountManager || new VivoAccountManager();
   const activeQrConnect = qrConnect || new QrConnectManager();
@@ -237,15 +263,26 @@ function createAppServer({
         if (clipReadyId[slot] !== snapshot.connectionId) {
           clipReadyId[slot] = snapshot.connectionId;
           clipboardSync.onConnectorConnected(slot);
+          taskRelay.onConnectorConnected(slot, conn);
         }
         refreshAdbDevices().catch(() => {});
+      }
+      if (snapshot && snapshot.status === 'disconnected') {
+        taskRelay.onConnectorDisconnected(slot);
+        keyMouse.onConnectorDisconnected(slot);
+        cameraShare.onConnectorDisconnected(slot);
+        pcMode.onConnectorDisconnected(slot);
       }
       broadcastConnections();
     });
     conn.on('ws-message', (msg) => {
       broadcastSse('ws-message', { time: Date.now(), slot, msg });
       clipboardSync.handleDeviceMessage(slot, msg);
+      taskRelay.handleDeviceMessage(slot, conn, msg);
+      keyMouse.handleDeviceMessage(slot, conn, msg);
+      cameraShare.handleDeviceMessage(slot, conn, msg);
       handlePhoneFileTransMessage(slot, conn, msg);
+      handleStorageOrMediaWsMessage(slot, conn, msg);
       handleConnectCenterMsg(slot, conn, msg);
     });
   }
@@ -268,7 +305,107 @@ function createAppServer({
     readText: clipboardAdapter && clipboardAdapter.readText ? clipboardAdapter.readText : () => '',
     writeText: clipboardAdapter && clipboardAdapter.writeText ? clipboardAdapter.writeText : () => false,
     onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'CLIPBOARD', message }),
-    onStateChange: () => broadcastFeatures(),
+    onStateChange: () => {
+      broadcastFeatures();
+      if (typeof taskRelay !== 'undefined') {
+        for (const [slot, conn] of Object.entries(connectors)) {
+          if (conn && conn.status === 'connected') taskRelay.sendPcConfig(slot, conn);
+        }
+      }
+    },
+  });
+
+  const taskRelay = new TaskRelayManager({
+    connectors,
+    clipboardSync,
+    writeText: clipboardAdapter && clipboardAdapter.writeText ? clipboardAdapter.writeText : () => false,
+    writeImage: clipboardAdapter && clipboardAdapter.writeImage ? clipboardAdapter.writeImage : () => false,
+    configPath: relayConfigPath,
+    pictureThumbDelayMs,
+    isDeviceMirroringOrExt: (slot) => {
+      const m = getCombinedMirrorStatus();
+      const e = extScreen.getStatus();
+      return Boolean((m && m.slots && m.slots[slot] && m.slots[slot].running) || (e && e.slots && e.slots[slot] && e.slots[slot].running));
+    },
+    getReceiveDir: () => resolvePcReceiveDir(customReceiveDir).saveDir,
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'RELAY', message }),
+  });
+
+  taskRelay.on('config', (cfg) => broadcastSse('relay-config', cfg));
+  taskRelay.on('call', (callObj) => broadcastSse('relay-call', callObj));
+  taskRelay.on('verify-code', (item) => broadcastSse('relay-verify-code', item));
+  taskRelay.on('notification', (item) => broadcastSse('relay-notification', item));
+  taskRelay.on('picture', (item) => broadcastSse('relay-picture', item));
+  taskRelay.on('picture-updated', (item) => broadcastSse('relay-picture-updated', item));
+  taskRelay.on('history', (entry) => broadcastSse('relay-history', entry));
+  taskRelay.on('history-updated', (entry) => broadcastSse('relay-history-updated', entry));
+  taskRelay.on('status-updated', (st) => broadcastSse('relay-status', st));
+  taskRelay.on('history-cleared', () => broadcastSse('relay-status', taskRelay.getStatus()));
+
+  const keyMouse = new KeyMouseManager({
+    connectors,
+    callbackServer,
+    vivoesBridge,
+    clipboardSync,
+    accountManager: activeAccountMgr,
+    getPrimaryScreenSize:
+      getPrimaryScreenSize ||
+      (keyMouseOptions && keyMouseOptions.getPrimaryScreenSize) ||
+      (() => ({ width: 1920, height: 1080 })),
+    isMirrorRunning: (slot) => {
+      const m = getCombinedMirrorStatus();
+      return Boolean(m && m.slots && m.slots[slot] && m.slots[slot].running);
+    },
+    stopMirrorForSlot: (slot) => {
+      webMirror.stop(slot);
+      screenMirror.stop(slot);
+      if (onCloseMirrorWindow) onCloseMirrorWindow(slot);
+      broadcastFeatures();
+    },
+    stopExtScreenForSlot: (slot) => {
+      extScreen.stop(slot);
+      broadcastFeatures();
+    },
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'KEYMOUSE', message }),
+    onStateChange: (st) => {
+      broadcastSse('keymouse-status', st);
+      broadcastFeatures();
+    },
+    ...(keyMouseOptions || {}),
+  });
+
+  const cameraShare = new CameraShareManager({
+    connectors,
+    callbackServer,
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'CAMERA', message }),
+    onStateChange: (st) => {
+      broadcastSse('camera-status', st);
+      broadcastFeatures();
+    },
+    ...(cameraShareOptions || {}),
+  });
+  cameraShare.checkVirtualCameraInstalled().then(() => broadcastFeatures()).catch(() => {});
+
+  const pcMode = new PcModeManager({
+    connectors,
+    callbackServer,
+    isKeyMouseActive: (slot) => {
+      const kmSt = keyMouse.getStatus();
+      return Boolean(kmSt && kmSt.slots && kmSt.slots[slot] && kmSt.slots[slot].active);
+    },
+    stopConflictingSessions: (slot) => {
+      webMirror.stop(slot);
+      screenMirror.stop(slot);
+      extScreen.stop(slot);
+      if (onCloseMirrorWindow) onCloseMirrorWindow(slot);
+      broadcastFeatures();
+    },
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'PCMODE', message }),
+    onStateChange: (st) => {
+      broadcastSse('pcmode-status', st);
+      broadcastFeatures();
+    },
+    ...(pcModeOptions || {}),
   });
 
   notesManager.on('relay', (relay) => {
@@ -284,6 +421,15 @@ function createAppServer({
   });
   notesManager.on('sync-complete', (evt) => {
     broadcastSse('note-sync-complete', evt);
+  });
+  notesManager.on('action-status', (evt) => {
+    pushLog({
+      time: new Date().toISOString(),
+      level: evt.status === 'locked' ? 'warn' : 'info',
+      tag: 'NOTE-CONT',
+      message: `笔记连续互通 (${evt.slot}/${evt.action}): ${evt.message}`,
+    });
+    broadcastSse('note-action-status', evt);
   });
 
   function upsertTransferProgress(task) {
@@ -607,11 +753,54 @@ function createAppServer({
     };
   }
 
+  function broadcastFmChanged(slot, reason, extra = {}) {
+    broadcastSse('fm-changed', {
+      slot: slot || activeSlot || 'phone',
+      reason: String(reason || 'update'),
+      time: Date.now(),
+      ...extra,
+    });
+  }
+
+  function handleStorageOrMediaWsMessage(slot, targetConn, msg) {
+    if (typeof msg !== 'string') return;
+    if (msg.startsWith('UPDATE_STORAGE:')) {
+      const raw = msg.slice('UPDATE_STORAGE:'.length).trim();
+      let payload = null;
+      if (raw) {
+        try {
+          payload = JSON.parse(raw);
+        } catch (_) {
+          payload = null;
+        }
+      }
+      if (payload && typeof payload === 'object' && targetConn) {
+        if (!targetConn.deviceInfo || typeof targetConn.deviceInfo !== 'object') {
+          targetConn.deviceInfo = {};
+        }
+        for (const k of ['availableStorage', 'totalStorage', 'availableByte', 'totalByte']) {
+          if (payload[k] !== undefined && payload[k] !== null && payload[k] !== '') {
+            targetConn.deviceInfo[k] = payload[k];
+          }
+        }
+        broadcastConnections();
+      }
+      broadcastFmChanged(slot, 'storage-update');
+      return;
+    }
+    if (msg.startsWith('NOTIFY_SCREEN_SHOT_SYNC:')) {
+      broadcastFmChanged(slot, 'media-capture');
+    }
+  }
+
   function broadcastFeatures() {
     broadcastSse('features', {
       screenMirror: getCombinedMirrorStatus(),
       extScreen: extScreen.getStatus(),
       clipboard: clipboardSync.getStatus(),
+      keyMouse: keyMouse.getStatus(),
+      cameraShare: cameraShare.getStatus(),
+      pcMode: pcMode.getStatus(),
     });
   }
 
@@ -816,6 +1005,17 @@ function createAppServer({
       respond({ code: 1000, reason: err.message });
     }
   });
+  callbackServer.on('invoke-share-camera', async ({ body, respond }) => {
+    try {
+      const data = await cameraShare.handleInvokeShareCamera(body);
+      respond(data);
+    } catch (err) {
+      respond({ isPhoneConnected: 0, msg: err && err.message ? err.message : String(err) });
+    }
+  });
+  callbackServer.on('update-share-camera-users', ({ body, rawBody }) => {
+    cameraShare.handleUpdateShareCameraUsers(rawBody || body);
+  });
   callbackServer.on('pushed-devices', ({ route, payload }) => {
     const items = Array.isArray(payload) ? payload : Array.isArray(payload && payload.data) ? payload.data : [];
     if (!items.length) return;
@@ -925,6 +1125,16 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/relay-popup.html') {
+        const html = await fs.promises.readFile(RELAY_POPUP_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/events') {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -937,11 +1147,22 @@ function createAppServer({
         res.write(`event: account\ndata: ${JSON.stringify(activeAccountMgr.getPublicAccount())}\n\n`);
         res.write(`event: qr-status\ndata: ${JSON.stringify(qrStatus)}\n\n`);
         res.write(
-          `event: features\ndata: ${JSON.stringify({ screenMirror: getCombinedMirrorStatus(), extScreen: extScreen.getStatus(), clipboard: clipboardSync.getStatus() })}\n\n`
+          `event: features\ndata: ${JSON.stringify({
+            screenMirror: getCombinedMirrorStatus(),
+            extScreen: extScreen.getStatus(),
+            clipboard: clipboardSync.getStatus(),
+            keyMouse: keyMouse.getStatus(),
+            cameraShare: cameraShare.getStatus(),
+            pcMode: pcMode.getStatus(),
+          })}\n\n`
         );
+        res.write(`event: keymouse-status\ndata: ${JSON.stringify(keyMouse.getStatus())}\n\n`);
+        res.write(`event: camera-status\ndata: ${JSON.stringify(cameraShare.getStatus())}\n\n`);
+        res.write(`event: pcmode-status\ndata: ${JSON.stringify(pcMode.getStatus())}\n\n`);
         if (notesManager.activeRelay) {
           res.write(`event: note-relay\ndata: ${JSON.stringify(notesManager.activeRelay)}\n\n`);
         }
+        res.write(`event: relay-status\ndata: ${JSON.stringify(taskRelay.getStatus())}\n\n`);
         if (transferTasks.length) {
           res.write(`event: transfer-list\ndata: ${JSON.stringify(transferTasks)}\n\n`);
         }
@@ -967,6 +1188,9 @@ function createAppServer({
             screenMirror: getCombinedMirrorStatus(),
             extScreen: extScreen.getStatus(),
             clipboard: clipboardSync.getStatus(),
+            keyMouse: keyMouse.getStatus(),
+            cameraShare: cameraShare.getStatus(),
+            pcMode: pcMode.getStatus(),
           },
           callbackServer: callbackServer.getStatus(),
           activeSlot,
@@ -975,6 +1199,7 @@ function createAppServer({
           transfers: transferTasks,
           notesStatus: notesManager.getStatus(),
           calendarStatus: calendarManager.getStatus(),
+          relay: taskRelay.getStatus(),
           usbDevices: lastUsbDevices,
           lanDevices: lastLanDevices,
           esDevices: lastEsDevices,
@@ -1130,6 +1355,7 @@ function createAppServer({
           });
 
         for (const s of effectiveTargets) {
+          pcMode.stop(s, 'switch-display');
           const targetConn = registry.get(s);
           let usedEngine = engine;
           if (engine === 'auto') {
@@ -1323,6 +1549,7 @@ function createAppServer({
           const targets = registry.entries().filter(([, c]) => c && c.status === 'connected').map(([s]) => s);
           if (!targets.length) throw new Error('请先连接至少一台平板或手机后再开启屏幕扩展');
           for (const s of targets) {
+            pcMode.stop(s, 'switch-display');
             await extScreen.start(registry.get(s), {
               slot: s,
               direction,
@@ -1340,6 +1567,7 @@ function createAppServer({
         const padConn = registry.get('pad');
         const fallbackSlot = padConn && padConn.status === 'connected' ? 'pad' : activeSlot;
         const targetSlot = requestedSlot && registry.has(requestedSlot) ? requestedSlot : fallbackSlot;
+        pcMode.stop(targetSlot, 'switch-display');
         const targetConn = getTargetConnector(targetSlot);
         const status = await extScreen.start(targetConn, {
           slot: targetSlot,
@@ -1360,6 +1588,163 @@ function createAppServer({
         extScreen.stop(body.slot || 'all');
         broadcastFeatures();
         sendJson(res, 200, { ok: true, extScreen: extScreen.getStatus() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/keymouse/status') {
+        sendJson(res, 200, { ok: true, keyMouse: keyMouse.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/keymouse/start') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const result = await keyMouse.start(slot, { ipcPort: callbackServer.port || 9199 });
+        broadcastFeatures();
+        sendJson(res, 200, {
+          ok: true,
+          started: Boolean(result.ok),
+          active: Boolean(result.active),
+          showWindow: result.showWindow || '',
+          dialog: result.dialog || null,
+          keyMouse: result.status || keyMouse.getStatus(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/keymouse/stop') {
+        const body = await readJsonBody(req);
+        const result = await keyMouse.stop((body && body.slot) || 'all');
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, keyMouse: result.status || keyMouse.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/keymouse/dialog-select') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const result = await keyMouse.respondDialog(slot, {
+          dialogName: (body && body.dialogName) || '',
+          userSelect: (body && body.userSelect) || '',
+        });
+        broadcastFeatures();
+        sendJson(res, 200, {
+          ok: true,
+          started: Boolean(result.ok),
+          active: Boolean(result.active),
+          cancelled: Boolean(result.cancelled),
+          showWindow: result.showWindow || '',
+          dialog: result.dialog || null,
+          keyMouse: result.status || keyMouse.getStatus(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/keymouse/positions') {
+        const body = await readJsonBody(req);
+        const kmStatus = keyMouse.updatePositions((body && body.order) || []);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, keyMouse: kmStatus });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/camera/status') {
+        if (urlObj.searchParams.get('refreshDriver') === '1') {
+          await cameraShare.checkVirtualCameraInstalled({ force: true });
+        }
+        sendJson(res, 200, { ok: true, cameraShare: cameraShare.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/start') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || '').trim();
+        const status = await cameraShare.start(slot, {
+          from: (body && body.from) || undefined,
+          timeoutMs: Number((body && body.timeoutMs) || 15000),
+        });
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, cameraShare: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/stop') {
+        const body = await readJsonBody(req);
+        const status = cameraShare.stop((body && body.reason) || 'user');
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, cameraShare: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/config') {
+        const body = await readJsonBody(req);
+        const status = cameraShare.updateConfig(body || {});
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, cameraShare: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/state') {
+        const body = await readJsonBody(req);
+        const stateNum = Number(body && body.state);
+        const status = cameraShare.setPaused(stateNum === 0);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, cameraShare: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/enable-phone') {
+        const body = await readJsonBody(req);
+        const result = cameraShare.requestEnableOnPhone((body && body.slot) || '');
+        sendJson(res, 200, { ok: true, ...result, cameraShare: cameraShare.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/install-driver') {
+        const check = await cameraShare.installVirtualCameraDriver();
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, driver: check, cameraShare: cameraShare.getStatus() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/pcmode/status') {
+        sendJson(res, 200, { ok: true, pcMode: pcMode.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pcmode/start') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const targetConn = getTargetConnector(slot);
+        const clipSt = clipboardSync.getStatus();
+        const clipEnabled =
+          clipSt && clipSt.slots && clipSt.slots[slot] ? Boolean(clipSt.slots[slot].enabled) : true;
+        const status = await pcMode.start(targetConn, {
+          slot,
+          quality: body && body.quality !== undefined ? Number(body.quality) : undefined,
+          audioOutputDevice: body && body.audioOutputDevice !== undefined ? Number(body.audioOutputDevice) : undefined,
+          fileOpenMethod: body && body.fileOpenMethod !== undefined ? Number(body.fileOpenMethod) : undefined,
+          clipboardEnabled: clipEnabled,
+          timeoutMs: Number((body && body.timeoutMs) || 10000),
+        });
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, pcMode: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pcmode/stop') {
+        const body = await readJsonBody(req);
+        const status = pcMode.stop((body && body.slot) || 'all', (body && body.reason) || 'user');
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, pcMode: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/pcmode/settings') {
+        const body = await readJsonBody(req);
+        const status = pcMode.updateSettings(body || {});
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, pcMode: status });
         return;
       }
 
@@ -1387,21 +1772,28 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/fm/mkdir') {
         const body = await readJsonBody(req);
-        const data = await fileManager.createDirectory(getTargetConnector(body.slot), body.path || '');
+        const targetSlot = body.slot || activeSlot;
+        const data = await fileManager.createDirectory(getTargetConnector(targetSlot), body.path || '');
+        broadcastFmChanged(targetSlot, 'mkdir', { targetDir: body.path || '' });
         sendJson(res, 200, { ok: true, data });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/fm/rename') {
         const body = await readJsonBody(req);
-        const data = await fileManager.renameFile(getTargetConnector(body.slot), body.oldPath || '', body.newName || '');
+        const targetSlot = body.slot || activeSlot;
+        const data = await fileManager.renameFile(getTargetConnector(targetSlot), body.oldPath || '', body.newName || '');
+        broadcastFmChanged(targetSlot, 'rename', { oldPath: body.oldPath || '', newName: body.newName || '' });
         sendJson(res, 200, { ok: true, data });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/fm/delete') {
         const body = await readJsonBody(req);
-        const data = await fileManager.deleteFiles(getTargetConnector(body.slot), body.paths || []);
+        const targetSlot = body.slot || activeSlot;
+        const delPaths = Array.isArray(body.paths) ? body.paths : [];
+        const data = await fileManager.deleteFiles(getTargetConnector(targetSlot), delPaths);
+        broadcastFmChanged(targetSlot, 'delete', { paths: delPaths });
         sendJson(res, 200, { ok: true, data });
         return;
       }
@@ -1435,6 +1827,7 @@ function createAppServer({
           taskId,
           onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
         });
+        broadcastFmChanged(slot, 'upload', { targetDir: uploadRes.targetDir || targetDir, fileNames: [fileName] });
         sendJson(res, 200, { ok: true, ...uploadRes });
         return;
       }
@@ -1470,6 +1863,10 @@ function createAppServer({
             tag: 'DROP-SEND',
             message: `已发送 ${uploadRes.fileCount} 个文件至 ${devName} (${uploadRes.targetDir})`,
           });
+          broadcastFmChanged(slot, 'drop-send', {
+            targetDir: uploadRes.targetDir || targetDir,
+            fileNames: filesPayload.map((f) => f.fileName),
+          });
           sendJson(res, 200, { ok: true, taskId, ...uploadRes });
           return;
         }
@@ -1492,6 +1889,7 @@ function createAppServer({
           tag: 'DROP-SEND',
           message: `已发送 ${fileName} 至 ${devName} (${uploadRes.targetDir})`,
         });
+        broadcastFmChanged(slot, 'drop-send', { targetDir: uploadRes.targetDir || targetDir, fileNames: [fileName] });
         sendJson(res, 200, { ok: true, taskId, ...uploadRes });
         return;
       }
@@ -1550,6 +1948,7 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/notes/notebook/create') {
         const body = await readJsonBody(req);
         const result = await notesManager.createNoteBook(body.name || '');
+        sendSse('notes-updated', { action: 'notebook-create', guid: '' });
         sendJson(res, 200, { ok: true, result, notebooks: notesManager.notebooks });
         return;
       }
@@ -1557,14 +1956,31 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/notes/save') {
         const body = await readJsonBody(req);
         const saved = await notesManager.saveNote(body);
+        sendSse('notes-updated', { action: 'save', guid: saved.guid || '' });
         sendJson(res, 200, { ok: true, ...saved, notes: notesManager.notes });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/notes/delete') {
         const body = await readJsonBody(req);
-        const result = await notesManager.deleteNotes(body.guids || []);
+        const guids = Array.isArray(body.guids) ? body.guids : [];
+        const result = await notesManager.deleteNotes(guids);
+        sendSse('notes-updated', { action: 'delete', guid: String(guids[0] || '') });
         sendJson(res, 200, { ok: true, result, notes: notesManager.notes });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/open-window') {
+        const body = await readJsonBody(req);
+        const guid = String(body.guid || '');
+        const title = String(body.title || '');
+        if (typeof onOpenNoteWindow === 'function') {
+          onOpenNoteWindow({ guid, title });
+          sendJson(res, 200, { ok: true, opened: true, native: true, guid });
+          return;
+        }
+        const url = `/?mode=note-window&guid=${encodeURIComponent(guid)}`;
+        sendJson(res, 200, { ok: true, opened: false, native: false, guid, url });
         return;
       }
 
@@ -1581,7 +1997,31 @@ function createAppServer({
         });
         const actionRes = await notesManager.triggerDeviceAction(targetConn, slot, {
           action,
-          timeoutMs: Number(body.timeoutMs) || 120000,
+          requestCode: body.requestCode !== undefined ? Number(body.requestCode) : undefined,
+          isSave: body.isSave !== undefined ? Boolean(body.isSave) : undefined,
+          isContinue: body.isContinue !== undefined ? Boolean(body.isContinue) : undefined,
+          timeoutMs: Number(body.timeoutMs) || 180000,
+        });
+        sendJson(res, 200, { ok: true, ...actionRes });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/cancel-action') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || activeSlot || 'phone');
+        const targetConn = getTargetConnector(slot);
+        const result = notesManager.cancelDeviceAction(targetConn, slot, String(body.action || ''));
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/graffiti-save') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || activeSlot || 'phone');
+        const targetConn = getTargetConnector(slot);
+        const actionRes = await notesManager.finishGraffitiAction(targetConn, slot, {
+          isSave: body.isSave !== false,
+          timeoutMs: Number(body.timeoutMs) || 15000,
         });
         sendJson(res, 200, { ok: true, ...actionRes });
         return;
@@ -1600,6 +2040,57 @@ function createAppServer({
           'Cache-Control': 'no-store',
         });
         res.end(item.buffer);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/notes/cloud-resource') {
+        const noteGuid = urlObj.searchParams.get('noteGuid') || '';
+        const resGuid = urlObj.searchParams.get('guid') || urlObj.searchParams.get('resGuid') || '';
+        const filename = urlObj.searchParams.get('name') || urlObj.searchParams.get('filename') || '';
+        try {
+          const item = await notesManager.fetchCloudResource({ noteGuid, resGuid, filename });
+          const total = item.buffer.length;
+          const mime = item.contentType || 'application/octet-stream';
+          const rangeHdr = String(req.headers.range || '').trim();
+          if (rangeHdr && rangeHdr.startsWith('bytes=') && total > 0) {
+            const spec = rangeHdr.slice(6).split(',')[0].trim();
+            const parts = spec.split('-');
+            let start = parts[0] === '' ? Math.max(0, total - Number(parts[1] || 0)) : Number(parts[0]);
+            let end = parts[1] === '' ? total - 1 : Number(parts[1]);
+            if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+              res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+              res.end();
+              return;
+            }
+            end = Math.min(end, total - 1);
+            const slice = item.buffer.subarray(start, end + 1);
+            res.writeHead(206, {
+              'Content-Type': mime,
+              'Accept-Ranges': 'bytes',
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Content-Length': slice.length,
+              'Cache-Control': 'private, max-age=300',
+            });
+            res.end(slice);
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': total,
+            'Cache-Control': 'private, max-age=300',
+          });
+          res.end(item.buffer);
+        } catch (err) {
+          sendJson(res, err.statusCode === 404 ? 404 : 500, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/notes/hdw-pages') {
+        const guid = urlObj.searchParams.get('guid') || '';
+        const hdw = await notesManager.getHandwritingPages(guid);
+        sendJson(res, 200, { ok: true, ...hdw });
         return;
       }
 
@@ -1928,6 +2419,195 @@ function createAppServer({
         return;
       }
 
+      // ===== 任务接力 API (电话 / 验证码 / 通知 / 图片) =====
+      if (req.method === 'GET' && pathname === '/api/relay/status') {
+        sendJson(res, 200, { ok: true, ...taskRelay.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/config') {
+        const body = await readJsonBody(req);
+        const config = taskRelay.updateConfig(body || {});
+        sendJson(res, 200, { ok: true, config });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/device-toggle') {
+        const body = await readJsonBody(req);
+        const config = taskRelay.setDeviceEnabled(body && body.slot, body && body.enabled);
+        sendJson(res, 200, { ok: true, config });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/call/action') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || activeSlot || 'phone');
+        const resCall = await taskRelay.performCallAction(slot, String(body.action || ''), {
+          muted: body.muted,
+        });
+        sendJson(res, 200, resCall);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/notification/click') {
+        const body = await readJsonBody(req);
+        const clickRes = taskRelay.clickNotification(body.id);
+        if (body.openMirror) {
+          const targetSlot = clickRes.slot || activeSlot || 'phone';
+          const targetConn = getTargetConnector(targetSlot);
+          if (targetConn && targetConn.status === 'connected') {
+            try {
+              await webMirror.start(targetConn, {
+                slot: targetSlot,
+                onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message }),
+                onStateChange: broadcastFeatures,
+              });
+              if (onOpenMirrorWindow) {
+                const dInfo = targetConn.deviceInfo || {};
+                onOpenMirrorWindow({
+                  slot: targetSlot,
+                  deviceType: dInfo.deviceType || targetConn.deviceType || '',
+                  url: `/mirror.html?slot=${encodeURIComponent(targetSlot)}`,
+                  title: `${dInfo.mobileDeviceName || (String(targetSlot).startsWith('pad') ? '平板' : '手机')} · 投屏`,
+                });
+              }
+              broadcastFeatures();
+            } catch (_) {
+              // ignore mirror start error when clicking notification
+            }
+          }
+        }
+        sendJson(res, 200, clickRes);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname.startsWith('/api/relay/icon/')) {
+        const pkg = decodeURIComponent(pathname.slice('/api/relay/icon/'.length));
+        const cached = taskRelay.getIcon(pkg);
+        if (!cached || !cached.buffer) {
+          sendJson(res, 404, { ok: false, error: 'Icon not found' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': cached.contentType || 'image/png',
+          'Content-Length': cached.buffer.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(cached.buffer);
+        return;
+      }
+
+      if (req.method === 'GET' && /^\/api\/relay\/picture\/[^/]+\/(thumb|full)$/.test(pathname)) {
+        const parts = pathname.split('/');
+        const picId = decodeURIComponent(parts[4] || '');
+        const kind = parts[5];
+        if (kind === 'thumb') {
+          const thumb = taskRelay.getPictureThumb(picId);
+          if (!thumb || !thumb.buffer) {
+            sendJson(res, 404, { ok: false, error: 'Picture thumb not found' });
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': thumb.contentType || 'image/jpeg',
+            'Content-Length': thumb.buffer.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(thumb.buffer);
+          return;
+        }
+        const full = await taskRelay.downloadPictureFull(picId);
+        res.writeHead(200, {
+          'Content-Type': full.contentType || 'image/jpeg',
+          'Content-Length': full.buffer.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(full.buffer);
+        return;
+      }
+
+      if (req.method === 'POST' && /^\/api\/relay\/picture\/[^/]+\/copy$/.test(pathname)) {
+        const picId = decodeURIComponent(pathname.split('/')[4] || '');
+        const copyRes = await taskRelay.copyPicture(picId);
+        sendJson(res, 200, copyRes);
+        return;
+      }
+
+      if (req.method === 'POST' && /^\/api\/relay\/picture\/[^/]+\/save$/.test(pathname)) {
+        const picId = decodeURIComponent(pathname.split('/')[4] || '');
+        const body = await readJsonBody(req);
+        let targetPath = String(body.targetPath || '').trim();
+        if (!targetPath && body.choosePath && onSaveFileDialog) {
+          const thumb = taskRelay.getPictureThumb(picId);
+          const defaultDir = resolvePcReceiveDir(customReceiveDir).saveDir;
+          const defaultName = (thumb && thumb.fileName) || `vivo_${Date.now()}.jpg`;
+          const chosen = await onSaveFileDialog(path.join(defaultDir, defaultName));
+          if (!chosen) {
+            sendJson(res, 200, { ok: false, canceled: true });
+            return;
+          }
+          targetPath = chosen;
+        }
+        const saveRes = await taskRelay.savePicture(picId, { targetPath });
+        sendJson(res, 200, saveRes);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/picture/open-location') {
+        const body = await readJsonBody(req);
+        const filePath = String(body.filePath || '').trim();
+        if (!filePath) {
+          sendJson(res, 400, { ok: false, error: '缺少 filePath 参数' });
+          return;
+        }
+        if (onShowItemInFolder) {
+          onShowItemInFolder(filePath);
+        } else {
+          const child = spawn('explorer.exe', [`/select,${filePath}`], { detached: true, stdio: 'ignore' });
+          child.unref();
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/copy-text') {
+        const body = await readJsonBody(req);
+        const text = String((body && body.text) || '');
+        if (!text) {
+          sendJson(res, 400, { ok: false, error: '缺少复制内容' });
+          return;
+        }
+        clipboardSync.suppressNextEcho(text);
+        const copied = clipboardAdapter && clipboardAdapter.writeText ? Boolean(clipboardAdapter.writeText(text)) : false;
+        sendJson(res, 200, { ok: true, copied });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/history/clear') {
+        const st = taskRelay.clearHistory();
+        sendJson(res, 200, { ok: true, ...st });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/history/delete') {
+        const body = await readJsonBody(req);
+        const st = taskRelay.deleteHistoryItem(body && body.id);
+        sendJson(res, 200, { ok: true, ...st });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/relay/test') {
+        const body = await readJsonBody(req);
+        const result = taskRelay.triggerTestEvent(body.type);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/window/focus') {
+        if (onFocusMainWindow) onFocusMainWindow();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       sendJson(res, 404, { ok: false, error: 'Not Found' });
     } catch (err) {
       pushLog({
@@ -1946,6 +2626,11 @@ function createAppServer({
       if (urlObj.pathname === '/api/mirror/stream') {
         const slot = String(urlObj.searchParams.get('slot') || '').trim() || 'phone';
         webMirror.attachViewer(slot, req, socket, head);
+        return;
+      }
+      if (urlObj.pathname === '/api/relay/call/audio') {
+        const slot = String(urlObj.searchParams.get('slot') || '').trim() || 'phone';
+        taskRelay.attachCallAudioClient(slot, req, socket, head);
         return;
       }
     } catch (_) {
@@ -1967,6 +2652,7 @@ function createAppServer({
     refreshAdbDevices,
     ssdpScanner,
     vivoesBridge,
+    vivoesAuthServer,
     callbackServer,
     accountManager: activeAccountMgr,
     qrConnect: activeQrConnect,
@@ -1976,6 +2662,10 @@ function createAppServer({
     extScreen,
     fileManager,
     clipboardSync,
+    taskRelay,
+    keyMouse,
+    cameraShare,
+    pcMode,
     notesManager,
     calendarManager,
     recorderManager,
@@ -2006,7 +2696,9 @@ function listenWithRetry(server, startPort = 18380, maxRetries = 20) {
 }
 
 async function main() {
-  const { server, registry, callbackServer } = createAppServer();
+  const { server, registry, callbackServer, taskRelay, keyMouse, cameraShare, pcMode, vivoesAuthServer, vivoesBridge } = createAppServer();
+  await vivoesAuthServer.start();
+  await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
   await callbackServer.start();
   const basePort = Number(process.env.PORT) || 18380;
   const port = await listenWithRetry(server, basePort);
@@ -2019,8 +2711,13 @@ async function main() {
 
   const shutdown = async () => {
     try {
+      if (pcMode) pcMode.stop('all', 'shutdown');
+      if (cameraShare) cameraShare.stop('shutdown');
+      if (keyMouse) await keyMouse.stopProcess();
+      if (taskRelay) taskRelay.stop();
       await Promise.all(registry.values().map((c) => c.disconnect(true)));
       await callbackServer.stop();
+      if (vivoesAuthServer) await vivoesAuthServer.stop();
     } catch (_) {
       // ignore disconnect errors on exit
     }

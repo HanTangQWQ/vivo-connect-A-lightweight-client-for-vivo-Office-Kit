@@ -153,7 +153,9 @@ class SimpleWebSocket extends EventEmitter {
       this.socket.destroy();
     }
     this.readyState = 3;
-    this.emit('error', err);
+    if (this.listenerCount('error') > 0) {
+      this.emit('error', err);
+    }
     this._emitClose(1006, err ? err.message : '');
   }
 

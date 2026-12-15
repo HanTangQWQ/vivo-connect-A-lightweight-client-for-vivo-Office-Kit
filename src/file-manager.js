@@ -489,12 +489,22 @@ class FileManagerClient {
         pageNumber: perPage,
         versionTag: 1,
       };
-      const res = await connector.probeEndpoint('/pc_file_manager/channel', 'POST', body);
+      const res = await connector.probeEndpoint('/pc_file_manager/channel', 'POST', body, { timeout: 15000 });
       if (page === startPage) firstRaw = res.data;
       const batch = normalizeFileItems(res.data);
+      if (page === startPage && batch.length === 0 && res.data && res.data.code !== undefined) {
+        const codeStr = String(res.data.code).trim();
+        if (!['0000', '0', '200'].includes(codeStr)) {
+          throw new Error(res.data.msg || res.data.message || `文件列表请求失败 (${codeStr})`);
+        }
+      }
       allItems.push(...batch);
-      const totalCount = res.data && res.data.data && Number(res.data.data.totalCount);
-      if (batch.length < perPage || (!Number.isNaN(totalCount) && allItems.length >= totalCount) || pageIndex !== 0) {
+      const rawTotal =
+        res.data && res.data.data && res.data.data.totalCount !== undefined
+          ? res.data.data.totalCount
+          : res.data && res.data.totalCount;
+      const totalCount = rawTotal !== undefined && rawTotal !== null && rawTotal !== '' ? Number(rawTotal) : NaN;
+      if (batch.length < perPage || (Number.isFinite(totalCount) && totalCount > 0 && allItems.length >= totalCount) || startPage !== 0) {
         break;
       }
     }
@@ -510,7 +520,7 @@ class FileManagerClient {
   async searchFiles(connector, keyword, pageNumber = 100) {
     this._ensureConnected(connector);
     const qs = `key=${encodeURIComponent(String(keyword || '').trim())}&type=0&pageNumber=${pageNumber}&pageIndex=0&sortCondition=5`;
-    const res = await connector.probeEndpoint(`/pc_file_manager/global_search?${qs}`, 'GET');
+    const res = await connector.probeEndpoint(`/pc_file_manager/global_search?${qs}`, 'GET', {}, { timeout: 15000 });
     return {
       raw: res.data,
       items: normalizeFileItems(res.data),

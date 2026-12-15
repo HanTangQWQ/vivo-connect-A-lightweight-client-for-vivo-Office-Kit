@@ -1,7 +1,9 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const asar = require('@electron/asar');
 const { packager } = require('@electron/packager');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -11,6 +13,11 @@ const SRC_VIVOES = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoesService', 'x64');
 const SRC_ADB = path.join(WORKSPACE_ROOT, 'pcsuite', 'adb_41');
 const SRC_VIVOSCREEN = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoScreen');
 const SRC_EXTSCREEN = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoExtScreen');
+const SRC_VIVORELAY = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivorelay');
+const SRC_VIVOCAMERA = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoCamera');
+const SRC_CAM_FILTER_X64 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'x64', 'camera', 'Filters.dll');
+const SRC_CAM_FILTER_X86 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'win32', 'camera', 'Filters.dll');
+const LOCAL_ELECTRON_DIST = path.join(PROJECT_ROOT, 'node_modules', 'electron', 'dist');
 
 function copyDirSync(src, dest) {
   if (!fs.existsSync(src)) {
@@ -28,6 +35,88 @@ function copyDirSync(src, dest) {
   }
 }
 
+function resolveDepDir(depName, fromDir) {
+  let cur = fromDir;
+  while (cur) {
+    const candidate = path.join(cur, 'node_modules', depName);
+    if (fs.existsSync(path.join(candidate, 'package.json'))) return candidate;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  const rootCandidate = path.join(PROJECT_ROOT, 'node_modules', depName);
+  if (fs.existsSync(path.join(rootCandidate, 'package.json'))) return rootCandidate;
+  return '';
+}
+
+function copyProdDependencies(stageDir) {
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+  const queue = Object.keys(rootPkg.dependencies || {}).map((name) => ({ name, fromDir: PROJECT_ROOT }));
+  const visited = new Set();
+
+  while (queue.length > 0) {
+    const { name, fromDir } = queue.shift();
+    if (visited.has(name)) continue;
+    const depSrc = resolveDepDir(name, fromDir);
+    if (!depSrc) continue;
+    visited.add(name);
+
+    const depDest = path.join(stageDir, 'node_modules', name);
+    fs.mkdirSync(path.dirname(depDest), { recursive: true });
+    copyDirSync(depSrc, depDest);
+
+    const depPkg = JSON.parse(fs.readFileSync(path.join(depSrc, 'package.json'), 'utf8'));
+    const childDeps = {
+      ...(depPkg.dependencies || {}),
+      ...(depPkg.optionalDependencies || {}),
+    };
+    for (const childName of Object.keys(childDeps)) {
+      if (!visited.has(childName)) {
+        queue.push({ name: childName, fromDir: depSrc });
+      }
+    }
+  }
+}
+
+async function packageOfflineFromLocalElectron() {
+  const outDir = path.join(DIST_DIR, 'vivo-connect-win32-x64');
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(DIST_DIR, { recursive: true });
+
+  console.log('[build-exe] Copying local Electron runtime from node_modules/electron/dist...');
+  copyDirSync(LOCAL_ELECTRON_DIST, outDir);
+
+  const rawExe = path.join(outDir, 'electron.exe');
+  const targetExe = path.join(outDir, 'vivo-connect.exe');
+  if (fs.existsSync(rawExe)) {
+    fs.renameSync(rawExe, targetExe);
+  }
+  const defaultAsar = path.join(outDir, 'resources', 'default_app.asar');
+  if (fs.existsSync(defaultAsar)) {
+    fs.rmSync(defaultAsar, { force: true });
+  }
+
+  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-connect-asar-stage-'));
+  try {
+    for (const fileName of ['package.json', 'LICENSE']) {
+      const src = path.join(PROJECT_ROOT, fileName);
+      if (fs.existsSync(src)) fs.copyFileSync(src, path.join(stageDir, fileName));
+    }
+    for (const dirName of ['electron', 'public', 'src']) {
+      copyDirSync(path.join(PROJECT_ROOT, dirName), path.join(stageDir, dirName));
+    }
+    copyProdDependencies(stageDir);
+
+    const appAsarPath = path.join(outDir, 'resources', 'app.asar');
+    console.log('[build-exe] Building resources/app.asar...');
+    await asar.createPackage(stageDir, appAsarPath);
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+  }
+
+  return outDir;
+}
+
 async function build() {
   if (!fs.existsSync(SRC_VIVOES)) {
     throw new Error(`未找到 vivoesService/x64: ${SRC_VIVOES}`);
@@ -36,28 +125,34 @@ async function build() {
     throw new Error(`未找到 adb_41: ${SRC_ADB}`);
   }
 
-  console.log('[build-exe] Packaging Electron app...');
-  const appPaths = await packager({
-    dir: PROJECT_ROOT,
-    name: 'vivo-connect',
-    platform: 'win32',
-    arch: 'x64',
-    out: DIST_DIR,
-    asar: true,
-    overwrite: true,
-    ignore: [/^\/(dist|test|scripts|vendor)(\/|$)/],
-  });
-
-  if (!appPaths || appPaths.length === 0) {
-    throw new Error('@electron/packager did not return output directory');
+  let outDir = '';
+  if (fs.existsSync(path.join(LOCAL_ELECTRON_DIST, 'electron.exe'))) {
+    outDir = await packageOfflineFromLocalElectron();
+  } else {
+    console.log('[build-exe] Packaging Electron app...');
+    const appPaths = await packager({
+      dir: PROJECT_ROOT,
+      name: 'vivo-connect',
+      platform: 'win32',
+      arch: 'x64',
+      out: DIST_DIR,
+      asar: true,
+      overwrite: true,
+      ignore: [/^\/(dist|test|scripts|vendor)(\/|$)/],
+    });
+    if (!appPaths || appPaths.length === 0) {
+      throw new Error('@electron/packager did not return output directory');
+    }
+    outDir = appPaths[0];
   }
-
-  const outDir = appPaths[0];
   const resDir = path.join(outDir, 'resources');
   const destVivoes = path.join(resDir, 'vivoesService');
   const destAdb = path.join(resDir, 'adb');
   const destScreen = path.join(resDir, 'vivoScreen');
   const destExtScreen = path.join(resDir, 'vivoExtScreen');
+  const destVivorelay = path.join(resDir, 'vivorelay');
+  const destVivoCamera = path.join(resDir, 'vivoCamera');
+  const destCamDrivers = path.join(resDir, 'drivers', 'camera');
   const srcScrcpyJar = path.join(PROJECT_ROOT, 'vendor', 'adb', 'scrcpy-server.jar');
 
   console.log('[build-exe] Copying lightweight vivoesService (~17MB)...');
@@ -75,14 +170,35 @@ async function build() {
   console.log('[build-exe] Copying vivoExtScreen...');
   copyDirSync(SRC_EXTSCREEN, destExtScreen);
 
+  console.log('[build-exe] Copying vivorelay...');
+  copyDirSync(SRC_VIVORELAY, destVivorelay);
+
+  console.log('[build-exe] Copying vivoCamera...');
+  copyDirSync(SRC_VIVOCAMERA, destVivoCamera);
+
+  if (fs.existsSync(SRC_CAM_FILTER_X64)) {
+    const x64Dir = path.join(destCamDrivers, 'x64');
+    fs.mkdirSync(x64Dir, { recursive: true });
+    fs.copyFileSync(SRC_CAM_FILTER_X64, path.join(x64Dir, 'Filters.dll'));
+  }
+  if (fs.existsSync(SRC_CAM_FILTER_X86)) {
+    const x86Dir = path.join(destCamDrivers, 'win32');
+    fs.mkdirSync(x86Dir, { recursive: true });
+    fs.copyFileSync(SRC_CAM_FILTER_X86, path.join(x86Dir, 'Filters.dll'));
+  }
+
   const exePath = path.join(outDir, 'vivo-connect.exe');
   const esExePath = path.join(destVivoes, 'vivoesService_x64.exe');
   const adbExePath = path.join(destAdb, 'adb.exe');
   const screenExePath = path.join(destScreen, 'vivoScreen.exe');
+  const pcModeExePath = path.join(destScreen, 'PCMode.exe');
   const extExePath = path.join(destExtScreen, 'VivoExtScreen.exe');
+  const relayExePath = path.join(destVivorelay, 'vivorelay.exe');
+  const camExePath = path.join(destVivoCamera, 'vCamera.exe');
+  const camFilterX64Path = path.join(destCamDrivers, 'x64', 'Filters.dll');
   const scrcpyJarPath = path.join(destAdb, 'scrcpy-server.jar');
 
-  for (const p of [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, extExePath]) {
+  for (const p of [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path]) {
     if (!fs.existsSync(p)) {
       throw new Error(`Missing expected build artifact: ${p}`);
     }

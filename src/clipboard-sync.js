@@ -52,6 +52,7 @@ class ClipboardSyncManager {
     this.history = [];
     this._lastPcText = '';
     this._pollTimer = null;
+    this._relayConnectedSlots = new Set();
   }
 
   _safeReadText() {
@@ -68,6 +69,75 @@ class ClipboardSyncManager {
     } catch (_) {
       return false;
     }
+  }
+
+  /**
+   * Suppress echoing a PC clipboard change back to connected devices (e.g. auto-copied SMS code).
+   * @param {string} text
+   */
+  suppressNextEcho(text) {
+    this._lastPcText = String(text || '');
+  }
+
+  /**
+   * Mark whether vivorelay (port 8904 super clipboard) owns clipboard sync for this slot.
+   * @param {string} slot
+   * @param {boolean} connected
+   */
+  setRelayConnected(slot, connected) {
+    const key = String(slot || '').trim();
+    if (!key) return;
+    if (connected) {
+      this._relayConnectedSlots.add(key);
+    } else {
+      const wasRelay = this._relayConnectedSlots.delete(key);
+      const st = this.slots[key];
+      if (wasRelay && st && st.enabled) {
+        this._sendRelayReady(key);
+      }
+    }
+  }
+
+  /**
+   * @param {string} slot
+   * @returns {boolean}
+   */
+  isRelayConnected(slot) {
+    return this._relayConnectedSlots.has(String(slot || '').trim());
+  }
+
+  /**
+   * Forward clipboard text captured by vivorelay to any connected non-relay devices.
+   * @param {string} text
+   * @param {string[]|Set<string>} [excludeSlots]
+   * @returns {number}
+   */
+  forwardExternalClipboardText(text, excludeSlots = []) {
+    const cleanText = String(text || '');
+    if (!cleanText || cleanText === this._lastPcText) return 0;
+    this._lastPcText = cleanText;
+
+    const excludeSet = excludeSlots instanceof Set
+      ? excludeSlots
+      : new Set(Array.isArray(excludeSlots) ? excludeSlots.map((s) => String(s || '').trim()) : []);
+
+    let sentCount = 0;
+    const allSlots = Array.from(new Set([...Object.keys(this.slots), ...Object.keys(this.connectors || {})]));
+    for (const s of allSlots) {
+      if (excludeSet.has(s) || this.isRelayConnected(s)) continue;
+      const conn = this.connectors[s];
+      if (!conn || conn.status !== 'connected') continue;
+      this._ensureSlotState(s);
+      if (this._sendClipboardToSlot(s, cleanText)) {
+        this._recordSync(s, 'pc->device', cleanText);
+        this.onLog('info', `已转发电脑剪贴板到${this._slotLabel(s)} (${cleanText.length} 字符)`);
+        sentCount += 1;
+      }
+    }
+    if (sentCount > 0) {
+      this.onStateChange(this.getStatus());
+    }
+    return sentCount;
   }
 
   _ensureSlotState(slot) {
@@ -118,6 +188,7 @@ class ClipboardSyncManager {
   }
 
   _sendClipboardToSlot(slot, text) {
+    if (this.isRelayConnected(slot)) return false;
     const conn = this.connectors[slot];
     if (!conn || conn.status !== 'connected') return false;
     try {
@@ -159,7 +230,7 @@ class ClipboardSyncManager {
 
   onConnectorConnected(slot) {
     const { key: target, st } = this._ensureSlotState(slot);
-    if (st && st.enabled) {
+    if (st && st.enabled && !this.isRelayConnected(target)) {
       this._sendRelayReady(target);
     }
     this.onStateChange(this.getStatus());
@@ -180,7 +251,7 @@ class ClipboardSyncManager {
     this.onLog('info', `收到${this._slotLabel(target)}剪贴板 (${text.length} 字符)，已写入电脑`);
 
     for (const otherSlot of Object.keys(this.slots)) {
-      if (otherSlot === target) continue;
+      if (otherSlot === target || this.isRelayConnected(otherSlot)) continue;
       if (this.slots[otherSlot] && this.slots[otherSlot].enabled) {
         if (this._sendClipboardToSlot(otherSlot, text)) {
           this._recordSync(otherSlot, 'relay', text);
@@ -194,7 +265,9 @@ class ClipboardSyncManager {
   }
 
   _pollPcClipboard() {
-    const enabledSlots = Object.keys(this.slots).filter((s) => this.slots[s] && this.slots[s].enabled);
+    const enabledSlots = Object.keys(this.slots).filter(
+      (s) => this.slots[s] && this.slots[s].enabled && !this.isRelayConnected(s)
+    );
     if (!enabledSlots.length) return;
     const current = this._safeReadText();
     if (!current || current === this._lastPcText) return;

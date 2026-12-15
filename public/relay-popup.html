@@ -1,0 +1,883 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>vivo 任务接力弹窗</title>
+  <style>
+    :root {
+      --card-bg: #1e222b;
+      --card-border: rgba(255, 255, 255, 0.1);
+      --surface-2: #282d38;
+      --text: #eef1f7;
+      --sub: #a7b0c2;
+      --primary: #4e7cf6;
+      --primary-text: #ffffff;
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.16);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.18);
+      --pill: rgba(255, 255, 255, 0.08);
+      --shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+    }
+    html[data-theme="light"] {
+      --card-bg: #ffffff;
+      --card-border: rgba(15, 23, 42, 0.1);
+      --surface-2: #f1f5fb;
+      --text: #141923;
+      --sub: #5b6578;
+      --primary: #2f62ec;
+      --primary-text: #ffffff;
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.13);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.12);
+      --pill: rgba(15, 23, 42, 0.06);
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--text);
+      font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-size: 13px;
+      overflow: hidden;
+      user-select: none;
+    }
+    #stack {
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: stretch;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: popIn .18s ease-out;
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .app-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      overflow: hidden;
+      font-size: 12px;
+    }
+    .app-icon img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .kind-title {
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dev-pill {
+      font-size: 11px;
+      color: var(--sub);
+      background: var(--pill);
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      max-width: 190px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .close-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 0;
+      background: transparent;
+      color: var(--sub);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      font-size: 15px;
+      line-height: 1;
+      flex: 0 0 auto;
+    }
+    .close-btn:hover { background: var(--pill); color: var(--text); }
+    .call-main {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .call-name {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .call-sub {
+      font-size: 12px;
+      color: var(--sub);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .call-status-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      font-weight: 600;
+    }
+    .call-status-pill.ringing {
+      background: rgba(78, 124, 246, 0.18);
+      color: #82a8ff;
+    }
+    .code-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface-2);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .code-val {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: var(--text);
+      user-select: text;
+    }
+    .code-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--sub);
+    }
+    .ok-pill {
+      color: var(--green);
+      background: var(--green-soft);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .notif-title {
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .notif-body {
+      font-size: 12.5px;
+      color: var(--sub);
+      line-height: 1.45;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .pic-wrap {
+      background: var(--surface-2);
+      border-radius: 10px;
+      overflow: hidden;
+      max-height: 180px;
+      display: grid;
+      place-items: center;
+    }
+    .pic-wrap img {
+      max-width: 100%;
+      max-height: 180px;
+      object-fit: contain;
+      display: block;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button.btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--surface-2);
+      color: var(--text);
+      transition: filter .12s ease;
+    }
+    button.btn:hover { filter: brightness(1.08); }
+    button.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.btn.primary { background: var(--primary); color: var(--primary-text); }
+    button.btn.accept { background: var(--green); color: #ffffff; }
+    button.btn.reject { background: var(--red); color: #ffffff; }
+    button.btn.subtle { background: var(--pill); color: var(--sub); }
+    .hint-msg {
+      font-size: 11px;
+      color: var(--green);
+      margin-right: auto;
+    }
+    .hint-msg.err { color: var(--red); }
+  </style>
+</head>
+<body>
+  <div id="stack"></div>
+
+  <script>
+    const CALL_STATE = { RINGING: 2, ACTIVE: 4, DISCONNECTED: 7 };
+    const stackEl = document.getElementById('stack');
+    const state = {
+      calls: new Map(), // slot -> call
+      cards: [], // non-call transient cards
+      timers: new Map(), // id -> timerId
+      tickTimer: null,
+      audioSessions: new Map(), // slot -> CallAudioSession
+    };
+
+    function syncTheme() {
+      const t = localStorage.getItem('vivo_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+    }
+    syncTheme();
+    window.addEventListener('storage', syncTheme);
+
+    function esc(v) {
+      return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function fmtDuration(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    function fmtSize(bytes) {
+      const n = Number(bytes) || 0;
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function parseAdtsHeader(buf) {
+      if (!buf || buf.length < 7) return null;
+      if (buf[0] !== 0xff || (buf[1] & 0xf6) !== 0xf0) return null;
+      const profile = ((buf[2] >> 6) & 0x03) + 1;
+      const freqIdx = (buf[2] >> 2) & 0x0f;
+      const chCfg = ((buf[2] & 0x01) << 2) | ((buf[3] >> 6) & 0x03);
+      const freqs = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+      const sampleRate = freqs[freqIdx] || 44100;
+      const channels = chCfg || 2;
+      const hasCrc = (buf[1] & 0x01) === 0;
+      const headerLen = hasCrc ? 9 : 7;
+      const frameLen = ((buf[3] & 0x03) << 11) | (buf[4] << 3) | ((buf[5] & 0xe0) >> 5);
+      return { profile, freqIdx, chCfg, sampleRate, channels, headerLen, frameLen };
+    }
+
+    class CallAudioSession {
+      constructor(slot, onStatus) {
+        this.slot = slot;
+        this.onStatus = onStatus || (() => {});
+        this.ws = null;
+        this.ctx = null;
+        this.decoder = null;
+        this.encoder = null;
+        this.micStream = null;
+        this.micNode = null;
+        this.nextPlayTime = 0;
+        this.closed = false;
+        this.statusText = '语音通道连接中...';
+      }
+
+      async start() {
+        if (this.closed) return;
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${location.host}/api/relay/call/audio?slot=${encodeURIComponent(this.slot)}`);
+        ws.binaryType = 'arraybuffer';
+        this.ws = ws;
+
+        ws.onopen = () => {
+          this.statusText = '通话语音已连接';
+          this.onStatus(this.statusText);
+          this._startMic().catch(() => {
+            this.statusText = '语音播放已就绪 (未检测到麦克风)';
+            this.onStatus(this.statusText);
+          });
+        };
+
+        ws.onmessage = (ev) => {
+          if (this.closed || !(ev.data instanceof ArrayBuffer)) return;
+          this._handleIncomingAdts(new Uint8Array(ev.data));
+        };
+
+        ws.onclose = () => {
+          if (!this.closed) {
+            this.statusText = '语音通道已关闭';
+            this.onStatus(this.statusText);
+          }
+        };
+      }
+
+      _ensureAudioContext(sampleRate = 44100) {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AC({ sampleRate });
+          this.nextPlayTime = this.ctx.currentTime + 0.05;
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+
+      _handleIncomingAdts(bytes) {
+        if (typeof AudioDecoder !== 'function') return;
+        let offset = 0;
+        while (offset + 7 <= bytes.length) {
+          const info = parseAdtsHeader(bytes.subarray(offset));
+          if (!info || info.frameLen < 7 || offset + info.frameLen > bytes.length) break;
+          const rawAac = bytes.subarray(offset + info.headerLen, offset + info.frameLen);
+          offset += info.frameLen;
+          this._ensureAudioContext(info.sampleRate);
+          if (!this.decoder) {
+            const asc = new Uint8Array([
+              ((info.profile & 0x1f) << 3) | ((info.freqIdx >> 1) & 0x07),
+              ((info.freqIdx & 0x01) << 7) | ((info.chCfg & 0x0f) << 3),
+            ]);
+            this.decoder = new AudioDecoder({
+              output: (audioData) => this._playDecoded(audioData),
+              error: () => {},
+            });
+            this.decoder.configure({
+              codec: 'mp4a.40.2',
+              sampleRate: info.sampleRate,
+              numberOfChannels: info.channels,
+              description: asc,
+            });
+          }
+          if (this.decoder && this.decoder.state === 'configured') {
+            try {
+              this.decoder.decode(new EncodedAudioChunk({
+                type: 'key',
+                timestamp: Math.round(performance.now() * 1000),
+                data: rawAac,
+              }));
+            } catch (_) {
+              // ignore decode glitch
+            }
+          }
+        }
+      }
+
+      _playDecoded(audioData) {
+        try {
+          this._ensureAudioContext(audioData.sampleRate);
+          const ch = audioData.numberOfChannels;
+          const frames = audioData.numberOfFrames;
+          const buf = this.ctx.createBuffer(ch, frames, audioData.sampleRate);
+          for (let c = 0; c < ch; c++) {
+            const tmp = new Float32Array(frames);
+            audioData.copyTo(tmp, { planeIndex: c, format: 'f32-planar' });
+            buf.copyToChannel(tmp, c);
+          }
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(this.ctx.destination);
+          const now = this.ctx.currentTime;
+          if (this.nextPlayTime < now || this.nextPlayTime > now + 0.4) {
+            this.nextPlayTime = now + 0.03;
+          }
+          src.start(this.nextPlayTime);
+          this.nextPlayTime += buf.duration;
+        } catch (_) {
+          // ignore audio playback errors
+        } finally {
+          audioData.close();
+        }
+      }
+
+      async _startMic() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof AudioEncoder !== 'function') {
+          return;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, channelCount: 2, sampleRate: 44100 },
+        });
+        if (this.closed) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        this.micStream = stream;
+        this._ensureAudioContext(44100);
+        this.encoder = new AudioEncoder({
+          output: (chunk) => {
+            if (!this.ws || this.ws.readyState !== 1) return;
+            const out = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(out);
+            this.ws.send(out);
+          },
+          error: () => {},
+        });
+        this.encoder.configure({
+          codec: 'mp4a.40.2',
+          sampleRate: this.ctx.sampleRate,
+          numberOfChannels: 2,
+          bitrate: 96000,
+          aac: { format: 'adts' },
+        });
+        const src = this.ctx.createMediaStreamSource(stream);
+        const proc = this.ctx.createScriptProcessor(1024, 2, 2);
+        const silentGain = this.ctx.createGain();
+        silentGain.gain.value = 0;
+        let tsUs = 0;
+        proc.onaudioprocess = (ev) => {
+          if (this.closed || !this.encoder || this.encoder.state !== 'configured') return;
+          const ib = ev.inputBuffer;
+          const frames = ib.length;
+          const planar = new Float32Array(frames * 2);
+          planar.set(ib.getChannelData(0), 0);
+          planar.set(ib.numberOfChannels > 1 ? ib.getChannelData(1) : ib.getChannelData(0), frames);
+          const ad = new AudioData({
+            format: 'f32-planar',
+            sampleRate: ib.sampleRate,
+            numberOfFrames: frames,
+            numberOfChannels: 2,
+            timestamp: tsUs,
+            data: planar,
+          });
+          tsUs += Math.round((frames / ib.sampleRate) * 1000000);
+          try {
+            this.encoder.encode(ad);
+          } catch (_) {
+            // ignore encode error
+          } finally {
+            ad.close();
+          }
+        };
+        src.connect(proc);
+        proc.connect(silentGain);
+        silentGain.connect(this.ctx.destination);
+        this.micNode = { src, proc, silentGain };
+      }
+
+      stop() {
+        if (this.closed) return;
+        this.closed = true;
+        if (this.micNode) {
+          try { this.micNode.src.disconnect(); } catch (_) {}
+          try { this.micNode.proc.disconnect(); } catch (_) {}
+          try { this.micNode.silentGain.disconnect(); } catch (_) {}
+          this.micNode = null;
+        }
+        if (this.micStream) {
+          this.micStream.getTracks().forEach((t) => t.stop());
+          this.micStream = null;
+        }
+        if (this.encoder) {
+          try { this.encoder.close(); } catch (_) {}
+          this.encoder = null;
+        }
+        if (this.decoder) {
+          try { this.decoder.close(); } catch (_) {}
+          this.decoder = null;
+        }
+        if (this.ws) {
+          try { this.ws.close(); } catch (_) {}
+          this.ws = null;
+        }
+        if (this.ctx) {
+          try { this.ctx.close(); } catch (_) {}
+          this.ctx = null;
+        }
+      }
+    }
+
+    function ensureAudioForCall(call) {
+      if (!call || call.isTest) return;
+      const existing = state.audioSessions.get(call.slot);
+      if (call.callState === CALL_STATE.ACTIVE) {
+        if (!existing) {
+          const sess = new CallAudioSession(call.slot, () => render());
+          state.audioSessions.set(call.slot, sess);
+          sess.start();
+        }
+      } else if (call.ended || call.callState === CALL_STATE.DISCONNECTED) {
+        if (existing) {
+          existing.stop();
+          state.audioSessions.delete(call.slot);
+        }
+      }
+    }
+
+    function scheduleAutoHide(id, delayMs) {
+      const prev = state.timers.get(id);
+      if (prev) clearTimeout(prev);
+      const t = setTimeout(() => dismissCard(id), delayMs);
+      state.timers.set(id, t);
+    }
+
+    function pauseAutoHide(id) {
+      const prev = state.timers.get(id);
+      if (prev) {
+        clearTimeout(prev);
+        state.timers.delete(id);
+      }
+    }
+
+    function dismissCard(id) {
+      pauseAutoHide(id);
+      state.cards = state.cards.filter((c) => c.id !== id);
+      render();
+    }
+
+    function upsertTransientCard(card, ttlMs) {
+      card._ttlMs = ttlMs;
+      card._hint = '';
+      card._hintErr = false;
+      const idx = state.cards.findIndex((c) => c.id === card.id);
+      if (idx >= 0) state.cards[idx] = card;
+      else state.cards.push(card);
+      if (state.cards.length > 4) {
+        const dropped = state.cards.shift();
+        if (dropped) pauseAutoHide(dropped.id);
+      }
+      scheduleAutoHide(card.id, ttlMs);
+      render();
+    }
+
+    async function callAction(slot, action) {
+      try {
+        const res = await fetch('/api/relay/call/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot, action }),
+        });
+        const data = await res.json();
+        if (data && data.call) {
+          if (data.call.ended) {
+            state.calls.delete(slot);
+          } else {
+            state.calls.set(slot, data.call);
+          }
+          ensureAudioForCall(data.call);
+          render();
+        }
+      } catch (_) {}
+    }
+
+    async function copyCode(cardId, code) {
+      try {
+        await fetch('/api/relay/copy-text', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: code }),
+        });
+        const card = state.cards.find((c) => c.id === cardId);
+        if (card) {
+          card.copied = true;
+          card._hint = '已复制到剪贴板';
+          card._hintErr = false;
+          render();
+          setTimeout(() => dismissCard(cardId), 1000);
+        }
+      } catch (_) {}
+    }
+
+    async function clickNotif(cardId) {
+      try {
+        await fetch('/api/relay/notification/click', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: cardId, openMirror: true }),
+        });
+      } catch (_) {}
+      dismissCard(cardId);
+    }
+
+    async function copyPicture(cardId) {
+      const card = state.cards.find((c) => c.id === cardId);
+      if (!card) return;
+      card._busy = true;
+      card._hint = '正在复制原图...';
+      card._hintErr = false;
+      render();
+      try {
+        const res = await fetch(`/api/relay/picture/${encodeURIComponent(cardId)}/copy`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || '复制失败');
+        card._hint = '已复制图片到剪贴板';
+        card._hintErr = false;
+        setTimeout(() => dismissCard(cardId), 1400);
+      } catch (err) {
+        card._hint = err.message;
+        card._hintErr = true;
+      } finally {
+        card._busy = false;
+        render();
+      }
+    }
+
+    async function savePicture(cardId, choosePath = false) {
+      const card = state.cards.find((c) => c.id === cardId);
+      if (!card) return;
+      card._busy = true;
+      card._hint = '正在保存原图...';
+      card._hintErr = false;
+      render();
+      try {
+        const res = await fetch(`/api/relay/picture/${encodeURIComponent(cardId)}/save`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ choosePath }),
+        });
+        const data = await res.json();
+        if (data && data.canceled) {
+          card._hint = '';
+        } else if (!res.ok || !data.ok) {
+          throw new Error(data.error || '保存失败');
+        } else {
+          card.savedPath = data.savedPath;
+          card._hint = `已保存: ${data.fileName}`;
+          card._hintErr = false;
+        }
+      } catch (err) {
+        card._hint = err.message;
+        card._hintErr = true;
+      } finally {
+        card._busy = false;
+        render();
+      }
+    }
+
+    let resizeFollowupTimer = null;
+    function syncWindowSize() {
+      const hasAny = state.calls.size > 0 || state.cards.length > 0;
+      if (!window.relayWin) return;
+      if (resizeFollowupTimer) {
+        clearTimeout(resizeFollowupTimer);
+        resizeFollowupTimer = null;
+      }
+      if (!hasAny) {
+        window.relayWin.hide();
+        return;
+      }
+      const measureHeight = () => Math.max(112, Math.ceil(Math.max(stackEl.scrollHeight, stackEl.getBoundingClientRect().height)) + 4);
+      window.relayWin.show(392, measureHeight());
+      resizeFollowupTimer = setTimeout(() => {
+        resizeFollowupTimer = null;
+        if (state.calls.size > 0 || state.cards.length > 0) {
+          window.relayWin.resize(392, measureHeight());
+        }
+      }, 80);
+    }
+
+    function render() {
+      syncTheme();
+      const blocks = [];
+
+      for (const call of state.calls.values()) {
+        const isRinging = call.callState === CALL_STATE.RINGING;
+        const isActive = call.callState === CALL_STATE.ACTIVE;
+        const duration = isActive && call.connectedAt ? ` · ${fmtDuration(Date.now() - call.connectedAt)}` : '';
+        const audioSess = state.audioSessions.get(call.slot);
+        blocks.push(`
+          <div class="card">
+            <div class="head">
+              <div class="head-left">
+                <div class="app-icon">📞</div>
+                <span class="kind-title">电话接力</span>
+                <span class="dev-pill">${esc(call.deviceName)}</span>
+              </div>
+              <button class="close-btn" title="切换回手机" onclick="callAction('${esc(call.slot)}','switchToPhone')">×</button>
+            </div>
+            <div class="call-main">
+              <div class="call-name">${esc(call.name || call.number)}</div>
+              <div class="call-sub">
+                <span>${esc(call.number)}</span>
+                ${call.location ? `<span>· ${esc(call.location)}</span>` : ''}
+                ${call.sim ? `<span>· 卡${esc(call.sim)}</span>` : ''}
+                <span class="call-status-pill ${isRinging ? 'ringing' : ''}">${esc(call.statusText)}${duration}</span>
+              </div>
+              ${audioSess ? `<div class="call-sub">${esc(audioSess.statusText)}</div>` : ''}
+            </div>
+            <div class="actions">
+              ${isRinging ? `
+                <button class="btn reject" onclick="callAction('${esc(call.slot)}','reject')">拒接</button>
+                <button class="btn accept" onclick="callAction('${esc(call.slot)}','answer')">接听</button>
+              ` : `
+                <button class="btn subtle" onclick="callAction('${esc(call.slot)}','mute')">${call.isMuted ? '取消静音' : '静音'}</button>
+                <button class="btn" onclick="callAction('${esc(call.slot)}','switchToPhone')">切回手机</button>
+                <button class="btn reject" onclick="callAction('${esc(call.slot)}','hangup')">挂断</button>
+              `}
+            </div>
+          </div>
+        `);
+      }
+
+      for (const c of state.cards) {
+        if (c.type === 'verify-code') {
+          blocks.push(`
+            <div class="card" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 6000)">
+              <div class="head">
+                <div class="head-left">
+                  <div class="app-icon">💬</div>
+                  <span class="kind-title">验证码接力</span>
+                  <span class="dev-pill">${esc(c.deviceName)}</span>
+                </div>
+                <button class="close-btn" onclick="dismissCard('${esc(c.id)}')">×</button>
+              </div>
+              <div class="code-box">
+                <span class="code-val">${esc(c.smsCode)}</span>
+                <button class="btn primary" onclick="copyCode('${esc(c.id)}','${esc(c.smsCode)}')">${c.copied ? '再次复制' : '复制'}</button>
+              </div>
+              <div class="code-meta">
+                <span>${c.smsSign ? `来自【${esc(c.smsSign)}】` : '短信验证码'}</span>
+                ${c.copied ? `<span class="ok-pill">已自动复制到剪贴板</span>` : ''}
+              </div>
+            </div>
+          `);
+        } else if (c.type === 'notification') {
+          blocks.push(`
+            <div class="card" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 5000)">
+              <div class="head">
+                <div class="head-left">
+                  <div class="app-icon">${c.iconUrl ? `<img src="${esc(c.iconUrl)}" onerror="this.remove()" />` : '🔔'}</div>
+                  <span class="kind-title">${esc(c.appName)}</span>
+                  <span class="dev-pill">${esc(c.deviceName)}</span>
+                </div>
+                <button class="close-btn" onclick="dismissCard('${esc(c.id)}')">×</button>
+              </div>
+              ${c.title ? `<div class="notif-title">${esc(c.title)}</div>` : ''}
+              <div class="notif-body">${esc(c.content || '收到一条新通知')}</div>
+              <div class="actions">
+                <button class="btn subtle" onclick="dismissCard('${esc(c.id)}')">忽略</button>
+                <button class="btn primary" onclick="clickNotif('${esc(c.id)}')">查看</button>
+              </div>
+            </div>
+          `);
+        } else if (c.type === 'picture') {
+          blocks.push(`
+            <div class="card" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 8000)">
+              <div class="head">
+                <div class="head-left">
+                  <div class="app-icon">🖼️</div>
+                  <span class="kind-title">${esc(c.kindLabel || '图片接力')}</span>
+                  <span class="dev-pill">${esc(c.deviceName)}</span>
+                </div>
+                <button class="close-btn" onclick="dismissCard('${esc(c.id)}')">×</button>
+              </div>
+              <div class="pic-wrap">
+                <img src="${esc(c.thumbUrl)}" onload="syncWindowSize()" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/api/relay/picture/${esc(encodeURIComponent(c.id))}/full';}else{syncWindowSize();}" />
+              </div>
+              <div class="code-meta">
+                <span>${esc(c.fileName)}</span>
+                <span>${esc(c.width)}×${esc(c.height)} · ${fmtSize(c.size)}</span>
+              </div>
+              <div class="actions">
+                ${c._hint ? `<span class="hint-msg ${c._hintErr ? 'err' : ''}">${esc(c._hint)}</span>` : ''}
+                ${c.savedPath ? `<button class="btn subtle" onclick="window.relayWin && window.relayWin.showInFolder('${esc(c.savedPath.replace(/\\/g, '\\\\'))}')">打开位置</button>` : ''}
+                <button class="btn" ${c._busy ? 'disabled' : ''} onclick="savePicture('${esc(c.id)}', false)">保存</button>
+                <button class="btn" ${c._busy ? 'disabled' : ''} onclick="savePicture('${esc(c.id)}', true)">另存为</button>
+                <button class="btn primary" ${c._busy ? 'disabled' : ''} onclick="copyPicture('${esc(c.id)}')">复制</button>
+              </div>
+            </div>
+          `);
+        }
+      }
+
+      stackEl.innerHTML = blocks.join('');
+
+      if (state.calls.size > 0) {
+        if (!state.tickTimer) {
+          state.tickTimer = setInterval(() => {
+            const hasActive = Array.from(state.calls.values()).some((c) => c.callState === CALL_STATE.ACTIVE);
+            if (hasActive) render();
+          }, 1000);
+        }
+      } else if (state.tickTimer) {
+        clearInterval(state.tickTimer);
+        state.tickTimer = null;
+      }
+
+      syncWindowSize();
+    }
+
+    const es = new EventSource('/api/events');
+    es.addEventListener('relay-status', (ev) => {
+      const st = JSON.parse(ev.data || '{}');
+      state.calls.clear();
+      if (st && st.activeCalls) {
+        for (const [slot, call] of Object.entries(st.activeCalls)) {
+          if (call && !call.ended) {
+            state.calls.set(slot, call);
+            ensureAudioForCall(call);
+          }
+        }
+      }
+      render();
+    });
+    es.addEventListener('relay-call', (ev) => {
+      const call = JSON.parse(ev.data || '{}');
+      if (!call || !call.slot) return;
+      if (call.ended || call.callState === CALL_STATE.DISCONNECTED) {
+        state.calls.delete(call.slot);
+      } else {
+        state.calls.set(call.slot, call);
+      }
+      ensureAudioForCall(call);
+      render();
+    });
+    es.addEventListener('relay-verify-code', (ev) => {
+      const item = JSON.parse(ev.data || '{}');
+      if (item && item.smsCode) upsertTransientCard(item, 12000);
+    });
+    es.addEventListener('relay-notification', (ev) => {
+      const item = JSON.parse(ev.data || '{}');
+      if (item && item.id) upsertTransientCard(item, 8000);
+    });
+    es.addEventListener('relay-picture', (ev) => {
+      const item = JSON.parse(ev.data || '{}');
+      if (item && item.id) upsertTransientCard(item, 15000);
+    });
+  </script>
+</body>
+</html>

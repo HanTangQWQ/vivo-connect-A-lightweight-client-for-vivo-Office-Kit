@@ -40,6 +40,203 @@ function safeParseJson(str) {
 }
 
 /**
+ * Encode a server-to-client RFC 6455 WebSocket frame (unmasked).
+ * @param {number} opcode
+ * @param {Buffer|string} payload
+ * @returns {Buffer}
+ */
+function encodeWsServerFrame(opcode, payload = Buffer.alloc(0)) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload || ''), 'utf8');
+  const len = data.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 127;
+    header.writeUInt32BE(0, 2);
+    header.writeUInt32BE(len, 6);
+  }
+  return Buffer.concat([header, data]);
+}
+
+/**
+ * Full-duplex RFC 6455 WebSocket peer accepted on PcsuiteCallbackServer (127.0.0.1:9199).
+ */
+class CallbackWsPeer extends EventEmitter {
+  constructor(socket, { url = '/', pathname = '/', query = {}, hashId = '', head = null } = {}) {
+    super();
+    this.socket = socket;
+    this.url = url;
+    this.pathname = pathname;
+    this.query = query;
+    this.hashId = hashId;
+    this.open = true;
+    this._closedEmitted = false;
+    this._buffer = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
+    this._fragChunks = [];
+    this._fragOpcode = 0;
+
+    const safeDrain = () => {
+      try {
+        this._drainFrames();
+      } catch (err) {
+        if (this.listenerCount('error') > 0) this.emit('error', err);
+        this.close(1002);
+      }
+    };
+
+    socket.on('data', (chunk) => {
+      this._buffer = Buffer.concat([this._buffer, chunk]);
+      safeDrain();
+    });
+    socket.on('close', () => this._emitClose(1006, ''));
+    socket.on('error', (err) => {
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', err);
+      }
+      this._emitClose(1006, err ? err.message : '');
+    });
+
+    if (this._buffer.length > 0) {
+      process.nextTick(safeDrain);
+    }
+  }
+
+  _emitClose(code = 1000, reason = '') {
+    this.open = false;
+    if (this._closedEmitted) return;
+    this._closedEmitted = true;
+    this.emit('close', code, reason);
+  }
+
+  _drainFrames() {
+    while (this._buffer.length >= 2) {
+      const b0 = this._buffer[0];
+      const b1 = this._buffer[1];
+      const fin = (b0 & 0x80) !== 0;
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let payloadLen = b1 & 0x7f;
+      let offset = 2;
+
+      if (payloadLen === 126) {
+        if (this._buffer.length < 4) return;
+        payloadLen = this._buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (this._buffer.length < 10) return;
+        const hi = this._buffer.readUInt32BE(2);
+        const lo = this._buffer.readUInt32BE(6);
+        payloadLen = hi * 4294967296 + lo;
+        offset = 10;
+      }
+
+      const maskLen = masked ? 4 : 0;
+      if (this._buffer.length < offset + maskLen + payloadLen) return;
+
+      let maskKey = null;
+      if (masked) {
+        maskKey = this._buffer.subarray(offset, offset + 4);
+        offset += 4;
+      }
+
+      let payload = Buffer.from(this._buffer.subarray(offset, offset + payloadLen));
+      this._buffer = this._buffer.subarray(offset + payloadLen);
+
+      if (masked && maskKey) {
+        for (let i = 0; i < payload.length; i++) {
+          payload[i] ^= maskKey[i & 3];
+        }
+      }
+
+      if (opcode === 0x8) {
+        const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
+        const reason = payload.length > 2 ? payload.subarray(2).toString('utf8') : '';
+        try {
+          if (this.socket && !this.socket.destroyed) {
+            this.socket.write(encodeWsServerFrame(0x8, payload.subarray(0, Math.min(2, payload.length))));
+            this.socket.end();
+          }
+        } catch (_) {
+          // ignore
+        }
+        this._emitClose(code, reason);
+        return;
+      }
+
+      if (opcode === 0x9) {
+        try {
+          if (this.socket && !this.socket.destroyed) {
+            this.socket.write(encodeWsServerFrame(0xA, payload));
+          }
+        } catch (_) {
+          // ignore
+        }
+        continue;
+      }
+
+      if (opcode === 0xA) {
+        continue;
+      }
+
+      if (opcode === 0x0) {
+        this._fragChunks.push(payload);
+        if (fin) {
+          const full = Buffer.concat(this._fragChunks);
+          const origOp = this._fragOpcode;
+          this._fragChunks = [];
+          this._fragOpcode = 0;
+          if (origOp === 0x1) this.emit('message', full.toString('utf8'));
+          else if (origOp === 0x2) this.emit('binary', full);
+        }
+      } else if (!fin) {
+        this._fragOpcode = opcode;
+        this._fragChunks = [payload];
+      } else if (opcode === 0x1) {
+        this.emit('message', payload.toString('utf8'));
+      } else if (opcode === 0x2) {
+        this.emit('binary', payload);
+      }
+    }
+  }
+
+  sendText(text) {
+    if (!this.open || !this.socket || this.socket.destroyed) return false;
+    try {
+      this.socket.write(encodeWsServerFrame(0x1, String(text || '')));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  close(code = 1000) {
+    if (!this.open) return;
+    this.open = false;
+    try {
+      if (this.socket && !this.socket.destroyed) {
+        const buf = Buffer.alloc(2);
+        buf.writeUInt16BE(code, 0);
+        this.socket.write(encodeWsServerFrame(0x8, buf));
+        this.socket.end();
+      }
+    } catch (_) {
+      if (this.socket && !this.socket.destroyed) this.socket.destroy();
+    }
+    this._emitClose(code, '');
+  }
+}
+
+/**
  * Local HTTP callback server on 127.0.0.1:9199 matching Electron RequestHandlers.
  * Receives vivoesService notifications when a phone discovers and initiates connection to the PC.
  */
@@ -58,6 +255,7 @@ class PcsuiteCallbackServer extends EventEmitter {
     this.listening = false;
     this.bindError = '';
     this._wsSockets = new Set();
+    this._wsPeers = new Set();
   }
 
   _getAllConnectors() {
@@ -357,6 +555,41 @@ class PcsuiteCallbackServer extends EventEmitter {
       return;
     }
 
+    if (pathname === '/invokeShareCamera') {
+      if (this.listenerCount('invoke-share-camera') === 0) {
+        const hasPhone = this._getAllConnectors().some((c) => c.status === 'connected');
+        reply({ code: RES_CODE.SUCCESS, data: { isPhoneConnected: hasPhone ? 1 : 2, msg: '' } });
+        return;
+      }
+      const data = await new Promise((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve({ isPhoneConnected: 0, msg: 'invoke share camera timeout' });
+          }
+        }, 3000);
+        this.emit('invoke-share-camera', {
+          body,
+          rawBody,
+          respond: (resObj) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(resObj || { isPhoneConnected: 1, msg: '' });
+          },
+        });
+      });
+      reply({ code: RES_CODE.SUCCESS, data });
+      return;
+    }
+
+    if (pathname === '/updateShareCameraUsers') {
+      this.emit('update-share-camera-users', { body, rawBody });
+      reply({ code: RES_CODE.SUCCESS, data: 'ok' });
+      return;
+    }
+
     if (
       [
         '/RH2RF_PUSH_GATT_CLIENT_LIST',
@@ -395,12 +628,22 @@ class PcsuiteCallbackServer extends EventEmitter {
 
       this.server = srv;
 
-      srv.on('upgrade', (req, socket) => {
+      srv.on('upgrade', (req, socket, head) => {
         const wsKey = req.headers['sec-websocket-key'];
         if (!wsKey) {
           socket.destroy();
           return;
         }
+        let urlObj;
+        try {
+          urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+        } catch (_) {
+          urlObj = new URL('/', 'http://127.0.0.1');
+        }
+        const pathname = urlObj.pathname || '/';
+        const query = Object.fromEntries(urlObj.searchParams.entries());
+        const hashId = query.hashId || '';
+
         const accept = crypto
           .createHash('sha1')
           .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
@@ -418,10 +661,23 @@ class PcsuiteCallbackServer extends EventEmitter {
         lines.push('', '');
         socket.write(lines.join('\r\n'));
         this._wsSockets.add(socket);
+
+        const peer = new CallbackWsPeer(socket, {
+          url: req.url || '/',
+          pathname,
+          query,
+          hashId,
+          head,
+        });
+        this._wsPeers.add(peer);
         this._log('info', `WS IPC 已连接: ${req.url || '/'}`);
-        const cleanup = () => this._wsSockets.delete(socket);
+        const cleanup = () => {
+          this._wsSockets.delete(socket);
+          this._wsPeers.delete(peer);
+        };
         socket.once('close', cleanup);
         socket.once('error', cleanup);
+        this.emit('ws-connect', peer);
       });
 
       srv.once('error', (err) => {
@@ -448,6 +704,14 @@ class PcsuiteCallbackServer extends EventEmitter {
   stop() {
     return new Promise((resolve) => {
       this.listening = false;
+      for (const peer of this._wsPeers) {
+        try {
+          peer.close(1001);
+        } catch (_) {
+          // ignore
+        }
+      }
+      this._wsPeers.clear();
       for (const sock of this._wsSockets) {
         if (!sock.destroyed) sock.destroy();
       }
@@ -467,4 +731,4 @@ class PcsuiteCallbackServer extends EventEmitter {
   }
 }
 
-module.exports = { PcsuiteCallbackServer, RES_CODE };
+module.exports = { PcsuiteCallbackServer, CallbackWsPeer, RES_CODE };

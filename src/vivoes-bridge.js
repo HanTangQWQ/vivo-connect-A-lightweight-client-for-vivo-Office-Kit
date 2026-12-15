@@ -91,21 +91,52 @@ function decodeEsFrame(rawStr) {
  * Bridge to local vivoesService HTTP RPC on 127.0.0.1:9197 for SSDP/BLE discovery & phone 10380 wake-up.
  */
 class VivoEsBridge {
-  constructor(baseUrl = 'http://127.0.0.1:9197/') {
+  constructor(baseUrl = 'http://127.0.0.1:9197/', { authServer = null, getCredential = null } = {}) {
     this.baseUrl = baseUrl;
+    this.authServer = authServer || null;
+    this._customGetCredential = typeof getCredential === 'function' ? getCredential : null;
+  }
+
+  setAuthServer(authServer) {
+    this.authServer = authServer || null;
+  }
+
+  _hasCredentialProvider() {
+    return Boolean(this._customGetCredential || (this.authServer && typeof this.authServer.generateCredential === 'function'));
+  }
+
+  _getCredential() {
+    if (this._customGetCredential) {
+      return this._customGetCredential() || '';
+    }
+    if (this.authServer && typeof this.authServer.generateCredential === 'function') {
+      return this.authServer.generateCredential() || '';
+    }
+    return '';
   }
 
   /**
-   * Post one RPC event to vivoesService.
+   * Send a single HTTP RPC request to vivoesService.
    * @param {string} event
    * @param {Array<any>} [args]
    * @param {number} [timeoutMs]
+   * @param {{ includeAuth?: boolean }} [opts]
    * @returns {Promise<any>}
    */
-  postEvent(event, args = [], timeoutMs = 8000) {
+  _sendRawEvent(event, args = [], timeoutMs = 8000, { includeAuth = true } = {}) {
     return new Promise((resolve, reject) => {
       const parsed = new URL(this.baseUrl);
       const bodyStr = encodeEsFrame({ event, app: 'pcsuite', args });
+      const headers = {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
+      };
+      if (includeAuth) {
+        const cred = this._getCredential();
+        if (cred) {
+          headers.Authorization = `Bearer ${cred}`;
+        }
+      }
 
       const req = http.request(
         {
@@ -113,10 +144,7 @@ class VivoEsBridge {
           port: Number(parsed.port) || 9197,
           path: parsed.pathname || '/',
           method: 'POST',
-          headers: {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
-          },
+          headers,
           timeout: timeoutMs,
         },
         (res) => {
@@ -147,15 +175,64 @@ class VivoEsBridge {
   }
 
   /**
+   * Notify vivoesService to reload auth state / refresh masterKey from \\.\pipe\vivo_auth_server.
+   * @param {number} [timeoutMs]
+   * @returns {Promise<void>}
+   */
+  async notifyUpdateAuthStatus(timeoutMs = 3000) {
+    try {
+      await this._sendRawEvent('updateAuthStatus', [], timeoutMs, { includeAuth: false });
+    } catch (_) {
+      // ignore if external vivoesService is older (<7.2.1) or not running yet
+    }
+  }
+
+  /**
+   * Post one RPC event to vivoesService (auto-attaches Bearer HMAC credential and refreshes once on 401).
+   * @param {string} event
+   * @param {Array<any>} [args]
+   * @param {number} [timeoutMs]
+   * @param {{ includeAuth?: boolean, _retried?: boolean }} [opts]
+   * @returns {Promise<any>}
+   */
+  async postEvent(event, args = [], timeoutMs = 8000, opts = {}) {
+    const includeAuth = opts.includeAuth !== false;
+    const res = await this._sendRawEvent(event, args, timeoutMs, { includeAuth });
+    if (
+      res &&
+      Number(res.code) === 401 &&
+      !opts._retried &&
+      event !== 'updateAuthStatus' &&
+      this._hasCredentialProvider()
+    ) {
+      await this._sendRawEvent('updateAuthStatus', [], 3000, { includeAuth: false }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 150));
+      return this._sendRawEvent(event, args, timeoutMs, { includeAuth: true });
+    }
+    return res;
+  }
+
+  /**
    * Check whether vivoesService is online and inspect WLAN/BLE adapter state.
    * @returns {Promise<object>}
    */
   async queryAdapter() {
     try {
       const res = await this.postEvent('queryAdapter', [], 3000);
+      if (res && Number(res.code) === 401) {
+        const authError = String(res.error || 'unauthorized');
+        return {
+          available: false,
+          serviceReachable: true,
+          authError,
+          error: `vivoesService 鉴权失败 (${authError})`,
+          raw: res,
+        };
+      }
       const d = (res && res.data) || {};
       return {
         available: true,
+        serviceReachable: true,
         raw: res,
         wlan: Boolean(d.wlan),
         wlanEnable: Boolean(d.wlan_enable),
@@ -169,6 +246,7 @@ class VivoEsBridge {
     } catch (err) {
       return {
         available: false,
+        serviceReachable: false,
         error: err.message,
       };
     }
@@ -598,6 +676,33 @@ class VivoEsBridge {
   async stopExtendedScreen(hashId, timeoutMs = 5000) {
     try {
       await this.postEvent('stopExtendedScreen', [String(hashId || '')], timeoutMs);
+    } catch (_) {
+      // best-effort cleanup
+    }
+  }
+
+  /**
+   * Launch vivorelay.exe via vivoesService.
+   * @param {string} cmdLine
+   * @param {number} [timeoutMs]
+   * @returns {Promise<any>}
+   */
+  async startVivoRelay(cmdLine, timeoutMs = 10000) {
+    const res = await this.postEvent('startVivoRelay', [String(cmdLine || '')], timeoutMs);
+    if (!res || Number(res.error) !== 0) {
+      throw new Error(`startVivoRelay 失败 (error=${res ? res.error : 'empty'})`);
+    }
+    return res;
+  }
+
+  /**
+   * Stop vivorelay.exe launched via vivoesService.
+   * @param {string} [hashId]
+   * @param {number} [timeoutMs]
+   */
+  async stopVivoRelay(hashId = 'keyboardMouseCoordination', timeoutMs = 5000) {
+    try {
+      await this.postEvent('stopVivoRelay', [String(hashId || 'keyboardMouseCoordination')], timeoutMs);
     } catch (_) {
       // best-effort cleanup
     }

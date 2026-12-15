@@ -2,9 +2,10 @@
 
 const os = require('os');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, clipboard, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session } = require('electron');
 const { resolveOfficialPcDeviceId } = require('../src/vivo-connector');
 const { VivoEsBridge } = require('../src/vivoes-bridge');
+const { VivoEsAuthServer } = require('../src/vivoes-auth');
 const { VivoEsServiceManager } = require('../src/service-manager');
 const { VivoAccountManager } = require('../src/vivo-account');
 const { createAppServer, listenWithRetry } = require('../src/server');
@@ -16,12 +17,15 @@ if (!gotLock) {
 }
 
 let mainWindow = null;
+let relayPopupWindow = null;
 let runtime = null;
 let serverPort = 18380;
 let isQuitting = false;
 const mirrorWindows = new Map();
+const noteWindows = new Map();
 
-const vivoesBridge = new VivoEsBridge();
+const vivoesAuthServer = new VivoEsAuthServer();
+const vivoesBridge = new VivoEsBridge('http://127.0.0.1:9197/', { authServer: vivoesAuthServer });
 const serviceManager = new VivoEsServiceManager();
 
 app.on('second-instance', () => {
@@ -68,6 +72,43 @@ function openMirrorWindow({ slot = 'phone', deviceType = '', url = '/mirror.html
     }
   });
   win.loadURL(`http://127.0.0.1:${serverPort}${url}`);
+  return win;
+}
+
+function openNoteEditorWindow({ guid = '', title = '' } = {}) {
+  const key = String(guid || '').trim() || `new-${Date.now()}`;
+  const existing = noteWindows.get(key);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+    return existing;
+  }
+
+  const cascade = (noteWindows.size % 5) * 28;
+  const win = new BrowserWindow({
+    width: 920,
+    height: 740,
+    minWidth: 640,
+    minHeight: 500,
+    x: 120 + cascade,
+    y: 80 + cascade,
+    autoHideMenuBar: true,
+    backgroundColor: '#111318',
+    title: title ? `${title} - 原子笔记` : '原子笔记',
+    webPreferences: {
+      preload: path.join(__dirname, 'main-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  noteWindows.set(key, win);
+  win.on('closed', () => {
+    if (noteWindows.get(key) === win) {
+      noteWindows.delete(key);
+    }
+  });
+  win.loadURL(`http://127.0.0.1:${serverPort}/?mode=note-window&guid=${encodeURIComponent(String(guid || ''))}`);
   return win;
 }
 
@@ -192,6 +233,81 @@ ipcMain.handle('vivo-login-device-info', () => ({
 
 const EXTERNAL_URL_SCHEMES = /^(ms-settings:|https?:\/\/)/i;
 
+function positionRelayPopupWindow(win, reqWidth = 392, reqHeight = 220) {
+  if (!win || win.isDestroyed()) return;
+  const wa = screen.getPrimaryDisplay().workArea;
+  const w = Math.min(Math.max(Number(reqWidth) || 392, 300), wa.width - 32);
+  const h = Math.min(Math.max(Number(reqHeight) || 120, 96), wa.height - 32);
+  const x = Math.round(wa.x + wa.width - w - 16);
+  const y = Math.round(wa.y + wa.height - h - 16);
+  win.setResizable(true);
+  win.setBounds({ x, y, width: w, height: h }, false);
+  win.setResizable(false);
+}
+
+function createRelayPopupWindow(port) {
+  if (relayPopupWindow && !relayPopupWindow.isDestroyed()) return relayPopupWindow;
+  const win = new BrowserWindow({
+    width: 392,
+    height: 220,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    show: false,
+    hasShadow: false,
+    focusable: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'relay-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  positionRelayPopupWindow(win, 392, 220);
+  win.on('closed', () => {
+    if (relayPopupWindow === win) relayPopupWindow = null;
+  });
+  win.loadURL(`http://127.0.0.1:${port}/relay-popup.html`);
+  relayPopupWindow = win;
+  return win;
+}
+
+ipcMain.on('relay-popup-show', (_event, { width, height } = {}) => {
+  if (!relayPopupWindow || relayPopupWindow.isDestroyed()) return;
+  positionRelayPopupWindow(relayPopupWindow, width, height);
+  if (!relayPopupWindow.isVisible()) {
+    relayPopupWindow.showInactive();
+  }
+  relayPopupWindow.setAlwaysOnTop(true, 'screen-saver');
+});
+
+ipcMain.on('relay-popup-resize', (_event, { width, height } = {}) => {
+  if (!relayPopupWindow || relayPopupWindow.isDestroyed()) return;
+  positionRelayPopupWindow(relayPopupWindow, width, height);
+});
+
+ipcMain.on('relay-popup-hide', () => {
+  if (!relayPopupWindow || relayPopupWindow.isDestroyed()) return;
+  if (relayPopupWindow.isVisible()) {
+    relayPopupWindow.hide();
+  }
+});
+
+ipcMain.on('relay-focus-main', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
+ipcMain.on('relay-show-in-folder', (_event, filePath) => {
+  if (filePath) shell.showItemInFolder(String(filePath));
+});
+
 ipcMain.handle('shell-open-external', async (_event, url) => {
   const target = String(url || '').trim();
   if (!EXTERNAL_URL_SCHEMES.test(target)) return false;
@@ -200,6 +316,9 @@ ipcMain.handle('shell-open-external', async (_event, url) => {
 });
 
 app.whenReady().then(async () => {
+  await vivoesAuthServer.start();
+  await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
+
   const accountManager = new VivoAccountManager({
     storePath: path.join(app.getPath('userData'), 'account.json'),
   });
@@ -213,22 +332,80 @@ app.whenReady().then(async () => {
     callbackPort: 9199,
     accountManager,
     serviceManager,
+    vivoesBridge,
+    vivoesAuthServer,
+    relayConfigPath: path.join(app.getPath('userData'), 'relay-config.json'),
+    getPrimaryScreenSize: () => {
+      try {
+        const s = screen.getPrimaryDisplay().size;
+        return { width: Number(s.width) || 1920, height: Number(s.height) || 1080 };
+      } catch (_) {
+        return { width: 1920, height: 1080 };
+      }
+    },
+    keyMouseOptions: {
+      configPath: path.join(app.getPath('userData'), 'keymouse-positions.json'),
+    },
+    cameraShareOptions: {
+      configPath: path.join(app.getPath('userData'), 'camera-config.json'),
+    },
+    pcModeOptions: {
+      configPath: path.join(app.getPath('userData'), 'pcmode-config.json'),
+    },
     clipboardAdapter: {
       readText: () => clipboard.readText() || '',
       writeText: (text) => {
         clipboard.writeText(String(text || ''));
         return true;
       },
+      writeImage: (buf) => {
+        if (!Buffer.isBuffer(buf) || buf.length === 0) return false;
+        const img = nativeImage.createFromBuffer(buf);
+        if (!img || img.isEmpty()) return false;
+        clipboard.writeImage(img);
+        return true;
+      },
     },
     onOpenLoginWindow: () => openVivoLoginWindow(mainWindow, accountManager),
     onOpenMirrorWindow: (opts) => openMirrorWindow(opts),
     onCloseMirrorWindow: (slot) => closeMirrorWindow(slot),
+    onSaveFileDialog: async (defaultPath) => {
+      const res = await dialog.showSaveDialog(mainWindow || undefined, {
+        title: '保存图片',
+        defaultPath,
+      });
+      return res.canceled ? '' : res.filePath || '';
+    },
+    onShowItemInFolder: (filePath) => {
+      if (filePath) shell.showItemInFolder(String(filePath));
+    },
+    onFocusMainWindow: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    },
+    onOpenNoteWindow: (opts) => openNoteEditorWindow(opts),
   });
   await appServer.callbackServer.start();
   const basePort = Number(process.env.PORT) || 18380;
   const port = await listenWithRetry(appServer.server, basePort);
   serverPort = port;
   runtime = appServer;
+
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    try {
+      const url = webContents ? webContents.getURL() : '';
+      if (permission === 'media' && url.startsWith(`http://127.0.0.1:${port}`)) {
+        callback(true);
+        return;
+      }
+    } catch (_) {
+      // ignore
+    }
+    callback(false);
+  });
 
   mainWindow = new BrowserWindow({
     width: 1240,
@@ -249,8 +426,13 @@ app.whenReady().then(async () => {
   mainWindow.on('unmaximize', () => mainWindow && mainWindow.webContents.send('win-maximized', false));
 
   mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  createRelayPopupWindow(port);
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
+      relayPopupWindow.destroy();
+      relayPopupWindow = null;
+    }
   });
 });
 
@@ -261,6 +443,18 @@ app.on('before-quit', async (event) => {
   try {
     if (runtime) {
       closeMirrorWindow('all');
+      for (const nw of noteWindows.values()) {
+        if (nw && !nw.isDestroyed()) nw.destroy();
+      }
+      noteWindows.clear();
+      if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
+        relayPopupWindow.destroy();
+        relayPopupWindow = null;
+      }
+      if (runtime.pcMode) runtime.pcMode.stop('all', 'app-quit');
+      if (runtime.cameraShare) runtime.cameraShare.stop('app-quit');
+      if (runtime.keyMouse) await runtime.keyMouse.stopProcess();
+      if (runtime.taskRelay) runtime.taskRelay.stop();
       if (runtime.clipboardSync) runtime.clipboardSync.stop();
       if (runtime.webMirror) runtime.webMirror.stop('all');
       runtime.screenMirror.stop('all');
@@ -282,6 +476,7 @@ app.on('before-quit', async (event) => {
   } catch (_) {
     // ignore cleanup errors on quit
   } finally {
+    await vivoesAuthServer.stop().catch(() => {});
     serviceManager.stop();
     app.quit();
   }

@@ -1209,6 +1209,11 @@ class KeyMouseManager extends EventEmitter {
       };
     });
 
+    if (this._posConfirmTimer) {
+      clearTimeout(this._posConfirmTimer);
+      this._posConfirmTimer = null;
+    }
+
     this.positions = list;
     this._savePositions(list);
 

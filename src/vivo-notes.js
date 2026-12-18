@@ -307,6 +307,18 @@ function extractNotePlainText(htmlContent) {
  * Manages Atomic Notes cloud sync (`psuite.vivo.com.cn/vbusiness/...`)
  * and local phone/tablet continuity (`NOTE_VIEW_DETAIL` relay + `/takeAction` camera/scan/doodle).
  */
+function compareNotesForDisplay(a, b) {
+  const aPinned = Boolean(a && (a.isPinned || Number(a.stickTop) === 1 || a.stickTop === true));
+  const bPinned = Boolean(b && (b.isPinned || Number(b.stickTop) === 1 || b.stickTop === true));
+  if (aPinned !== bPinned) return bPinned ? 1 : -1;
+  if (aPinned && bPinned) {
+    const pinTimeDiff = Number(b.stickTopTime || 0) - Number(a.stickTopTime || 0);
+    if (pinTimeDiff !== 0) return pinTimeDiff;
+  }
+  return Number(b.updateTime || b.contentUpdateTime || b.createTime || 0)
+    - Number(a.updateTime || a.contentUpdateTime || a.createTime || 0);
+}
+
 class VivoNotesManager extends EventEmitter {
   constructor({ gatewayBaseUrl = 'https://psuite.vivo.com.cn/vbusiness', accountManager = null, requestFn = null, binaryFetchFn = null } = {}) {
     super();
@@ -512,7 +524,7 @@ class VivoNotesManager extends EventEmitter {
         const digest = String(n.contentDigest || n.summary || '').trim();
         const isHandwrite = Number(n.type) === 100;
         const isLocked = Number(n.encryptType) === 1;
-        const isPinned = Number(n.stickTop) === 1;
+        const isPinned = Number(n.stickTop) === 1 || n.stickTop === true;
         const firstLine = (digest || plainContent).split('\n')[0] || '';
         return {
           ...n,
@@ -524,7 +536,7 @@ class VivoNotesManager extends EventEmitter {
           previewText: (digest || plainContent).slice(0, 140),
         };
       })
-      .sort((a, b) => Number(b.updateTime || b.contentUpdateTime || 0) - Number(a.updateTime || a.contentUpdateTime || 0));
+      .sort(compareNotesForDisplay);
 
     const localByBook = {};
     let localUncat = 0;
@@ -1566,6 +1578,7 @@ module.exports = {
   NoteMaodunCipher,
   extractNotePlainText,
   parseZipEntries,
+  compareNotesForDisplay,
   DEFAULT_NOTE_PUB_HEADER,
   NOTE_ACTION_CODE,
   NOTE_WS_CODE,

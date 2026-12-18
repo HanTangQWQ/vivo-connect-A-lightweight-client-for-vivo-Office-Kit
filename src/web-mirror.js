@@ -386,6 +386,15 @@ class WebMirrorManager {
     this._broadcastBinary(session, packet);
   }
 
+  _pushAudioPayload(session, pcmBuf) {
+    if (!session.running || !Buffer.isBuffer(pcmBuf) || pcmBuf.length === 0) return;
+    if (session.viewers.size === 0) return;
+    const packet = Buffer.allocUnsafe(1 + pcmBuf.length);
+    packet[0] = 2;
+    pcmBuf.copy(packet, 1);
+    this._broadcastBinary(session, packet);
+  }
+
   _attachPendingViewers(session) {
     const pending = this.pendingViewers.get(session.slot);
     if (pending && pending.size > 0) {
@@ -405,11 +414,13 @@ class WebMirrorManager {
     fps,
     preset,
     screenOff = false,
+    audioOutput = 'phone',
     onLog,
     onStateChange,
   }) {
     const snap = connector && connector.status === 'connected' ? connector.getSnapshot() : {};
     const d = snap.deviceInfo || {};
+    const normAudioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
     const session = {
       slot: effectiveSlot,
       running: true,
@@ -418,6 +429,7 @@ class WebMirrorManager {
       targetFps: fps,
       screenOff: Boolean(screenOff),
       screenOffMode: '',
+      audioOutput: normAudioOutput,
       connector: connector || null,
       adbManager,
       adbSerial: matchedAdb.serial,
@@ -455,6 +467,7 @@ class WebMirrorManager {
       initialWidth: session.width,
       initialHeight: session.height,
       screenOff: Boolean(screenOff),
+      audioOutput: normAudioOutput,
       onMeta: (meta) => {
         if (!session.running) return;
         if (meta.width) session.width = Number(meta.width);
@@ -468,6 +481,7 @@ class WebMirrorManager {
           fps: session.targetFps,
           screenOff: Boolean(session.screenOff),
           screenOffMode: session.screenOffMode || '',
+          audioOutput: session.audioOutput || 'phone',
           deviceName: session.deviceName,
           width: session.width,
           height: session.height,
@@ -476,6 +490,9 @@ class WebMirrorManager {
       },
       onFrame: (frame) => {
         this._pushVideoPayload(session, frame.annexB, frame.nalus, frame.sps, frame.pps, frame.isKey);
+      },
+      onAudioFrame: (pcmBuf) => {
+        this._pushAudioPayload(session, pcmBuf);
       },
       onLog,
       onExit: (reason) => {
@@ -528,6 +545,7 @@ class WebMirrorManager {
       fps = 60,
       preferAdb = false,
       screenOff = false,
+      audioOutput = 'phone',
       adbManager = null,
       adbSerial = '',
       onLog = () => {},
@@ -535,6 +553,7 @@ class WebMirrorManager {
     } = {}
   ) {
     const { quality: normQuality, fps: normFps, preset } = normalizeMirrorOptions({ quality, fps });
+    const normAudioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
     const effectiveSlot = this._resolveSlot(connector, slot);
 
     const existing = this.sessions.get(effectiveSlot);
@@ -565,13 +584,14 @@ class WebMirrorManager {
           fps: normFps,
           preset,
           screenOff: Boolean(screenOff),
+          audioOutput: normAudioOutput,
           onLog,
           onStateChange,
         });
       }
       if (preferAdb || !connector || connector.status !== 'connected') {
         throw new Error(
-          `未检测到${/^pad/i.test(String(effectiveSlot)) ? '平板' : '手机'} ADB 设备；请在下方「ADB 低延迟投屏通道」连接无线 ADB（或插 USB 线开启 USB 调试）后再试。`
+          `请先连接 ADB：未检测到${/^pad/i.test(String(effectiveSlot)) ? '平板' : '手机'} ADB 设备，请前往「连接中心 → USB 有线互联 (ADB)」连接有线或无线 ADB 后再试。`
         );
       }
     }
@@ -643,6 +663,7 @@ class WebMirrorManager {
               fps: normFps,
               preset,
               screenOff: Boolean(screenOff),
+              audioOutput: normAudioOutput,
               onLog,
               onStateChange,
             });
@@ -650,7 +671,7 @@ class WebMirrorManager {
         }
         throw new Error(
           isPad
-            ? '平板端系统默认关闭了 10381 投屏服务端，且未检测到平板 ADB 设备；请在「平板 ADB 投屏通道」连接无线 ADB（或插 USB 线开启 USB 调试）后再试。'
+            ? '平板端系统默认关闭了 10381 投屏服务端，请先连接 ADB：前往「连接中心 → USB 有线互联 (ADB)」连接平板有线或无线 ADB 后再试。'
             : `设备未开启 ${mirrorPort} 投屏服务 (${err.message})`
         );
       }
@@ -730,6 +751,7 @@ class WebMirrorManager {
               fps: session.targetFps,
               screenOff: Boolean(session.screenOff),
               screenOffMode: session.screenOffMode || '',
+              audioOutput: session.audioOutput || 'phone',
               deviceName: session.deviceName,
               width: session.width,
               height: session.height,
@@ -868,6 +890,7 @@ class WebMirrorManager {
       quality: session.quality,
       fps: session.targetFps,
       screenOff: Boolean(session.screenOff),
+      audioOutput: session.audioOutput || 'phone',
       onLog: session._onLog || onLog || (() => {}),
       onStateChange: this._onStateChange || (() => {}),
     };
@@ -886,6 +909,7 @@ class WebMirrorManager {
       quality: saved.quality,
       fps: saved.fps,
       screenOff: saved.screenOff,
+      audioOutput: saved.audioOutput,
       adbManager: saved.adbManager,
       adbSerial: nextSerial,
       preferAdb: true,
@@ -894,7 +918,7 @@ class WebMirrorManager {
     });
   }
 
-  async reconfigure(slot, { quality, fps } = {}) {
+  async reconfigure(slot, { quality, fps, audioOutput } = {}) {
     const effectiveSlot = String(slot || '').trim() || 'phone';
     const session = this.sessions.get(effectiveSlot);
     if (!session || !session.running) {
@@ -904,14 +928,19 @@ class WebMirrorManager {
       quality: quality !== undefined ? quality : session.quality,
       fps: fps !== undefined ? fps : session.targetFps,
     });
+    const nextAudioOutput = audioOutput !== undefined
+      ? (audioOutput === 'pc' ? 'pc' : 'phone')
+      : (session.audioOutput || 'phone');
 
     if (session.source === 'adb' && session.adbSession) {
       session.quality = nextQuality;
       session.targetFps = nextFps;
+      session.audioOutput = nextAudioOutput;
       await session.adbSession.reconfigure({
         adbMaxSize: preset.adbMaxSize,
         adbBitRate: preset.adbBitRate,
         fps: nextFps,
+        audioOutput: nextAudioOutput,
       });
       this._broadcastJson(session, {
         type: 'meta',
@@ -919,6 +948,7 @@ class WebMirrorManager {
         source: 'adb',
         quality: session.quality,
         fps: session.targetFps,
+        audioOutput: session.audioOutput,
         deviceName: session.deviceName,
         width: session.width,
         height: session.height,
@@ -1111,6 +1141,7 @@ class WebMirrorManager {
               fps: session.targetFps,
               screenOff: Boolean(session.screenOff),
               screenOffMode: session.screenOffMode || '',
+              audioOutput: session.audioOutput || 'phone',
               deviceName: session.deviceName,
               width: session.width,
               height: session.height,
@@ -1177,7 +1208,11 @@ class WebMirrorManager {
               return;
             }
             if (cmd && cmd.type === 'reconfigure') {
-              this.reconfigure(effectiveSlot, { quality: cmd.quality, fps: cmd.fps }).catch((err) => {
+              this.reconfigure(effectiveSlot, {
+                quality: cmd.quality,
+                fps: cmd.fps,
+                audioOutput: cmd.audioOutput,
+              }).catch((err) => {
                 const s = this.sessions.get(effectiveSlot);
                 if (s && typeof s._onLog === 'function') {
                   s._onLog('warn', `切换投屏参数失败 (${effectiveSlot}): ${err.message}`);
@@ -1334,6 +1369,7 @@ class WebMirrorManager {
         targetFps: sess ? sess.targetFps : 60,
         screenOff: Boolean(sess && sess.screenOff),
         screenOffMode: sess ? sess.screenOffMode || '' : '',
+        audioOutput: sess ? sess.audioOutput || 'phone' : 'phone',
         deviceName: sess ? sess.deviceName : '',
         width: sess ? sess.width : 0,
         height: sess ? sess.height : 0,

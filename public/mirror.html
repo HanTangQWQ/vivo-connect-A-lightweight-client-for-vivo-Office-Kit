@@ -37,6 +37,8 @@
       gap: 8px;
       font-size: 12px;
       flex-shrink: 0;
+      position: relative;
+      z-index: 20;
     }
     .title-wrap {
       display: flex;
@@ -78,9 +80,134 @@
       padding: 4px 8px;
       font-size: 12px;
       cursor: pointer;
+      transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
     }
+    select {
+      appearance: none;
+      -webkit-appearance: none;
+      padding-right: 26px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 8px center;
+      background-size: 12px 12px;
+    }
+    select[data-dropdown-open="true"] {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 15 12 9 18 15'/%3E%3C/svg%3E");
+    }
+    button { white-space: nowrap; }
     button:hover, select:hover { border-color: var(--accent); color: #fff; }
     button.btn-active { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
+    .more-wrap { position: relative; }
+    .btn-more {
+      min-width: 30px;
+      padding: 4px 9px;
+      font-weight: 700;
+      font-size: 14px;
+      line-height: 1.1;
+    }
+    .more-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      width: 244px;
+      background: #111827;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translate3d(0, -10px, 0) scaleY(0.92);
+      transform-origin: top right;
+      transition:
+        grid-template-rows 200ms cubic-bezier(0.4, 0, 0.2, 1),
+        transform 200ms cubic-bezier(0.4, 0, 0.2, 1),
+        opacity 160ms cubic-bezier(0.4, 0, 0.2, 1),
+        visibility 200ms;
+      z-index: 100;
+    }
+    .more-menu.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translate3d(0, 0, 0) scaleY(1);
+      transition:
+        grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+        visibility 0ms;
+    }
+    .more-menu-inner { overflow: hidden; min-height: 0; }
+    .more-menu-body { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+    .ui-select-menu {
+      position: fixed;
+      z-index: 220;
+      display: grid;
+      grid-template-rows: 0fr;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+      opacity: 0;
+      transform: translate3d(0, -10px, 0) scaleY(0.92);
+      transform-origin: top center;
+      pointer-events: none;
+      will-change: transform, opacity;
+      transition:
+        grid-template-rows 190ms cubic-bezier(0.4, 0, 0.2, 1),
+        transform 190ms cubic-bezier(0.4, 0, 0.2, 1),
+        opacity 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .ui-select-menu[hidden] { display: none; }
+    .ui-select-menu.flip-up {
+      transform: translate3d(0, 10px, 0) scaleY(0.92);
+      transform-origin: bottom center;
+    }
+    .ui-select-menu.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scaleY(1);
+      pointer-events: auto;
+      transition:
+        grid-template-rows 230ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 230ms cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 190ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .ui-select-menu-inner { overflow: hidden; min-height: 0; }
+    .ui-select-menu-list { max-height: min(240px, 50vh); overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 2px; }
+    .ui-select-opt {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      min-height: 30px; padding: 5px 10px; border-radius: 7px; font-size: 12px;
+      color: var(--text); cursor: pointer; white-space: nowrap;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .ui-select-opt:hover:not(.disabled), .ui-select-opt.focused:not(.disabled) { background: rgba(148, 163, 184, 0.16); }
+    .ui-select-opt.selected { background: rgba(56, 189, 248, 0.2); color: #e0f2fe; font-weight: 600; }
+    .ui-select-opt.disabled { opacity: 0.42; cursor: not-allowed; }
+    .ui-select-check { font-size: 11px; font-weight: 700; color: var(--accent); opacity: 0; }
+    .ui-select-opt.selected .ui-select-check { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) {
+      .more-menu, .more-menu.open, .ui-select-menu, .ui-select-menu.open { transition: none !important; transform: none !important; }
+    }
+    .more-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .more-row span { color: var(--muted); white-space: nowrap; }
+    .more-row select { flex: 1; max-width: 150px; }
+    .more-row select:disabled { opacity: 0.55; cursor: not-allowed; }
+    .more-hint { font-size: 11px; color: var(--muted); line-height: 1.4; }
+    .more-divider { height: 1px; background: var(--border); }
+    .more-btn-full { width: 100%; text-align: center; padding: 6px 10px; }
     .stage {
       flex: 1;
       min-height: 0;
@@ -143,28 +270,55 @@
       <span id="metaBadge" class="meta-badge"></span>
     </div>
     <div class="topbar-actions">
-      <select id="qualitySelect" title="投屏画质" onchange="onMirrorOptionChange()">
-        <option value="0">流畅 480P</option>
-        <option value="1">标清 720P</option>
-        <option value="2" selected>高清 1080P</option>
-        <option value="3">原画 2K</option>
-      </select>
-      <select id="fpsSelect" title="目标帧率" onchange="onMirrorOptionChange()">
-        <option value="30">30 FPS</option>
-        <option value="60" selected>60 FPS</option>
-        <option value="90">90 FPS</option>
-        <option value="120">120 FPS</option>
-      </select>
-      <button id="btnScreenOff" onclick="toggleScreenOff()" title="关闭设备物理屏幕，保持电脑端投屏与触控（关窗自动亮屏）">🌙 熄屏控制</button>
-      <button id="btnRefreshOrient" onclick="refreshOrientation()" title="同步设备横竖屏方向" style="display:none;">↻ 适配方向</button>
-      <button onclick="takeScreenshot()" title="保存当前画面截图">截屏</button>
+      <button id="btnAlwaysOnTop" type="button" onclick="toggleAlwaysOnTop()" title="固定投屏窗口在最前端" aria-pressed="false" style="display:none;">📌 置顶</button>
+      <button onclick="tapKey(24)" title="音量加">🔊 +</button>
+      <button onclick="tapKey(25)" title="音量减">🔉 -</button>
+      <button onclick="tapKey(26)" title="电源 / 熄屏">⏻ 电源</button>
+      <div class="more-wrap">
+        <button id="btnMoreMenu" class="btn-more" type="button" onclick="toggleMoreMenu(event)" title="画质、帧率、音频与截屏设置" aria-haspopup="true" aria-expanded="false">⋮</button>
+        <div id="moreMenu" class="more-menu" onclick="event.stopPropagation()">
+          <div class="more-menu-inner">
+            <div class="more-menu-body">
+              <div class="more-row">
+                <span>画质</span>
+                <select id="qualitySelect" title="投屏画质" onchange="onMirrorOptionChange()">
+                  <option value="0">流畅 480P</option>
+                  <option value="1">标清 720P</option>
+                  <option value="2" selected>高清 1080P</option>
+                  <option value="3">原画 2K</option>
+                </select>
+              </div>
+              <div class="more-row">
+                <span>帧率</span>
+                <select id="fpsSelect" title="目标帧率" onchange="onMirrorOptionChange()">
+                  <option value="30">30 FPS</option>
+                  <option value="60" selected>60 FPS</option>
+                  <option value="90">90 FPS</option>
+                  <option value="120">120 FPS</option>
+                </select>
+              </div>
+              <div class="more-row">
+                <span>音频播放</span>
+                <select id="audioOutputSelect" title="ADB 投屏音频输出" onchange="onMirrorOptionChange()">
+                  <option value="phone">手机/设备播放</option>
+                  <option value="pc">电脑播放</option>
+                </select>
+              </div>
+              <div id="audioOutputHint" class="more-hint" style="display:none;">仅 ADB 低延迟投屏支持切换电脑播放</div>
+              <div class="more-divider"></div>
+              <button id="btnRefreshOrient" class="more-btn-full" type="button" onclick="refreshOrientation(); closeMoreMenu();" title="同步设备横竖屏方向" style="display:none;">↻ 适配横竖屏方向</button>
+              <button class="more-btn-full" type="button" onclick="takeScreenshot(); closeMoreMenu();" title="保存当前画面截图">📸 截屏</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
   <main class="stage">
     <canvas id="screenCanvas" width="720" height="1600" tabindex="0"></canvas>
     <div id="overlayMsg" class="overlay-msg">
-      <div>正在等待视频流 (WebCodecs)...</div>
+      <div>正在等待视频流...</div>
     </div>
   </main>
 
@@ -172,9 +326,6 @@
     <button onclick="tapKey(4)" title="返回 (Back)">◀ 返回</button>
     <button onclick="tapKey(3)" title="主页 (Home)">● 主页</button>
     <button onclick="tapKey(187)" title="多任务 (Recents)">▢ 任务</button>
-    <button onclick="tapKey(24)" title="音量加">🔊 +</button>
-    <button onclick="tapKey(25)" title="音量减">🔉 -</button>
-    <button onclick="tapKey(26)" title="电源 / 息屏">⏻ 电源</button>
   </footer>
 
   <script>
@@ -188,14 +339,19 @@
     const overlayMsg = document.getElementById('overlayMsg');
     const qualitySelect = document.getElementById('qualitySelect');
     const fpsSelect = document.getElementById('fpsSelect');
-    const btnScreenOff = document.getElementById('btnScreenOff');
+    const audioOutputSelect = document.getElementById('audioOutputSelect');
+    const audioOutputHint = document.getElementById('audioOutputHint');
+    const btnMoreMenu = document.getElementById('btnMoreMenu');
+    const moreMenu = document.getElementById('moreMenu');
     const btnRefreshOrient = document.getElementById('btnRefreshOrient');
 
     let ws = null;
     let decoder = null;
     let currentCodec = 'avc1.42e01f';
     let currentSource = '10381';
-    let screenOffActive = false;
+    let currentAudioOutput = 'phone';
+    let audioCtx = null;
+    let audioNextTime = 0;
     let accelPreference = 'prefer-hardware';
     let hasRenderedFrame = false;
     let waitingForKeyFrame = true;
@@ -208,10 +364,257 @@
 
     function updateMetaText() {
       const srcTag = currentSource === 'adb' ? ' · ADB' : '';
-      metaBadge.textContent = `${canvas.width}×${canvas.height}${fpsDisplay ? ` · ${fpsDisplay} FPS` : ''}${srcTag}`;
+      const audTag = currentSource === 'adb' && currentAudioOutput === 'pc' ? ' · 电脑音频' : '';
+      metaBadge.textContent = `${canvas.width}×${canvas.height}${fpsDisplay ? ` · ${fpsDisplay} FPS` : ''}${srcTag}${audTag}`;
     }
 
+    function ensureAudioContext() {
+      if (typeof AudioContext === 'undefined' && typeof webkitAudioContext === 'undefined') return null;
+      if (!audioCtx) {
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new Ctor({ sampleRate: 48000, latencyHint: 'interactive' });
+        audioNextTime = 0;
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function playPcmAudioChunk(pcmBytes) {
+      if (!pcmBytes || pcmBytes.byteLength < 4 || currentAudioOutput !== 'pc') return;
+      const ctxAud = ensureAudioContext();
+      if (!ctxAud || ctxAud.state !== 'running') return;
+      const sampleRate = 48000;
+      const channels = 2;
+      const frameCount = Math.floor(pcmBytes.byteLength / (channels * 2));
+      if (frameCount <= 0) return;
+
+      const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, frameCount * channels * 2);
+      const audioBuffer = ctxAud.createBuffer(channels, frameCount, sampleRate);
+      const ch0 = audioBuffer.getChannelData(0);
+      const ch1 = audioBuffer.getChannelData(1);
+      for (let i = 0; i < frameCount; i++) {
+        ch0[i] = view.getInt16(i * 4, true) / 32768;
+        ch1[i] = view.getInt16(i * 4 + 2, true) / 32768;
+      }
+
+      const srcNode = ctxAud.createBufferSource();
+      srcNode.buffer = audioBuffer;
+      srcNode.connect(ctxAud.destination);
+
+      const now = ctxAud.currentTime;
+      if (audioNextTime < now || audioNextTime - now > 0.25) {
+        audioNextTime = now + 0.025;
+      }
+      srcNode.start(audioNextTime);
+      audioNextTime += audioBuffer.duration;
+    }
+
+    let closeMirrorSelectMenu = () => {};
+
+    function toggleMoreMenu(ev) {
+      if (ev) ev.stopPropagation();
+      if (!moreMenu) return;
+      const open = !moreMenu.classList.contains('open');
+      if (!open) closeMirrorSelectMenu();
+      moreMenu.classList.toggle('open', open);
+      if (btnMoreMenu) {
+        btnMoreMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+        btnMoreMenu.classList.toggle('btn-active', open);
+      }
+    }
+
+    function closeMoreMenu() {
+      closeMirrorSelectMenu();
+      if (!moreMenu || !moreMenu.classList.contains('open')) return;
+      moreMenu.classList.remove('open');
+      if (btnMoreMenu) {
+        btnMoreMenu.setAttribute('aria-expanded', 'false');
+        btnMoreMenu.classList.remove('btn-active');
+      }
+    }
+
+    (function initMirrorAnimatedSelects() {
+      if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
+      if (document.getElementById('animatedSelectMenu')) return;
+      const menu = document.createElement('div');
+      menu.id = 'animatedSelectMenu';
+      menu.className = 'ui-select-menu';
+      menu.setAttribute('role', 'listbox');
+      menu.hidden = true;
+      const inner = document.createElement('div');
+      inner.className = 'ui-select-menu-inner';
+      const list = document.createElement('div');
+      list.className = 'ui-select-menu-list';
+      inner.appendChild(list);
+      menu.appendChild(inner);
+      document.body.appendChild(menu);
+
+      let activeSelect = null;
+      let focusedIdx = -1;
+      let closeTimer = null;
+
+      const isReducedMotion = () => (
+        typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+      const getOptionNodes = () => Array.from(list.querySelectorAll('.ui-select-opt'));
+      const setFocusedIndex = (idx, { scroll = true } = {}) => {
+        const nodes = getOptionNodes();
+        if (!nodes.length) { focusedIdx = -1; return; }
+        focusedIdx = Math.max(0, Math.min(idx, nodes.length - 1));
+        nodes.forEach((n, i) => n.classList.toggle('focused', i === focusedIdx));
+        if (scroll && nodes[focusedIdx] && typeof nodes[focusedIdx].scrollIntoView === 'function') {
+          nodes[focusedIdx].scrollIntoView({ block: 'nearest' });
+        }
+      };
+      const moveFocus = (delta) => {
+        const nodes = getOptionNodes();
+        if (!nodes.length) return;
+        let next = focusedIdx;
+        for (let step = 0; step < nodes.length; step += 1) {
+          next = (next + delta + nodes.length) % nodes.length;
+          if (!nodes[next].classList.contains('disabled')) { setFocusedIndex(next); return; }
+        }
+      };
+      const finishClose = () => {
+        if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+        if (!menu.classList.contains('open')) { menu.hidden = true; menu.classList.remove('flip-up'); }
+      };
+      const closeMenu = ({ restoreFocus = false, immediate = false } = {}) => {
+        const prev = activeSelect;
+        if (prev && prev.dataset) delete prev.dataset.dropdownOpen;
+        activeSelect = null;
+        focusedIdx = -1;
+        if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+        menu.classList.remove('open');
+        if (immediate || isReducedMotion()) { menu.hidden = true; menu.classList.remove('flip-up'); }
+        else { closeTimer = setTimeout(finishClose, 210); }
+        if (restoreFocus && prev && typeof prev.focus === 'function') prev.focus();
+      };
+      closeMirrorSelectMenu = closeMenu;
+
+      const commitIndex = (idx) => {
+        if (!activeSelect) return;
+        const sel = activeSelect;
+        const opt = sel.options && sel.options[idx];
+        if (!opt || opt.disabled) return;
+        const changed = sel.selectedIndex !== idx;
+        sel.selectedIndex = idx;
+        closeMenu({ restoreFocus: true });
+        if (changed && typeof sel.dispatchEvent === 'function' && typeof Event === 'function') {
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      };
+      const openMenu = (sel) => {
+        if (!sel || sel.disabled || sel.multiple || (Number(sel.size) || 0) > 1) return;
+        const opts = Array.from(sel.options || []);
+        if (!opts.length) return;
+        if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+        if (activeSelect && activeSelect !== sel && activeSelect.dataset) delete activeSelect.dataset.dropdownOpen;
+        activeSelect = sel;
+        if (sel.dataset) sel.dataset.dropdownOpen = 'true';
+        list.innerHTML = '';
+        opts.forEach((opt, idx) => {
+          const item = document.createElement('div');
+          item.className = 'ui-select-opt' + (idx === sel.selectedIndex ? ' selected' : '') + (opt.disabled ? ' disabled' : '');
+          item.setAttribute('role', 'option');
+          item.setAttribute('aria-selected', idx === sel.selectedIndex ? 'true' : 'false');
+          const label = document.createElement('span');
+          label.textContent = opt.textContent || '';
+          const check = document.createElement('span');
+          check.className = 'ui-select-check';
+          check.textContent = '✓';
+          item.appendChild(label);
+          item.appendChild(check);
+          item.addEventListener('mouseenter', () => { if (!opt.disabled) setFocusedIndex(idx, { scroll: false }); });
+          item.addEventListener('click', (ev) => { ev.stopPropagation(); if (!opt.disabled) commitIndex(idx); });
+          list.appendChild(item);
+        });
+        menu.classList.remove('open', 'flip-up');
+        menu.hidden = false;
+        const rect = sel.getBoundingClientRect();
+        const vw = window.innerWidth || 480;
+        const vh = window.innerHeight || 800;
+        const minW = Math.max(Math.round(rect.width), 120);
+        menu.style.minWidth = `${minW}px`;
+        menu.style.maxWidth = `${Math.min(Math.max(minW + 80, 220), vw - 16)}px`;
+        const estH = Math.min(list.scrollHeight || 140, Math.min(240, Math.floor(vh * 0.5))) + 4;
+        const spaceBelow = vh - rect.bottom - 8;
+        const spaceAbove = rect.top - 8;
+        const flipUp = spaceBelow < estH && spaceAbove > spaceBelow;
+        menu.classList.toggle('flip-up', flipUp);
+        const measuredW = Math.max(menu.offsetWidth || minW, minW);
+        const left = Math.max(8, Math.min(Math.round(rect.left), vw - measuredW - 8));
+        menu.style.left = `${left}px`;
+        if (flipUp) {
+          menu.style.top = 'auto';
+          menu.style.bottom = `${Math.max(8, Math.round(vh - rect.top + 5))}px`;
+        } else {
+          menu.style.bottom = 'auto';
+          menu.style.top = `${Math.max(8, Math.round(rect.bottom + 5))}px`;
+        }
+        setFocusedIndex(sel.selectedIndex >= 0 ? sel.selectedIndex : 0, { scroll: true });
+        void menu.offsetHeight;
+        menu.classList.add('open');
+      };
+
+      menu.addEventListener('mousedown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+      menu.addEventListener('click', (ev) => ev.stopPropagation());
+      menu.addEventListener('transitionend', (ev) => {
+        if (ev && ev.target === menu && !menu.classList.contains('open')) finishClose();
+      });
+      document.addEventListener('mousedown', (ev) => {
+        if (menu.contains(ev.target)) return;
+        const sel = ev.target && ev.target.closest ? ev.target.closest('select') : null;
+        if (sel && ev.button === 0 && !sel.disabled) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (typeof sel.focus === 'function') sel.focus();
+          if (activeSelect === sel && menu.classList.contains('open')) closeMenu();
+          else openMenu(sel);
+          return;
+        }
+        if (activeSelect) closeMenu();
+      });
+      document.addEventListener('keydown', (ev) => {
+        if (activeSelect && menu.classList.contains('open')) {
+          if (ev.key === 'Escape') { ev.preventDefault(); closeMenu({ restoreFocus: true }); }
+          else if (ev.key === 'Tab') closeMenu();
+          else if (ev.key === 'ArrowDown') { ev.preventDefault(); moveFocus(1); }
+          else if (ev.key === 'ArrowUp') { ev.preventDefault(); moveFocus(-1); }
+          else if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); if (focusedIdx >= 0) commitIndex(focusedIdx); }
+          return;
+        }
+        const el = document.activeElement;
+        if (el && el.tagName === 'SELECT' && !el.disabled) {
+          if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            openMenu(el);
+          }
+        }
+      });
+      window.addEventListener('resize', () => { if (activeSelect) closeMenu(); });
+      window.addEventListener('blur', () => { if (activeSelect) closeMenu(); });
+    })();
+
+    document.addEventListener('click', closeMoreMenu);
+
     function onMirrorOptionChange() {
+      if (currentSource === 'adb' && audioOutputSelect) {
+        currentAudioOutput = audioOutputSelect.value === 'pc' ? 'pc' : 'phone';
+        try { localStorage.setItem('vivo_mirror_audio', currentAudioOutput); } catch (_) {}
+        if (currentAudioOutput === 'pc') ensureAudioContext();
+        else audioNextTime = 0;
+        updateMetaText();
+        sendCtrl({
+          type: 'reconfigure',
+          quality: Number(qualitySelect.value),
+          fps: Number(fpsSelect.value),
+          audioOutput: currentAudioOutput,
+        });
+        return;
+      }
       sendCtrl({
         type: 'reconfigure',
         quality: Number(qualitySelect.value),
@@ -221,18 +624,6 @@
 
     function refreshOrientation() {
       sendCtrl({ type: 'refresh_orientation' });
-    }
-
-    function updateScreenOffButton() {
-      if (!btnScreenOff) return;
-      btnScreenOff.textContent = screenOffActive ? '☀️ 恢复亮屏' : '🌙 熄屏控制';
-      btnScreenOff.classList.toggle('btn-active', screenOffActive);
-    }
-
-    function toggleScreenOff() {
-      screenOffActive = !screenOffActive;
-      updateScreenOffButton();
-      sendCtrl({ type: 'screen_off', enabled: screenOffActive });
     }
 
     function reportClientLog(level, message) {
@@ -343,6 +734,7 @@
 
     canvas.addEventListener('pointerdown', (ev) => {
       canvas.focus();
+      if (currentAudioOutput === 'pc') ensureAudioContext();
       pointerDown = true;
       canvas.setPointerCapture(ev.pointerId);
       const pos = mapToDeviceCoords(ev);
@@ -386,6 +778,11 @@
     };
 
     window.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && moreMenu && moreMenu.classList.contains('open')) {
+        ev.preventDefault();
+        closeMoreMenu();
+        return;
+      }
       if (keyMap[ev.key] !== undefined) {
         ev.preventDefault();
         const kc = keyMap[ev.key];
@@ -407,6 +804,37 @@
       a.href = canvas.toDataURL('image/png');
       a.click();
     }
+
+    let isAlwaysOnTop = false;
+    function syncAlwaysOnTopUi(pinned) {
+      isAlwaysOnTop = Boolean(pinned);
+      const btn = document.getElementById('btnAlwaysOnTop');
+      if (!btn) return;
+      btn.classList.toggle('btn-active', isAlwaysOnTop);
+      btn.setAttribute('aria-pressed', isAlwaysOnTop ? 'true' : 'false');
+      btn.textContent = isAlwaysOnTop ? '📌 已置顶' : '📌 置顶';
+      btn.title = isAlwaysOnTop ? '取消窗口最前端固定' : '固定投屏窗口在最前端';
+    }
+
+    async function toggleAlwaysOnTop() {
+      if (!window.vivoMirrorWin || typeof window.vivoMirrorWin.setAlwaysOnTop !== 'function') return;
+      try {
+        const next = await window.vivoMirrorWin.setAlwaysOnTop(!isAlwaysOnTop);
+        syncAlwaysOnTopUi(next);
+      } catch (_) {}
+    }
+
+    (function initAlwaysOnTop() {
+      const btn = document.getElementById('btnAlwaysOnTop');
+      if (!window.vivoMirrorWin) return;
+      if (btn) btn.style.display = '';
+      if (typeof window.vivoMirrorWin.getAlwaysOnTop === 'function') {
+        window.vivoMirrorWin.getAlwaysOnTop().then(syncAlwaysOnTopUi).catch(() => {});
+      }
+      if (typeof window.vivoMirrorWin.onAlwaysOnTopChange === 'function') {
+        window.vivoMirrorWin.onAlwaysOnTopChange(syncAlwaysOnTopUi);
+      }
+    })();
 
     function connectStream() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -433,14 +861,19 @@
               }
               if (msg.source) {
                 currentSource = String(msg.source);
-                if (btnRefreshOrient) btnRefreshOrient.style.display = currentSource === 'adb' ? 'inline-block' : 'none';
+                const isAdb = currentSource === 'adb';
+                if (btnRefreshOrient) btnRefreshOrient.style.display = isAdb ? 'block' : 'none';
+                if (audioOutputSelect) audioOutputSelect.disabled = !isAdb;
+                if (audioOutputHint) audioOutputHint.style.display = isAdb ? 'none' : 'block';
+              }
+              if (msg.audioOutput !== undefined) {
+                currentAudioOutput = msg.audioOutput === 'pc' ? 'pc' : 'phone';
+                if (audioOutputSelect) audioOutputSelect.value = currentAudioOutput;
+                if (currentAudioOutput === 'pc') ensureAudioContext();
+                else audioNextTime = 0;
               }
               if (msg.quality !== undefined) qualitySelect.value = String(msg.quality);
               if (msg.fps !== undefined) fpsSelect.value = String(msg.fps);
-              if (msg.screenOff !== undefined) {
-                screenOffActive = Boolean(msg.screenOff);
-                updateScreenOffButton();
-              }
               if (msg.codec) ensureDecoder(msg.codec);
               updateMetaText();
             } else if (msg.type === 'config') {
@@ -452,7 +885,12 @@
 
         const bytes = new Uint8Array(ev.data);
         if (bytes.length < 2) return;
-        const isKey = bytes[0] === 1;
+        const pktType = bytes[0];
+        if (pktType === 2) {
+          playPcmAudioChunk(bytes.subarray(1));
+          return;
+        }
+        const isKey = pktType === 1;
         const naluPayload = bytes.subarray(1);
         ensureDecoder(currentCodec);
         if (!decoder || decoder.state !== 'configured') return;

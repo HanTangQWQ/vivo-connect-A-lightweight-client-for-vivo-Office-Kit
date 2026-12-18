@@ -91,7 +91,7 @@ class VivoAccountManager {
       ['vivo_yun_csrftoken', auth.csrfToken],
     ];
     return pairs
-      .filter(([, v]) => Boolean(v))
+      .filter(([, v]) => Boolean(v) && v !== 'null' && v !== 'undefined')
       .map(([k, v]) => `${k}=${v}`)
       .join('; ');
   }
@@ -108,19 +108,25 @@ class VivoAccountManager {
         const target = new URL(`${this.gatewayBaseUrl}/account/getUserInfo`);
         const lib = target.protocol === 'http:' ? http : https;
         const payload = '{}';
+        const headers = {
+          Accept: 'application/json, text/plain, */*',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          openId: auth.openId || '',
+          token: auth.token || '',
+        };
+        const cookieStr = this.buildCookieHeader(auth);
+        if (cookieStr) headers.Cookie = cookieStr;
+        if (auth.csrfToken && auth.csrfToken !== 'null' && auth.csrfToken !== 'undefined') {
+          headers.vivo_yun_csrftoken = auth.csrfToken;
+        }
         const req = lib.request(
           {
             hostname: target.hostname,
             port: target.port || (target.protocol === 'http:' ? 80 : 443),
             path: target.pathname + target.search,
             method: 'POST',
-            headers: {
-              Accept: 'application/json, text/plain, */*',
-              'Content-Type': 'application/json',
-              'Content-Length': Buffer.byteLength(payload),
-              Cookie: this.buildCookieHeader(auth),
-              vivo_yun_csrftoken: auth.csrfToken || '',
-            },
+            headers,
             timeout: 8000,
           },
           (res) => {
@@ -131,7 +137,7 @@ class VivoAccountManager {
                 const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                 const d = (parsed && parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;
                 resolve({
-                  nickName: (d && (d.nickName || d.nickname || d.name)) || '',
+                  nickName: (d && (d.nickName || d.nickname || d.name || d.userName || d.accountName)) || '',
                   phone: (d && (d.phone || d.mobile || d.email || d.account)) || '',
                   avatar: (d && (d.smallAvatar || d.avatar)) || '',
                   userId: (d && (d.userId || d.uid || d.id)) ? String(d.userId || d.uid || d.id) : '',
@@ -181,6 +187,61 @@ class VivoAccountManager {
       });
     }
     return this.getPublicAccount();
+  }
+
+  /**
+   * Fetch and persist missing user profile fields (nickName/avatar/phone/userId) for an existing session.
+   * @param {{ force?: boolean }} [opts]
+   */
+  async refreshProfile({ force = false } = {}) {
+    if (!this.account || !this.account.openId) {
+      return { updated: false, account: this.getPublicAccount() };
+    }
+    if (!force && this.account.nickName) {
+      return { updated: false, account: this.getPublicAccount() };
+    }
+    const profile = await this.fetchUserProfile(this.account);
+    const nextNick = profile.nickName || this.account.nickName || '';
+    const nextPhone = profile.phone || this.account.phone || '';
+    const nextAvatar = profile.avatar || this.account.avatar || '';
+    const nextUid = profile.userId || this.account.userId || '';
+    const changed =
+      nextNick !== (this.account.nickName || '') ||
+      nextPhone !== (this.account.phone || '') ||
+      nextAvatar !== (this.account.avatar || '') ||
+      nextUid !== (this.account.userId || '');
+    if (changed) {
+      this.account = {
+        ...this.account,
+        nickName: nextNick,
+        phone: nextPhone,
+        avatar: nextAvatar,
+        userId: nextUid,
+      };
+      this._saveToDisk(this.account);
+    }
+    return { updated: changed, account: this.getPublicAccount() };
+  }
+
+  /**
+   * Backfill nickName from connected phone/tablet `deviceInfo` when matching openId.
+   * @param {object} deviceInfo
+   * @returns {boolean}
+   */
+  updateProfileFromDeviceInfo(deviceInfo) {
+    if (!this.account || !this.account.openId || !deviceInfo || typeof deviceInfo !== 'object') {
+      return false;
+    }
+    if (deviceInfo.openid && String(deviceInfo.openid) !== String(this.account.openId)) {
+      return false;
+    }
+    const nick = String(deviceInfo.nickName || deviceInfo.nickname || '').trim();
+    if (!nick || nick === this.account.nickName) {
+      return false;
+    }
+    this.account = { ...this.account, nickName: nick };
+    this._saveToDisk(this.account);
+    return true;
   }
 
   async logout({ vivoesBridge = null } = {}) {

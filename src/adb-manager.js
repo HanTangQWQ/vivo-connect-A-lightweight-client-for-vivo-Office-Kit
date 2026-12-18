@@ -400,6 +400,22 @@ class AdbManager {
   }
 
   /**
+   * Disconnect a wireless ADB endpoint (`ip:port`).
+   * @param {string} targetOrIp
+   * @param {number|string} [port]
+   */
+  async disconnectWireless(targetOrIp, port = 5555) {
+    const raw = String(targetOrIp || '').trim();
+    const target = raw.includes(':') ? raw : (raw ? `${raw}:${Number(port) || 5555}` : '');
+    if (!target) {
+      throw new Error('请提供要断开的无线 ADB 地址');
+    }
+    const { stdout, stderr } = await this.runAdb(['disconnect', target], 8000);
+    const out = `${stdout}\n${stderr}`.trim();
+    return { ok: true, serial: target, message: out || `disconnected ${target}` };
+  }
+
+  /**
    * Switch a USB-connected ADB device into TCP/IP mode on the specified port.
    * @param {string} serial
    * @param {number} [port]
@@ -409,6 +425,98 @@ class AdbManager {
     const cleanPort = Number(port) || 5555;
     const { stdout, stderr } = await this.runAdb(['-s', serial, 'tcpip', String(cleanPort)], 8000);
     return { ok: true, port: cleanPort, message: `${stdout}\n${stderr}`.trim() };
+  }
+
+  /**
+   * Escape a string for safe embedding inside POSIX single quotes in `adb shell`.
+   * @param {string} value
+   * @returns {string}
+   */
+  static _quoteShSingle(value) {
+    return `'${String(value).replace(/'/g, "'\\''")}'`;
+  }
+
+  /**
+   * Parse `stat -L -c '%F\t%s\t%Y\t%n'` directory listing output into file-manager item objects.
+   * @param {string} stdout
+   * @param {string} physicalDir
+   * @param {{ showHidden?: boolean }} [opts]
+   * @returns {Array<object>}
+   */
+  static parseStatDirOutput(stdout, physicalDir, { showHidden = false } = {}) {
+    const cleanDir = String(physicalDir || '').trim().replace(/\/+$/, '') || '/';
+    const items = [];
+    for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+      if (!rawLine) continue;
+      const parts = rawLine.split('\t');
+      if (parts.length < 4) continue;
+      const fileType = parts[0].trim().toLowerCase();
+      const sizeStr = parts[1];
+      const mtimeSecStr = parts[2];
+      const fileName = parts.slice(3).join('\t');
+      if (!fileName || fileName === '.' || fileName === '..' || fileName.includes('/')) continue;
+      if (!showHidden && fileName.startsWith('.')) continue;
+      const isDirectory = fileType === 'directory';
+      const fileSize = isDirectory ? 0 : Math.max(0, Number(sizeStr) || 0);
+      const date = Math.max(0, Number(mtimeSecStr) || 0) * 1000;
+      const savePath = cleanDir === '/' ? `/${fileName}` : `${cleanDir}/${fileName}`;
+      items.push({
+        fileName,
+        savePath,
+        fileSize,
+        date,
+        isDirectory,
+        isLivePhoto: false,
+        source: 'adb',
+      });
+    }
+    return items;
+  }
+
+  /**
+   * List a directory directly on the device filesystem via ADB (`stat -L`), bypassing Android MediaStore lag.
+   * @param {string} serial
+   * @param {string} physicalDir
+   * @param {{ timeoutMs?: number, showHidden?: boolean }} [opts]
+   * @returns {Promise<Array<object>>}
+   */
+  async listDirectory(serial, physicalDir, { timeoutMs = 10000, showHidden = false } = {}) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const cleanDir = String(physicalDir || '').trim();
+    if (!cleanDir.startsWith('/') || /[\0\r\n]/.test(cleanDir)) {
+      throw new Error(`非法目录路径: ${physicalDir}`);
+    }
+    const esc = AdbManager._quoteShSingle(cleanDir);
+    const cmd = showHidden
+      ? `cd ${esc} 2>/dev/null || exit 2; set -- .[!.]* ..?* *; stat -L -c '%F\t%s\t%Y\t%n' -- "$@" 2>/dev/null || true`
+      : `cd ${esc} 2>/dev/null || exit 2; set -- *; [ "$1" = "*" ] && [ ! -e "$1" ] && exit 0; stat -L -c '%F\t%s\t%Y\t%n' -- "$@" 2>/dev/null || true`;
+    const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], timeoutMs);
+    return AdbManager.parseStatDirOutput(stdout, cleanDir, { showHidden });
+  }
+
+  /**
+   * Trigger Android MediaProvider scan on a physical path via ADB (best-effort, never throws).
+   * @param {string} serial
+   * @param {string} physicalDir
+   * @param {{ timeoutMs?: number }} [opts]
+   * @returns {Promise<{ ok: boolean, stdout?: string, error?: string }>}
+   */
+  async scanMediaPath(serial, physicalDir, { timeoutMs = 8000 } = {}) {
+    const targetSerial = String(serial || '').trim();
+    const cleanDir = String(physicalDir || '').trim();
+    if (!targetSerial || !cleanDir.startsWith('/') || /[\0\r\n]/.test(cleanDir)) {
+      return { ok: false, error: '无效的设备或路径参数' };
+    }
+    try {
+      const { stdout } = await this.runAdb(
+        ['-s', targetSerial, 'shell', `content call --uri content://media --method scan_file --arg ${AdbManager._quoteShSingle(cleanDir)}`],
+        timeoutMs
+      );
+      return { ok: true, stdout: stdout.trim() };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
   }
 
   /**

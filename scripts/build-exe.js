@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const asar = require('@electron/asar');
 const { packager } = require('@electron/packager');
+const { compileBtHelper } = require('./build-bt-helper');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const WORKSPACE_ROOT = path.resolve(PROJECT_ROOT, '..');
@@ -153,7 +154,9 @@ async function build() {
   const destVivorelay = path.join(resDir, 'vivorelay');
   const destVivoCamera = path.join(resDir, 'vivoCamera');
   const destCamDrivers = path.join(resDir, 'drivers', 'camera');
+  const destBtHelperDir = path.join(resDir, 'bt');
   const srcScrcpyJar = path.join(PROJECT_ROOT, 'vendor', 'adb', 'scrcpy-server.jar');
+  const srcBtHelperExe = compileBtHelper({ quiet: false });
 
   console.log('[build-exe] Copying lightweight vivoesService (~17MB)...');
   copyDirSync(SRC_VIVOES, destVivoes);
@@ -187,6 +190,11 @@ async function build() {
     fs.copyFileSync(SRC_CAM_FILTER_X86, path.join(x86Dir, 'Filters.dll'));
   }
 
+  if (srcBtHelperExe && fs.existsSync(srcBtHelperExe)) {
+    fs.mkdirSync(destBtHelperDir, { recursive: true });
+    fs.copyFileSync(srcBtHelperExe, path.join(destBtHelperDir, 'vivo-bt-helper.exe'));
+  }
+
   const exePath = path.join(outDir, 'vivo-connect.exe');
   const esExePath = path.join(destVivoes, 'vivoesService_x64.exe');
   const adbExePath = path.join(destAdb, 'adb.exe');
@@ -197,8 +205,9 @@ async function build() {
   const camExePath = path.join(destVivoCamera, 'vCamera.exe');
   const camFilterX64Path = path.join(destCamDrivers, 'x64', 'Filters.dll');
   const scrcpyJarPath = path.join(destAdb, 'scrcpy-server.jar');
+  const btHelperExePath = path.join(destBtHelperDir, 'vivo-bt-helper.exe');
 
-  for (const p of [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path]) {
+  for (const p of [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path, btHelperExePath]) {
     if (!fs.existsSync(p)) {
       throw new Error(`Missing expected build artifact: ${p}`);
     }

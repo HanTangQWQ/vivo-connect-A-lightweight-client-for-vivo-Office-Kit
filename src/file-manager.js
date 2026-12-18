@@ -454,7 +454,17 @@ class FileManagerClient {
 
   async listFiles(
     connector,
-    { path: dirPath, type = 'REQUEST_POSTS_FILELIST', pageIndex = 0, pageNumber = 500, sortCondition, groupBy } = {}
+    {
+      path: dirPath,
+      type = 'REQUEST_POSTS_FILELIST',
+      pageIndex = 0,
+      pageNumber = 500,
+      sortCondition,
+      groupBy,
+      adbManager = null,
+      adbSerial = '',
+      triggerMediaScan = false,
+    } = {}
   ) {
     this._ensureConnected(connector);
     const defaultConfigByType = {
@@ -471,6 +481,26 @@ class FileManagerClient {
     const resolvedData = isFileList
       ? normalizeListPath(dirPath, innerRoot)
       : (dirPath !== undefined && dirPath !== '/' && dirPath !== '' ? dirPath : preset.data);
+
+    let adbFallbackError = '';
+    if (isFileList && adbManager && adbSerial && typeof adbManager.listDirectory === 'function') {
+      const physicalDir = resolvePhysicalDir(resolvedData, innerRoot);
+      if (triggerMediaScan && typeof adbManager.scanMediaPath === 'function') {
+        adbManager.scanMediaPath(adbSerial, physicalDir).catch(() => {});
+      }
+      try {
+        const adbItems = await adbManager.listDirectory(adbSerial, physicalDir);
+        return {
+          raw: { source: 'adb', physicalDir, totalCount: adbItems.length },
+          items: adbItems,
+          resolvedPath: resolvedData,
+          innerRoot,
+          listSource: 'adb',
+        };
+      } catch (err) {
+        adbFallbackError = err && err.message ? err.message : String(err);
+      }
+    }
 
     const perPage = Math.max(50, Number(pageNumber) || 500);
     const startPage = Number(pageIndex) || 0;
@@ -509,12 +539,17 @@ class FileManagerClient {
       }
     }
 
-    return {
+    const result = {
       raw: firstRaw,
       items: allItems,
       resolvedPath: isFileList ? resolvedData : undefined,
       innerRoot,
+      listSource: 'mediastore',
     };
+    if (adbFallbackError) {
+      result.adbFallbackError = adbFallbackError;
+    }
+    return result;
   }
 
   async searchFiles(connector, keyword, pageNumber = 100) {

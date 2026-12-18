@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('vivoWin', {
   minimize: () => ipcRenderer.send('win-ctl', 'minimize'),
   toggleMaximize: () => ipcRenderer.send('win-ctl', 'toggle-maximize'),
   close: () => ipcRenderer.send('win-ctl', 'close'),
+  quit: () => ipcRenderer.send('win-ctl', 'quit'),
   onMaximizeChange: (cb) => ipcRenderer.on('win-maximized', (_e, v) => cb(Boolean(v))),
   openExternal: (url) => ipcRenderer.invoke('shell-open-external', String(url || '')),
 });

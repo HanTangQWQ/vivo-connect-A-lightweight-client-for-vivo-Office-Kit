@@ -201,6 +201,71 @@ class ScrcpyVideoParser {
   }
 }
 
+/**
+ * Stateful binary audio stream parser for scrcpy v5.0.1 (`audio=true, audio_codec=raw`, `send_stream_meta=true`, `send_frame_meta=true`).
+ * Note: DesktopConnection sends the dummy byte ONLY on the first socket (video), so audio starts directly with the 4-byte codecId.
+ */
+class ScrcpyAudioParser {
+  constructor({ expectDummyByte = false, onAudioFrame = () => {}, onDisabled = () => {}, onError = () => {} } = {}) {
+    this.expectDummyByte = Boolean(expectDummyByte);
+    this.onAudioFrame = typeof onAudioFrame === 'function' ? onAudioFrame : () => {};
+    this.onDisabled = typeof onDisabled === 'function' ? onDisabled : () => {};
+    this.onError = typeof onError === 'function' ? onError : () => {};
+
+    this._buf = Buffer.alloc(0);
+    this._gotDummy = !this.expectDummyByte;
+    this._gotCodec = false;
+    this._disabled = false;
+    this.codecId = 0;
+  }
+
+  push(chunk) {
+    if (this._disabled || !Buffer.isBuffer(chunk) || chunk.length === 0) return;
+    this._buf = this._buf.length > 0 ? Buffer.concat([this._buf, chunk]) : Buffer.from(chunk);
+
+    if (!this._gotDummy) {
+      if (this._buf.length < 1) return;
+      this._buf = this._buf.subarray(1);
+      this._gotDummy = true;
+    }
+
+    if (!this._gotCodec) {
+      if (this._buf.length < 4) return;
+      this.codecId = this._buf.readUInt32BE(0);
+      this._buf = this._buf.subarray(4);
+      this._gotCodec = true;
+      if (this.codecId === 0 || this.codecId === 1) {
+        this._disabled = true;
+        this.onDisabled(this.codecId);
+        return;
+      }
+    }
+
+    while (this._buf.length >= 12) {
+      const ptsAndFlags = this._buf.readBigUInt64BE(0);
+      const isSession = (ptsAndFlags & PACKET_FLAG_SESSION) !== 0n;
+      if (isSession) {
+        this._buf = this._buf.subarray(12);
+        continue;
+      }
+      const packetSize = this._buf.readUInt32BE(8);
+      if (packetSize > 16 * 1024 * 1024) {
+        this.onError(new Error(`scrcpy 音频包长度异常: ${packetSize}`));
+        return;
+      }
+      if (this._buf.length < 12 + packetSize) return;
+
+      const payload = Buffer.from(this._buf.subarray(12, 12 + packetSize));
+      this._buf = this._buf.subarray(12 + packetSize);
+
+      const isConfig = (ptsAndFlags & PACKET_FLAG_CONFIG) !== 0n;
+      if (isConfig || payload.length === 0) continue;
+
+      this.onAudioFrame(payload);
+    }
+  }
+}
+
 function getFreeLocalPort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -228,8 +293,10 @@ class ScrcpyMirrorSession {
     initialWidth = 1260,
     initialHeight = 2800,
     screenOff = false,
+    audioOutput = 'phone',
     serverPath = null,
     onFrame = () => {},
+    onAudioFrame = () => {},
     onMeta = () => {},
     onLog = () => {},
     onExit = () => {},
@@ -244,11 +311,13 @@ class ScrcpyMirrorSession {
     this.width = Number(initialWidth) || 1260;
     this.height = Number(initialHeight) || 2800;
     this.screenOff = Boolean(screenOff);
+    this.audioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
     this._screenOffMode = this.screenOff ? 'scrcpy-power-off' : '';
     this._savedDisplayState = null;
     this.serverPath = serverPath || resolveScrcpyServerPath();
 
     this.onFrame = onFrame;
+    this.onAudioFrame = onAudioFrame;
     this.onMeta = onMeta;
     this.onLog = onLog;
     this.onExit = onExit;
@@ -258,8 +327,10 @@ class ScrcpyMirrorSession {
     this._localPort = 0;
     this._proc = null;
     this._videoSocket = null;
+    this._audioSocket = null;
     this._controlSocket = null;
     this._parser = null;
+    this._audioParser = null;
     this._reconfiguring = false;
   }
 
@@ -308,12 +379,12 @@ class ScrcpyMirrorSession {
     });
   }
 
-  _connectControlSocket(port) {
+  _connectSocket(port, label = '通道') {
     return new Promise((resolve, reject) => {
       const sock = net.connect({ host: '127.0.0.1', port });
       const timer = setTimeout(() => {
         sock.destroy();
-        reject(new Error('scrcpy 控制通道连接超时'));
+        reject(new Error(`scrcpy ${label}连接超时`));
       }, 3000);
       sock.once('connect', () => {
         clearTimeout(timer);
@@ -324,6 +395,10 @@ class ScrcpyMirrorSession {
         reject(err);
       });
     });
+  }
+
+  _connectControlSocket(port) {
+    return this._connectSocket(port, '控制通道');
   }
 
   async _launchServerAndConnect() {
@@ -340,6 +415,7 @@ class ScrcpyMirrorSession {
       5000
     );
 
+    const forwardAudioToPc = this.audioOutput === 'pc';
     const serverArgs = [
       '-s',
       this.serial,
@@ -352,7 +428,9 @@ class ScrcpyMirrorSession {
       `scid=${this._scid}`,
       'log_level=info',
       'video=true',
-      'audio=false',
+      ...(forwardAudioToPc
+        ? ['audio=true', 'audio_codec=raw', 'audio_source=output', 'audio_dup=false']
+        : ['audio=false']),
       'video_codec=h264',
       `max_size=${this.adbMaxSize}`,
       `video_bit_rate=${this.adbBitRate}`,
@@ -398,6 +476,36 @@ class ScrcpyMirrorSession {
 
     const { sock: videoSocket, firstChunk } = await this._connectVideoWithRetry(this._localPort);
     this._videoSocket = videoSocket;
+    let audioSocket = null;
+    if (forwardAudioToPc) {
+      audioSocket = await this._connectSocket(this._localPort, '音频通道');
+      this._audioSocket = audioSocket;
+      const audioParser = new ScrcpyAudioParser({
+        expectDummyByte: false,
+        onAudioFrame: (pcmBuf) => {
+          if (!this.running || this._audioSocket !== audioSocket) return;
+          this.onAudioFrame(pcmBuf);
+        },
+        onDisabled: (code) => {
+          this.onLog('warn', `设备不支持 ADB 音频转发或已禁用 (code=${code})，继续仅视频投屏`);
+        },
+        onError: (err) => {
+          this.onLog('warn', `ADB 音频解析异常 (${this.slot}): ${err.message}`);
+        },
+      });
+      this._audioParser = audioParser;
+      audioSocket.on('data', (chunk) => {
+        if (!this.running || this._audioSocket !== audioSocket) return;
+        audioParser.push(chunk);
+      });
+      audioSocket.on('error', (err) => {
+        if (!this.running || this._audioSocket !== audioSocket || this._reconfiguring) return;
+        this.onLog('warn', `ADB 音频通道断开 (${this.slot}): ${err.message}`);
+      });
+      audioSocket.on('close', () => {
+        if (this._audioSocket === audioSocket) this._audioSocket = null;
+      });
+    }
     const controlSocket = await this._connectControlSocket(this._localPort);
     this._controlSocket = controlSocket;
     controlSocket.on('data', () => {});
@@ -568,10 +676,11 @@ class ScrcpyMirrorSession {
     this._writeControl(Buffer.from([17])); // TYPE_RESET_VIDEO
   }
 
-  async reconfigure({ adbMaxSize, adbBitRate, fps } = {}) {
+  async reconfigure({ adbMaxSize, adbBitRate, fps, audioOutput } = {}) {
     if (adbMaxSize) this.adbMaxSize = Number(adbMaxSize);
     if (adbBitRate) this.adbBitRate = Number(adbBitRate);
     if (fps) this.fps = Number(fps);
+    if (audioOutput !== undefined) this.audioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
     if (!this.running) return;
     this._reconfiguring = true;
     this._teardownTransport();
@@ -656,6 +765,13 @@ class ScrcpyMirrorSession {
       } catch (_) {}
       this._videoSocket = null;
     }
+    if (this._audioSocket) {
+      try {
+        this._audioSocket.destroy();
+      } catch (_) {}
+      this._audioSocket = null;
+    }
+    this._audioParser = null;
     if (this._controlSocket) {
       try {
         this._controlSocket.destroy();
@@ -694,5 +810,6 @@ module.exports = {
   encodeScrcpyScroll,
   encodeScrcpySetDisplayPower,
   ScrcpyVideoParser,
+  ScrcpyAudioParser,
   ScrcpyMirrorSession,
 };

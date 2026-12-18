@@ -46,12 +46,13 @@ const {
   encodeScrcpyScroll,
   encodeScrcpySetDisplayPower,
   ScrcpyVideoParser,
+  ScrcpyAudioParser,
   ScrcpyMirrorSession,
 } = require('../src/scrcpy-mirror');
 const { ClipboardSyncManager, parseIncomingClipboardPayload } = require('../src/clipboard-sync');
 const { TaskRelayManager, HANDOFF_PC_ACTION, TELECOM_EVENT, CALL_STATE, buildPcConfigPayload, extractAdtsPayload, isLikelyImageBuffer } = require('../src/task-relay');
 const { DeviceRegistry } = require('../src/device-registry');
-const { VivoNotesManager, NoteMaodunCipher, extractNotePlainText, parseZipEntries, NOTE_ACTION_CODE, NOTE_WS_CODE } = require('../src/vivo-notes');
+const { VivoNotesManager, NoteMaodunCipher, extractNotePlainText, parseZipEntries, compareNotesForDisplay, NOTE_ACTION_CODE, NOTE_WS_CODE } = require('../src/vivo-notes');
 const { CameraShareManager, VCAM_FRIENDLY_NAME } = require('../src/camera-share');
 const { PcModeManager, PC_MODE_HASH_ID, mapPcModeAuthError } = require('../src/pc-mode');
 const {
@@ -4045,7 +4046,7 @@ async function testKeyMouseCoordinationEndToEnd() {
     // 8. Stop (verify position update) and test conflict dialog flow (ok:true prevents HTTP 200 error in UI)
     relayRecv.length = 0;
     await reqJson('POST', '/api/keymouse/stop', { slot: 'phone' });
-    const stopPosMsg = relayRecv.find((m) => m.startsWith('msg:') && m.includes('on_position_info_changed'));
+    const stopPosMsg = [...relayRecv].reverse().find((m) => m.startsWith('msg:') && m.includes('on_position_info_changed'));
     assert.ok(stopPosMsg, 'expected on_position_info_changed on stop()');
     const stopPosArr = JSON.parse(JSON.parse(stopPosMsg.slice('msg:'.length)).payload);
     assert.strictEqual(stopPosArr.length, 1);
@@ -4751,6 +4752,1191 @@ async function testPcModeAuthorityArgsAndIpc() {
   }
 }
 
+async function testMirrorUiAndAdbRequiredGuards() {
+  const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(!indexHtml.includes('btnPhoneAdbMirror'), 'Connection center should remove btnPhoneAdbMirror');
+  assert.ok(!indexHtml.includes('btnPadAdbMirror'), 'Connection center should remove btnPadAdbMirror');
+  assert.ok(!indexHtml.includes('ADB 直投手机'), 'Connection center should remove ADB 直投手机 button');
+  assert.ok(!indexHtml.includes('ADB 直投平板'), 'Connection center should remove ADB 直投平板 button');
+  assert.ok(!indexHtml.includes('openCameraPageForSlot'), 'Should remove unused openCameraPageForSlot helper');
+
+  const fnStart = indexHtml.indexOf('function renderFeatureButtons()');
+  const fnEnd = indexHtml.indexOf('function renderClipboardSection', fnStart);
+  assert.ok(fnStart >= 0 && fnEnd > fnStart, 'renderFeatureButtons function body should be locatable');
+  const featureBody = indexHtml.slice(fnStart, fnEnd);
+  assert.ok(!featureBody.includes('发文件'), 'Multi-device mirror card should remove 发文件 button');
+  assert.ok(!featureBody.includes('摄像头共享'), 'Multi-device mirror card should remove 摄像头共享 button');
+  assert.ok(featureBody.includes('data-adb-mirror-btn='), 'ADB直投 button should retain data-adb-mirror-btn attribute');
+  assert.ok(!featureBody.includes('${!adbMatch || mRun ? \'disabled\' : \'\'}'), 'ADB直投 should stay clickable when ADB is disconnected to show prompt');
+
+  assert.ok(indexHtml.includes('<option value="web">WebCodecs (10381)</option>'));
+  assert.ok(indexHtml.includes('<option value="adb">ADB 低延迟</option>'));
+  assert.ok(indexHtml.includes('<option value="native">原生 vivoScreen</option>'));
+  assert.ok(indexHtml.includes('id="adbRequiredModal"') && indexHtml.includes('请先连接 ADB'));
+
+  const app = createAppServer({ callbackPort: 0 });
+  app.adbManager.listDevices = async () => [];
+  const port = await listenWithRetry(app.server, 0);
+  const postJson = (p, body) =>
+    new Promise((resolve, reject) => {
+      const data = JSON.stringify(body);
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } },
+        (res) => {
+          let raw = '';
+          res.on('data', (c) => (raw += c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(raw) }));
+        }
+      );
+      req.on('error', reject);
+      req.end(data);
+    });
+
+  try {
+    const res1 = await postJson('/api/mirror/start', { slot: 'phone', engine: 'adb' });
+    assert.strictEqual(res1.statusCode, 500);
+    assert.match(res1.data.error, /请先连接 ADB/);
+
+    const res2 = await postJson('/api/mirror/start', { slot: 'phone', engine: 'native', preferAdb: true });
+    assert.strictEqual(res2.statusCode, 500);
+    assert.match(res2.data.error, /请先连接 ADB/);
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
+async function testWirelessAdbDisconnectAndNoteSsePinning() {
+  // 1. AdbManager.disconnectWireless()
+  const adb = new AdbManager('adb');
+  const calls = [];
+  adb.runAdb = async (args) => {
+    calls.push(args);
+    return { stdout: `disconnected ${args[1]}`, stderr: '' };
+  };
+  const d1 = await adb.disconnectWireless('192.168.1.50', 5556);
+  assert.strictEqual(d1.serial, '192.168.1.50:5556');
+  const d2 = await adb.disconnectWireless('192.168.1.51:5555');
+  assert.strictEqual(d2.serial, '192.168.1.51:5555');
+  assert.deepStrictEqual(calls, [
+    ['disconnect', '192.168.1.50:5556'],
+    ['disconnect', '192.168.1.51:5555'],
+  ]);
+
+  // 2. compareNotesForDisplay & syncNotesAndBooks pinned sorting
+  const sorted = [
+    { guid: 'n-new', stickTop: 0, updateTime: 5000 },
+    { guid: 'n-pin-old', stickTop: 1, stickTopTime: 100, updateTime: 1000 },
+    { guid: 'n-pin-new', stickTop: 1, stickTopTime: 300, updateTime: 2000 },
+  ].sort(compareNotesForDisplay);
+  assert.deepStrictEqual(sorted.map((x) => x.guid), ['n-pin-new', 'n-pin-old', 'n-new']);
+
+  // 3. /api/adb/wireless-disconnect + /api/notes/save|delete|notebook/create SSE (no sendSse ReferenceError)
+  const app = createAppServer({ callbackPort: 0 });
+  const adbCalls = [];
+  app.adbManager.runAdb = async (args) => {
+    adbCalls.push(args);
+    return { stdout: 'disconnected', stderr: '' };
+  };
+  app.adbManager.listDevices = async () => [];
+  app.notesManager.createNoteBook = async (name) => ({ guid: 'bk-1', name });
+  app.notesManager.saveNote = async (body) => ({ guid: body.guid || 'n-saved', note: { guid: body.guid || 'n-saved', title: body.title || '' } });
+  app.notesManager.deleteNotes = async () => ({ ok: true });
+
+  const port = await listenWithRetry(app.server, 0);
+  const postJson = (p, body) =>
+    new Promise((resolve, reject) => {
+      const data = JSON.stringify(body);
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } },
+        (res) => {
+          let raw = '';
+          res.on('data', (c) => (raw += c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(raw) }));
+        }
+      );
+      req.on('error', reject);
+      req.end(data);
+    });
+
+  const sseChunks = [];
+  let sseReq = null;
+  try {
+    await new Promise((resolve) => {
+      sseReq = http.get(`http://127.0.0.1:${port}/api/events`, (res) => {
+        res.on('data', (c) => sseChunks.push(c.toString('utf8')));
+        resolve();
+      });
+    });
+
+    const wRes = await postJson('/api/adb/wireless-disconnect', { ip: '192.168.1.88', port: 5555 });
+    assert.strictEqual(wRes.statusCode, 200);
+    assert.strictEqual(wRes.data.serial, '192.168.1.88:5555');
+    assert.ok(adbCalls.some((a) => a[0] === 'disconnect' && a[1] === '192.168.1.88:5555'));
+
+    const nbRes = await postJson('/api/notes/notebook/create', { name: 'TestBook' });
+    assert.strictEqual(nbRes.statusCode, 200);
+    const saveRes = await postJson('/api/notes/save', { title: 'Hello', content: '<p>World</p>' });
+    assert.strictEqual(saveRes.statusCode, 200);
+    const delRes = await postJson('/api/notes/delete', { guids: ['n-saved'] });
+    assert.strictEqual(delRes.statusCode, 200);
+
+    await new Promise((r) => setTimeout(r, 60));
+    const sseText = sseChunks.join('');
+    assert.ok(sseText.includes('event: notes-updated'), 'expected notes-updated SSE event');
+    assert.ok(sseText.includes('"action":"save"'));
+    assert.ok(sseText.includes('"action":"delete"'));
+    assert.ok(sseText.includes('"action":"notebook-create"'));
+  } finally {
+    if (sseReq) sseReq.destroy();
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
+async function testScrcpyAudioParserAndNotesUiGuards() {
+  // 1. ScrcpyAudioParser parses raw PCM stream (no dummy byte on secondary audio socket)
+  const frames = [];
+  const parser = new ScrcpyAudioParser({
+    expectDummyByte: false,
+    onAudioFrame: (buf) => frames.push(buf),
+  });
+  const codecHdr = Buffer.from([0x00, 0x72, 0x61, 0x77]); // 'raw'
+  const cfgHdr = Buffer.alloc(12);
+  cfgHdr.writeBigUInt64BE(1n << 62n, 0);
+  cfgHdr.writeUInt32BE(2, 8);
+  const cfgBody = Buffer.from([0x01, 0x02]);
+  const pcmPayload = Buffer.from([0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80]);
+  const pcmHdr = Buffer.alloc(12);
+  pcmHdr.writeBigUInt64BE(1234n, 0);
+  pcmHdr.writeUInt32BE(pcmPayload.length, 8);
+
+  const combined = Buffer.concat([codecHdr, cfgHdr, cfgBody, pcmHdr, pcmPayload]);
+  parser.push(combined.subarray(0, 10));
+  parser.push(combined.subarray(10));
+  assert.strictEqual(parser.codecId, 0x00726177);
+  assert.strictEqual(frames.length, 1);
+  assert.deepStrictEqual(frames[0], pcmPayload);
+
+  // Disabled audio stream codecId=0
+  let disabledCode = null;
+  const disParser = new ScrcpyAudioParser({
+    onDisabled: (code) => { disabledCode = code; },
+  });
+  disParser.push(Buffer.from([0, 0, 0, 0]));
+  assert.strictEqual(disabledCode, 0);
+
+  // 2. UI guards in index.html & mirror.html
+  const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="btnDisconnectWirelessAdb"'));
+  assert.ok(indexHtml.includes('vivo_adb_wireless_history'));
+  assert.ok(indexHtml.includes('同步云端笔记到电脑'));
+  assert.ok(indexHtml.includes('id="noteUnsavedModal"'));
+  assert.ok(indexHtml.includes('id="noteMediaLightbox"'));
+  assert.ok(indexHtml.includes('openHdwPageLightbox'));
+  assert.ok(indexHtml.includes('downloadHandwritingPages'));
+  assert.ok(indexHtml.includes("document.body.classList.contains('note-standalone') ? 500 : 250"));
+  assert.ok(!indexHtml.includes('id="mirrorAudioSelect"'), 'Audio output selector should live in mirror.html, not Home page');
+
+  const mirrorHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'mirror.html'), 'utf8');
+  assert.ok(mirrorHtml.includes('id="btnMoreMenu"'));
+  assert.ok(mirrorHtml.includes('id="moreMenu"'));
+  assert.ok(mirrorHtml.includes('id="audioOutputSelect"'));
+  assert.ok(mirrorHtml.includes('id="qualitySelect"'));
+  assert.ok(mirrorHtml.includes('id="fpsSelect"'));
+  assert.ok(mirrorHtml.includes('takeScreenshot()'));
+  assert.ok(mirrorHtml.includes('tapKey(24)') && mirrorHtml.includes('tapKey(25)') && mirrorHtml.includes('tapKey(26)'));
+  assert.ok(!mirrorHtml.includes('btnScreenOff') && !mirrorHtml.includes('熄屏控制'));
+  assert.ok(mirrorHtml.includes('playPcmAudioChunk'));
+}
+
+async function testAdbStatDirectoryParsing() {
+  const sampleOut = [
+    'regular file\t0\t1795846800\tempty.txt',
+    'directory\t3452\t1795846810\tapks',
+    'regular file\t66183305\t1795846812\tGboard_18.6.3 (测试).apks',
+    'regular file\t128\t1795846820\t.nomedia',
+    'regular file\t64\t1795846825\ta\tb.txt',
+    'directory\t4096\t1795846830\t.',
+    'directory\t4096\t1795846831\t..',
+    'regular file\t12\t1795846832\tbad/slash.txt',
+    'malformed-line-without-tabs',
+    'regular file\t10\tonly3parts',
+  ].join('\n');
+
+  const hiddenOff = AdbManager.parseStatDirOutput(sampleOut, '/storage/emulated/0/MT2/');
+  assert.strictEqual(hiddenOff.length, 4);
+  assert.deepStrictEqual(hiddenOff[0], {
+    fileName: 'empty.txt',
+    savePath: '/storage/emulated/0/MT2/empty.txt',
+    fileSize: 0,
+    date: 1795846800 * 1000,
+    isDirectory: false,
+    isLivePhoto: false,
+    source: 'adb',
+  });
+  assert.deepStrictEqual(hiddenOff[1], {
+    fileName: 'apks',
+    savePath: '/storage/emulated/0/MT2/apks',
+    fileSize: 0,
+    date: 1795846810 * 1000,
+    isDirectory: true,
+    isLivePhoto: false,
+    source: 'adb',
+  });
+  assert.strictEqual(hiddenOff[2].fileName, 'Gboard_18.6.3 (测试).apks');
+  assert.strictEqual(hiddenOff[2].fileSize, 66183305);
+  assert.strictEqual(hiddenOff[3].fileName, 'a\tb.txt');
+  assert.strictEqual(hiddenOff[3].savePath, '/storage/emulated/0/MT2/a\tb.txt');
+
+  const hiddenOn = AdbManager.parseStatDirOutput(sampleOut, '/', { showHidden: true });
+  assert.strictEqual(hiddenOn.length, 5);
+  assert.ok(hiddenOn.some((it) => it.fileName === '.nomedia' && it.savePath === '/.nomedia'));
+
+  // Quote escaping helper check
+  assert.strictEqual(AdbManager._quoteShSingle("/storage/emulated/0/it's test"), "'/storage/emulated/0/it'\\''s test'");
+}
+
+async function testFileManagerAdbRealtimeListingAndFallback() {
+  const fm = new FileManagerClient();
+  let channelCalls = 0;
+  let lastChannelBody = null;
+  const mockConnector = {
+    status: 'connected',
+    deviceInfo: { innerRoot: '/storage/emulated/0' },
+    async probeEndpoint(url, method, body) {
+      channelCalls += 1;
+      lastChannelBody = { url, method, body };
+      return {
+        statusCode: 200,
+        data: {
+          code: '0000',
+          dataList: [{ fileName: 'from-mediastore.jpg', savePath: '/storage/emulated/0/MT2/apks/from-mediastore.jpg', fileSize: 123, date: 1000, isDirectory: false }],
+          totalCount: 1,
+        },
+      };
+    },
+  };
+
+  let scanCalls = [];
+  let listCalls = [];
+  const mockAdb = {
+    async listDirectory(serial, dir) {
+      listCalls.push({ serial, dir });
+      return [
+        { fileName: 'new.apks', savePath: `${dir}/new.apks`, fileSize: 555, date: 2000000, isDirectory: false, isLivePhoto: false, source: 'adb' },
+      ];
+    },
+    async scanMediaPath(serial, dir) {
+      scanCalls.push({ serial, dir });
+      return { ok: true };
+    },
+  };
+
+  // 1. REQUEST_POSTS_FILELIST with adbSerial uses ADB real-time listing & triggers scan when triggerMediaScan=true
+  const resAdb = await fm.listFiles(mockConnector, {
+    type: 'REQUEST_POSTS_FILELIST',
+    path: '/storage/emulated/0/MT2/apks',
+    adbManager: mockAdb,
+    adbSerial: '192.168.6.240:5555',
+    triggerMediaScan: true,
+  });
+  assert.strictEqual(resAdb.listSource, 'adb');
+  assert.strictEqual(resAdb.items.length, 1);
+  assert.strictEqual(resAdb.items[0].fileName, 'new.apks');
+  assert.strictEqual(channelCalls, 0);
+  assert.deepStrictEqual(listCalls, [{ serial: '192.168.6.240:5555', dir: '/storage/emulated/0/MT2/apks' }]);
+  assert.deepStrictEqual(scanCalls, [{ serial: '192.168.6.240:5555', dir: '/storage/emulated/0/MT2/apks' }]);
+
+  // Root '/' maps to innerRoot when invoking ADB listDirectory
+  await fm.listFiles(mockConnector, {
+    type: 'REQUEST_POSTS_FILELIST',
+    path: '/',
+    adbManager: mockAdb,
+    adbSerial: 'SER1',
+    triggerMediaScan: false,
+  });
+  assert.strictEqual(listCalls[1].dir, '/storage/emulated/0');
+  assert.strictEqual(scanCalls.length, 1);
+
+  // 2. If ADB listDirectory throws, fall back gracefully to 10380 MediaStore
+  const failingAdb = {
+    async listDirectory() {
+      throw new Error('device offline');
+    },
+    async scanMediaPath() {
+      return { ok: false };
+    },
+  };
+  const resFallback = await fm.listFiles(mockConnector, {
+    type: 'REQUEST_POSTS_FILELIST',
+    path: '/storage/emulated/0/MT2/apks',
+    adbManager: failingAdb,
+    adbSerial: '192.168.6.240:5555',
+  });
+  assert.strictEqual(resFallback.listSource, 'mediastore');
+  assert.strictEqual(resFallback.adbFallbackError, 'device offline');
+  assert.strictEqual(resFallback.items[0].fileName, 'from-mediastore.jpg');
+  assert.strictEqual(channelCalls, 1);
+
+  // 3. Category tabs bypass ADB even when adbSerial is present
+  const resImg = await fm.listFiles(mockConnector, {
+    type: 'REQUEST_POSTS_IMAGELIST',
+    adbManager: mockAdb,
+    adbSerial: '192.168.6.240:5555',
+  });
+  assert.strictEqual(resImg.listSource, 'mediastore');
+  assert.strictEqual(channelCalls, 2);
+  assert.strictEqual(lastChannelBody.body.type, 'REQUEST_POSTS_IMAGELIST');
+  assert.strictEqual(listCalls.length, 2);
+
+  // 4. Without adbSerial, REQUEST_POSTS_FILELIST uses 10380 directly
+  const resNoAdb = await fm.listFiles(mockConnector, {
+    type: 'REQUEST_POSTS_FILELIST',
+    path: '/storage/emulated/0/MT2/apks',
+  });
+  assert.strictEqual(resNoAdb.listSource, 'mediastore');
+  assert.strictEqual(resNoAdb.adbFallbackError, undefined);
+  assert.strictEqual(channelCalls, 3);
+}
+
+async function testVivoTwsProtocolCodecAndModels() {
+  const twsProto = require('../src/vivo-tws-protocol');
+
+  // 1. Model table completeness & family detection (41 canonical models + aliases)
+  assert.strictEqual(Object.keys(twsProto.MODELS).length, 41);
+  assert.strictEqual(twsProto.findModel('vivo TWS 5（演示）'), 'vivo TWS 5');
+  assert.strictEqual(twsProto.findModel('vivo Headphones'), 'vivo 耳机');
+  assert.strictEqual(twsProto.findModel('iQOO Headphones'), 'iQOO 耳机');
+  assert.strictEqual(twsProto.isFamilyName('vivo TWS CustomX'), true);
+  assert.strictEqual(twsProto.isFamilyName('寒糖生霜的iQOO Pad5 Pro'), false);
+  assert.strictEqual(twsProto.isHeadphones('vivo Headphones'), true);
+  assert.strictEqual(twsProto.selectProfile('vivo TWS 3e').id, 'TWS_3E_V3');
+  assert.strictEqual(twsProto.selectProfile('vivo TWS Air3 Pro').id, 'AIR3_PRO_CAPTURED');
+  assert.strictEqual(twsProto.selectProfile('vivo TWS 5').id, 'FAMILY_DEFAULT_V4');
+  assert.strictEqual(twsProto.selectProfile('vivo Headphones').id, 'HEADPHONES_V4');
+
+  // 2. Feature resolution (including TWS 3e forced dual-connect & experimental badges)
+  const f3e = twsProto.resolveFeatures('vivo TWS 3e');
+  assert.strictEqual(f3e.visible('noise'), true);
+  assert.strictEqual(f3e.visible('wear'), true);
+  assert.strictEqual(f3e.has('dual'), true);
+  assert.strictEqual(f3e.visible('dual'), false);
+  const f5 = twsProto.resolveFeatures('vivo TWS 5');
+  assert.strictEqual(f5.visible('spatial'), true);
+  assert.strictEqual(f5.isExperimental('spatial'), true);
+  assert.strictEqual(f5.isExperimental('game'), true);
+  assert.strictEqual(twsProto.resolveFeatures('vivo TWS 1').visible('noise'), false);
+
+  // 3. GAIA frame build & streaming GaiaDecoder (sticky + noise + XOR checksum)
+  const f1 = twsProto.encodeSetNoise(twsProto.NoiseMode.ANC, twsProto.FAMILY_DEFAULT_V4, 5);
+  assert.strictEqual(f1[0], 0xff);
+  const f2 = twsProto.buildFrame(4, twsProto.VIVO_VENDOR, twsProto.CMD.REPORT_BATTERY, Buffer.from([0, 90, 85, 100, 0x05]), twsProto.FLAG_CHECKSUM);
+  const dec = new twsProto.GaiaDecoder();
+  const noisy = Buffer.concat([Buffer.from([0x12, 0x34]), f1, f2.subarray(0, 4)]);
+  const firstBatch = dec.offer(noisy);
+  assert.strictEqual(firstBatch.length, 1);
+  assert.strictEqual(firstBatch[0].command, twsProto.CMD.SET_NOISE_MODE);
+  assert.deepStrictEqual(twsProto.parseNoiseState({ vendor: twsProto.VIVO_VENDOR, command: twsProto.CMD.REPORT_NOISE_MODE, payload: Buffer.from([0, 0, 5, 1]) }), {
+    mode: 0,
+    level: 5,
+  });
+
+  const secondBatch = dec.offer(f2.subarray(4));
+  assert.strictEqual(secondBatch.length, 1);
+  const bat = twsProto.parseBattery(secondBatch[0]);
+  assert.deepStrictEqual(bat, {
+    left: 90,
+    right: 85,
+    case: 100,
+    leftCharging: true,
+    rightCharging: false,
+    caseCharging: true,
+  });
+
+  // 4. BatteryCache 0xFF handling keeps stale previous reading
+  const bc = new twsProto.BatteryCache();
+  bc.update({ left: 80, right: 75, case: 90, leftCharging: false, rightCharging: true, caseCharging: false });
+  bc.update({ left: null, right: 74, case: null, leftCharging: false, rightCharging: false, caseCharging: false });
+  assert.strictEqual(bc.left.level, 80);
+  assert.strictEqual(bc.left.isStale, true);
+  assert.strictEqual(bc.right.level, 74);
+  assert.strictEqual(bc.right.isStale, false);
+
+  // 5. Wear bitmask & multipoint codec roundtrip
+  const wear = twsProto.parseWear({
+    vendor: twsProto.VIVO_VENDOR,
+    command: twsProto.CMD.REPORT_WEAR_STATE,
+    payload: Buffer.from([0, twsProto.WEAR_LEFT_WORN | twsProto.WEAR_RIGHT_IN_CASE]),
+  });
+  assert.deepStrictEqual(wear, { left: 'worn', right: 'in_case', flags: 0x06 });
+
+  const mcPayload = Buffer.concat([
+    Buffer.from([0, 1, 0xaa, 0xbb, 0xcc, 0x11, 0x22, 0x33, 0, 0, 0, 2, 4]),
+    Buffer.from('vivo', 'utf8'),
+  ]);
+  const mcParsed = twsProto.parseMultiConnect({
+    vendor: twsProto.VIVO_VENDOR,
+    command: twsProto.CMD.REPORT_MULTI_CONNECT,
+    payload: mcPayload,
+  });
+  assert.strictEqual(mcParsed.devices.length, 1);
+  assert.strictEqual(mcParsed.devices[0].mac, 'AA:BB:CC:11:22:33');
+  assert.strictEqual(mcParsed.devices[0].active, true);
+  assert.strictEqual(mcParsed.devices[0].name, 'vivo');
+
+  // 6. Two-level noise choices
+  const choices = twsProto.buildNoiseLevelChoices(twsProto.presetNoiseLevels('vivo TWS 5'));
+  assert.strictEqual(choices.length, 4);
+  assert.strictEqual(choices[3].code, 2);
+  assert.strictEqual(choices[3].children.length, 4);
+}
+
+async function testVivoTwsManagerDemoAndApiEndToEnd() {
+  const localBtCalls = [];
+  const app = createAppServer({
+    callbackPort: 0,
+    twsOptions: {
+      helperRunner: async (args) => {
+        if (args[0] === 'list') {
+          return {
+            ok: true,
+            radios: [{ name: 'Realtek Bluetooth', mac: '11:22:33:44:55:66' }],
+            devices: [
+              { name: 'vivo TWS 5', mac: 'AA:BB:CC:DD:EE:01', connected: true, remembered: true, authenticated: true },
+              { name: '寒糖生霜的iQOO Pad5 Pro', mac: '5F:6B:2E:B3:19:78', connected: false, remembered: true, authenticated: true },
+            ],
+          };
+        }
+        if (args[0] === 'service') {
+          localBtCalls.push(args);
+          return { ok: true, detail: `service ${args[2]} ok` };
+        }
+        return { ok: false };
+      },
+    },
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const reqJson = (method, p, body) =>
+    new Promise((resolve, reject) => {
+      const data = body !== undefined ? Buffer.from(JSON.stringify(body), 'utf8') : null;
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: p,
+          method,
+          headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {},
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            try {
+              resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+            } catch (err) {
+              reject(err);
+            }
+          });
+        }
+      );
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+
+  try {
+    // 1. Discover filters vivo/iQOO earbuds into devices while keeping allPairedDevices
+    const discRes = await reqJson('POST', '/api/tws/discover', {});
+    assert.strictEqual(discRes.status, 200);
+    assert.strictEqual(discRes.data.devices.length, 1);
+    assert.strictEqual(discRes.data.devices[0].name, 'vivo TWS 5');
+    assert.strictEqual(discRes.data.allPairedDevices.length, 2);
+
+    // 2. Connect DemoTwsTransport & wait for initial GAIA query burst to populate state
+    const connRes = await reqJson('POST', '/api/tws/connect', { demo: true, name: 'vivo TWS 5（演示）' });
+    assert.strictEqual(connRes.status, 200);
+    assert.strictEqual(connRes.data.tws.connected, true);
+
+    let settled = null;
+    for (let i = 0; i < 30; i += 1) {
+      await new Promise((r) => setTimeout(r, 80));
+      const st = (await reqJson('GET', '/api/tws/status')).data.tws;
+      if (st.battery && st.battery.left.level !== null && st.firmware && st.multipoint && st.multipoint.length >= 2) {
+        settled = st;
+        break;
+      }
+    }
+    assert.ok(settled, 'Demo TWS initial queries should populate battery, firmware and multipoint');
+    assert.strictEqual(settled.firmware, '2.5.9');
+    assert.deepStrictEqual(settled.wear, { left: 'worn', right: 'worn', flags: 12 });
+
+    // 3. Controls roundtrip: ANC mode + level + EQ + spatial + game + find
+    await reqJson('POST', '/api/tws/noise', { mode: 0, level: 5 });
+    await reqJson('POST', '/api/tws/eq', { code: 2 });
+    await reqJson('POST', '/api/tws/spatial', { enabled: true });
+    await reqJson('POST', '/api/tws/game', { enabled: true });
+    await reqJson('POST', '/api/tws/find', { start: true });
+    await new Promise((r) => setTimeout(r, 60));
+
+    const afterCtrl = (await reqJson('GET', '/api/tws/status')).data.tws;
+    assert.strictEqual(afterCtrl.noiseMode, 0);
+    assert.strictEqual(afterCtrl.noiseLevel, 5);
+    assert.strictEqual(afterCtrl.noiseLevelLabel, '飞机');
+    assert.strictEqual(afterCtrl.eqMode, 2);
+    assert.strictEqual(afterCtrl.spatial, true);
+    assert.strictEqual(afterCtrl.gameMode, true);
+    assert.strictEqual(afterCtrl.finding, true);
+
+    // 4. Local multipoint action delegates to Windows BT helper
+    const localMcRes = await reqJson('POST', '/api/tws/multipoint', {
+      mac: '11:22:33:44:55:66',
+      action: 'disconnect',
+      isLocal: true,
+    });
+    assert.strictEqual(localMcRes.status, 200);
+    assert.ok(localBtCalls.some((c) => c[1] === '11:22:33:44:55:66' && c[2] === 'disable'));
+
+    // 5. Disconnect cleanly
+    const disRes = await reqJson('POST', '/api/tws/disconnect', {});
+    assert.strictEqual(disRes.data.tws.connected, false);
+
+    // 6. Verify Material You page markers exist in index.html
+    const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes('id="page-earbuds"'));
+    assert.ok(indexHtml.includes('data-page="earbuds"'));
+    assert.ok(indexHtml.includes('耳机专区'));
+  } finally {
+    app.vivoTws.stop();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
+async function testOppoAndHuaweiEarbudProtocolsAndDemos() {
+  const oppoProto = require('../src/oppo-tws-protocol');
+  const hwProto = require('../src/huawei-tws-protocol');
+
+  // 1. OPPO OPO v1 model table & adaptive leaf differences
+  assert.strictEqual(oppoProto.OPPO_MODELS.length, 60);
+  assert.strictEqual(oppoProto.findOppoModel('OPPO Enco X4 (L)'), 'OPPO Enco X4');
+  assert.strictEqual(oppoProto.oppoAdaptiveLeaf('OPPO Enco Air4 Pro'), 7);
+  assert.strictEqual(oppoProto.oppoAdaptiveLeaf('OPPO Enco X4'), 11);
+  assert.strictEqual(oppoProto.isOppoFamilyName('OPPO Find X8'), false);
+  assert.strictEqual(oppoProto.isOppoFamilyName('OnePlus Buds Pro 3'), true);
+
+  // OPPO varint frame roundtrip & payload parsers
+  const opDec = new oppoProto.OppoDecoder();
+  const opBatFrame = oppoProto.buildOppoFrame(
+    oppoProto.OPPO_CMD.BATTERY,
+    1,
+    Buffer.from([0x00, 0x03, 0x01, 0x5A, 0x02, 0xD0, 0x03, 0x4B])
+  );
+  const opBatFrames = opDec.offer(opBatFrame);
+  assert.strictEqual(opBatFrames.length, 1);
+  assert.strictEqual(opBatFrames[0].cmd, oppoProto.OPPO_CMD.BATTERY);
+  const opBat = oppoProto.parseOppoBattery(opBatFrames[0].payload);
+  assert.strictEqual(opBat.left, 90);
+  assert.strictEqual(opBat.right, 80);
+  assert.strictEqual(opBat.rightCharging, true);
+  assert.strictEqual(opBat.case, 75);
+
+  const opNoisePayload = Buffer.from([0x00, 0x00, 0x00, 0x40]);
+  assert.strictEqual(oppoProto.parseOppoNoise(opNoisePayload), 0);
+  assert.strictEqual(oppoProto.parseOppoNoiseIndex(opNoisePayload), 6);
+  assert.deepStrictEqual(oppoProto.parseOppoWear(Buffer.from([0x00, 0x01, 0x01, 0x02, 0x00])), {
+    left: 'worn',
+    right: 'removed',
+    flags: 0,
+  });
+  const fwText = Buffer.from('L,1,1.2.3,R,2,1.2.3');
+  assert.strictEqual(
+    oppoProto.parseOppoFirmware(Buffer.concat([Buffer.from([0x00, fwText.length]), fwText])),
+    '1.2.3'
+  );
+
+  // 2. Huawei / HONOR SPP 0x5A model table & CRC16-XMODEM codec
+  assert.strictEqual(Object.keys(hwProto.HUAWEI_MODELS).length, 21);
+  assert.strictEqual(hwProto.isHuaweiFamilyName('HUAWEI MateBook'), false);
+  assert.strictEqual(hwProto.isHuaweiFamilyName('HUAWEI FreeClip 2'), true);
+  const fc2Feat = hwProto.resolveHuaweiFeatures('HUAWEI FreeClip 2');
+  assert.strictEqual(fc2Feat.has('noise'), false);
+  assert.strictEqual(fc2Feat.has('eq'), true);
+  assert.strictEqual(fc2Feat.has('wear'), true);
+  assert.strictEqual(fc2Feat.has('dual'), true);
+  assert.strictEqual(fc2Feat.has('game'), true);
+  assert.strictEqual(hwProto.huaweiPresetId('HUAWEI FreeBuds Pro 5', 0), 5);
+  assert.strictEqual(hwProto.huaweiPresetId('HUAWEI FreeClip 2', 0), 1);
+
+  const hwDec = new hwProto.HuaweiDecoder();
+  const hwAncPkt = hwProto.buildHuaweiPackage(hwProto.HUAWEI_CMD.ANC_READ, [
+    [1, Buffer.from([0x02, 0x01])],
+  ]);
+  const hwPkts = hwDec.offer(hwAncPkt);
+  assert.strictEqual(hwPkts.length, 1);
+  assert.strictEqual(hwPkts[0].cmd, hwProto.HUAWEI_CMD.ANC_READ);
+  const hwAnc = hwProto.parseHuaweiAnc(hwPkts[0]);
+  assert.strictEqual(hwAnc.mode, 0);
+  assert.strictEqual(hwAnc.level, 2);
+
+  const hwWearPkg = hwDec.offer(
+    hwProto.buildHuaweiPackage(hwProto.HUAWEI_CMD.WEAR_2B25, [
+      [1, 1],
+      [2, 0],
+    ])
+  )[0];
+  assert.deepStrictEqual(hwProto.parseHuaweiWear(hwWearPkg), {
+    left: 'worn',
+    right: 'removed',
+    flags: 4,
+  });
+
+  const hwDualPkg = hwDec.offer(
+    hwProto.buildHuaweiPackage(hwProto.HUAWEI_CMD.DUAL_ENUMERATE, [
+      [2, 2],
+      [3, 0],
+      [4, Buffer.from([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF])],
+      [5, 1],
+      [9, Buffer.from('vivo', 'utf8')],
+    ])
+  )[0];
+  const hwDual = hwProto.parseHuaweiDualConnectRow(hwDualPkg);
+  assert.strictEqual(hwDual.mac, 'AA:BB:CC:DD:EE:FF');
+  assert.strictEqual(hwDual.connected, true);
+  assert.strictEqual(hwDual.name, 'vivo');
+
+  // 3. Discovery filtering & Demo OPPO + Huawei end-to-end API flows
+  const app = createAppServer({
+    callbackPort: 0,
+    twsOptions: {
+      helperRunner: async (args) => {
+        if (args[0] === 'list') {
+          return {
+            ok: true,
+            radios: [{ name: 'Realtek Bluetooth', mac: '11:22:33:44:55:66' }],
+            devices: [
+              { name: 'vivo TWS 5', mac: 'AA:BB:CC:DD:EE:01', connected: true, remembered: true, authenticated: true },
+              { name: 'OPPO Enco X4', mac: 'AA:BB:CC:DD:EE:02', connected: false, remembered: true, authenticated: true },
+              { name: 'HUAWEI FreeBuds Pro 5', mac: 'AA:BB:CC:DD:EE:03', connected: false, remembered: true, authenticated: true },
+              { name: 'vivo X300 Pro', mac: 'AA:BB:CC:DD:EE:04', connected: true, remembered: true, authenticated: true },
+            ],
+          };
+        }
+        return { ok: false };
+      },
+    },
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const reqJson = (method, p, body) =>
+    new Promise((resolve, reject) => {
+      const data = body !== undefined ? Buffer.from(JSON.stringify(body), 'utf8') : null;
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: p,
+          method,
+          headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {},
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            try {
+              resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+            } catch (err) {
+              reject(err);
+            }
+          });
+        }
+      );
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+
+  try {
+    const discRes = await reqJson('POST', '/api/tws/discover', {});
+    assert.strictEqual(discRes.status, 200);
+    assert.strictEqual(discRes.data.devices.length, 3);
+    assert.deepStrictEqual(
+      discRes.data.devices.map((d) => d.brand),
+      ['vivo', 'oppo', 'huawei']
+    );
+    assert.strictEqual(discRes.data.allPairedDevices.length, 4);
+
+    // OPPO Demo flow
+    const opConn = await reqJson('POST', '/api/tws/connect', {
+      demo: true,
+      brand: 'oppo',
+      name: 'OPPO Enco X4',
+    });
+    assert.strictEqual(opConn.status, 200);
+    assert.strictEqual(opConn.data.tws.brand, 'oppo');
+    let opSettled = null;
+    for (let i = 0; i < 30; i += 1) {
+      await new Promise((r) => setTimeout(r, 60));
+      const st = (await reqJson('GET', '/api/tws/status')).data.tws;
+      if (st.battery && st.battery.left.level !== null && st.firmware) {
+        opSettled = st;
+        break;
+      }
+    }
+    assert.ok(opSettled, 'OPPO Demo should populate battery and firmware');
+    await reqJson('POST', '/api/tws/noise', { mode: 0, level: 4 });
+    await reqJson('POST', '/api/tws/eq', { code: 2 });
+    await new Promise((r) => setTimeout(r, 50));
+    const opAfter = (await reqJson('GET', '/api/tws/status')).data.tws;
+    assert.strictEqual(opAfter.noiseMode, 0);
+    assert.strictEqual(opAfter.eqMode, 2);
+    await reqJson('POST', '/api/tws/disconnect', {});
+
+    // Huawei Demo flow
+    const hwConn = await reqJson('POST', '/api/tws/connect', {
+      demo: true,
+      brand: 'huawei',
+      name: 'HUAWEI FreeBuds Pro 5',
+    });
+    assert.strictEqual(hwConn.status, 200);
+    assert.strictEqual(hwConn.data.tws.brand, 'huawei');
+    let hwSettled = null;
+    for (let i = 0; i < 30; i += 1) {
+      await new Promise((r) => setTimeout(r, 60));
+      const st = (await reqJson('GET', '/api/tws/status')).data.tws;
+      if (st.battery && st.battery.left.level !== null && st.multipoint && st.multipoint.length >= 2) {
+        hwSettled = st;
+        break;
+      }
+    }
+    assert.ok(hwSettled, 'Huawei Demo should populate battery and multipoint');
+    await reqJson('POST', '/api/tws/noise', { mode: 0, level: 3 });
+    await reqJson('POST', '/api/tws/game', { enabled: true });
+    await new Promise((r) => setTimeout(r, 50));
+    const hwAfter = (await reqJson('GET', '/api/tws/status')).data.tws;
+    assert.strictEqual(hwAfter.noiseMode, 0);
+    assert.strictEqual(hwAfter.gameMode, true);
+    await reqJson('POST', '/api/tws/disconnect', {});
+  } finally {
+    app.vivoTws.stop();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
+async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
+  let receivedHeaders = null;
+  const mockGateway = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/vbusiness/account/getUserInfo') {
+      receivedHeaders = req.headers;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          code: 0,
+          msg: '成功',
+          data: {
+            userId: '42',
+            nickName: '测试昵称',
+            smallAvatar: 'https://example.com/avatar.png',
+            phone: '138****0000',
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const gwPort = await listenWithRetry(mockGateway, 0);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-acct-test-'));
+  const storePath = path.join(tmpDir, 'account.json');
+  fs.writeFileSync(
+    storePath,
+    JSON.stringify({
+      openId: 'c576208c6e0c5495',
+      token: 'tok-xyz-123',
+      nickName: '',
+      cookies: { vivo_account_v_openId: 'c576208c6e0c5495' },
+    }),
+    'utf8'
+  );
+
+  try {
+    const acctMgr = new VivoAccountManager({
+      storePath,
+      gatewayBaseUrl: `http://127.0.0.1:${gwPort}/vbusiness`,
+    });
+    const refreshed = await acctMgr.refreshProfile({ force: true });
+    assert.ok(receivedHeaders, 'getUserInfo should be requested');
+    assert.strictEqual(receivedHeaders.openid, 'c576208c6e0c5495');
+    assert.strictEqual(receivedHeaders.token, 'tok-xyz-123');
+    assert.strictEqual(refreshed.updated, true);
+    assert.strictEqual(refreshed.account.nickName, '测试昵称');
+    assert.strictEqual(acctMgr.getPublicAccount().nickName, '测试昵称');
+    assert.strictEqual(acctMgr.getPublicAccount().avatar, 'https://example.com/avatar.png');
+
+    // Persisted on disk
+    const persisted = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+    assert.strictEqual(persisted.nickName, '测试昵称');
+
+    // Device info backfill ignores mismatched openId and accepts matching openId
+    acctMgr.updateProfileFromDeviceInfo({ openid: 'other-open-id', nickName: '错误昵称' });
+    assert.strictEqual(acctMgr.getPublicAccount().nickName, '测试昵称');
+    acctMgr.updateProfileFromDeviceInfo({ openid: 'c576208c6e0c5495', nickName: '更新昵称' });
+    assert.strictEqual(acctMgr.getPublicAccount().nickName, '更新昵称');
+
+    // UI guards: sidebar label cleanup, connected earbud container, tool order, multi-brand controls
+    const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(!indexHtml.includes('设备（可拖拽文件发送）'));
+    assert.ok(indexHtml.includes('<div class="nav-label">设备</div>'));
+    assert.ok(indexHtml.includes('id="navEarbudList"'));
+    assert.ok(indexHtml.includes('id="twsDemoSelect"'));
+    assert.ok(indexHtml.includes('id="twsOtherBrandSelect"'));
+
+    const iConnect = indexHtml.indexOf('data-page="connect"');
+    const iRelay = indexHtml.indexOf('data-page="relay"');
+    const iCamera = indexHtml.indexOf('data-page="camera"');
+    const iEarbuds = indexHtml.indexOf('data-page="earbuds"');
+    const iLogs = indexHtml.indexOf('data-page="logs"');
+    assert.ok(iConnect > 0 && iConnect < iRelay && iRelay < iCamera && iCamera < iEarbuds && iEarbuds < iLogs);
+  } finally {
+    await new Promise((r) => mockGateway.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testAppUpdaterAndPrefsEndpoints() {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
+  assert.strictEqual(pkg.version, '1.1.0');
+
+  const updater = require('../src/app-updater');
+  assert.strictEqual(updater.compareSemver('1.2.0', '1.1.0'), 1);
+  assert.strictEqual(updater.compareSemver('v1.1.0', '1.1.0'), 0);
+  assert.strictEqual(updater.compareSemver('1.1.0', '1.1.0-beta.1'), 1);
+  assert.strictEqual(updater.compareSemver('1.0.9', '1.1.0'), -1);
+
+  let mode = 'newer';
+  const mockGh = http.createServer((req, res) => {
+    if (req.url.endsWith('/releases/latest')) {
+      if (mode === '404-tags' || mode === '404-empty') {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Not Found' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          tag_name: mode === 'same' ? 'v1.1.0' : 'v1.2.0',
+          name: mode === 'same' ? 'v1.1.0' : 'v1.2.0 Release',
+          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.1.0' : 'v1.2.0'}`,
+          published_at: '2026-12-18T12:00:00Z',
+          body: 'Fix & polish',
+        })
+      );
+      return;
+    }
+    if (req.url.includes('/tags')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.1.5' }, { name: 'v1.0.0' }]));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const ghPort = await listenWithRetry(mockGh, 0);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-prefs-test-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+  const prefsChanges = [];
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: prefsPath,
+    updateApiBaseUrl: `http://127.0.0.1:${ghPort}`,
+    onAppPrefsChanged: (p) => prefsChanges.push(p),
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const reqJson = (method, p, body) =>
+    new Promise((resolve, reject) => {
+      const data = body !== undefined ? Buffer.from(JSON.stringify(body), 'utf8') : null;
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: p,
+          method,
+          headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {},
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+        }
+      );
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+
+  try {
+    // 1. /api/app/info + /api/status version & links
+    const infoRes = await reqJson('GET', '/api/app/info');
+    assert.strictEqual(infoRes.status, 200);
+    assert.strictEqual(infoRes.data.version, '1.1.0');
+    assert.strictEqual(infoRes.data.repoUrl, 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit');
+    assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
+
+    // 2. /api/app/prefs persistence & invalid normalization
+    const p0 = await reqJson('GET', '/api/app/prefs');
+    assert.deepStrictEqual(p0.data.prefs, { closeBehavior: 'exit', mirrorAlwaysOnTop: false });
+
+    const p1 = await reqJson('POST', '/api/app/prefs', {
+      closeBehavior: 'minimize',
+      mirrorAlwaysOnTop: true,
+    });
+    assert.deepStrictEqual(p1.data.prefs, { closeBehavior: 'minimize', mirrorAlwaysOnTop: true });
+    assert.strictEqual(prefsChanges.length, 1);
+    const saved = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
+    assert.deepStrictEqual(saved, { closeBehavior: 'minimize', mirrorAlwaysOnTop: true });
+
+    const pInvalid = await reqJson('POST', '/api/app/prefs', { closeBehavior: 'bogus' });
+    assert.strictEqual(pInvalid.data.prefs.closeBehavior, 'minimize');
+
+    // 3. /api/app/check-update scenarios: newer release, same version, 404 tag fallback, empty tags
+    const uNew = await reqJson('GET', '/api/app/check-update');
+    assert.strictEqual(uNew.data.ok, true);
+    assert.strictEqual(uNew.data.hasUpdate, true);
+    assert.strictEqual(uNew.data.latestVersion, '1.2.0');
+
+    mode = 'same';
+    const uSame = await reqJson('GET', '/api/app/check-update');
+    assert.strictEqual(uSame.data.ok, true);
+    assert.strictEqual(uSame.data.hasUpdate, false);
+
+    mode = '404-tags';
+    const uTag = await reqJson('GET', '/api/app/check-update');
+    assert.strictEqual(uTag.data.ok, true);
+    assert.strictEqual(uTag.data.source, 'tag');
+    assert.strictEqual(uTag.data.latestVersion, '1.1.5');
+    assert.strictEqual(uTag.data.hasUpdate, true);
+
+    mode = '404-empty';
+    const uEmpty = await reqJson('GET', '/api/app/check-update');
+    assert.strictEqual(uEmpty.data.ok, true);
+    assert.strictEqual(uEmpty.data.source, 'none');
+    assert.strictEqual(uEmpty.data.hasUpdate, false);
+  } finally {
+    app.vivoTws.stop();
+    await new Promise((r) => app.server.close(r));
+    await new Promise((r) => mockGh.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testV110UiAndElectronGuards() {
+  const rootDir = path.resolve(__dirname, '..');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  const mirrorHtml = fs.readFileSync(path.join(rootDir, 'public', 'mirror.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  const mainPreload = fs.readFileSync(path.join(rootDir, 'electron', 'main-preload.js'), 'utf8');
+  const mirrorPreloadPath = path.join(rootDir, 'electron', 'mirror-preload.js');
+  assert.ok(fs.existsSync(mirrorPreloadPath), 'mirror-preload.js must exist');
+  const mirrorPreload = fs.readFileSync(mirrorPreloadPath, 'utf8');
+
+  // Settings converted from modal to right-pane page
+  assert.ok(!indexHtml.includes('id="settingsModal"'));
+  assert.ok(indexHtml.includes('id="page-settings"'));
+  assert.ok(indexHtml.includes('data-page="settings"'));
+  assert.ok(indexHtml.includes('class="settings-cat-title"'));
+
+  // Logs hidden by default + 显示日志 setting toggle
+  assert.ok(indexHtml.includes('id="navLogsBtn"'));
+  assert.ok(indexHtml.includes('id="navLogsBtn" class="nav" data-page="logs" onclick="navTo(\'logs\')" style="display:none;"'));
+  assert.ok(indexHtml.includes('id="showLogsCheck"'));
+  assert.ok(indexHtml.includes('>显示日志<'));
+  assert.ok(!indexHtml.includes('>记录日志<'));
+
+  // Theme accent color, close behavior, mirror always-on-top default, calendar year view, about links
+  assert.ok(indexHtml.includes('id="accentColorPicker"'));
+  assert.ok(indexHtml.includes('id="closeBehaviorMinimize"'));
+  assert.ok(indexHtml.includes('id="closeBehaviorExit"'));
+  assert.ok(indexHtml.includes('id="mirrorAlwaysOnTopCheck"'));
+  assert.ok(indexHtml.includes('id="calViewBtnYear"'));
+  assert.ok(indexHtml.includes('id="calYearView"'));
+  assert.ok(indexHtml.includes('id="btnCheckUpdate"'));
+  assert.ok(indexHtml.includes('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit'));
+  assert.ok(indexHtml.includes('https://github.com/HanTangQWQ'));
+  assert.ok(indexHtml.includes('v1.1.0'));
+
+  // Earbud noise card symmetry & hover tooltip cleanup
+  assert.ok(indexHtml.includes('.tws-grid > .card { margin: 0 !important; display: flex; flex-direction: column; }'));
+  assert.ok(!indexHtml.includes('点击进入文件管理'));
+  assert.ok(!indexHtml.includes('点击打开耳机专区控制'));
+  assert.ok(indexHtml.includes('data-full-name='));
+
+  // Mirror always-on-top + Electron IPC + taller default window
+  assert.ok(mirrorHtml.includes('id="btnAlwaysOnTop"'));
+  assert.ok(mirrorHtml.includes('toggleAlwaysOnTop'));
+  assert.ok(mirrorPreload.includes('mirror-set-always-on-top'));
+  assert.ok(mainPreload.includes("ipcRenderer.send('win-ctl', 'quit')"));
+  assert.ok(mainJs.includes('mirror-preload.js'));
+  assert.ok(mainJs.includes('mirror-set-always-on-top'));
+  assert.ok(mainJs.includes("currentAppPrefs.closeBehavior === 'minimize'"));
+  assert.ok(mainJs.includes('960'));
+  assert.ok(mainJs.includes('ready-to-show'));
+
+  // CSS brace balance & settings card placement + motion keyframes guards
+  const cssMatch = indexHtml.match(/<style>([\s\S]*?)<\/style>/);
+  assert.ok(cssMatch, 'index.html must contain style block');
+  let cssDepth = 0;
+  for (const ch of cssMatch[1]) {
+    if (ch === '{') cssDepth += 1;
+    else if (ch === '}') {
+      cssDepth -= 1;
+      assert.ok(cssDepth >= 0, 'CSS in index.html must not contain unmatched closing brace');
+    }
+  }
+  assert.strictEqual(cssDepth, 0, 'CSS braces in index.html must be balanced');
+
+  const idxSettingsPage = indexHtml.indexOf('id="page-settings"');
+  const idxAutoConn = indexHtml.indexOf('id="autoConnectCheck"');
+  const idxMirrorScreenOff = indexHtml.indexOf('id="mirrorScreenOffCheck"');
+  assert.ok(idxSettingsPage > 0 && idxAutoConn > idxSettingsPage && idxMirrorScreenOff > idxSettingsPage, 'autoConnectCheck and mirrorScreenOffCheck should be moved into #page-settings');
+  assert.ok(!indexHtml.includes('剪贴板与选项'));
+
+  for (const kf of ['@keyframes appShellEnter', '@keyframes cardSpringUp', '@keyframes cardFadeIn', '@keyframes modalSpringUp', '@keyframes topbarFadeUp', '@keyframes calViewEnter', '@keyframes navSlideIn', '@keyframes navConnectPulse']) {
+    assert.ok(indexHtml.includes(kf), `index.html should define ${kf}`);
+  }
+  assert.ok(indexHtml.includes('.spring-card-in'));
+  assert.ok(indexHtml.includes('linear(0, 0.0653 4.2%'), 'spring-card-in should use physics-based linear() spring easing');
+  assert.ok(indexHtml.includes('button.nav:hover:not(:disabled)'), 'sidebar nav buttons should define hover-lift styles');
+  assert.ok(indexHtml.includes('transform: translateY(-3px);'), 'sidebar nav hover-lift should translate upward');
+  assert.ok(indexHtml.includes('.notes-col, .player-bar'), 'animatePageCards should cover notes columns and recorder player bar');
+  assert.ok(indexHtml.includes("ev.animationName !== 'cardSpringUp'"), 'spring cleanup should wait for cardSpringUp rather than cardFadeIn');
+  assert.ok(indexHtml.includes('.ui-select-menu'), 'index.html should style animated select dropdown menu');
+  assert.ok(indexHtml.includes('interpolate-size: allow-keywords;'), 'index.html should enable intrinsic size interpolation for collapse transitions');
+  assert.ok(indexHtml.includes('details::details-content'), 'index.html should animate details disclosures');
+  assert.ok(mirrorHtml.includes('.ui-select-menu'), 'mirror.html should style animated select dropdown menu');
+  assert.ok(mirrorHtml.includes('grid-template-rows: 0fr;'), 'mirror.html dropdowns should support collapse animation');
+  assert.ok(indexHtml.includes('请前往连接中心手动连接'));
+  assert.ok(indexHtml.includes("'前往连接中心'"));
+
+  // Execute inline scripts in minimal DOM VM to catch top-level TDZ / ReferenceError regressions
+  const vm = require('vm');
+  const runInlineVm = (html, fileLabel) => {
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    assert.ok(scripts.length > 0, `${fileLabel} must contain inline script`);
+    const mkEl = () => ({
+      style: { setProperty() {}, removeProperty() {} },
+      dataset: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      setAttribute() {},
+      getAttribute() { return ''; },
+      addEventListener() {},
+      removeEventListener() {},
+      appendChild() {},
+      querySelector() { return mkEl(); },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      children: [],
+      parentElement: null,
+      getContext() { return { clearRect() {}, drawImage() {} }; },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
+      options: [],
+      value: '',
+      checked: false,
+      textContent: '',
+      innerHTML: '',
+      width: 720,
+      height: 1600,
+    });
+    const doc = {
+      documentElement: mkEl(),
+      body: mkEl(),
+      title: '',
+      getElementById() { return mkEl(); },
+      querySelector() { return mkEl(); },
+      querySelectorAll() { return []; },
+      addEventListener() {},
+      createElement() { return mkEl(); },
+      visibilityState: 'visible',
+    };
+    const ctx = {
+      window: null,
+      document: doc,
+      addEventListener() {},
+      removeEventListener() {},
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      navigator: { clipboard: {} },
+      location: { search: '', host: '127.0.0.1:18380', protocol: 'http:' },
+      URLSearchParams,
+      fetch: () => new Promise(() => {}),
+      EventSource: function () { this.addEventListener = () => {}; },
+      WebSocket: function () {},
+      setTimeout,
+      setInterval: () => 0,
+      clearTimeout,
+      clearInterval: () => {},
+      console,
+      Date,
+      Math,
+      JSON,
+      Object,
+      Array,
+      Map,
+      Set,
+      Promise,
+      Number,
+      String,
+      Boolean,
+      RegExp,
+      Error,
+      parseInt,
+      parseFloat,
+      isNaN,
+      encodeURIComponent,
+      decodeURIComponent,
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    for (let i = 0; i < scripts.length; i += 1) {
+      vm.runInContext(scripts[i], ctx, { filename: `${fileLabel}#${i}` });
+    }
+    return ctx;
+  };
+
+  const idxCtx = runInlineVm(indexHtml, 'public/index.html');
+  for (const fnName of ['navTo', 'openSettings', 'openAppPage', 'setAccentColor', 'setShowLogs', 'renderCalendarYear', 'checkAppUpdate', 'animateSpringElements', 'animatePageCards', 'initAnimatedSelects', 'autoConnectPreconnectDevice']) {
+    assert.strictEqual(typeof idxCtx[fnName], 'function', `${fnName} must be defined after top-level execution`);
+  }
+
+  // Verify 3-attempt per-device auto-preconnect retry + success-on-retry logic
+  let failCalls = 0;
+  idxCtx.connectEs = async () => {
+    failCalls += 1;
+    return { ok: false, error: 'timeout' };
+  };
+  const failRes = await idxCtx.autoConnectPreconnectDevice(
+    { deviceId: 'dev-fail', deviceName: 'Test Phone', deviceType: 'phone', source: 'es-preconnect' },
+    { maxAttempts: 3, retryDelayMs: 1 }
+  );
+  assert.strictEqual(failCalls, 3);
+  assert.strictEqual(failRes.ok, false);
+  assert.strictEqual(failRes.attempts, 3);
+
+  let retryCalls = 0;
+  idxCtx.connectEs = async () => {
+    retryCalls += 1;
+    return retryCalls === 2 ? { ok: true, connection: { status: 'connected' } } : { ok: false, error: 'busy' };
+  };
+  const okRes = await idxCtx.autoConnectPreconnectDevice(
+    { deviceId: 'dev-ok', deviceName: 'Test Pad', deviceType: 'pad', source: 'es-preconnect' },
+    { maxAttempts: 3, retryDelayMs: 1 }
+  );
+  assert.strictEqual(retryCalls, 2);
+  assert.strictEqual(okRes.ok, true);
+  assert.strictEqual(okRes.attempts, 2);
+  const mirCtx = runInlineVm(mirrorHtml, 'public/mirror.html');
+  assert.strictEqual(typeof mirCtx.toggleAlwaysOnTop, 'function');
+}
+
 async function run() {
   await testMockPhoneHandshakeAndFallback();
   console.log('[PASS] testMockPhoneHandshakeAndFallback');
@@ -4824,7 +6010,29 @@ async function run() {
   console.log('[PASS] testCameraShareProtocolAndCallback');
   await testPcModeAuthorityArgsAndIpc();
   console.log('[PASS] testPcModeAuthorityArgsAndIpc');
-  console.log('ALL TESTS PASSED (36/36)');
+  await testMirrorUiAndAdbRequiredGuards();
+  console.log('[PASS] testMirrorUiAndAdbRequiredGuards');
+  await testWirelessAdbDisconnectAndNoteSsePinning();
+  console.log('[PASS] testWirelessAdbDisconnectAndNoteSsePinning');
+  await testScrcpyAudioParserAndNotesUiGuards();
+  console.log('[PASS] testScrcpyAudioParserAndNotesUiGuards');
+  await testAdbStatDirectoryParsing();
+  console.log('[PASS] testAdbStatDirectoryParsing');
+  await testFileManagerAdbRealtimeListingAndFallback();
+  console.log('[PASS] testFileManagerAdbRealtimeListingAndFallback');
+  await testVivoTwsProtocolCodecAndModels();
+  console.log('[PASS] testVivoTwsProtocolCodecAndModels');
+  await testVivoTwsManagerDemoAndApiEndToEnd();
+  console.log('[PASS] testVivoTwsManagerDemoAndApiEndToEnd');
+  await testOppoAndHuaweiEarbudProtocolsAndDemos();
+  console.log('[PASS] testOppoAndHuaweiEarbudProtocolsAndDemos');
+  await testAccountProfileNicknameHeadersAndUiOrderGuards();
+  console.log('[PASS] testAccountProfileNicknameHeadersAndUiOrderGuards');
+  await testAppUpdaterAndPrefsEndpoints();
+  console.log('[PASS] testAppUpdaterAndPrefsEndpoints');
+  await testV110UiAndElectronGuards();
+  console.log('[PASS] testV110UiAndElectronGuards');
+  console.log('ALL TESTS PASSED (47/47)');
 }
 
 run().catch((err) => {

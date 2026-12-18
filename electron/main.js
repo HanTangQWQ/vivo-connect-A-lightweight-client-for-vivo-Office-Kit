@@ -21,6 +21,7 @@ let relayPopupWindow = null;
 let runtime = null;
 let serverPort = 18380;
 let isQuitting = false;
+let currentAppPrefs = { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
 const mirrorWindows = new Map();
 const noteWindows = new Map();
 
@@ -46,6 +47,7 @@ function openMirrorWindow({ slot = 'phone', deviceType = '', url = '/mirror.html
 
   const isPad = String(deviceType || '').toLowerCase() === 'pad' || /^pad/i.test(effectiveSlot);
   const cascade = (mirrorWindows.size % 5) * 32;
+  const pinnedOnTop = Boolean(currentAppPrefs && currentAppPrefs.mirrorAlwaysOnTop);
   const win = new BrowserWindow({
     width: isPad ? 780 : 420,
     height: isPad ? 560 : 860,
@@ -53,14 +55,19 @@ function openMirrorWindow({ slot = 'phone', deviceType = '', url = '/mirror.html
     y: 80 + cascade,
     minWidth: 320,
     minHeight: 420,
+    alwaysOnTop: pinnedOnTop,
     autoHideMenuBar: true,
     backgroundColor: '#090d16',
     title,
     webPreferences: {
+      preload: path.join(__dirname, 'mirror-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  if (pinnedOnTop) {
+    win.setAlwaysOnTop(true, 'floating');
+  }
 
   mirrorWindows.set(effectiveSlot, win);
   win.on('closed', () => {
@@ -222,7 +229,28 @@ ipcMain.on('win-ctl', (event, action) => {
   if (!win || win.isDestroyed()) return;
   if (action === 'minimize') win.minimize();
   else if (action === 'toggle-maximize') (win.isMaximized() ? win.unmaximize() : win.maximize());
-  else if (action === 'close') win.close();
+  else if (action === 'quit') app.quit();
+  else if (action === 'close') {
+    if (win === mainWindow && currentAppPrefs && currentAppPrefs.closeBehavior === 'minimize') {
+      win.minimize();
+    } else {
+      win.close();
+    }
+  }
+});
+
+ipcMain.handle('mirror-set-always-on-top', (event, enabled) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const flag = Boolean(enabled);
+  win.setAlwaysOnTop(flag, flag ? 'floating' : 'normal');
+  win.webContents.send('mirror-always-on-top', flag);
+  return flag;
+});
+
+ipcMain.handle('mirror-get-always-on-top', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return Boolean(win && !win.isDestroyed() && win.isAlwaysOnTop());
 });
 
 ipcMain.handle('vivo-login-device-info', () => ({
@@ -334,6 +362,10 @@ app.whenReady().then(async () => {
     serviceManager,
     vivoesBridge,
     vivoesAuthServer,
+    appPrefsPath: path.join(app.getPath('userData'), 'app-prefs.json'),
+    onAppPrefsChanged: (nextPrefs) => {
+      currentAppPrefs = nextPrefs || { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
+    },
     relayConfigPath: path.join(app.getPath('userData'), 'relay-config.json'),
     getPrimaryScreenSize: () => {
       try {
@@ -393,6 +425,9 @@ app.whenReady().then(async () => {
   const port = await listenWithRetry(appServer.server, basePort);
   serverPort = port;
   runtime = appServer;
+  if (appServer.appPrefs) {
+    currentAppPrefs = appServer.appPrefs.get();
+  }
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     try {
@@ -407,11 +442,23 @@ app.whenReady().then(async () => {
     callback(false);
   });
 
+  const workArea = (() => {
+    try {
+      return screen.getPrimaryDisplay().workArea;
+    } catch (_) {
+      return { width: 1440, height: 960 };
+    }
+  })();
+  const defaultWidth = Math.min(1320, Math.max(1000, (Number(workArea.width) || 1440) - 40));
+  const defaultHeight = Math.min(960, Math.max(760, (Number(workArea.height) || 960) - 24));
+
   mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 840,
+    width: defaultWidth,
+    height: defaultHeight,
+    center: true,
     minWidth: 1000,
     minHeight: 680,
+    show: false,
     frame: false,
     autoHideMenuBar: true,
     backgroundColor: '#111318',
@@ -421,6 +468,19 @@ app.whenReady().then(async () => {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+  const revealMainWin = () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+  };
+  mainWindow.once('ready-to-show', revealMainWin);
+  setTimeout(revealMainWin, 1500);
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (EXTERNAL_URL_SCHEMES.test(String(url || ''))) {
+      shell.openExternal(String(url)).catch(() => {});
+    }
+    return { action: 'deny' };
   });
   mainWindow.on('maximize', () => mainWindow && mainWindow.webContents.send('win-maximized', true));
   mainWindow.on('unmaximize', () => mainWindow && mainWindow.webContents.send('win-maximized', false));
@@ -452,6 +512,7 @@ app.on('before-quit', async (event) => {
         relayPopupWindow = null;
       }
       if (runtime.pcMode) runtime.pcMode.stop('all', 'app-quit');
+      if (runtime.vivoTws) runtime.vivoTws.stop();
       if (runtime.cameraShare) runtime.cameraShare.stop('app-quit');
       if (runtime.keyMouse) await runtime.keyMouse.stopProcess();
       if (runtime.taskRelay) runtime.taskRelay.stop();

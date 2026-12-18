@@ -1,12 +1,27 @@
-# vivo 轻连（vivo-connect-v1）
+# vivo 轻连（vivo-connect-v1） — v1.1.0
 
 基于 vivo 办公套件（`pcsuite` v7.0.6 / v7.2.1）协议研究实现的轻量桌面客户端：**Electron + 本地 Node.js HTTP/WS 服务**，支持多台手机 / 平板并发互联，把投屏、手机端电脑模式、扩展屏、共享摄像头、键鼠协同、任务接力、剪贴板、文件互传与原子笔记 / 日历 / 录音同步集中在一个 Material You 风格的界面里。相比官方套件，不再启动后台常驻与强制开机自启，实现了双端分设备剪贴板同步、ADB 低延迟平板与手机并发投屏、LCD 熄屏背光恢复、手机屏幕扩展、v7.2.1 系统服务鉴权兼容以及原子笔记 OriginOS 富文本/连续互通。
 
 - 本文件：应用的使用与开发说明。
 - 协议分析、端口与报文格式的完整记录见 [`docs/protocol.md`](docs/protocol.md)。
 
-> 本项目仅用于协议研究与个人学习，与 vivo 官方无关。
+> 本项目仅用于协议研究与个人学习，与 vivo、OPPO、一加、realme、华为、荣耀官方无关。
 > 本项目仍处于持续完善阶段，可作为 vivo 办公套件跨端互联协议与桌面端实现的参考。
+
+---
+
+## v1.1.0 更新亮点
+
+- **多品牌耳机专区**：支持 **vivo / iQOO**（41 款 GAIA RFCOMM）、**OPPO / 一加 / realme**（60 款 OPO v1）与 **华为 / HONOR**（21 款 SPP `0x5A`）；内置自研零依赖 Windows 蓝牙控制桥接程序 `vivo-bt-helper.exe`，侧边栏实时展示已连接耳机快捷入口并支持三品牌演示模式。
+- **账号与 Material You 界面全面升级**：
+  - 修复 vivo 账号 `getUserInfo` 鉴权并支持设备端回填，真实展示用户昵称与头像。
+  - 设置页升级为右侧独立页面与大号加粗分类标题，新增 **全局主题色自由取色（含 8 套预设）**，默认隐藏左侧工具栏「日志」并按需通过「显示日志」开启。
+  - 启动窗口采用 `ready-to-show` 优雅展现，切换页面采用逐卡片弹簧飞入（过头回弹停稳）动效，并新增日历切换动效与侧边栏设备新增/连接成功脉冲反馈；调大默认窗口尺寸并消除侧边栏悬停系统黑框重叠。
+- **日历年视图**：在月 / 周 / 列表基础上新增 **「年视图」**（12 个月全年概览网格，支持日程圆点提示与下钻切换）。
+- **投屏窗口体验升级**：独立投屏窗口新增 **「📌 置顶」** 最前端固定按钮与设置页默认置顶开关、右上角更多菜单集成画质 / 帧率 / 音频播放端切换 / 截屏，顶栏保留音量加减与电源一键控制。
+- **连接与窗口行为策略**：支持设置关闭主面板时「最小化到任务栏」或「退出应用」；启动自动预连接为每台设备自动重试 **3 次**并在连续失败后弹窗引导前往连接中心；「启动自动预连接」与「投屏时熄屏」开关统一收敛至设置页。
+- **文件管理 & 无线 ADB 优化**：绑定 ADB 后「全部存储」直读设备真实文件系统，无线 ADB 支持历史 IP/端口记忆与一键断开。
+- **关于与在线检测更新**：设置页内置 `v1.1.0` 版本信息、GitHub 仓库 / 作者主页链接及 GitHub Releases 更新检测。
 
 ---
 
@@ -17,19 +32,20 @@
 | 多设备连接 | 以 `phone` / `pad` 为主通道，后续同类型设备自动分配 `phone-2` / `pad-2` 等动态槽位，可同时连接多台手机与平板 |
 | 连接方式 & v7.2.1 兼容 | 同账号自动预连接、扫码连接、USB（ADB）、局域网 SSDP / BLE 扫描、无线 ADB 配对；内置 `vivoes-auth` 命名管道与签名鉴权，兼容官方 v7.2.1 `vivoesService_x64.exe` |
 | ADB 通道 | 自动识别并标注「有线 ADB / 无线 ADB」；同一台设备两条通道同时在线时默认优先有线，可在连接中心手动切换，切换时无缝重启投屏会话 |
-| 投屏 | 三种引擎：WebCodecs（`10381` 官方通道，硬解优先，失败自动软解）、ADB 低延迟（`scrcpy-server` v5.0.1 / `screenrecord`）、原生 `vivoScreen.exe`；支持画质 / 帧率调节、OLED/LCD 兼容投屏熄屏，每台设备独立窗口 |
+| 投屏 | 三种引擎：WebCodecs（`10381` 官方通道，硬解优先，失败自动软解）、ADB 低延迟（`scrcpy-server` v5.0.1 / `screenrecord`）、原生 `vivoScreen.exe`；支持画质 / 帧率 / 音频播放端调节、电源一键控制、窗口最前端置顶固定，每台设备独立窗口 |
 | 手机端电脑模式 | 仅限手机端，封装 `PCMode.exe` 与 `pc_mode_authrity` 授权握手，在设置中支持切换声音输出设备（电脑/手机）与文件打开方式（每次询问/优先电脑应用/优先手机打开） |
 | 扩展屏 | 调用 `VivoExtScreen.exe` 生成 Windows 虚拟显示器，支持平板及手机扩展；受驱动单实例限制，同一时间仅 1 台设备扩展，切换时自动接管 |
 | 任务接力 | 支持来电接力（WebCodecs AAC-ADTS 通话语音）、验证码识别与自动复制、应用通知图标缓存与同账号手机/平板聚合去重、截图与拍照图片接力；提供独立悬浮弹窗、分设备接力开关及单条/批量清空记录 |
 | 键鼠协同 | 封装 `vivorelay.exe`（`:8904`）与 `:9199` 全双工 WS，支持平板跨屏键鼠移动、屏幕位置拖拽排列及与 `:10380` 剪贴板的互斥切换（自动隐藏不支持的手机端入口） |
 | 共享摄像头 | 封装 `vCamera.exe` 与 DirectShow 虚拟摄像头驱动（`vivo办公套件摄像头`），支持前后置及多镜头、1080P/720P（及 4K）、60/30 FPS、三档码率、水平镜像、暂停/恢复、驱动一键安装与客户端实时预览 |
+| 耳机专区 | 基于 Windows 原生蓝牙与多品牌协议（vivo / iQOO GAIA RFCOMM 41 款、OPPO / 一加 / realme OPO v1 60 款、华为 / HONOR SPP 21 款），侧边栏实时展示已连接耳机入口，支持电量、降噪/通透及多档强度、音效 EQ、空间音频、低延迟、佩戴检测、查找响铃、双设备连接与演示模式 |
 | 快捷组合 | 「全部在线设备同时投屏」「手机投屏 + 平板扩展」「平板投屏 + 手机扩展」，投屏部分自动按 **ADB → WebCodecs → 原生 vivoScreen** 降级 |
 | 剪贴板 | 每台设备独立开关、多设备之间跨端转发、手动「推送到设备 / 推送电脑剪贴板」，带防回环去重 |
-| 文件管理与互传 | 目录浏览/实时刷新（`UPDATE_STORAGE:` 联动 + 文件夹置顶排序）/上传/下载/新建目录/重命名/删除/全局搜索；支持拖拽直接发送到 `/Download/vivo办公套件`，以及监听 `FILE_TRANS_TAG:` 自动接收手机回传文件并反馈 `TRANS_FILE_SUCCESS` |
+| 文件管理与互传 | 目录浏览/实时刷新（`UPDATE_STORAGE:` 联动 + 文件夹置顶排序；绑定 ADB 后「全部存储」通过 `stat -L` 直读设备真实文件系统，绕过 `MediaStore` 未索引/第三方新建文件延迟并支持后台触发 `scan_file`）/上传/下载/新建目录/重命名/删除/全局搜索；支持拖拽直接发送到 `/Download/vivo办公套件`，以及监听 `FILE_TRANS_TAG:` 自动接收手机回传文件并反馈 `TRANS_FILE_SUCCESS` |
 | 原子笔记 | 支持官方云端分类、OriginOS 富文本渲染与编辑（图标/分隔线/高亮/颜色/涂鸦/手写 `.hdw` 图层预览/`206 Range` 音频试听）、独立窗口编辑、双向保存删除，以及「调用设备」连续互通（拍照插入、文档扫描、手机涂鸦、设备相册） |
-| 日历同步 | 提供月视图 / 周视图时间轴 / 日程列表三视图、中国农历/节日/二十四节气、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
+| 日历同步 | 提供年视图 / 月视图 / 周视图时间轴 / 日程列表四视图、中国农历/节日/二十四节气、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
 | 录音机同步 | 同时整合 vivo 云端录音（含转写/纪要）与已连接设备 `/Recordings/Record` 直读扫描，支持 HTTP `206 Range` 在线试听与删除 |
-| 账号与外观 | vivo 账号登录（内嵌登录窗口自动捕获登录态）、可滚动侧边栏与固定左下角设置入口、深/浅色主题、实时协议日志页、Windows 显示设置快捷入口 |
+| 外观、设置与更新 | vivo 账号登录与昵称/头像展示、右侧独立设置页（深/浅色模式 + 全局主题色自由更换、关闭主面板可选最小化到任务栏或退出应用、默认隐藏工具栏日志按需打开「显示日志」、投屏默认置顶）、`v1.1.0` 关于页及 GitHub Releases 更新检测 |
 
 ---
 
@@ -37,7 +53,7 @@
 
 ```text
 Electron 主进程 (electron/main.js)
-  ├─ 主窗口     ──► http://127.0.0.1:18380          首页 / 连接中心 / 文件 / 笔记 / 日历 / 录音 / 共享摄像头 / 任务接力 / 日志
+  ├─ 主窗口     ──► http://127.0.0.1:18380          首页 / 连接中心 / 文件 / 笔记 / 日历 / 录音 / 共享摄像头 / 耳机专区 / 设置 / 日志
   ├─ 投屏窗口   ──► http://127.0.0.1:18380/mirror.html?slot=...
   ├─ 接力弹窗   ──► http://127.0.0.1:18380/relay-popup.html
   ├─ 独立笔记窗 ──► 独立原子笔记编辑窗口
@@ -72,8 +88,9 @@ vivo-connect-v1/
 ├─ docs/
 │  └─ protocol.md          协议分析、端口/报文格式与排坑记录
 ├─ electron/
-│  ├─ main.js              Electron 主进程：主窗、投屏窗、接力弹窗、独立笔记窗、登录窗、退出清理
-│  ├─ main-preload.js      主窗口 preload（窗口控制、文件路径）
+│  ├─ main.js              Electron 主进程：主窗、投屏窗（含置顶控制）、接力弹窗、独立笔记窗、登录窗、退出/最小化策略与清理
+│  ├─ main-preload.js      主窗口 preload（窗口控制与退出、外链打开、文件路径）
+│  ├─ mirror-preload.js    投屏窗口 preload（最前端置顶 IPC 桥接）
 │  ├─ relay-preload.js     任务接力悬浮弹窗 preload
 │  └─ login-preload.js     登录窗口 preload（提取登录态）
 ├─ public/
@@ -95,6 +112,10 @@ vivo-connect-v1/
 │  ├─ task-relay.js        任务接力引擎（来电、验证码、通知聚合、图片接力）
 │  ├─ keymouse-manager.js  键鼠协同控制器（vivorelay.exe + SHADOW_LIKE）
 │  ├─ camera-share.js      共享摄像头管理器（vCamera.exe + Filters.dll 驱动检查）
+│  ├─ vivo-tws-protocol.js vivo / iQOO TWS GAIA 协议编解码、41 型号能力表与演示模式
+│  ├─ oppo-tws-protocol.js OPPO / 一加 / realme OPO v1 协议编解码与 60 型号能力表
+│  ├─ huawei-tws-protocol.js 华为 / HONOR SPP（`0x5A`）协议编解码与 21 型号能力表
+│  ├─ vivo-tws-manager.js  耳机专区多品牌蓝牙枚举、RFCOMM/SPP 会话管理与状态同步
 │  ├─ clipboard-sync.js    多设备剪贴板同步（含键鼠协同互斥）
 │  ├─ file-manager.js      文件管理客户端、目录实时刷新与电脑接收目录
 │  ├─ adb-manager.js       ADB 设备发现、无线调试、配对
@@ -104,11 +125,17 @@ vivo-connect-v1/
 │  ├─ qr-connect.js        扫码连接会话
 │  ├─ vivo-account.js      账号凭证持久化
 │  ├─ vivo-notes.js        原子笔记云端读写、OriginOS 富文本与连续互通
-│  ├─ vivo-calendar.js     日历三视图数据源、云端同步与 ICS 导出
+│  ├─ vivo-calendar.js     日历四视图数据源、云端同步与 ICS 导出
 │  ├─ vivo-recorder.js     录音双源同步与在线试听
+│  ├─ app-prefs.js         桌面窗口行为偏好持久化（关闭方式、投屏默认置顶）
+│  ├─ app-updater.js       版本比较与 GitHub Releases 更新检测
 │  └─ ws-client.js         通用 WS 客户端
-├─ scripts/build-exe.js    打包脚本（组装 Electron 与精简原生组件）
-├─ test/protocol.test.js   协议与模块回归测试（36 项）
+├─ scripts/
+│  ├─ build-exe.js         打包脚本（组装 Electron 与精简原生组件）
+│  ├─ build-bt-helper.js   Windows 蓝牙控制辅助程序编译脚本
+│  ├─ pack-release.js      GitHub 公开无官方二进制版 / 完整版 Release 一键打包脚本
+│  └─ bt-helper/           自研零依赖 C# Windows 蓝牙 P/Invoke 桥接源码（vivo-bt-helper.exe）
+├─ test/protocol.test.js   协议与模块回归测试（47 项）
 ├─ vendor/adb/             scrcpy-server.jar
 └─ start.bat               免安装启动（node src/server.js --open）
 ```
@@ -163,7 +190,7 @@ start.bat
    - 点击「扩展屏」生成 Windows 虚拟显示器，在 `设置 → 系统 → 屏幕` 中调整排列。
 4. **键鼠协同 & 任务接力**：平板支持时可在首页开启「键鼠协同」并在「协同设置」拖拽调整屏幕位置；任务接力可在工具栏单独切换各设备的接力开关，来电 / 验证码 / 通知 / 图片会自动弹窗。
 5. **共享摄像头**：进入侧边栏「共享摄像头」，首次使用若提示未注册虚拟摄像头可点击安装驱动，随后选择手机与画面参数，即可在腾讯会议 / OBS / 微信等软件中选择「vivo办公套件摄像头」或在客户端内预览。
-6. **剪贴板与文件**：在「剪贴板与选项」控制各设备开关；拖拽文件到设备行或侧边栏设备项固定发往 `/Download/vivo办公套件`，拖拽到「文件管理」列表则上传至当前浏览目录。
+6. **剪贴板与文件**：在首页「剪贴板」控制各设备同步开关与手动推送，在设置页管理「启动自动预连接」「投屏时熄屏」等全局选项；拖拽文件到设备行或侧边栏设备项固定发往 `/Download/vivo办公套件`，拖拽到「文件管理」列表则上传至当前浏览目录。
 
 ### 关于平板投屏与电脑模式
 
@@ -185,12 +212,14 @@ start.bat
 | 扩展屏 | `POST /api/extscreen/start`、`POST /api/extscreen/stop` |
 | 键鼠协同 | `GET /api/keymouse/status`、`POST /api/keymouse/start`、`POST /api/keymouse/stop`、`POST /api/keymouse/dialog-select`、`POST /api/keymouse/positions` |
 | 共享摄像头 | `GET /api/camera/status`、`POST /api/camera/start`、`POST /api/camera/stop`、`POST /api/camera/config`、`POST /api/camera/state`、`POST /api/camera/enable-phone`、`POST /api/camera/install-driver` |
+| 耳机专区 | `GET /api/tws/status`、`POST /api/tws/discover`、`/connect`、`/disconnect`、`/refresh`、`/noise`、`/eq`、`/spatial`、`/game`、`/wear-detection`、`/find`、`/multipoint`、`/local-bt` |
 | 任务接力 | `GET /api/relay/status`、`POST /api/relay/config`、`POST /api/relay/device-toggle`、`POST /api/relay/call/action`、`GET /api/relay/call/audio`、`POST /api/relay/history/clear`、`POST /api/relay/history/delete` |
 | 剪贴板 | `GET /api/clipboard/status`、`POST /api/clipboard/toggle`、`POST /api/clipboard/push` |
 | 文件 | `POST /api/fm/list`、`/upload`、`/download`、`/mkdir`、`/rename`、`/delete`、`/search`、`/auth`、`/drop-send`、`GET|POST /api/fm/receive-config`、`/open-folder` |
 | 笔记 / 日历 / 录音 | `GET|POST /api/notes/*`（含 `/open-window`、`/take-action`、`/cancel-action`、`/graffiti-save`、`/cloud-resource`、`/hdw-pages`）、`GET|POST /api/calendar/*`、`GET|POST /api/recorder/*` |
 | ADB | `POST /api/adb/wireless-connect`、`/wireless-pair`、`/tcpip`、`/transport` |
 | 账号 | `GET /api/account`、`POST /api/account/login`、`POST /api/account/logout`、`POST /api/qr/create`、`POST /api/qr/cancel` |
+| 应用与更新 | `GET /api/app/info`、`GET|POST /api/app/prefs`、`GET /api/app/check-update` |
 | 调试 | `POST /api/ws/send`、`POST /api/http/probe` |
 
 ---
@@ -198,7 +227,7 @@ start.bat
 ## 测试与打包
 
 ```bash
-# 回归测试（36 项：连接握手、v7.2.1 鉴权、投屏、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、剪贴板、文件、笔记、日历、录音等）
+# 回归测试（47 项：连接握手、v7.2.1 鉴权、投屏置顶、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、耳机专区与三品牌协议、账号昵称刷新、日历年视图、应用偏好与更新检测等）
 npm test
 
 # 打包 Windows x64 免安装运行目录
@@ -211,8 +240,8 @@ npm run pack:release
 npm run pack:release:full
 
 # 可选参数：跳过重新编译直接使用现有 dist/，或自定义发布版本号
-npm run pack:release -- --skip-build --tag=v0.2.0
-npm run pack:release:full -- --skip-build --tag=v0.2.0
+npm run pack:release -- --skip-build --tag=v1.1.0
+npm run pack:release:full -- --skip-build --tag=v1.1.0
 ```
 
 产物：
@@ -234,6 +263,7 @@ release/vivo-connect-<tag>-win32-x64-full.zip  (+ .sha256)
 - `resources/vivorelay/vivorelay.exe`
 - `resources/vivoCamera/vCamera.exe`
 - `resources/drivers/camera/x64/Filters.dll`
+- `resources/bt/vivo-bt-helper.exe`（自研编译的 Windows 蓝牙控制桥接程序）
 
 > 若打包报 `EBUSY ... rmdir dist/vivo-connect-win32-x64`，说明有进程仍占用该目录（常见是客户端、`adb.exe`、`vCamera.exe`、`PCMode.exe`、`vivorelay.exe` 等）。先结束相关进程并执行 `adb.exe kill-server` 后再打包。
 
@@ -259,9 +289,14 @@ release/vivo-connect-<tag>-win32-x64-full.zip  (+ .sha256)
 
 ---
 
-## 许可证与第三方组件
+## 致谢与许可（第三方开源与协议参考）
 
-- 本仓库源代码以 **MIT** 许可证发布，详见 [`LICENSE`](LICENSE)。
-- [`vendor/adb/scrcpy-server.jar`](vendor/adb/scrcpy-server.jar) 来自 [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)，遵循 Apache-2.0 许可证。
-- `vivoesService_x64.exe`、`adb.exe`、`vivoScreen.exe`、`PCMode.exe`、`VivoExtScreen.exe`、`vivorelay.exe`、`vCamera.exe`、`Filters.dll` 等官方 / 第三方二进制**不随本仓库分发**，需自行从官方 vivo 办公套件获取，相关权利归原厂商所有。
-- 本项目仅用于协议研究与个人学习，与 vivo 官方无关；使用本项目的风险由使用者自行承担。
+- 本仓库自有源代码以 **MIT** 许可证发布，详见 [`LICENSE`](LICENSE)。
+- 耳机专区参考、移植与兼容了以下优秀开源项目的协议逆向成果与型号能力定义（相关多品牌 TWS 协议模块遵循 **GPL-3.0-only**）：
+  - **vivotwscontrollerforwin11**（作者：芝士火腿肠拌饭，GPL-3.0-only）—— Windows 端多品牌耳机控制架构、vivo/OPPO/华为能力表与 UI 交互参考
+  - **vivo / iQOO GAIA 协议**：**Zhaoyi-ya/TWS-Pods-PC**（GPL-3.0-only）、**FxRayHughes/vivopods-mac**、**FLuoXue/VivoPodsManager**、**HyperEars** 与枫溪博客《给 vivo 耳机写一个 Mac 控制台：VivoPods 与 VivoTWS 协议》
+  - **OPPO / 一加 / realme OPO v1 协议**：**TIANLI0/EncoDeck**、**Swastik36/OPPO-Earbuds**、**Zhaoyi-ya/OppoPodsManager**（GPL-3.0）
+  - **华为 / HONOR SPP 协议**：[melianmiko/OpenFreebuds](https://github.com/melianmiko/OpenFreebuds)（GPL-3.0）
+- [`vendor/adb/scrcpy-server.jar`](vendor/adb/scrcpy-server.jar) 来自 [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)，遵循 **Apache-2.0** 许可证。
+- `vivoesService_x64.exe`、`adb.exe`、`vivoScreen.exe`、`PCMode.exe`、`VivoExtScreen.exe`、`vivorelay.exe`、`vCamera.exe`、`Filters.dll` 等官方 / 第三方二进制**不随公开源码包分发**，需自行从官方 vivo 办公套件获取，相关权利归原厂商所有。
+- 本项目仅用于协议研究与个人学习，与 vivo、OPPO、一加、realme、华为、荣耀官方均无关联；使用本项目的风险由使用者自行承担。

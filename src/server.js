@@ -26,6 +26,11 @@ const { TaskRelayManager } = require('./task-relay');
 const { KeyMouseManager } = require('./keymouse-manager');
 const { CameraShareManager } = require('./camera-share');
 const { PcModeManager } = require('./pc-mode');
+const { VivoTwsManager } = require('./vivo-tws-manager');
+const { AppPrefsStore } = require('./app-prefs');
+const { REPO_URL, AUTHOR_URL, checkForUpdates } = require('./app-updater');
+
+const APP_VERSION = String((require('../package.json') || {}).version || '1.1.0');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
@@ -120,6 +125,10 @@ function createAppServer({
   keyMouseOptions = null,
   cameraShareOptions = null,
   pcModeOptions = null,
+  twsOptions = null,
+  appPrefsPath = '',
+  onAppPrefsChanged = null,
+  updateApiBaseUrl = 'https://api.github.com',
   getPrimaryScreenSize = null,
   vivoesBridge: injectedBridge = null,
   vivoesAuthServer: injectedAuthServer = null,
@@ -132,6 +141,7 @@ function createAppServer({
   onOpenNoteWindow = null,
 } = {}) {
   const adbManager = new AdbManager();
+  const appPrefs = new AppPrefsStore({ configPath: appPrefsPath });
   const ssdpScanner = new SsdpScanner();
   const vivoesAuthServer =
     injectedAuthServer ||
@@ -144,6 +154,14 @@ function createAppServer({
   }
   let activeSlot = 'phone';
   const activeAccountMgr = accountManager || new VivoAccountManager();
+  if (activeAccountMgr.account && activeAccountMgr.account.openId && !activeAccountMgr.account.nickName) {
+    activeAccountMgr
+      .refreshProfile()
+      .then((res) => {
+        if (res && res.updated) broadcastSse('account', res.account);
+      })
+      .catch(() => {});
+  }
   const activeQrConnect = qrConnect || new QrConnectManager();
   const screenMirror = new ScreenMirrorManager();
   const webMirror = new WebMirrorManager();
@@ -266,6 +284,9 @@ function createAppServer({
           taskRelay.onConnectorConnected(slot, conn);
         }
         refreshAdbDevices().catch(() => {});
+        if (activeAccountMgr.updateProfileFromDeviceInfo(snapshot.deviceInfo || conn.deviceInfo)) {
+          broadcastSse('account', activeAccountMgr.getPublicAccount());
+        }
       }
       if (snapshot && snapshot.status === 'disconnected') {
         taskRelay.onConnectorDisconnected(slot);
@@ -406,6 +427,15 @@ function createAppServer({
       broadcastFeatures();
     },
     ...(pcModeOptions || {}),
+  });
+
+  const vivoTws = new VivoTwsManager({
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'TWS', message }),
+    onStateChange: (st) => {
+      broadcastSse('tws-status', st);
+      broadcastFeatures();
+    },
+    ...(twsOptions || {}),
   });
 
   notesManager.on('relay', (relay) => {
@@ -801,6 +831,7 @@ function createAppServer({
       keyMouse: keyMouse.getStatus(),
       cameraShare: cameraShare.getStatus(),
       pcMode: pcMode.getStatus(),
+      tws: vivoTws.getStatus(),
     });
   }
 
@@ -1159,6 +1190,7 @@ function createAppServer({
         res.write(`event: keymouse-status\ndata: ${JSON.stringify(keyMouse.getStatus())}\n\n`);
         res.write(`event: camera-status\ndata: ${JSON.stringify(cameraShare.getStatus())}\n\n`);
         res.write(`event: pcmode-status\ndata: ${JSON.stringify(pcMode.getStatus())}\n\n`);
+        res.write(`event: tws-status\ndata: ${JSON.stringify(vivoTws.getStatus())}\n\n`);
         if (notesManager.activeRelay) {
           res.write(`event: note-relay\ndata: ${JSON.stringify(notesManager.activeRelay)}\n\n`);
         }
@@ -1174,9 +1206,22 @@ function createAppServer({
       }
 
       if (req.method === 'GET' && pathname === '/api/status') {
+        if (activeAccountMgr.account && activeAccountMgr.account.openId && !activeAccountMgr.account.nickName) {
+          await Promise.race([
+            activeAccountMgr
+              .refreshProfile()
+              .then((r) => {
+                if (r && r.updated) broadcastSse('account', r.account);
+              })
+              .catch(() => {}),
+            new Promise((r) => setTimeout(r, 1500)),
+          ]);
+        }
         const esStatus = await vivoesBridge.queryAdapter();
         sendJson(res, 200, {
           ok: true,
+          appVersion: APP_VERSION,
+          appPrefs: appPrefs.get(),
           adbPath: adbManager.adbPath,
           localIps: getLocalIpv4s(),
           es: esStatus,
@@ -1191,6 +1236,7 @@ function createAppServer({
             keyMouse: keyMouse.getStatus(),
             cameraShare: cameraShare.getStatus(),
             pcMode: pcMode.getStatus(),
+            tws: vivoTws.getStatus(),
           },
           callbackServer: callbackServer.getStatus(),
           activeSlot,
@@ -1218,6 +1264,48 @@ function createAppServer({
         activeSlot = reqSlot;
         broadcastConnections();
         sendJson(res, 200, { ok: true, activeSlot, connections: getConnectionsPayload() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/app/info') {
+        sendJson(res, 200, {
+          ok: true,
+          name: 'vivo 轻连',
+          version: APP_VERSION,
+          author: 'HanTangQWQ',
+          authorUrl: AUTHOR_URL,
+          repoUrl: REPO_URL,
+          releasesUrl: `${REPO_URL}/releases`,
+          prefs: appPrefs.get(),
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/app/prefs') {
+        sendJson(res, 200, { ok: true, prefs: appPrefs.get() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/prefs') {
+        const body = await readJsonBody(req);
+        const next = appPrefs.update(body || {});
+        if (typeof onAppPrefsChanged === 'function') {
+          try {
+            onAppPrefsChanged(next);
+          } catch (_) {
+            // ignore observer error
+          }
+        }
+        sendJson(res, 200, { ok: true, prefs: next });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/app/check-update') {
+        const result = await checkForUpdates({
+          currentVersion: APP_VERSION,
+          apiBaseUrl: updateApiBaseUrl,
+        });
+        sendJson(res, 200, result);
         return;
       }
 
@@ -1298,11 +1386,18 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/mirror/start') {
         const body = await readJsonBody(req);
         const requestedSlot = body.slot || '';
-        const engine = body.engine === 'native' ? 'native' : body.engine === 'auto' ? 'auto' : 'web';
         const preferAdb = Boolean(body.preferAdb) || body.engine === 'adb';
+        const engine = body.engine === 'auto'
+          ? 'auto'
+          : preferAdb
+            ? 'adb'
+            : body.engine === 'native'
+              ? 'native'
+              : 'web';
         const quality = body.quality !== undefined ? Number(body.quality) : 2;
         const fps = body.fps !== undefined ? Number(body.fps) : 60;
         const screenOff = Boolean(body.screenOff);
+        const audioOutput = body.audioOutput === 'pc' ? 'pc' : 'phone';
         const adbSerial = body.adbSerial ? String(body.adbSerial) : '';
         const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message });
 
@@ -1348,6 +1443,7 @@ function createAppServer({
             fps,
             preferAdb: useAdb,
             screenOff,
+            audioOutput,
             adbSerial: serial,
             adbManager,
             onLog,
@@ -1416,6 +1512,7 @@ function createAppServer({
         const status = await webMirror.reconfigure(slot, {
           quality: body.quality !== undefined ? Number(body.quality) : undefined,
           fps: body.fps !== undefined ? Number(body.fps) : undefined,
+          audioOutput: body.audioOutput !== undefined ? (body.audioOutput === 'pc' ? 'pc' : 'phone') : undefined,
         });
         broadcastFeatures();
         sendJson(res, 200, { ok: true, screenMirror: getCombinedMirrorStatus(), webMirror: status });
@@ -1445,6 +1542,28 @@ function createAppServer({
         const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
         applyAdbDevices(devices);
         pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `无线 ADB 已连接: ${result.serial}` });
+        sendJson(res, 200, { ...result, devices, connections: getConnectionsPayload() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/wireless-disconnect') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || '').trim();
+        const binding = slot ? adbBindings.get(slot) : null;
+        const target = String(body.serial || '').trim()
+          || (body.ip ? `${String(body.ip).trim()}:${Number(body.port) || 5555}` : '')
+          || (binding && binding.wirelessSerial)
+          || '';
+        if (!target) {
+          throw new Error('当前设备未连接无线 ADB');
+        }
+        const result = await adbManager.disconnectWireless(target);
+        if (slot && adbPrefs.get(slot)?.mode === 'wireless') {
+          adbPrefs.delete(slot);
+        }
+        const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+        applyAdbDevices(devices);
+        pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `无线 ADB 已断开: ${result.serial}` });
         sendJson(res, 200, { ...result, devices, connections: getConnectionsPayload() });
         return;
       }
@@ -1748,6 +1867,112 @@ function createAppServer({
         return;
       }
 
+      // ===== 耳机专区（vivo / iQOO TWS & Headphones GAIA/RFCOMM） =====
+      if (req.method === 'GET' && pathname === '/api/tws/status') {
+        sendJson(res, 200, { ok: true, tws: vivoTws.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/discover') {
+        const result = await vivoTws.discoverDevices();
+        sendJson(res, 200, { ...result, tws: vivoTws.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/connect') {
+        const body = await readJsonBody(req);
+        const status = await vivoTws.connect({
+          mac: (body && body.mac) || '',
+          name: (body && body.name) || '',
+          brand: (body && body.brand) || '',
+          demo: Boolean(body && body.demo),
+          enableLocalService: Boolean(body && body.enableLocalService),
+        });
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/disconnect') {
+        const status = vivoTws.disconnect();
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/refresh') {
+        const status = vivoTws.refreshState();
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/noise') {
+        const body = await readJsonBody(req);
+        let status;
+        if (body && body.level !== undefined && body.level !== null && body.mode === undefined) {
+          status = vivoTws.setNoiseLevel(Number(body.level));
+        } else if (body && body.level !== undefined && body.level !== null && Number(body.mode) === 0) {
+          status = vivoTws.setNoiseLevel(Number(body.level));
+        } else {
+          status = vivoTws.setNoiseMode(Number(body && body.mode));
+        }
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/eq') {
+        const body = await readJsonBody(req);
+        const status = vivoTws.setEq(Number(body && body.code));
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/spatial') {
+        const body = await readJsonBody(req);
+        const status = vivoTws.setSpatial(Boolean(body && body.enabled));
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/game') {
+        const body = await readJsonBody(req);
+        const status = vivoTws.setGameMode(Boolean(body && body.enabled));
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/wear-detection') {
+        const body = await readJsonBody(req);
+        const status = vivoTws.setWearDetection(Boolean(body && body.enabled));
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/find') {
+        const body = await readJsonBody(req);
+        const status = vivoTws.setFindDevice(Boolean(body && body.start));
+        sendJson(res, 200, { ok: true, tws: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/multipoint') {
+        const body = await readJsonBody(req);
+        const resMc = await vivoTws.setMultiConnectAction({
+          mac: (body && body.mac) || '',
+          action: (body && body.action) || 'disconnect',
+          isLocal: body && body.isLocal !== undefined ? Boolean(body.isLocal) : undefined,
+        });
+        sendJson(res, 200, { ok: true, result: resMc, tws: vivoTws.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tws/local-bt') {
+        const body = await readJsonBody(req);
+        const action = String((body && body.action) || 'connect').toLowerCase();
+        const mac = String((body && body.mac) || '');
+        const resBt = action === 'disconnect' ? await vivoTws.disconnectLocalBluetooth(mac) : await vivoTws.connectLocalBluetooth(mac);
+        sendJson(res, 200, { ok: true, result: resBt, tws: vivoTws.getStatus() });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/fm/auth') {
         const body = await readJsonBody(req);
         const authRes = await fileManager.requestPermission(getTargetConnector(body.slot));
@@ -1757,8 +1982,33 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/fm/list') {
         const body = await readJsonBody(req);
-        const listRes = await fileManager.listFiles(getTargetConnector(body.slot), body);
-        sendJson(res, 200, { ok: true, ...listRes });
+        const targetConn = getTargetConnector(body.slot);
+        const targetSlot =
+          String(body.slot || '').trim() ||
+          (registry.entries().find(([, c]) => c === targetConn) || [])[0] ||
+          activeSlot ||
+          'phone';
+        let binding = adbBindings.get(targetSlot);
+        if ((!binding || !binding.serial) && body.forceRefresh && body.type === 'REQUEST_POSTS_FILELIST') {
+          await refreshAdbDevices({ quick: true }).catch(() => {});
+          binding = adbBindings.get(targetSlot);
+        }
+        const adbSerial = (binding && binding.serial) || '';
+        const listRes = await fileManager.listFiles(targetConn, {
+          ...body,
+          adbManager,
+          adbSerial,
+          triggerMediaScan: Boolean(body.forceRefresh),
+        });
+        if (listRes.adbFallbackError) {
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'warn',
+            tag: 'FM',
+            message: `ADB 实时目录读取回退至 10380 媒体库: ${listRes.adbFallbackError}`,
+          });
+        }
+        sendJson(res, 200, { ok: true, ...listRes, adbBound: Boolean(adbSerial) });
         return;
       }
 
@@ -1948,7 +2198,7 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/notes/notebook/create') {
         const body = await readJsonBody(req);
         const result = await notesManager.createNoteBook(body.name || '');
-        sendSse('notes-updated', { action: 'notebook-create', guid: '' });
+        broadcastSse('notes-updated', { action: 'notebook-create', guid: '' });
         sendJson(res, 200, { ok: true, result, notebooks: notesManager.notebooks });
         return;
       }
@@ -1956,7 +2206,7 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/notes/save') {
         const body = await readJsonBody(req);
         const saved = await notesManager.saveNote(body);
-        sendSse('notes-updated', { action: 'save', guid: saved.guid || '' });
+        broadcastSse('notes-updated', { action: 'save', guid: saved.guid || '' });
         sendJson(res, 200, { ok: true, ...saved, notes: notesManager.notes });
         return;
       }
@@ -1965,7 +2215,7 @@ function createAppServer({
         const body = await readJsonBody(req);
         const guids = Array.isArray(body.guids) ? body.guids : [];
         const result = await notesManager.deleteNotes(guids);
-        sendSse('notes-updated', { action: 'delete', guid: String(guids[0] || '') });
+        broadcastSse('notes-updated', { action: 'delete', guid: String(guids[0] || '') });
         sendJson(res, 200, { ok: true, result, notes: notesManager.notes });
         return;
       }
@@ -2666,9 +2916,11 @@ function createAppServer({
     keyMouse,
     cameraShare,
     pcMode,
+    vivoTws,
     notesManager,
     calendarManager,
     recorderManager,
+    appPrefs,
   };
 }
 
@@ -2696,7 +2948,7 @@ function listenWithRetry(server, startPort = 18380, maxRetries = 20) {
 }
 
 async function main() {
-  const { server, registry, callbackServer, taskRelay, keyMouse, cameraShare, pcMode, vivoesAuthServer, vivoesBridge } = createAppServer();
+  const { server, registry, callbackServer, taskRelay, keyMouse, cameraShare, pcMode, vivoTws, vivoesAuthServer, vivoesBridge } = createAppServer();
   await vivoesAuthServer.start();
   await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
   await callbackServer.start();
@@ -2712,6 +2964,7 @@ async function main() {
   const shutdown = async () => {
     try {
       if (pcMode) pcMode.stop('all', 'shutdown');
+      if (vivoTws) vivoTws.stop();
       if (cameraShare) cameraShare.stop('shutdown');
       if (keyMouse) await keyMouse.stopProcess();
       if (taskRelay) taskRelay.stop();

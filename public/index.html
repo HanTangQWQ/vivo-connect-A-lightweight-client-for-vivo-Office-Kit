@@ -1104,6 +1104,145 @@
       background: var(--md-surface-container); color: var(--md-primary); font-size: 12px; margin: 4px 0;
     }
 
+    /* Markdown & Rich Block Elements inside .note-editor */
+    .note-editor h1, .note-editor vnote-heading[level="1"] { display: block; font-size: 26px; font-weight: 700; line-height: 1.35; margin: 16px 0 8px; }
+    .note-editor h2, .note-editor vnote-heading[level="2"] { display: block; font-size: 22px; font-weight: 700; line-height: 1.4; margin: 14px 0 7px; }
+    .note-editor h3, .note-editor vnote-heading[level="3"] { display: block; font-size: 19px; font-weight: 700; line-height: 1.45; margin: 12px 0 6px; }
+    .note-editor h4, .note-editor vnote-heading[level="4"] { display: block; font-size: 17px; font-weight: 600; line-height: 1.5; margin: 10px 0 5px; }
+    .note-editor h5, .note-editor vnote-heading[level="5"] { display: block; font-size: 15px; font-weight: 600; line-height: 1.5; margin: 8px 0 4px; }
+    .note-editor h6, .note-editor vnote-heading[level="6"] { display: block; font-size: 14px; font-weight: 600; line-height: 1.5; margin: 8px 0 4px; color: var(--md-on-surface-variant); }
+    .note-editor blockquote {
+      margin: 10px 0; padding: 8px 14px; border-left: 4px solid var(--md-primary);
+      background: color-mix(in srgb, var(--md-primary-container) 18%, var(--md-surface-container));
+      border-radius: 0 10px 10px 0; color: var(--md-on-surface-variant);
+    }
+    .note-editor blockquote > :last-child { margin-bottom: 0; }
+    .note-editor code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em; padding: 1px 5px; border-radius: 5px;
+      background: color-mix(in srgb, var(--md-surface-highest) 80%, transparent);
+    }
+    .note-editor pre {
+      margin: 10px 0; padding: 12px 14px; border-radius: 12px; overflow-x: auto;
+      background: var(--md-surface-container); border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.55;
+    }
+    .note-editor pre code { padding: 0; background: transparent; font-size: inherit; }
+    .note-editor ul, .note-editor ol { margin: 6px 0 8px 22px; padding: 0; }
+    .note-editor li { margin: 3px 0; }
+    .note-editor hr { border: none; border-top: 1px solid var(--md-outline-variant); margin: 14px 0; }
+    .note-editor a { color: var(--md-primary); text-decoration: underline; text-underline-offset: 2px; }
+    .note-editor table, .note-editor vnote-table {
+      border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14px;
+    }
+    .note-editor vnote-table { display: table; }
+    .note-editor table-tr { display: table-row; }
+    .note-editor table-td { display: table-cell; }
+    .note-editor th, .note-editor td, .note-editor table-td {
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+      padding: 7px 10px; text-align: left; vertical-align: top; min-width: 60px;
+    }
+    .note-editor th {
+      background: var(--md-surface-container); font-weight: 600;
+    }
+
+    /* Note Mode Switch & Markdown Split Pane */
+    .note-mode-switch {
+      display: inline-flex; align-items: center; gap: 2px; margin-left: auto;
+      padding: 2px; border-radius: 10px; background: var(--md-surface-low);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+    }
+    .note-mode-btn {
+      height: 24px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      background: transparent; color: var(--md-on-surface-variant); border: none; cursor: pointer;
+      box-shadow: none !important; filter: none !important;
+    }
+    .note-mode-btn.active {
+      background: var(--md-primary); color: var(--md-on-primary);
+    }
+    .note-md-pane {
+      flex: 1; min-height: 200px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; overflow: hidden;
+    }
+    @media (max-width: 960px) {
+      .note-md-pane { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    }
+    .note-md-source {
+      width: 100%; height: 100%; min-height: 160px; resize: none;
+      background: var(--md-surface-low); color: var(--md-on-surface);
+      border: 1px solid var(--md-outline-variant); border-radius: 16px;
+      padding: 14px 16px; outline: none; line-height: 1.65; font-size: 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace;
+    }
+    .note-md-source:focus { border-color: var(--md-primary); }
+    .note-md-preview { height: 100%; min-height: 160px; overflow-y: auto; }
+
+    /* Note Export Dropdown (animated fade-in-down open + collapse close) */
+    .note-export-wrap { position: relative; display: inline-flex; }
+    .note-export-menu {
+      position: absolute; right: 0; top: calc(100% + 6px); z-index: 80;
+      min-width: 224px; border-radius: 14px;
+      background: var(--md-surface-high);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 85%, transparent);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .25);
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translate3d(0, -10px, 0) scaleY(0.92);
+      transform-origin: top right;
+      will-change: transform, opacity;
+      transition:
+        grid-template-rows 200ms cubic-bezier(0.4, 0, 0.2, 1),
+        transform 200ms cubic-bezier(0.4, 0, 0.2, 1),
+        opacity 160ms cubic-bezier(0.4, 0, 0.2, 1),
+        visibility 200ms;
+    }
+    .note-export-menu.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translate3d(0, 0, 0) scaleY(1);
+      transition:
+        grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+        visibility 0ms;
+    }
+    :root[data-theme="light"] .note-export-menu {
+      box-shadow: 0 14px 32px rgba(15, 23, 42, .16), 0 4px 12px rgba(15, 23, 42, .08);
+    }
+    .note-export-menu-inner { overflow: hidden; min-height: 0; }
+    .note-export-menu-list { padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+    .note-export-item {
+      width: 100%; text-align: left; justify-content: flex-start; height: 34px; padding: 0 12px;
+      border-radius: 10px; font-size: 13px; font-weight: 500; white-space: nowrap;
+      background: transparent; color: var(--md-on-surface); box-shadow: none !important;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .note-export-item:hover { background: var(--md-surface-highest); }
+
+    /* Note Markdown Export Preview Modal */
+    .note-md-export-modal { max-width: 780px; width: 92vw; display: flex; flex-direction: column; max-height: 86vh; }
+    .note-md-tabs { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--md-surface-low); }
+    .note-md-tab {
+      height: 28px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      background: transparent; color: var(--md-on-surface-variant); box-shadow: none !important;
+    }
+    .note-md-tab.active { background: var(--md-primary); color: var(--md-on-primary); }
+    .note-md-modal-preview {
+      flex: 1; min-height: 260px; max-height: 54vh; overflow-y: auto; margin-top: 12px;
+      padding: 16px 18px; border-radius: 14px; background: var(--md-surface-low);
+      border: 1px solid var(--md-outline-variant);
+    }
+    .note-md-modal-source {
+      width: 100%; flex: 1; min-height: 260px; height: 50vh; margin-top: 12px; resize: vertical;
+      padding: 14px 16px; border-radius: 14px; background: var(--md-surface-low); color: var(--md-on-surface);
+      border: 1px solid var(--md-outline-variant); font-size: 13px; line-height: 1.6;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace;
+    }
+
     /* Handwriting (type=100) Canvas Viewer */
     .note-hdw-viewer {
       flex: 1; min-height: 200px; overflow: auto; background: var(--md-surface-low); border-radius: 16px;
@@ -1778,7 +1917,7 @@
       .shell, .drawer, .page, .topbar-fade-in, .spring-card-in, .modal, .modal-back.open, .transfer-dock.open, .nav, .nav-dot, .cal-anim-enter, .cal-anim-next, .cal-anim-prev {
         animation: none !important;
       }
-      .ui-select-menu, .ui-select-menu.open, details::details-content {
+      .ui-select-menu, .ui-select-menu.open, .note-export-menu, .note-export-menu.open, details::details-content {
         transition: none !important;
         transform: none !important;
       }
@@ -2246,6 +2385,19 @@
               <input id="noteTitleInput" type="text" placeholder="笔记标题" style="flex:1; min-width:160px; font-weight:600;" />
               <select id="noteBookSelect" style="max-width:150px;"></select>
               <button id="btnSaveNote" class="primary sm" onclick="saveCurrentNote()">保存同步</button>
+              <div class="note-export-wrap" id="noteExportWrap">
+                <button id="btnNoteExport" class="sm" type="button" onclick="toggleNoteExportMenu(event)" title="导出当前笔记" aria-haspopup="menu" aria-expanded="false">📤 导出 ▾</button>
+                <div id="noteExportMenu" class="note-export-menu" role="menu">
+                  <div class="note-export-menu-inner">
+                    <div class="note-export-menu-list">
+                      <button class="note-export-item" type="button" onclick="closeNoteExportMenu(); exportCurrentNote('image')">🖼 导出为图片 (.png)</button>
+                      <button class="note-export-item" type="button" onclick="closeNoteExportMenu(); exportCurrentNote('docx')">📘 导出为 Word (.docx)</button>
+                      <button class="note-export-item" type="button" onclick="closeNoteExportMenu(); exportCurrentNote('txt')">📄 导出为纯文本 (.txt)</button>
+                      <button class="note-export-item" type="button" onclick="closeNoteExportMenu(); exportCurrentNote('md')">📝 导出为 Markdown (.md / .zip)</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
               <button id="btnNotePopout" class="sm" onclick="openCurrentNoteInWindow()" title="在独立窗口中编辑此笔记">🗗 独立窗口</button>
               <button class="danger sm" onclick="deleteCurrentNote()">删除</button>
             </div>
@@ -2279,8 +2431,25 @@
               <button class="fmt-btn" title="插入箭头标志" onmousedown="event.preventDefault(); noteInsertSymbol('arrow', 'blue')">➜ 箭头</button>
               <button class="fmt-btn" title="插入分隔线" onmousedown="event.preventDefault(); noteInsertDivider('line', 'red')">— 分隔线</button>
               <button class="fmt-btn" title="插入虚点分隔线" onmousedown="event.preventDefault(); noteInsertDivider('dotted', 'blue')">··· 虚线</button>
+              <span class="note-fmt-sep"></span>
+              <button class="fmt-btn" title="一级标题" onmousedown="event.preventDefault(); noteInsertHeading(1)">H1</button>
+              <button class="fmt-btn" title="二级标题" onmousedown="event.preventDefault(); noteInsertHeading(2)">H2</button>
+              <button class="fmt-btn" title="三级标题" onmousedown="event.preventDefault(); noteInsertHeading(3)">H3</button>
+              <button class="fmt-btn" title="插入引用块" onmousedown="event.preventDefault(); noteInsertBlockquote()">❝ 引用</button>
+              <button class="fmt-btn" title="插入代码块" onmousedown="event.preventDefault(); noteInsertCodeBlock()">&lt;/&gt; 代码</button>
+              <button class="fmt-btn" title="插入表格" onmousedown="event.preventDefault(); noteInsertTable()">⊞ 表格</button>
+              <button class="fmt-btn" title="导入本地 Markdown 文件" type="button" onclick="triggerImportMarkdownFile()">📥 导入 .md</button>
+              <input id="noteMdFileInput" type="file" accept=".md,.markdown,.txt" style="display:none;" onchange="onNoteMdFileSelected(event)" />
+              <div class="note-mode-switch" role="tablist" aria-label="笔记编辑模式">
+                <button id="noteModeBtnRich" class="note-mode-btn active" type="button" onclick="setNoteEditorMode('rich')">富文本</button>
+                <button id="noteModeBtnMd" class="note-mode-btn" type="button" onclick="setNoteEditorMode('markdown')">Markdown</button>
+              </div>
             </div>
             <div id="noteEditorBody" class="note-editor" contenteditable="true" spellcheck="false"></div>
+            <div id="noteMarkdownPane" class="note-md-pane" style="display:none;">
+              <textarea id="noteMarkdownInput" class="note-md-source" spellcheck="false" placeholder="使用 Markdown 语法编写笔记（支持标题 #、列表 -、待办 - [ ]、高亮 ==重点==、表格、代码块）..." oninput="onNoteMarkdownInput()"></textarea>
+              <div id="noteMarkdownPreview" class="note-editor note-md-preview"></div>
+            </div>
             <div id="noteHdwViewer" class="note-hdw-viewer"></div>
           </div>
         </div>
@@ -2508,6 +2677,7 @@
           <div class="row" style="gap:8px; flex-wrap:wrap;">
             <span id="camDriverBadge" class="tag">检测虚拟摄像头...</span>
             <button id="camDriverBtn" class="sm" onclick="installCameraDriver()" style="display:none;">注册虚拟摄像头驱动</button>
+            <button id="camUninstallDriverBtn" class="sm danger" onclick="uninstallCameraDriver()" style="display:none;">取消注册驱动</button>
             <button id="btnCameraPause" class="sm" onclick="toggleCameraPause()" style="display:none;">暂停画面</button>
             <button id="btnCameraToggle" class="primary" onclick="toggleCameraShare()">开启共享</button>
           </div>
@@ -2784,7 +2954,7 @@
             <div class="page-sub">外观配色、窗口行为、日历与跨端工具偏好</div>
           </div>
           <div class="chips">
-            <span class="tag ok" id="settingsTopVerBadge">v1.1.0</span>
+            <span class="tag ok" id="settingsTopVerBadge">v1.1.5</span>
           </div>
         </div>
 
@@ -2943,7 +3113,7 @@
                 <div style="min-width:0;">
                   <div class="row" style="gap:8px; flex-wrap:wrap;">
                     <span style="font-size:17px; font-weight:700;">vivo 轻连</span>
-                    <span class="tag ok" id="aboutVersionBadge">v1.1.0</span>
+                    <span class="tag ok" id="aboutVersionBadge">v1.1.5</span>
                   </div>
                   <div class="settings-item-sub">vivo 办公套件轻量化跨端桌面客户端 · 作者 HanTangQWQ</div>
                 </div>
@@ -3050,6 +3220,28 @@
         <button class="sm text" type="button" onclick="resolveNoteUnsavedModal('cancel')">取消</button>
         <button class="sm" type="button" onclick="resolveNoteUnsavedModal('discard')">不保存继续</button>
         <button class="primary" type="button" onclick="resolveNoteUnsavedModal('save')">保存并同步</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 笔记 Markdown 导出预览弹窗 -->
+  <div class="modal-back" id="noteMdExportModal" onclick="if(event.target===this)closeNoteMdExportModal()">
+    <div class="modal note-md-export-modal">
+      <div class="row" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <h2 style="margin:0;">导出为 Markdown</h2>
+        <div class="note-md-tabs" role="tablist">
+          <button id="noteMdTabRender" class="note-md-tab active" type="button" onclick="switchNoteMdExportTab('render')">渲染预览</button>
+          <button id="noteMdTabSource" class="note-md-tab" type="button" onclick="switchNoteMdExportTab('source')">Markdown 源码</button>
+        </div>
+      </div>
+      <div id="noteMdExportHint" class="hint" style="margin:8px 0 0;"></div>
+      <div id="noteMdExportRender" class="note-editor note-md-modal-preview"></div>
+      <textarea id="noteMdExportSource" class="note-md-modal-source" readonly style="display:none;"></textarea>
+      <div class="row" style="margin-top:14px; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+        <button class="sm text" type="button" onclick="closeNoteMdExportModal()">关闭</button>
+        <button class="sm" type="button" onclick="copyNoteExportMarkdown()">复制 Markdown</button>
+        <button id="btnExportMdZip" class="sm" type="button" onclick="downloadNoteExportMd('md-zip')">导出含附件 .zip</button>
+        <button class="primary sm" type="button" onclick="downloadNoteExportMd('md')">导出 .md</button>
       </div>
     </div>
   </div>
@@ -3509,7 +3701,7 @@
     }
 
     state.appInfo = {
-      version: '1.1.0',
+      version: '1.1.5',
       author: 'HanTangQWQ',
       authorUrl: 'https://github.com/HanTangQWQ',
       repoUrl: 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit',
@@ -3579,7 +3771,7 @@
         state.appInfo = { ...state.appInfo, ...info };
         if (info.prefs) applyAppPrefs(info.prefs);
       }
-      const ver = `v${String(state.appInfo.version || '1.1.0').replace(/^v/i, '')}`;
+      const ver = `v${String(state.appInfo.version || '1.1.5').replace(/^v/i, '')}`;
       const b1 = document.getElementById('aboutVersionBadge');
       const b2 = document.getElementById('settingsTopVerBadge');
       if (b1) b1.textContent = ver;
@@ -6656,6 +6848,7 @@
       hdwZoom: 100,
       hdwData: null,
       savedSnapshot: null,
+      editorMode: 'rich', // 'rich' | 'markdown'
     };
 
     const VNOTE_SYMBOL_SVGS = {
@@ -7186,6 +7379,20 @@
         if (!el.textContent.trim()) el.textContent = '🔗 原子阅读分享';
       });
 
+      // 6b) Hydrate <vnote-heading> & <vnote-table>
+      holder.querySelectorAll('vnote-heading').forEach((vh) => {
+        const lvl = Math.max(1, Math.min(6, Number(vh.getAttribute('level') || vh.getAttribute('type') || 1) || 1));
+        vh.setAttribute('level', String(lvl));
+      });
+      holder.querySelectorAll('vnote-table').forEach((vt) => {
+        vt.querySelectorAll('table-tr').forEach((tr) => {
+          if (!tr.style.display) tr.style.display = 'table-row';
+        });
+        vt.querySelectorAll('table-td').forEach((td) => {
+          if (!td.style.display) td.style.display = 'table-cell';
+        });
+      });
+
       // 7) Ensure empty paragraphs keep visible line height in browser
       holder.querySelectorAll('p, div').forEach((block) => {
         if (block.closest('[data-vnote-hydrated="1"]') || block.getAttribute('data-vnote-helper') === '1') return;
@@ -7342,7 +7549,7 @@
             p.setAttribute('style', node.getAttribute('style') || 'text-align:left;');
             p.innerHTML = node.innerHTML.replace(/^<br\s*\/?>$/i, '') || '<span style="font-size:16px;"></span>';
             outParts.push(p.outerHTML);
-          } else if (/^(p|vnote-todo|vnote-divider|vnote-image|vnote-layout|vnote-audio2|vnote-share|ul|ol|blockquote|h[1-6])$/.test(tag)) {
+          } else if (/^(p|vnote-todo|vnote-divider|vnote-image|vnote-layout|vnote-audio2|vnote-share|vnote-table|vnote-heading|ul|ol|blockquote|pre|table|hr|h[1-6])$/.test(tag)) {
             flushInline();
             if (tag === 'p' && !node.getAttribute('style')) node.setAttribute('style', 'text-align:left;');
             if (tag === 'p' && !node.innerHTML.trim()) node.innerHTML = '<span style="font-size:16px;"></span>';
@@ -7356,7 +7563,384 @@
       return outParts.join('');
     }
 
+    function isSafeNoteUrl(rawUrl, allowDataImage = false) {
+      const u = String(rawUrl || '').trim();
+      if (!u) return false;
+      if (u.startsWith('/') || u.startsWith('./') || u.startsWith('../') || u.startsWith('#')) return true;
+      if (/^https?:\/\//i.test(u) || /^mailto:/i.test(u)) return true;
+      if (allowDataImage && /^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,/i.test(u)) return true;
+      if (/^(javascript|vbscript|data):/i.test(u)) return false;
+      return false;
+    }
+
+    function renderNoteMdInline(text) {
+      const tokens = [];
+      const stash = (html) => {
+        const key = `\u0000NMD${tokens.length}\u0000`;
+        tokens.push(html);
+        return key;
+      };
+      let s = String(text || '');
+      s = s.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${escapeHtml(code)}</code>`));
+      s = s.replace(/<u>([\s\S]*?)<\/u>/gi, (_, inner) => stash(`<u>${renderNoteMdInline(inner)}</u>`));
+      s = escapeHtml(s);
+      s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, alt, url) => {
+        if (!isSafeNoteUrl(url, true)) return escapeHtml(alt || '');
+        const safeSrc = escapeHtml(url);
+        const safeAlt = alt || '图片';
+        return stash(`<img src="${safeSrc}" alt="${safeAlt}" data-note-img-src="${safeSrc}" data-note-img-name="${safeAlt}" style="max-width:100%;border-radius:10px;" />`);
+      });
+      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, label, url) => {
+        if (!isSafeNoteUrl(url, false)) return label;
+        return stash(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+      });
+      s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+      s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+      s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+      s = s.replace(/==([^=\n]+)==/g, '<vnote-mark type="1" vcolor="yellow">$1</vnote-mark>');
+      s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+      s = s.replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
+      s = s.replace(/\u0000NMD(\d+)\u0000/g, (_, idx) => tokens[Number(idx)] || '');
+      return s;
+    }
+
+    function splitNoteMdTableRow(line) {
+      let s = String(line || '').trim();
+      if (s.startsWith('|')) s = s.slice(1);
+      if (s.endsWith('|')) s = s.slice(0, -1);
+      const cells = [];
+      let cur = '';
+      for (let i = 0; i < s.length; i += 1) {
+        if (s[i] === '\\' && s[i + 1] === '|') { cur += '|'; i += 1; }
+        else if (s[i] === '|') { cells.push(cur.trim()); cur = ''; }
+        else cur += s[i];
+      }
+      cells.push(cur.trim());
+      return cells;
+    }
+
+    function isNoteMdTableSep(line) {
+      return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+    }
+
+    function markdownToNoteHtml(markdown) {
+      const lines = String(markdown || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+      const out = [];
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i];
+        if (!line.trim()) { i += 1; continue; }
+        const fm = line.match(/^(\s*)(```+|~~~+)\s*([a-zA-Z0-9_+-]*)\s*$/);
+        if (fm) {
+          const fence = fm[2];
+          const lang = fm[3] || '';
+          const codeLines = [];
+          i += 1;
+          while (i < lines.length && !lines[i].trim().startsWith(fence)) { codeLines.push(lines[i]); i += 1; }
+          if (i < lines.length) i += 1;
+          const langAttr = lang ? ` data-lang="${escapeHtml(lang)}" class="language-${escapeHtml(lang)}"` : '';
+          out.push(`<pre><code${langAttr}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+          continue;
+        }
+        if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+          out.push('<vnote-divider size="1" text="null" type="line" vcolor="black"></vnote-divider>');
+          i += 1;
+          continue;
+        }
+        const hm = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+        if (hm) {
+          out.push(`<h${hm[1].length}>${renderNoteMdInline(hm[2])}</h${hm[1].length}>`);
+          i += 1;
+          continue;
+        }
+        if (line.includes('|') && i + 1 < lines.length && isNoteMdTableSep(lines[i + 1])) {
+          const head = splitNoteMdTableRow(line);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+            rows.push(splitNoteMdTableRow(lines[i]));
+            i += 1;
+          }
+          const thead = `<thead><tr>${head.map((c) => `<th>${renderNoteMdInline(c)}</th>`).join('')}</tr></thead>`;
+          const tbody = rows.length ? `<tbody>${rows.map((r) => `<tr>${head.map((_, ci) => `<td>${renderNoteMdInline(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>` : '';
+          out.push(`<table>${thead}${tbody}</table>`);
+          continue;
+        }
+        if (/^\s*>\s?/.test(line)) {
+          const qLines = [];
+          while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+            qLines.push(lines[i].replace(/^\s*>\s?/, ''));
+            i += 1;
+          }
+          out.push(`<blockquote>${markdownToNoteHtml(qLines.join('\n'))}</blockquote>`);
+          continue;
+        }
+        if (/^\s*[-*+]\s+\[([ xX])\]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length) {
+            const tm = lines[i].match(/^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/);
+            if (!tm) break;
+            items.push(`<todo-item done="${tm[1].toLowerCase() === 'x'}"><span style="font-size:16px;">${renderNoteMdInline(tm[2])}</span></todo-item>`);
+            i += 1;
+          }
+          out.push(`<vnote-todo>${items.join('')}</vnote-todo>`);
+          continue;
+        }
+        if (/^\s*[-*+]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length) {
+            if (/^\s*[-*+]\s+\[([ xX])\]\s+/.test(lines[i])) break;
+            const lm = lines[i].match(/^\s*[-*+]\s+(.*)$/);
+            if (!lm) break;
+            items.push(`<li>${renderNoteMdInline(lm[1])}</li>`);
+            i += 1;
+          }
+          out.push(`<ul>${items.join('')}</ul>`);
+          continue;
+        }
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length) {
+            const lm = lines[i].match(/^\s*\d+[.)]\s+(.*)$/);
+            if (!lm) break;
+            items.push(`<li>${renderNoteMdInline(lm[1])}</li>`);
+            i += 1;
+          }
+          out.push(`<ol>${items.join('')}</ol>`);
+          continue;
+        }
+        const paraLines = [];
+        while (i < lines.length) {
+          const cur = lines[i];
+          if (!cur.trim()) break;
+          if (/^(#{1,6})\s+/.test(cur) || /^(\s*)(```+|~~~+)/.test(cur) || /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(cur) || /^\s*>\s?/.test(cur) || /^\s*[-*+]\s+/.test(cur) || /^\s*\d+[.)]\s+/.test(cur) || (cur.includes('|') && i + 1 < lines.length && isNoteMdTableSep(lines[i + 1]))) break;
+          paraLines.push(cur);
+          i += 1;
+        }
+        out.push(`<p style="text-align:left;"><span style="font-size:16px;">${paraLines.map((l) => renderNoteMdInline(l)).join('<br>')}</span></p>`);
+      }
+      return out.join('');
+    }
+
+    function noteDomInlineToMd(node, inTable = false) {
+      if (!node) return '';
+      if (node.nodeType === 3) {
+        let t = String(node.textContent || '').replace(/\u200B/g, '');
+        if (inTable) t = t.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+        return t;
+      }
+      if (node.nodeType !== 1) return '';
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'style' || tag === 'svg' || tag === 'vnote-font') return '';
+      if (tag === 'br') return inTable ? ' ' : '\n';
+      if (tag === 'vnote-symbol') {
+        const st = String(node.getAttribute('type') || 'solid').toLowerCase();
+        return st === 'arrow' ? '➜ ' : '● ';
+      }
+      if (tag === 'img') {
+        const alt = (node.getAttribute('alt') || node.getAttribute('data-note-img-name') || '图片').replace(/[\[\]]/g, '');
+        const src = node.getAttribute('src') || node.getAttribute('data-note-img-src') || '';
+        return src ? `![${alt}](${src})` : `[图片: ${alt}]`;
+      }
+      const inner = Array.from(node.childNodes).map((c) => noteDomInlineToMd(c, inTable)).join('');
+      if (!inner) return '';
+      if (tag === 'code') return `\`${inner}\``;
+      const lead = inner.match(/^\s*/)[0];
+      const trail = inner.match(/\s*$/)[0];
+      const core = inner.slice(lead.length, inner.length - trail.length);
+      if (!core) return inner;
+      if (tag === 'strong' || tag === 'b') return `${lead}**${core}**${trail}`;
+      if (tag === 'em' || tag === 'i') return `${lead}*${core}*${trail}`;
+      if (tag === 'del' || tag === 's' || tag === 'strike') return `${lead}~~${core}~~${trail}`;
+      if (tag === 'vnote-mark' || tag === 'mark') return `${lead}==${core}==${trail}`;
+      if (tag === 'u' || tag === 'vnote-underline') return `${lead}<u>${core}</u>${trail}`;
+      if (tag === 'a') {
+        const href = node.getAttribute('href') || '';
+        return isSafeNoteUrl(href, false) ? `${lead}[${core}](${href})${trail}` : inner;
+      }
+      return inner;
+    }
+
+    function noteDomBlockToMd(el) {
+      if (!el) return '';
+      if (el.nodeType === 3) return String(el.textContent || '').replace(/\u200B/g, '').trim();
+      if (el.nodeType !== 1) return '';
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'vnote-divider' || tag === 'hr') {
+        const txt = el.getAttribute('text');
+        return txt && txt !== 'null' ? `---\n\n*${txt}*` : '---';
+      }
+      const hm = tag.match(/^h([1-6])$/);
+      if (hm || tag === 'vnote-heading') {
+        const lvl = hm ? Number(hm[1]) : Math.max(1, Math.min(6, Number(el.getAttribute('level') || 1) || 1));
+        const txt = Array.from(el.childNodes).map((c) => noteDomInlineToMd(c)).join('').trim();
+        return txt ? `${'#'.repeat(lvl)} ${txt}` : '';
+      }
+      if (tag === 'vnote-todo') {
+        return Array.from(el.querySelectorAll('todo-item')).map((ti) => {
+          const done = String(ti.getAttribute('done') || '').toLowerCase() === 'true';
+          const txt = Array.from(ti.childNodes).filter((c) => !(c.nodeType === 1 && c.classList && c.classList.contains('vnote-todo-box'))).map((c) => noteDomInlineToMd(c)).join('').trim();
+          return `- [${done ? 'x' : ' '}] ${txt}`;
+        }).join('\n');
+      }
+      if (tag === 'ul' || tag === 'ol') {
+        const ordered = tag === 'ol';
+        return Array.from(el.children).filter((c) => c.tagName && c.tagName.toLowerCase() === 'li').map((li, idx) => {
+          const txt = Array.from(li.childNodes).map((c) => noteDomInlineToMd(c)).join('').trim();
+          return `${ordered ? `${idx + 1}.` : '-'} ${txt}`;
+        }).join('\n');
+      }
+      if (tag === 'blockquote') {
+        const inner = Array.from(el.childNodes).map(noteDomBlockToMd).filter(Boolean).join('\n\n');
+        return inner ? inner.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n') : '';
+      }
+      if (tag === 'pre') {
+        const codeEl = el.querySelector('code');
+        const lang = (codeEl && (codeEl.getAttribute('data-lang') || ((codeEl.className || '').match(/language-([\w-]+)/i) || [])[1])) || '';
+        const text = (codeEl ? codeEl.textContent : el.textContent || '').replace(/\n$/, '');
+        return `\`\`\`${lang}\n${text}\n\`\`\``;
+      }
+      if (tag === 'table' || tag === 'vnote-table') {
+        const rows = Array.from(el.querySelectorAll('tr, table-tr')).map((tr) =>
+          Array.from(tr.querySelectorAll('th, td, table-td')).map((td) =>
+            Array.from(td.childNodes).map((c) => noteDomInlineToMd(c, true)).join('').trim()
+          )
+        ).filter((r) => r.length);
+        if (!rows.length) return '';
+        const cols = Math.max(...rows.map((r) => r.length), 1);
+        const padRow = (r) => `| ${Array.from({ length: cols }, (_, ci) => r[ci] || '').join(' | ')} |`;
+        return [padRow(rows[0]), `| ${Array(cols).fill('---').join(' | ')} |`, ...rows.slice(1).map(padRow)].join('\n');
+      }
+      if (tag === 'vnote-image') {
+        const fn = el.getAttribute('filename') || el.getAttribute('guid') || '图片';
+        const guid = el.getAttribute('guid') || '';
+        const src = guid || fn ? `/api/notes/cloud-resource?noteGuid=${encodeURIComponent(state.notes.selectedGuid || '')}&guid=${encodeURIComponent(guid)}&name=${encodeURIComponent(fn)}` : '';
+        return src ? `![${fn}](${src})` : `[图片: ${fn}]`;
+      }
+      if (tag === 'vnote-audio2' || tag === 'vnote-audio') return `🎵 ${el.getAttribute('name') || el.getAttribute('filename') || '音频附件'}`;
+      if (tag === 'vnote-doc') return `📄 ${el.getAttribute('filename') || '文档附件'}`;
+      if (tag === 'vnote-layout') {
+        const parts = Array.from(el.children).filter((c) => c.tagName && c.tagName.toLowerCase() !== 'layout_height').map((c) => String(c.textContent || '').trim()).filter(Boolean);
+        return parts.map((p) => `> ${p}`).join('\n');
+      }
+      return Array.from(el.childNodes).map((c) => noteDomInlineToMd(c)).join('').replace(/\n+$/g, '').trimEnd();
+    }
+
+    function noteHtmlToMarkdown(html) {
+      const holder = document.createElement('div');
+      holder.innerHTML = String(html || '');
+      return Array.from(holder.childNodes).map(noteDomBlockToMd).filter(Boolean).join('\n\n').trim();
+    }
+
+    function getActiveNoteVnoteHtml() {
+      if (state.notes.editorMode === 'markdown') {
+        const mdInput = document.getElementById('noteMarkdownInput');
+        return markdownToNoteHtml(mdInput ? mdInput.value : '');
+      }
+      const editor = document.getElementById('noteEditorBody');
+      return serializeEditorHtmlToVnote(editor);
+    }
+
+    function updateNoteModeButtons() {
+      const isMd = state.notes.editorMode === 'markdown';
+      const btnRich = document.getElementById('noteModeBtnRich');
+      const btnMd = document.getElementById('noteModeBtnMd');
+      if (btnRich) btnRich.classList.toggle('active', !isMd);
+      if (btnMd) btnMd.classList.toggle('active', isMd);
+    }
+
+    function renderNoteMarkdownPreview() {
+      const mdInput = document.getElementById('noteMarkdownInput');
+      const preview = document.getElementById('noteMarkdownPreview');
+      if (!preview) return;
+      const html = markdownToNoteHtml(mdInput ? mdInput.value : '');
+      preview.innerHTML = hydrateNoteHtmlForEditor(html, state.notes.selectedGuid || '');
+    }
+
+    function onNoteMarkdownInput() {
+      renderNoteMarkdownPreview();
+      updateNoteDirtyIndicator();
+    }
+
+    function setNoteEditorMode(mode) {
+      const target = mode === 'markdown' ? 'markdown' : 'rich';
+      const cur = state.notes.currentNote;
+      if (cur && (cur.isHandwrite || Number(cur.type) === 100 || cur.isLocked || Number(cur.encryptType) === 1)) {
+        showToast('手写或加锁笔记不支持切换编辑模式');
+        return;
+      }
+      const editor = document.getElementById('noteEditorBody');
+      const mdPane = document.getElementById('noteMarkdownPane');
+      const mdInput = document.getElementById('noteMarkdownInput');
+      if (!editor || !mdPane || !mdInput) return;
+      if (state.notes.editorMode === target) return;
+
+      if (target === 'markdown') {
+        const vnoteHtml = serializeEditorHtmlToVnote(editor);
+        mdInput.value = noteHtmlToMarkdown(vnoteHtml);
+        state.notes.editorMode = 'markdown';
+        editor.style.display = 'none';
+        mdPane.style.display = 'grid';
+        renderNoteMarkdownPreview();
+        mdInput.focus();
+      } else {
+        const vnoteHtml = markdownToNoteHtml(mdInput.value || '');
+        state.notes.editorMode = 'rich';
+        mdPane.style.display = 'none';
+        editor.style.display = '';
+        editor.innerHTML = hydrateNoteHtmlForEditor(vnoteHtml, state.notes.selectedGuid || '');
+        editor.focus();
+      }
+      updateNoteModeButtons();
+      updateNoteDirtyIndicator();
+    }
+
+    function noteMdWrapSelection(before, after, placeholder) {
+      const mdInput = document.getElementById('noteMarkdownInput');
+      if (!mdInput) return false;
+      const start = mdInput.selectionStart || 0;
+      const end = mdInput.selectionEnd || 0;
+      const val = mdInput.value || '';
+      const sel = val.slice(start, end) || placeholder || '';
+      const inserted = `${before}${sel}${after}`;
+      mdInput.value = val.slice(0, start) + inserted + val.slice(end);
+      mdInput.focus();
+      mdInput.selectionStart = start + before.length;
+      mdInput.selectionEnd = start + before.length + sel.length;
+      onNoteMarkdownInput();
+      return true;
+    }
+
+    function noteMdInsertBlock(blockText) {
+      const mdInput = document.getElementById('noteMarkdownInput');
+      if (!mdInput) return false;
+      const start = mdInput.selectionStart || 0;
+      const val = mdInput.value || '';
+      const prefix = start > 0 && val[start - 1] !== '\n' ? '\n' : '';
+      const suffix = '\n';
+      const chunk = `${prefix}${blockText}${suffix}`;
+      mdInput.value = val.slice(0, start) + chunk + val.slice(start);
+      mdInput.focus();
+      const pos = start + chunk.length;
+      mdInput.selectionStart = pos;
+      mdInput.selectionEnd = pos;
+      onNoteMarkdownInput();
+      return true;
+    }
+
     function noteFormatCmd(cmd) {
+      if (state.notes.editorMode === 'markdown') {
+        const map = {
+          bold: ['**', '**', '加粗文本'],
+          italic: ['*', '*', '斜体文本'],
+          underline: ['<u>', '</u>', '下划线文本'],
+          strikeThrough: ['~~', '~~', '删除线文本'],
+        };
+        const spec = map[cmd];
+        if (spec) noteMdWrapSelection(spec[0], spec[1], spec[2]);
+        return;
+      }
       const editor = document.getElementById('noteEditorBody');
       if (!editor) return;
       editor.focus();
@@ -7393,6 +7977,10 @@
     }
 
     function noteToggleMark(vcolor) {
+      if (state.notes.editorMode === 'markdown') {
+        noteMdWrapSelection('==', '==', '重点标记');
+        return;
+      }
       noteInsertStyledWrapper('vnote-mark', { type: '1', vcolor }, '重点标记');
     }
 
@@ -7424,6 +8012,10 @@
     }
 
     function noteInsertDivider(type, vcolor) {
+      if (state.notes.editorMode === 'markdown') {
+        noteMdInsertBlock('---');
+        return;
+      }
       const editor = document.getElementById('noteEditorBody');
       if (!editor) return;
       editor.focus();
@@ -7442,6 +8034,10 @@
     }
 
     function noteInsertTodo() {
+      if (state.notes.editorMode === 'markdown') {
+        noteMdInsertBlock('- [ ] 待办事项');
+        return;
+      }
       const editor = document.getElementById('noteEditorBody');
       if (!editor) return;
       editor.focus();
@@ -7453,6 +8049,394 @@
       editor.appendChild(todo);
       editor.innerHTML = hydrateNoteHtmlForEditor(serializeEditorHtmlToVnote(editor), state.notes.selectedGuid);
       updateNoteDirtyIndicator();
+    }
+
+    function noteInsertHeading(level) {
+      const lvl = Math.max(1, Math.min(6, Number(level) || 1));
+      if (state.notes.editorMode === 'markdown') {
+        noteMdInsertBlock(`${'#'.repeat(lvl)} 标题`);
+        return;
+      }
+      const editor = document.getElementById('noteEditorBody');
+      if (!editor) return;
+      editor.focus();
+      try { document.execCommand('formatBlock', false, `H${lvl}`); } catch (_) {
+        const h = document.createElement(`h${lvl}`);
+        h.textContent = '标题';
+        editor.appendChild(h);
+      }
+      updateNoteDirtyIndicator();
+    }
+
+    function noteInsertBlockquote() {
+      if (state.notes.editorMode === 'markdown') {
+        noteMdInsertBlock('> 引用内容');
+        return;
+      }
+      const editor = document.getElementById('noteEditorBody');
+      if (!editor) return;
+      editor.focus();
+      const bq = document.createElement('blockquote');
+      bq.innerHTML = '<p style="text-align:left;"><span style="font-size:16px;">引用内容</span></p>';
+      editor.appendChild(bq);
+      const trailingP = ensureNoteTrailingEditableParagraph(editor, true);
+      placeCaretInNoteParagraph(editor, trailingP, false);
+      updateNoteDirtyIndicator();
+    }
+
+    function noteInsertCodeBlock() {
+      if (state.notes.editorMode === 'markdown') {
+        noteMdInsertBlock('```\n代码内容\n```');
+        return;
+      }
+      const editor = document.getElementById('noteEditorBody');
+      if (!editor) return;
+      editor.focus();
+      const pre = document.createElement('pre');
+      pre.innerHTML = '<code>// 在此输入代码</code>';
+      editor.appendChild(pre);
+      const trailingP = ensureNoteTrailingEditableParagraph(editor, true);
+      placeCaretInNoteParagraph(editor, trailingP, false);
+      updateNoteDirtyIndicator();
+    }
+
+    function noteInsertTable() {
+      if (state.notes.editorMode === 'markdown') {
+        noteMdInsertBlock('| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 1 | 内容 2 | 内容 3 |');
+        return;
+      }
+      const editor = document.getElementById('noteEditorBody');
+      if (!editor) return;
+      editor.focus();
+      const tbl = document.createElement('table');
+      tbl.innerHTML = '<thead><tr><th>列 1</th><th>列 2</th><th>列 3</th></tr></thead><tbody><tr><td>内容 1</td><td>内容 2</td><td>内容 3</td></tr></tbody>';
+      editor.appendChild(tbl);
+      const trailingP = ensureNoteTrailingEditableParagraph(editor, true);
+      placeCaretInNoteParagraph(editor, trailingP, false);
+      updateNoteDirtyIndicator();
+    }
+
+    function triggerImportMarkdownFile() {
+      const inp = document.getElementById('noteMdFileInput');
+      if (!inp) return;
+      inp.value = '';
+      inp.click();
+    }
+
+    function onNoteMdFileSelected(ev) {
+      const file = ev && ev.target && ev.target.files ? ev.target.files[0] : null;
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const mdText = String(reader.result || '');
+        const titleInput = document.getElementById('noteTitleInput');
+        if (titleInput && !titleInput.value.trim()) {
+          const leadH1 = mdText.match(/^\s*#\s+(.+?)\s*$/m);
+          const fallbackName = String(file.name || '').replace(/\.(md|markdown|txt)$/i, '').trim();
+          titleInput.value = (leadH1 && leadH1[1]) ? leadH1[1].trim() : fallbackName;
+        }
+        const prevMode = state.notes.editorMode;
+        const viewer = document.getElementById('noteHdwViewer');
+        if (viewer) { viewer.classList.remove('on'); viewer.innerHTML = ''; }
+        if (prevMode === 'markdown') {
+          const editor = document.getElementById('noteEditorBody');
+          const mdPane = document.getElementById('noteMarkdownPane');
+          const fmtBar = document.getElementById('noteFormatBar');
+          const mdInput = document.getElementById('noteMarkdownInput');
+          if (editor) editor.style.display = 'none';
+          if (fmtBar) fmtBar.style.display = '';
+          if (mdPane) mdPane.style.display = 'grid';
+          if (mdInput) mdInput.value = mdText;
+          renderNoteMarkdownPreview();
+        } else {
+          showRichNoteEditor();
+          const editor = document.getElementById('noteEditorBody');
+          if (editor) {
+            editor.setAttribute('contenteditable', 'true');
+            editor.innerHTML = hydrateNoteHtmlForEditor(markdownToNoteHtml(mdText), state.notes.selectedGuid || '');
+          }
+        }
+        updateNoteDirtyIndicator();
+        showToast(`已导入 Markdown：${file.name}`, '', null, 'success');
+      };
+      reader.onerror = () => showToast('读取 Markdown 文件失败');
+      reader.readAsText(file, 'utf-8');
+    }
+
+    /* ===== Note Export (PNG / Word .docx / TXT / Markdown .md & .zip) ===== */
+    let _noteMdExportPayload = null;
+
+    function toggleNoteExportMenu(ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const menu = document.getElementById('noteExportMenu');
+      const btn = document.getElementById('btnNoteExport');
+      if (!menu) return;
+      const open = menu.classList.toggle('open');
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    function closeNoteExportMenu() {
+      const menu = document.getElementById('noteExportMenu');
+      const btn = document.getElementById('btnNoteExport');
+      if (menu) menu.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function switchNoteMdExportTab(tab) {
+      const isSource = tab === 'source';
+      const tabR = document.getElementById('noteMdTabRender');
+      const tabS = document.getElementById('noteMdTabSource');
+      const boxR = document.getElementById('noteMdExportRender');
+      const boxS = document.getElementById('noteMdExportSource');
+      if (tabR) tabR.classList.toggle('active', !isSource);
+      if (tabS) tabS.classList.toggle('active', isSource);
+      if (boxR) boxR.style.display = isSource ? 'none' : '';
+      if (boxS) boxS.style.display = isSource ? '' : 'none';
+    }
+
+    function closeNoteMdExportModal() {
+      const modal = document.getElementById('noteMdExportModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    async function copyNoteExportMarkdown() {
+      const md = (_noteMdExportPayload && _noteMdExportPayload.markdown) || (document.getElementById('noteMdExportSource')?.value || '');
+      if (!md) return;
+      try {
+        await navigator.clipboard.writeText(md);
+        showToast('已复制 Markdown 源码到剪贴板', '', null, 'success');
+      } catch (_) {
+        const ta = document.getElementById('noteMdExportSource');
+        if (ta) {
+          switchNoteMdExportTab('source');
+          ta.select();
+          try { document.execCommand('copy'); showToast('已复制 Markdown 源码', '', null, 'success'); } catch (__) {}
+        }
+      }
+    }
+
+    async function downloadNoteExportMd(mode = 'md') {
+      const payload = _noteMdExportPayload;
+      if (!payload) return;
+      try {
+        const res = await fetch('/api/notes/export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...payload.requestBody, format: mode === 'md-zip' ? 'md-zip' : 'md' }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const fileName = mode === 'md-zip' ? (payload.zipFileName || 'note.zip') : (payload.fileName || 'note.md');
+        triggerBlobDownload(blob, fileName);
+        showToast(`已导出 ${fileName}`, '', null, 'success');
+      } catch (err) {
+        showToast(`导出 Markdown 失败: ${err.message}`);
+      }
+    }
+
+    async function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ''));
+        fr.onerror = () => reject(new Error('读取图片失败'));
+        fr.readAsDataURL(blob);
+      });
+    }
+
+    async function exportRichNoteAsImage(title, html, updatedAtText) {
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-99999px;top:0;width:840px;background:#ffffff;color:#1f2328;padding:40px 48px;box-sizing:border-box;font-family:"Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;line-height:1.75;font-size:15px;';
+      host.innerHTML = `
+        <div style="border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px;">
+          <div style="font-size:28px;font-weight:700;line-height:1.35;color:#111827;">${escapeHtml(title || '无标题笔记')}</div>
+          ${updatedAtText ? `<div style="font-size:12px;color:#6b7280;margin-top:8px;">更新时间：${escapeHtml(updatedAtText)}</div>` : ''}
+        </div>
+        <div class="note-export-img-body">${hydrateNoteHtmlForEditor(html || '', state.notes.selectedGuid || '')}</div>
+        <div style="margin-top:28px;padding-top:12px;border-top:1px solid #f1f5f9;font-size:11px;color:#9ca3af;text-align:right;">由 vivo 轻连 · 原子笔记导出</div>
+      `;
+      host.querySelectorAll('.vnote-img-actions, .vnote-img-badge, [data-vnote-trailing-pad="1"]').forEach((el) => el.remove());
+      host.querySelectorAll('audio').forEach((el) => {
+        const p = document.createElement('div');
+        p.style.cssText = 'font-size:13px;color:#4b5563;';
+        p.textContent = '[音频附件]';
+        el.replaceWith(p);
+      });
+      // Inline light-mode styles for common rich elements inside SVG foreignObject
+      host.querySelectorAll('h1').forEach((el) => { el.style.cssText += 'font-size:24px;font-weight:700;margin:16px 0 8px;'; });
+      host.querySelectorAll('h2').forEach((el) => { el.style.cssText += 'font-size:20px;font-weight:700;margin:14px 0 7px;'; });
+      host.querySelectorAll('h3').forEach((el) => { el.style.cssText += 'font-size:17px;font-weight:700;margin:12px 0 6px;'; });
+      host.querySelectorAll('p').forEach((el) => { el.style.margin = '0 0 8px'; });
+      host.querySelectorAll('blockquote').forEach((el) => { el.style.cssText += 'margin:10px 0;padding:8px 14px;border-left:4px solid #3b82f6;background:#f3f6fa;color:#374151;border-radius:0 8px 8px 0;'; });
+      host.querySelectorAll('pre').forEach((el) => { el.style.cssText += 'margin:10px 0;padding:12px 14px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;font-family:Consolas,monospace;font-size:13px;white-space:pre-wrap;'; });
+      host.querySelectorAll('code').forEach((el) => { if (el.parentElement && el.parentElement.tagName.toLowerCase() !== 'pre') el.style.cssText += 'background:#f1f5f9;padding:1px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:0.9em;'; });
+      host.querySelectorAll('table, vnote-table').forEach((el) => { el.style.cssText += 'border-collapse:collapse;width:100%;margin:10px 0;display:table;'; });
+      host.querySelectorAll('th, td, table-td').forEach((el) => { el.style.cssText += 'border:1px solid #cbd5e1;padding:7px 10px;text-align:left;'; });
+      host.querySelectorAll('th').forEach((el) => { el.style.background = '#eef2f7'; el.style.fontWeight = '600'; });
+      host.querySelectorAll('vnote-mark').forEach((el) => { el.style.cssText += 'background:#fff3a8;padding:1px 4px;border-radius:3px;'; });
+      host.querySelectorAll('todo-item').forEach((el) => {
+        const done = String(el.getAttribute('done') || '').toLowerCase() === 'true';
+        el.style.cssText += 'display:flex;align-items:flex-start;gap:8px;margin:4px 0;' + (done ? 'color:#6b7280;text-decoration:line-through;' : '');
+        const box = el.querySelector('.vnote-todo-box');
+        if (box) box.outerHTML = `<span style="display:inline-block;min-width:16px;font-weight:700;color:${done ? '#16a34a' : '#2563eb'};">${done ? '☑' : '☐'}</span>`;
+      });
+      host.querySelectorAll('vnote-divider').forEach((el) => {
+        el.style.cssText += 'display:block;border-top:1px solid #cbd5e1;margin:14px 0;';
+        el.innerHTML = '';
+      });
+      host.querySelectorAll('img').forEach((im) => {
+        im.style.maxWidth = '100%';
+        im.style.height = 'auto';
+        im.style.borderRadius = '10px';
+        im.style.display = 'block';
+        im.style.margin = '8px 0';
+        im.removeAttribute('loading');
+        im.removeAttribute('onerror');
+      });
+
+      document.body.appendChild(host);
+      try {
+        // Inline every image as data: URL so foreignObject canvas never taints
+        const imgs = Array.from(host.querySelectorAll('img'));
+        for (const im of imgs) {
+          const src = im.getAttribute('data-note-img-src') || im.getAttribute('src') || '';
+          if (!src || src.startsWith('data:')) continue;
+          try {
+            const resp = await fetch(src);
+            if (!resp.ok) continue;
+            const b = await resp.blob();
+            im.setAttribute('src', await blobToDataUrl(b));
+          } catch (_) {}
+        }
+
+        const width = 840;
+        const height = Math.max(240, Math.ceil(host.scrollHeight));
+        const maxCanvasPx = 14000;
+        const scale = height * 2 > maxCanvasPx ? Math.max(1, maxCanvasPx / height) : 2;
+        const xhtml = new XMLSerializer().serializeToString(host);
+        const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${xhtml}</div></foreignObject></svg>`;
+        const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`;
+
+        const imgEl = await loadNoteImageElement(svgUrl);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.scale(scale, scale);
+        ctx.drawImage(imgEl, 0, 0);
+
+        const pngBlob = await new Promise((resolve, reject) => {
+          canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('生成 PNG 失败'))), 'image/png');
+        });
+        const fileName = `${sanitizeNoteDownloadName(title || 'note', 'note')}.png`;
+        triggerBlobDownload(pngBlob, fileName);
+        showToast(`已导出图片 ${fileName}`, '', null, 'success');
+      } catch (err) {
+        // Fallback: pure 2D canvas text export
+        const text = (host.innerText || title || '').trim();
+        const lines = text.split('\n');
+        const w = 840;
+        const lineH = 26;
+        const h = Math.min(14000, Math.max(240, lines.length * lineH + 80));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#1f2328';
+        ctx.font = '15px "Microsoft YaHei", sans-serif';
+        let y = 48;
+        for (const ln of lines) {
+          if (y > h - 30) break;
+          ctx.fillText(ln.slice(0, 62), 40, y);
+          y += lineH;
+        }
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob((b) => (b ? resolve(b) : reject(err)), 'image/png');
+        });
+        const fileName = `${sanitizeNoteDownloadName(title || 'note', 'note')}.png`;
+        triggerBlobDownload(blob, fileName);
+        showToast(`已导出图片 ${fileName}（纯文本降级渲染）`, '', null, 'success');
+      } finally {
+        host.remove();
+      }
+    }
+
+    async function exportCurrentNote(format) {
+      const cur = state.notes.currentNote;
+      const isHandwrite = Boolean(cur && (cur.isHandwrite || Number(cur.type) === 100));
+      const title = (document.getElementById('noteTitleInput')?.value || (cur && (cur.title || cur.titleText)) || '').trim() || '无标题笔记';
+      const ts = cur ? Number(cur.updateTime || cur.contentUpdateTime || cur.createTime || 0) : 0;
+      const updatedAt = ts ? new Date(ts).toLocaleString() : '';
+      const guid = state.notes.selectedGuid || (cur && cur.guid) || '';
+      const html = isHandwrite ? '' : getActiveNoteVnoteHtml();
+      const requestBody = {
+        guid,
+        title,
+        content: html,
+        updatedAt,
+        isHandwrite,
+        plainText: (cur && cur.plainText) || '',
+      };
+
+      if (format === 'image') {
+        if (isHandwrite) {
+          await downloadHandwritingPages('png');
+          return;
+        }
+        await exportRichNoteAsImage(title, html, updatedAt);
+        return;
+      }
+
+      if (format === 'md') {
+        try {
+          const res = await api('/api/notes/export', 'POST', { ...requestBody, format: 'md-preview' });
+          _noteMdExportPayload = {
+            requestBody,
+            markdown: res.markdown || '',
+            fileName: res.fileName || `${sanitizeNoteDownloadName(title, 'note')}.md`,
+            zipFileName: res.zipFileName || `${sanitizeNoteDownloadName(title, 'note')}.zip`,
+          };
+          const renderBox = document.getElementById('noteMdExportRender');
+          const srcBox = document.getElementById('noteMdExportSource');
+          const hint = document.getElementById('noteMdExportHint');
+          const zipBtn = document.getElementById('btnExportMdZip');
+          if (renderBox) renderBox.innerHTML = hydrateNoteHtmlForEditor(res.renderedHtml || markdownToNoteHtml(res.markdown || ''), guid);
+          if (srcBox) srcBox.value = res.markdown || '';
+          if (hint) {
+            hint.textContent = res.hasAttachments
+              ? `检测到 ${res.attachmentCount} 个图片/附件资源，建议导出为「含附件 .zip」以离线保留全部资源。`
+              : '纯文本/Markdown 笔记，可直接导出 .md 文件或复制源码。';
+          }
+          if (zipBtn) zipBtn.style.display = res.hasAttachments ? '' : 'none';
+          switchNoteMdExportTab('render');
+          const modal = document.getElementById('noteMdExportModal');
+          if (modal) modal.classList.add('open');
+        } catch (err) {
+          showToast(`生成 Markdown 预览失败: ${err.message}`);
+        }
+        return;
+      }
+
+      if (format === 'txt' || format === 'docx') {
+        try {
+          const res = await fetch('/api/notes/export', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...requestBody, format }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const ext = format === 'docx' ? 'docx' : 'txt';
+          const fileName = `${sanitizeNoteDownloadName(title, 'note')}.${ext}`;
+          triggerBlobDownload(blob, fileName);
+          showToast(`已导出 ${fileName}`, '', null, 'success');
+        } catch (err) {
+          showToast(`导出 ${format.toUpperCase()} 失败: ${err.message}`);
+        }
+      }
     }
 
     function getMaxNoteHdwZoom() {
@@ -7473,8 +8457,12 @@
     async function renderHandwritingNote(note) {
       const viewer = document.getElementById('noteHdwViewer');
       const editor = document.getElementById('noteEditorBody');
+      const mdPane = document.getElementById('noteMarkdownPane');
       const fmtBar = document.getElementById('noteFormatBar');
+      state.notes.editorMode = 'rich';
+      updateNoteModeButtons();
       if (editor) editor.style.display = 'none';
+      if (mdPane) mdPane.style.display = 'none';
       if (fmtBar) fmtBar.style.display = 'none';
       if (!viewer) return;
       state.notes.hdwData = null;
@@ -7526,11 +8514,116 @@
       }
     }
 
+    function setupNoteMarkdownShortcuts(editor) {
+      if (!editor || editor.dataset.vnMdShortcutsInit) return;
+      editor.dataset.vnMdShortcutsInit = '1';
+      editor.addEventListener('keydown', (e) => {
+        if (state.notes.editorMode !== 'rich') return;
+        if (editor.getAttribute('contenteditable') === 'false') return;
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+        let node = sel.anchorNode;
+        let block = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+        while (block && block !== editor && block.parentElement !== editor) {
+          block = block.parentElement;
+        }
+        if (!block || block === editor) return;
+        const bTag = block.tagName ? block.tagName.toLowerCase() : '';
+        if (bTag !== 'p' && bTag !== 'div') return;
+        const text = String(block.textContent || '').replace(/\u200B/g, '');
+
+        if (e.key === ' ') {
+          const hm = text.match(/^(#{1,6})$/);
+          if (hm) {
+            e.preventDefault();
+            const h = document.createElement(`h${hm[1].length}`);
+            h.innerHTML = '<br class="vnote-empty-br" data-vnote-helper="1">';
+            block.replaceWith(h);
+            placeCaretInNoteParagraph(editor, h, false);
+            updateNoteDirtyIndicator();
+            return;
+          }
+          if (text === '>') {
+            e.preventDefault();
+            const bq = document.createElement('blockquote');
+            const p = createNoteEmptyParagraph(false);
+            bq.appendChild(p);
+            block.replaceWith(bq);
+            placeCaretInNoteParagraph(editor, p, false);
+            updateNoteDirtyIndicator();
+            return;
+          }
+          if (text === '[]' || text === '[ ]' || text === '[x]' || text === '[X]' || text === '- []' || text === '- [ ]' || text === '- [x]' || text === '- [X]') {
+            e.preventDefault();
+            const done = /x/i.test(text);
+            const todo = document.createElement('vnote-todo');
+            const item = document.createElement('todo-item');
+            item.setAttribute('done', done ? 'true' : 'false');
+            item.innerHTML = '<span style="font-size:16px;"></span>';
+            todo.appendChild(item);
+            block.replaceWith(todo);
+            editor.innerHTML = hydrateNoteHtmlForEditor(serializeEditorHtmlToVnote(editor), state.notes.selectedGuid || '');
+            const allTodoItems = editor.querySelectorAll('todo-item');
+            const lastItem = allTodoItems[allTodoItems.length - 1];
+            if (lastItem) {
+              const span = lastItem.querySelector('span:not(.vnote-todo-box)') || lastItem;
+              placeCaretInNoteParagraph(editor, span, true);
+            }
+            updateNoteDirtyIndicator();
+            return;
+          }
+          if (text === '-' || text === '*') {
+            e.preventDefault();
+            const ul = document.createElement('ul');
+            const li = document.createElement('li');
+            li.innerHTML = '<br>';
+            ul.appendChild(li);
+            block.replaceWith(ul);
+            placeCaretInNoteParagraph(editor, li, false);
+            updateNoteDirtyIndicator();
+            return;
+          }
+          if (/^1\.$/.test(text)) {
+            e.preventDefault();
+            const ol = document.createElement('ol');
+            const li = document.createElement('li');
+            li.innerHTML = '<br>';
+            ol.appendChild(li);
+            block.replaceWith(ol);
+            placeCaretInNoteParagraph(editor, li, false);
+            updateNoteDirtyIndicator();
+            return;
+          }
+        } else if (e.key === 'Enter' && /^(---|[*]{3}|_{3})$/.test(text.trim())) {
+          e.preventDefault();
+          const div = document.createElement('vnote-divider');
+          div.setAttribute('size', '1');
+          div.setAttribute('text', 'null');
+          div.setAttribute('type', 'line');
+          div.setAttribute('vcolor', 'black');
+          const pAfter = createNoteEmptyParagraph(false);
+          block.replaceWith(div);
+          div.after(pAfter);
+          editor.innerHTML = hydrateNoteHtmlForEditor(serializeEditorHtmlToVnote(editor), state.notes.selectedGuid || '');
+          const divs = editor.querySelectorAll('vnote-divider');
+          const lastDiv = divs[divs.length - 1];
+          if (lastDiv && lastDiv.nextElementSibling) {
+            placeCaretInNoteParagraph(editor, lastDiv.nextElementSibling, false);
+          }
+          updateNoteDirtyIndicator();
+        }
+      });
+    }
+
     function showRichNoteEditor() {
       const viewer = document.getElementById('noteHdwViewer');
       const editor = document.getElementById('noteEditorBody');
+      const mdPane = document.getElementById('noteMarkdownPane');
       const fmtBar = document.getElementById('noteFormatBar');
+      state.notes.editorMode = 'rich';
+      updateNoteModeButtons();
       if (viewer) { viewer.classList.remove('on'); viewer.innerHTML = ''; }
+      if (mdPane) mdPane.style.display = 'none';
       if (editor) {
         editor.style.display = '';
         if (!editor.dataset.vnEnterInit) {
@@ -7539,6 +8632,7 @@
             try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (_) {}
           });
         }
+        setupNoteMarkdownShortcuts(editor);
       }
       if (fmtBar) fmtBar.style.display = '';
     }
@@ -7682,7 +8776,7 @@
       if (!editor || editor.getAttribute('contenteditable') === 'false') return null;
       const title = (document.getElementById('noteTitleInput')?.value || '').trim();
       const noteBookGuid = document.getElementById('noteBookSelect')?.value || '';
-      const content = serializeEditorHtmlToVnote(editor);
+      const content = getActiveNoteVnoteHtml();
       return {
         guid: String(state.notes.selectedGuid || ''),
         title,
@@ -7845,8 +8939,7 @@
         return false;
       }
       const title = (document.getElementById('noteTitleInput').value || '').trim();
-      const editor = document.getElementById('noteEditorBody');
-      const content = serializeEditorHtmlToVnote(editor);
+      const content = getActiveNoteVnoteHtml();
       const noteBookGuid = document.getElementById('noteBookSelect')?.value || '';
       try {
         const res = await api('/api/notes/save', 'POST', {
@@ -7894,6 +8987,18 @@
         ? res.media
         : (res && res.data && res.data.mediaUrl ? [{ url: res.data.mediaUrl }] : []);
       const docText = (res && res.docText) || (res && res.data && res.data.docText) || '';
+      if (state.notes.editorMode === 'markdown') {
+        const chunks = [];
+        for (const m of mediaList) {
+          const mediaUrl = m.url || (m.mediaId ? `/api/notes/media/${m.mediaId}` : '');
+          if (!mediaUrl) continue;
+          chunks.push(`![${m.fileName || action}](${mediaUrl})`);
+        }
+        if (docText) chunks.push(String(docText));
+        if (!chunks.length) return false;
+        noteMdInsertBlock(chunks.join('\n\n'));
+        return true;
+      }
       const editor = document.getElementById('noteEditorBody');
       if (!editor || (!mediaList.length && !docText)) return false;
 
@@ -9797,6 +10902,10 @@
       if (driverBtn) {
         driverBtn.style.display = cam.driverChecked && !cam.driverInstalled ? 'inline-block' : 'none';
       }
+      const uninstallDriverBtn = document.getElementById('camUninstallDriverBtn');
+      if (uninstallDriverBtn) {
+        uninstallDriverBtn.style.display = cam.driverChecked && cam.driverInstalled ? 'inline-block' : 'none';
+      }
 
       const runBadge = document.getElementById('camRunBadge');
       const toggleBtn = document.getElementById('btnCameraToggle');
@@ -10054,6 +11163,29 @@
       }
     }
 
+    async function uninstallCameraDriver() {
+      if (typeof confirm === 'function' && !confirm('确定取消注册「vivo办公套件摄像头」虚拟摄像头驱动吗？取消后 OBS/腾讯会议/微信将无法识别该虚拟摄像头。')) {
+        return;
+      }
+      const btn = document.getElementById('camUninstallDriverBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '取消注册中...'; }
+      try {
+        stopCameraPreviewStream();
+        const res = await api('/api/camera/uninstall-driver', 'POST', {});
+        if (res && res.cameraShare) state.features.cameraShare = res.cameraShare;
+        renderCameraPage();
+        if (res && res.driver && !res.driver.installed) {
+          showToast('已取消注册虚拟摄像头驱动「vivo办公套件摄像头」', '', null, 'success');
+        } else {
+          showToast('取消注册命令已执行，若仍显示已注册请以管理员权限重试或刷新状态');
+        }
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '取消注册驱动'; }
+      }
+    }
+
     async function resetCameraEffects() {
       try {
         const cam = (state.features && state.features.cameraShare) || {};
@@ -10282,8 +11414,17 @@
         if (e.key === 'Escape') {
           const lb = document.getElementById('noteMediaLightbox');
           if (lb && lb.classList.contains('open')) closeNoteLightbox();
+          closeNoteMdExportModal();
+          closeNoteExportMenu();
         }
       });
+
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('click', (e) => {
+          const wrap = document.getElementById('noteExportWrap');
+          if (wrap && !wrap.contains(e.target)) closeNoteExportMenu();
+        });
+      }
 
       window.addEventListener('beforeunload', (e) => {
         if (isCurrentNoteDirty()) {

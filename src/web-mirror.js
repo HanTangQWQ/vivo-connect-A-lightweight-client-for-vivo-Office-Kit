@@ -3,7 +3,12 @@
 const crypto = require('crypto');
 const { SimpleWebSocket } = require('./ws-client');
 const { extractH264Nalus, buildAvcCodecString, AdbMirrorSession } = require('./adb-mirror');
-const { ScrcpyMirrorSession, resolveScrcpyServerPath } = require('./scrcpy-mirror');
+const {
+  ScrcpyMirrorSession,
+  resolveScrcpyServerPath,
+  listScrcpyApps,
+  getAdbForegroundApp,
+} = require('./scrcpy-mirror');
 
 const MIRROR_QUALITY_PRESETS = {
   0: { quality: 0, label: '流畅 (480P)', imageQuality: 0, maxSize: 1080, adbMaxSize: 960, adbBitRate: 4000000 },
@@ -189,6 +194,8 @@ class WebMirrorManager {
     this.sessions = new Map();
     this.pendingViewers = new Map();
     this._onStateChange = null;
+    this._subSeq = 0;
+    this._appsCache = new Map(); // serial -> { fetchedAt, apps }
   }
 
   _resolveSlot(connector, explicitSlot = '') {
@@ -494,6 +501,12 @@ class WebMirrorManager {
       onAudioFrame: (pcmBuf) => {
         this._pushAudioPayload(session, pcmBuf);
       },
+      onRequestScreenOn: () => {
+        if (!session.running || !session.screenOff) return;
+        this.setScreenOff(effectiveSlot, false).catch((err) => {
+          onLog('warn', `实体电源键唤醒同步失败 (${effectiveSlot}): ${err.message}`);
+        });
+      },
       onLog,
       onExit: (reason) => {
         if (!session.running) return;
@@ -692,6 +705,10 @@ class WebMirrorManager {
       });
       controlWs = ctrlConn.ws;
       onLog('info', `CLIENT_CONTROL 通道已连接 (${effectiveSlot}): ${ctrlConn.url} (protocol=${controlWs.protocol || 'v1.hc.vivo.com.cn'})`);
+      controlWs.on('message', (ctrlMsg) => {
+        if (!session.running || typeof ctrlMsg !== 'string') return;
+        this._handleDeviceControlTextMessage(session, ctrlMsg);
+      });
     } catch (ctrlErr) {
       onLog('warn', `控制信道 /mirror/control 建立失败 (${ctrlErr.message})，仅视频流模式运行`);
     }
@@ -762,6 +779,10 @@ class WebMirrorManager {
           } catch (_) {
             // ignore malformed DEVICE_INFO
           }
+        } else if (msg && msg.startsWith('BG_CAST:')) {
+          this._handleBgCastMessage(session, msg);
+        } else if (msg && msg.startsWith('PHONE_SCREENSHOT_NOTIFY:')) {
+          this._handleDeviceControlTextMessage(session, msg);
         } else if (msg && session._loggedTextCount < 5) {
           session._loggedTextCount += 1;
           onLog('info', `投屏通道文本消息 (${effectiveSlot}): ${msg.slice(0, 200)}`);
@@ -948,6 +969,8 @@ class WebMirrorManager {
         source: 'adb',
         quality: session.quality,
         fps: session.targetFps,
+        screenOff: Boolean(session.screenOff),
+        screenOffMode: session.screenOffMode || '',
         audioOutput: session.audioOutput,
         deviceName: session.deviceName,
         width: session.width,
@@ -1038,24 +1061,44 @@ class WebMirrorManager {
     }
     const next = Boolean(enabled);
     if (session.source === 'adb' && session.adbSession) {
-      const res = await session.adbSession.setScreenOff(next);
-      session.screenOff = Boolean(res.screenOff);
-      session.screenOffMode = res.mode || '';
-      this._broadcastJson(session, {
-        type: 'meta',
-        slot: effectiveSlot,
-        source: 'adb',
-        quality: session.quality,
-        fps: session.targetFps,
-        screenOff: session.screenOff,
-        screenOffMode: session.screenOffMode,
-        deviceName: session.deviceName,
-        width: session.width,
-        height: session.height,
-        codec: session.codec,
-      });
-      if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
-      return this.getStatus();
+      session._pendingScreenOff = next;
+      const seq = (session._screenOffSeq || 0) + 1;
+      session._screenOffSeq = seq;
+      const runToggle = async () => {
+        if (!session.running || !session.adbSession) {
+          if (session._screenOffSeq === seq) delete session._pendingScreenOff;
+          return this.getStatus();
+        }
+        try {
+          const res = await session.adbSession.setScreenOff(next);
+          session.screenOff = Boolean(res.screenOff);
+          session.screenOffMode = res.mode || '';
+          if (session._screenOffSeq === seq) delete session._pendingScreenOff;
+          this._broadcastJson(session, {
+            type: 'meta',
+            slot: effectiveSlot,
+            source: 'adb',
+            quality: session.quality,
+            fps: session.targetFps,
+            screenOff: session.screenOff,
+            screenOffMode: session.screenOffMode,
+            audioOutput: session.audioOutput || 'phone',
+            deviceName: session.deviceName,
+            width: session.width,
+            height: session.height,
+            codec: session.codec,
+          });
+          if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
+          return this.getStatus();
+        } catch (err) {
+          if (session._screenOffSeq === seq) delete session._pendingScreenOff;
+          throw err;
+        }
+      };
+      const prevChain = session._screenOffChain || Promise.resolve();
+      const nextChain = prevChain.catch(() => {}).then(runToggle);
+      session._screenOffChain = nextChain;
+      return nextChain;
     }
 
     session.screenOff = next;
@@ -1146,11 +1189,23 @@ class WebMirrorManager {
               width: session.width,
               height: session.height,
               codec: session.codec,
+              isSubWindow: Boolean(session.isSubWindow),
+              parentSlot: session.parentSlot || '',
+              appPackageName: session.appPackageName || '',
+              appName: session.appName || '',
             }),
             'utf8'
           )
         )
       );
+      if (session.bgCast) {
+        socket.write(
+          buildWsServerFrame(
+            0x1,
+            Buffer.from(JSON.stringify({ type: 'bg_cast', ...session.bgCast }), 'utf8')
+          )
+        );
+      }
       if (session.lastKeyFrame) {
         socket.write(buildWsServerFrame(0x2, session.lastKeyFrame));
       }
@@ -1220,6 +1275,23 @@ class WebMirrorManager {
               });
               return;
             }
+            if (cmd && cmd.type === 'phone_screenshot') {
+              this.triggerPhoneScreenshot(effectiveSlot).catch((err) => {
+                const s = this.sessions.get(effectiveSlot);
+                if (s && typeof s._onLog === 'function') {
+                  s._onLog('warn', `触发手机截屏失败 (${effectiveSlot}): ${err.message}`);
+                }
+                if (s) {
+                  this._broadcastJson(s, {
+                    type: 'screenshot_result',
+                    ok: false,
+                    target: 'phone',
+                    message: err.message || '手机截屏失败',
+                  });
+                }
+              });
+              return;
+            }
             this.sendControl(effectiveSlot, cmd);
           } catch (_) {
             // ignore malformed JSON
@@ -1238,12 +1310,158 @@ class WebMirrorManager {
     socket.on('error', removeSock);
   }
 
+  _handleBgCastMessage(session, msg) {
+    const text = String(msg || '');
+    if (!text.startsWith('BG_CAST:')) return false;
+    let info = null;
+    try {
+      info = JSON.parse(text.slice('BG_CAST:'.length).trim());
+    } catch (_) {
+      return false;
+    }
+    if (!info || typeof info !== 'object') return false;
+    const appPackageName = String(info.appPackageName || '').trim();
+    const appName = String(info.appName || '').trim();
+    const isCanShowAppName = Boolean(info.isCanShowAppName);
+    const appBgCastType = Number(info.appBgCastType !== undefined ? info.appBgCastType : 0);
+    const isEnterPrivacyPage = Boolean(info.isEnterPrivacyPage);
+    // AppBgCastType: 0/1 supported, 2 = NOT_SUPPORTED_APP_SCREEN
+    const canOpenSubWindow = Boolean(
+      appPackageName &&
+      appPackageName !== 'mirror' &&
+      appBgCastType !== 2 &&
+      !isEnterPrivacyPage
+    );
+    const bgCast = {
+      appName,
+      appPackageName,
+      isCanShowAppName,
+      appBgCastType,
+      isEnterPrivacyPage,
+      sessionId: info.sessionId !== undefined ? Number(info.sessionId) : 0,
+      subSessionIds: Array.isArray(info.subSessionIds) ? info.subSessionIds : [],
+      subSessionInfoMap: info.subSessionInfoMap && typeof info.subSessionInfoMap === 'object' ? info.subSessionInfoMap : null,
+      canOpenSubWindow,
+      updatedAt: Date.now(),
+    };
+    session.bgCast = bgCast;
+    this._broadcastJson(session, { type: 'bg_cast', ...bgCast });
+
+    // Update active child sub-window titles if device reports upperAppName changes
+    if (bgCast.subSessionInfoMap) {
+      for (const [, sub] of this.sessions.entries()) {
+        if (!sub || !sub.running || !sub.isSubWindow || sub.parentSlot !== session.slot) continue;
+        const subMeta = bgCast.subSessionInfoMap[String(sub.sessionId)] || bgCast.subSessionInfoMap[sub.winId];
+        if (subMeta && typeof subMeta === 'object' && subMeta.upperAppName) {
+          const nextName = String(subMeta.upperAppName).trim();
+          if (nextName && nextName !== sub.deviceName) {
+            sub.deviceName = nextName;
+            sub.appName = nextName;
+            if (subMeta.upperAppPackageName) sub.appPackageName = String(subMeta.upperAppPackageName);
+            this._broadcastJson(sub, {
+              type: 'meta',
+              slot: sub.slot,
+              source: sub.source,
+              quality: sub.quality,
+              fps: sub.targetFps,
+              deviceName: sub.deviceName,
+              width: sub.width,
+              height: sub.height,
+              codec: sub.codec,
+              isSubWindow: true,
+              parentSlot: sub.parentSlot,
+              appPackageName: sub.appPackageName,
+              appName: sub.appName,
+            });
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  _handleDeviceControlTextMessage(session, msg) {
+    const text = String(msg || '');
+    if (text.startsWith('BG_CAST:')) {
+      return this._handleBgCastMessage(session, text);
+    }
+    if (!text.startsWith('PHONE_SCREENSHOT_NOTIFY:')) return false;
+    const raw = text.slice('PHONE_SCREENSHOT_NOTIFY:'.length).trim().toLowerCase();
+    const ok = raw === 'success' || raw.includes('"success"') || raw.includes('ok');
+    if (typeof session._onLog === 'function') {
+      session._onLog(ok ? 'info' : 'warn', `手机截屏结果 (${session.slot}): ${raw || (ok ? 'success' : 'fail')}`);
+    }
+    this._broadcastJson(session, {
+      type: 'screenshot_result',
+      ok,
+      target: 'phone',
+      message: ok ? '手机截屏成功，已保存至手机相册' : '手机截屏失败，请检查手机端状态',
+    });
+    return true;
+  }
+
+  async triggerPhoneScreenshot(slot) {
+    const effectiveSlot = String(slot || '').trim() || 'phone';
+    const session = this.sessions.get(effectiveSlot);
+    if (!session || !session.running) {
+      throw new Error('当前设备未开启投屏');
+    }
+    if (session.source === 'adb' && session.adbSession) {
+      if (typeof session.adbSession.takePhoneScreenshot !== 'function') {
+        throw new Error('当前 ADB 会话不支持触发手机截屏');
+      }
+      await session.adbSession.takePhoneScreenshot();
+      this._broadcastJson(session, {
+        type: 'screenshot_result',
+        ok: true,
+        target: 'phone',
+        message: '已触发手机截屏，已保存至手机相册',
+      });
+      return { ok: true, source: 'adb' };
+    }
+    if (!session.controlWs || session.controlWs.readyState !== 1) {
+      throw new Error('控制通道未就绪，无法触发手机截屏');
+    }
+    const payload = { sessionId: session.sessionId || 0 };
+    session.controlWs.send(`PHONE_SCREENSHOT:${JSON.stringify(payload)}`);
+    if (typeof session._onLog === 'function') {
+      session._onLog('info', `已发送手机截屏指令 (${effectiveSlot})`);
+    }
+    return { ok: true, source: '10381' };
+  }
+
   sendControl(slot, cmd) {
     if (!cmd || typeof cmd !== 'object') return false;
     const effectiveSlot = String(slot || '').trim() || 'phone';
     const session = this.sessions.get(effectiveSlot);
     if (!session || !session.running) return false;
+    if (cmd.type === 'phone_screenshot') {
+      this.triggerPhoneScreenshot(effectiveSlot).catch((err) => {
+        if (typeof session._onLog === 'function') {
+          session._onLog('warn', `触发手机截屏失败 (${effectiveSlot}): ${err.message}`);
+        }
+        this._broadcastJson(session, {
+          type: 'screenshot_result',
+          ok: false,
+          target: 'phone',
+          message: err.message || '手机截屏失败',
+        });
+      });
+      return true;
+    }
     if (session.source === 'adb' && session.adbSession) {
+      if (cmd.type === 'keycode' && Number(cmd.keycode) === 26) {
+        if ((Number(cmd.action) || 0) === 0) {
+          const currentTarget =
+            session._pendingScreenOff !== undefined ? session._pendingScreenOff : Boolean(session.screenOff);
+          this.setScreenOff(effectiveSlot, !currentTarget).catch((err) => {
+            if (typeof session._onLog === 'function') {
+              session._onLog('warn', `切换熄屏状态失败 (${effectiveSlot}): ${err.message}`);
+            }
+          });
+        }
+        return true;
+      }
       return session.adbSession.sendControl(cmd);
     }
     if (!session.controlWs || session.controlWs.readyState !== 1) return false;
@@ -1317,9 +1535,375 @@ class WebMirrorManager {
     return false;
   }
 
+  async listLaunchableApps(slot, { adbManager = null } = {}) {
+    const effectiveSlot = String(slot || '').trim() || 'phone';
+    const session = this.sessions.get(effectiveSlot);
+    const parentSlot = session && session.isSubWindow ? session.parentSlot : effectiveSlot;
+    const parent = this.sessions.get(parentSlot) || session;
+    const source = parent ? parent.source || '10381' : '10381';
+    const bgCast = parent && parent.bgCast ? parent.bgCast : null;
+
+    let apps = [];
+    let fgPkg = '';
+    const effectiveAdbMgr = adbManager || (parent && parent.adbManager) || null;
+    let serial = (parent && parent.adbSerial) || '';
+    if (!serial && effectiveAdbMgr && typeof effectiveAdbMgr.listDevices === 'function') {
+      try {
+        const devices = await effectiveAdbMgr.listDevices();
+        const snap = parent && parent.connector && typeof parent.connector.getSnapshot === 'function'
+          ? parent.connector.getSnapshot()
+          : {};
+        const matched = effectiveAdbMgr.findMatchingDevice(devices, {
+          slot: parentSlot,
+          ip: snap.ip || '',
+          model: snap.deviceInfo && snap.deviceInfo.mobileDeviceName,
+          product: snap.deviceInfo && snap.deviceInfo.product,
+        });
+        if (matched && matched.serial) serial = matched.serial;
+      } catch (_) {}
+    }
+
+    if (effectiveAdbMgr && serial) {
+      const cached = this._appsCache.get(serial);
+      if (cached && Date.now() - cached.fetchedAt < 30000 && cached.apps.length > 0) {
+        apps = cached.apps;
+      } else {
+        try {
+          apps = await listScrcpyApps(effectiveAdbMgr, serial);
+          if (apps.length > 0) {
+            this._appsCache.set(serial, { fetchedAt: Date.now(), apps });
+          }
+        } catch (_) {}
+      }
+      fgPkg = await getAdbForegroundApp(effectiveAdbMgr, serial).catch(() => '');
+    }
+
+    let foreground = null;
+    if (fgPkg) {
+      const hit = apps.find((a) => a.packageName === fgPkg);
+      foreground = { packageName: fgPkg, name: (hit && hit.name) || fgPkg };
+    } else if (bgCast && bgCast.canOpenSubWindow && bgCast.appPackageName) {
+      foreground = { packageName: bgCast.appPackageName, name: bgCast.appName || bgCast.appPackageName };
+    }
+
+    return {
+      source,
+      slot: parentSlot,
+      hasAdb: Boolean(effectiveAdbMgr && serial),
+      foreground,
+      bgCast,
+      apps,
+    };
+  }
+
+  async openSubWindow(
+    parentSlot,
+    {
+      packageName = '',
+      appName = '',
+      adbManager = null,
+      onLog = () => {},
+      onStateChange = () => {},
+    } = {}
+  ) {
+    const cleanParent = String(parentSlot || '').trim() || 'phone';
+    const parent = this.sessions.get(cleanParent);
+    if (!parent || !parent.running) {
+      throw new Error('请先开启主投屏窗口后再新建应用窗口');
+    }
+    this._subSeq += 1;
+    const subSlot = `${cleanParent}::app::${this._subSeq}`;
+    const winId = String(100 + this._subSeq);
+    const preset = MIRROR_QUALITY_PRESETS[parent.quality] || MIRROR_QUALITY_PRESETS[2];
+    const logFn = typeof onLog === 'function' ? onLog : (parent._onLog || (() => {}));
+    const stateFn = typeof onStateChange === 'function' ? onStateChange : (this._onStateChange || (() => {}));
+
+    // Branch A: ADB low-latency virtual display via scrcpy-server new_display + TYPE_START_APP
+    if (parent.source === 'adb') {
+      const effectiveAdbMgr = adbManager || parent.adbManager;
+      const serial = parent.adbSerial || (parent.adbSession && parent.adbSession.serial) || '';
+      if (!effectiveAdbMgr || !serial) {
+        throw new Error('ADB 连接未就绪，无法创建应用虚拟屏窗口');
+      }
+      let targetPkg = String(packageName || '').trim();
+      if (!targetPkg) {
+        targetPkg = await getAdbForegroundApp(effectiveAdbMgr, serial).catch(() => '');
+      }
+      if (!targetPkg) {
+        throw new Error('未检测到当前前台应用，请在下拉列表中选择要打开的应用');
+      }
+      let targetName = String(appName || '').trim();
+      if (!targetName) {
+        const cached = this._appsCache.get(serial);
+        const hit = cached && cached.apps.find((a) => a.packageName === targetPkg);
+        targetName = (hit && hit.name) || targetPkg;
+      }
+
+      const subSession = {
+        slot: subSlot,
+        parentSlot: cleanParent,
+        isSubWindow: true,
+        appPackageName: targetPkg,
+        appName: targetName,
+        winId,
+        running: true,
+        source: 'adb',
+        adbEngine: 'scrcpy',
+        quality: parent.quality,
+        targetFps: parent.targetFps,
+        screenOff: false,
+        screenOffMode: '',
+        audioOutput: 'phone',
+        connector: parent.connector,
+        adbManager: effectiveAdbMgr,
+        adbSerial: serial,
+        deviceName: targetName,
+        width: 720,
+        height: 1600,
+        codec: 'avc1.42e01f',
+        sessionId: 0,
+        sps: null,
+        pps: null,
+        lastKeyFrame: null,
+        frameCount: 0,
+        fps: 0,
+        _fpsCounter: 0,
+        _fpsLastAt: Date.now(),
+        _onLog: logFn,
+        videoWs: null,
+        controlWs: null,
+        ownsControlWs: false,
+        adbSession: null,
+        viewers: new Set(),
+      };
+      this._attachPendingViewers(subSession);
+      this.sessions.set(subSlot, subSession);
+
+      const scrcpyPath = resolveScrcpyServerPath();
+      const scrcpySess = new ScrcpyMirrorSession({
+        adbManager: effectiveAdbMgr,
+        serial,
+        slot: subSlot,
+        deviceName: targetName,
+        adbMaxSize: preset.adbMaxSize,
+        adbBitRate: preset.adbBitRate,
+        fps: parent.targetFps,
+        initialWidth: 720,
+        initialHeight: 1600,
+        newDisplay: true,
+        startAppPackage: targetPkg,
+        vdDestroyContent: true,
+        vdSystemDecorations: false,
+        displayImePolicy: 'local',
+        screenOff: false,
+        audioOutput: 'phone',
+        serverPath: scrcpyPath,
+        onMeta: (meta) => {
+          if (!subSession.running) return;
+          if (meta.width) subSession.width = Number(meta.width);
+          if (meta.height) subSession.height = Number(meta.height);
+          if (meta.codec) subSession.codec = String(meta.codec);
+          this._broadcastJson(subSession, {
+            type: 'meta',
+            slot: subSlot,
+            source: 'adb',
+            quality: subSession.quality,
+            fps: subSession.targetFps,
+            deviceName: subSession.deviceName,
+            width: subSession.width,
+            height: subSession.height,
+            codec: subSession.codec,
+            isSubWindow: true,
+            parentSlot: cleanParent,
+            appPackageName: targetPkg,
+            appName: targetName,
+          });
+        },
+        onFrame: (frame) => {
+          if (!subSession.running) return;
+          const { annexB, nalus, sps, pps, hasIdr } = frame;
+          this._pushVideoPayload(subSession, annexB, nalus, sps, pps, hasIdr);
+        },
+        onLog: logFn,
+        onExit: (reason) => {
+          if (!subSession.running) return;
+          subSession.running = false;
+          this.sessions.delete(subSlot);
+          for (const sock of subSession.viewers) {
+            try {
+              if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+            } catch (_) {}
+          }
+          subSession.viewers.clear();
+          logFn('info', `应用子窗口已关闭 (${subSlot}): ${reason}`);
+          stateFn(this.getStatus());
+        },
+      });
+      await scrcpySess.start();
+      subSession.adbSession = scrcpySess;
+      stateFn(this.getStatus());
+      return { ok: true, slot: subSlot, parentSlot: cleanParent, source: 'adb', packageName: targetPkg, appName: targetName, winId };
+    }
+
+    // Branch B: Official WebCodecs 10381 /mirror/app_screens + shared parent controlWs
+    const targetPkg = String(packageName || (parent.bgCast && parent.bgCast.appPackageName) || '').trim();
+    const targetName = String(appName || (parent.bgCast && parent.bgCast.appName) || targetPkg).trim();
+    if (!targetPkg) {
+      throw new Error('请先在手机主屏打开要分窗的应用，再点击「新建窗口打开」');
+    }
+    if (!parent.connector || parent.connector.status !== 'connected') {
+      throw new Error('设备控制连接已断开，无法新建应用窗口');
+    }
+    const snap = parent.connector.getSnapshot();
+    const wsScheme = snap.wsScheme === 'ws' ? 'ws' : 'wss';
+    const mirrorPort = Number(snap.mirrorPort) || 10381;
+    const token = snap.token || '';
+
+    logFn('info', `正在建立 10381 应用子窗口 (${subSlot}): ${targetName} (${targetPkg}) -> /mirror/app_screens`);
+    const appConn = await this._connectDeviceWsWithFallback({
+      ip: snap.ip,
+      port: mirrorPort,
+      path: '/mirror/app_screens',
+      preferredScheme: wsScheme,
+      token,
+      onLog: logFn,
+    });
+    const subVideoWs = appConn.ws;
+
+    const subSession = {
+      slot: subSlot,
+      parentSlot: cleanParent,
+      isSubWindow: true,
+      appPackageName: targetPkg,
+      appName: targetName,
+      winId,
+      running: true,
+      source: '10381',
+      quality: parent.quality,
+      targetFps: parent.targetFps,
+      screenOff: false,
+      screenOffMode: '',
+      connector: parent.connector,
+      adbManager: parent.adbManager,
+      adbSerial: parent.adbSerial,
+      deviceName: targetName,
+      width: 360,
+      height: 800,
+      codec: 'avc1.42e01f',
+      sessionId: 0,
+      sps: null,
+      pps: null,
+      lastKeyFrame: null,
+      frameCount: 0,
+      fps: 0,
+      _fpsCounter: 0,
+      _fpsLastAt: Date.now(),
+      _onLog: logFn,
+      videoWs: subVideoWs,
+      controlWs: parent.controlWs,
+      ownsControlWs: false, // Shared with parent — NEVER close parent controlWs on sub-window close
+      adbSession: null,
+      viewers: new Set(),
+    };
+    this._attachPendingViewers(subSession);
+    this.sessions.set(subSlot, subSession);
+
+    subVideoWs.on('message', (msg) => {
+      if (!subSession.running) return;
+      if (typeof msg === 'string') {
+        if (msg.startsWith('DEVICE_INFO:')) {
+          try {
+            const info = JSON.parse(msg.slice('DEVICE_INFO:'.length).trim());
+            if (info.video_width) subSession.width = Number(info.video_width);
+            if (info.video_height) subSession.height = Number(info.video_height);
+            if (info.sessionId !== undefined) subSession.sessionId = Number(info.sessionId) || 0;
+            this._broadcastJson(subSession, {
+              type: 'device_info',
+              slot: subSlot,
+              source: '10381',
+              quality: subSession.quality,
+              fps: subSession.targetFps,
+              deviceName: subSession.deviceName,
+              width: subSession.width,
+              height: subSession.height,
+              codec: subSession.codec,
+              isSubWindow: true,
+              parentSlot: cleanParent,
+              appPackageName: targetPkg,
+              appName: targetName,
+              raw: info,
+            });
+          } catch (_) {}
+        } else if (msg.startsWith('BG_CAST:')) {
+          this._handleBgCastMessage(parent, msg);
+        } else if (msg.startsWith('PHONE_SCREENSHOT_NOTIFY:')) {
+          this._handleDeviceControlTextMessage(subSession, msg);
+        }
+        return;
+      }
+      const annexB = extractAnnexBPayload(msg);
+      if (!annexB) return;
+      const { nalus, sps, pps, hasIdr } = extractH264Nalus(annexB);
+      this._pushVideoPayload(subSession, annexB, nalus, sps, pps, hasIdr);
+    });
+
+    const cleanupSub = (reasonText = '') => {
+      if (!subSession.running) return;
+      subSession.running = false;
+      this.sessions.delete(subSlot);
+      for (const sock of subSession.viewers) {
+        try {
+          if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+        } catch (_) {}
+      }
+      subSession.viewers.clear();
+      logFn('info', `10381 应用子窗口已结束 (${subSlot}${reasonText ? `: ${reasonText}` : ''})`);
+      stateFn(this.getStatus());
+    };
+    subVideoWs.once('close', ({ code, reason }) => cleanupSub(`code=${code}${reason ? `, ${reason}` : ''}`));
+    subVideoWs.once('error', (err) => cleanupSub(err.message));
+
+    const subPayload = {
+      app_package_name: targetPkg,
+      device_type: 1,
+      first_file_open: true,
+      frame_with_time: true,
+      hardware_decode_support: { h264MP: false },
+      image_quality: preset.imageQuality,
+      max_size: preset.maxSize,
+      bit_rate: preset.adbBitRate,
+      mime_type: 'video/avc',
+      mime_type2: ['h264MP', 'h264BP'],
+      mirror_type: 0,
+      msg_send_key_mode: '0',
+      need_open_file: true,
+      no_audio: true,
+      pc_version: '721',
+      refresh_rate: parent.targetFps,
+      screenOffMirroringEnabled: false,
+      screenPrivacy: false,
+      show_touch_spot: false,
+      split_frame: false,
+      support_drag: true,
+      video_height: 800,
+      video_width: 360,
+      winId,
+    };
+    subVideoWs.send(`SCREEN_START:${JSON.stringify(subPayload)}`);
+    stateFn(this.getStatus());
+    return { ok: true, slot: subSlot, parentSlot: cleanParent, source: '10381', packageName: targetPkg, appName: targetName, winId };
+  }
+
   stop(slot = null) {
-    const targets = slot && slot !== 'all' ? [slot] : Array.from(this.sessions.keys());
-    for (const s of targets) {
+    const baseTargets = slot && slot !== 'all' ? [slot] : Array.from(this.sessions.keys());
+    const targetSet = new Set(baseTargets);
+    // Cascade-stop any child app sub-windows when closing a parent slot
+    if (slot && slot !== 'all') {
+      for (const [k, s] of this.sessions.entries()) {
+        if (s && s.parentSlot === slot) targetSet.add(k);
+      }
+    }
+    for (const s of targetSet) {
       const sess = this.sessions.get(s);
       if (!sess) continue;
       sess.running = false;
@@ -1337,7 +1921,7 @@ class WebMirrorManager {
           // ignore
         }
       }
-      if (sess.controlWs && sess.controlWs.readyState < 2) {
+      if (sess.ownsControlWs !== false && sess.controlWs && sess.controlWs.readyState < 2) {
         try {
           sess.controlWs.close(1000, 'user stop');
         } catch (_) {
@@ -1375,6 +1959,10 @@ class WebMirrorManager {
         height: sess ? sess.height : 0,
         fps: sess ? sess.fps : 0,
         viewers: sess ? sess.viewers.size : 0,
+        isSubWindow: Boolean(sess && sess.isSubWindow),
+        parentSlot: sess ? sess.parentSlot || '' : '',
+        appPackageName: sess ? sess.appPackageName || '' : '',
+        appName: sess ? sess.appName || '' : '',
       };
     };
     const keys = Array.from(new Set(['phone', 'pad', ...this.sessions.keys()]));

@@ -432,6 +432,64 @@ class CameraShareManager extends EventEmitter {
     return check;
   }
 
+  async _queryRegisteredFilterDllPaths() {
+    if (process.platform !== 'win32') return [];
+    const keys = [
+      'HKLM\\SOFTWARE\\Classes\\CLSID\\{8E14549A-DB61-4309-AFA1-3578E927E933}\\InprocServer32',
+      'HKLM\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{8E14549A-DB61-4309-AFA1-3578E927E933}\\InprocServer32',
+    ];
+    const results = [];
+    for (const key of keys) {
+      const val = await new Promise((resolve) => {
+        execFile('reg', ['query', key, '/ve'], { timeout: 3000, windowsHide: true }, (err, stdout) => {
+          if (err) return resolve('');
+          const m = String(stdout || '').match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
+          resolve(m && m[1] ? m[1].trim().replace(/^"|"$/g, '') : '');
+        });
+      });
+      if (val && fs.existsSync(val)) results.push(val);
+    }
+    return results;
+  }
+
+  async uninstallVirtualCameraDriver() {
+    if (process.platform !== 'win32') {
+      throw new Error('仅支持在 Windows 系统取消注册虚拟摄像头组件');
+    }
+    if (this.running || this.starting) {
+      this.stop('uninstall-driver');
+    }
+    const dlls = CameraShareManager.resolveFilterDllPaths();
+    const regDlls = await this._queryRegisteredFilterDllPaths();
+    const seen = new Set();
+    const targets = [];
+    for (const p of [dlls.x64, dlls.x86, ...regDlls]) {
+      if (!p) continue;
+      const norm = path.resolve(p).toLowerCase();
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      targets.push(p);
+    }
+    if (targets.length === 0) {
+      throw new Error('未找到可取消注册的虚拟摄像头驱动 Filters.dll');
+    }
+    const commands = targets.map((p) => `regsvr32.exe /u /s "${p}"`).join(' ; ');
+    const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-WindowStyle','Hidden','-Command',${esc(commands)}) -Verb RunAs -Wait`;
+    await new Promise((resolve, reject) => {
+      execFile('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
+        if (err) {
+          reject(new Error(`取消注册虚拟摄像头组件失败或被取消: ${err.message}`));
+          return;
+        }
+        resolve();
+      });
+    });
+    const check = await this.checkVirtualCameraInstalled({ force: true });
+    this._emitState();
+    return check;
+  }
+
   /**
    * Handle incoming 9199 WebSocket connection from `vCamera.exe` (`/shareCamera?hashId=shareCamera`).
    */

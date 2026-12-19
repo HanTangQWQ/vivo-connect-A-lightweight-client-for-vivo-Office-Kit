@@ -23,7 +23,159 @@ let serverPort = 18380;
 let isQuitting = false;
 let currentAppPrefs = { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
 const mirrorWindows = new Map();
+const mirrorWindowStates = new Map();
 const noteWindows = new Map();
+
+function computeMirrorTargetBounds({
+  currentBounds,
+  workArea,
+  contentRatio,
+  chromeHeight = 82,
+  preferredLongSide = 0,
+}) {
+  const ratio = Math.max(0.35, Math.min(2.8, Number(contentRatio) || (9 / 20)));
+  const chromeH = Math.max(0, Math.min(120, Math.round(Number(chromeHeight) || 0)));
+  const isLandscape = ratio > 1.05;
+  const minStageW = 240;
+  const minStageH = 220;
+  const maxStageW = Math.max(minStageW, workArea.width - 40);
+  const maxStageH = Math.max(minStageH, workArea.height - 40 - chromeH);
+
+  let stageW;
+  let stageH;
+  const baseLong = Math.max(minStageW, Number(preferredLongSide) || (isLandscape ? 820 : 820));
+  if (isLandscape) {
+    stageW = baseLong;
+    stageH = stageW / ratio;
+  } else {
+    stageH = baseLong;
+    stageW = stageH * ratio;
+  }
+
+  if (stageW > maxStageW) {
+    const s = maxStageW / stageW;
+    stageW *= s;
+    stageH *= s;
+  }
+  if (stageH > maxStageH) {
+    const s = maxStageH / stageH;
+    stageW *= s;
+    stageH *= s;
+  }
+  if (stageW < minStageW) {
+    const s = minStageW / stageW;
+    stageW *= s;
+    stageH *= s;
+  }
+  if (stageH < minStageH) {
+    const s = minStageH / stageH;
+    stageW *= s;
+    stageH *= s;
+  }
+  if (stageW > maxStageW) {
+    stageW = maxStageW;
+    stageH = stageW / ratio;
+  }
+  if (stageH > maxStageH) {
+    stageH = maxStageH;
+    stageW = stageH * ratio;
+  }
+
+  const targetW = Math.max(240, Math.round(stageW));
+  const targetH = Math.max(240, Math.round(stageH + chromeH));
+  const cx = currentBounds.x + currentBounds.width / 2;
+  const cy = currentBounds.y + currentBounds.height / 2;
+  let x = Math.round(cx - targetW / 2);
+  let y = Math.round(cy - targetH / 2);
+  x = Math.max(workArea.x, Math.min(workArea.x + workArea.width - targetW, x));
+  y = Math.max(workArea.y, Math.min(workArea.y + workArea.height - targetH, y));
+  return { x, y, width: targetW, height: targetH };
+}
+
+function applyMirrorAspectBounds(win, state, { resizeWindow = true, preferredLongSide = 0 } = {}) {
+  if (!win || win.isDestroyed() || !state) return false;
+  if (win.isMaximized() || win.isFullScreen()) return false;
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const ratio = Math.max(0.35, Math.min(2.8, state.contentRatio || (state.isPad ? 16 / 10 : 9 / 20)));
+  const isLandscape = ratio > 1.05;
+  const desiredLong = preferredLongSide || (isLandscape ? state.lastLandscapeLong : state.lastPortraitLong);
+  const next = computeMirrorTargetBounds({
+    currentBounds: b,
+    workArea: wa,
+    contentRatio: ratio,
+    chromeHeight: state.chromeHeight,
+    preferredLongSide: desiredLong,
+  });
+
+  state.syncingBounds = true;
+  if (state.resizeSnapTimer) {
+    clearTimeout(state.resizeSnapTimer);
+    state.resizeSnapTimer = null;
+  }
+  try {
+    if (typeof win.setAspectRatio === 'function') win.setAspectRatio(0);
+    if (resizeWindow) {
+      win.setBounds(next, false);
+    }
+    const finalBounds = resizeWindow ? next : win.getBounds();
+    if (typeof win.setAspectRatio === 'function') {
+      win.setAspectRatio(finalBounds.width / Math.max(1, finalBounds.height));
+    }
+  } finally {
+    setTimeout(() => {
+      state.syncingBounds = false;
+    }, 60);
+  }
+  return { width: next.width, height: next.height };
+}
+
+function stopMirrorHoverWatch(state) {
+  if (!state) return;
+  if (state.hoverTimer) {
+    clearInterval(state.hoverTimer);
+    state.hoverTimer = null;
+  }
+}
+
+function startMirrorHoverWatch(win, state) {
+  if (!win || win.isDestroyed() || !state) return;
+  if (!state.watchTopbar && !state.watchNavbar) {
+    stopMirrorHoverWatch(state);
+    if (state.lastInTop || state.lastInBottom) {
+      state.lastInTop = false;
+      state.lastInBottom = false;
+      if (!win.isDestroyed()) {
+        win.webContents.send('mirror-hover-zone', { inTop: false, inBottom: false, inside: false });
+      }
+    }
+    return;
+  }
+  if (state.hoverTimer) return;
+  state.hoverTimer = setInterval(() => {
+    if (!win || win.isDestroyed()) {
+      stopMirrorHoverWatch(state);
+      return;
+    }
+    let inTop = false;
+    let inBottom = false;
+    let inside = false;
+    if (win.isVisible() && !win.isMinimized()) {
+      const pt = screen.getCursorScreenPoint();
+      const b = win.getBounds();
+      inside = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
+      const topThresh = state.lastInTop ? 48 : 42;
+      const botThresh = state.lastInBottom ? 50 : 44;
+      inTop = state.watchTopbar && inside && (pt.y - b.y) <= topThresh;
+      inBottom = state.watchNavbar && inside && (b.y + b.height - pt.y) <= botThresh;
+    }
+    if (inTop !== state.lastInTop || inBottom !== state.lastInBottom) {
+      state.lastInTop = inTop;
+      state.lastInBottom = inBottom;
+      win.webContents.send('mirror-hover-zone', { inTop, inBottom, inside });
+    }
+  }, 40);
+}
 
 const vivoesAuthServer = new VivoEsAuthServer();
 const vivoesBridge = new VivoEsBridge('http://127.0.0.1:9197/', { authServer: vivoesAuthServer });
@@ -36,7 +188,14 @@ app.on('second-instance', () => {
   }
 });
 
-function openMirrorWindow({ slot = 'phone', deviceType = '', url = '/mirror.html?slot=phone', title = 'vivo 投屏' } = {}) {
+function openMirrorWindow({
+  slot = 'phone',
+  parentSlot = '',
+  isSubWindow = false,
+  deviceType = '',
+  url = '/mirror.html?slot=phone',
+  title = 'vivo 投屏',
+} = {}) {
   const effectiveSlot = String(slot || '').trim() || 'phone';
   const existing = mirrorWindows.get(effectiveSlot);
   if (existing && !existing.isDestroyed()) {
@@ -45,16 +204,40 @@ function openMirrorWindow({ slot = 'phone', deviceType = '', url = '/mirror.html
     return existing;
   }
 
-  const isPad = String(deviceType || '').toLowerCase() === 'pad' || /^pad/i.test(effectiveSlot);
+  const isPad = !isSubWindow && (String(deviceType || '').toLowerCase() === 'pad' || /^pad/i.test(effectiveSlot));
   const cascade = (mirrorWindows.size % 5) * 32;
   const pinnedOnTop = Boolean(currentAppPrefs && currentAppPrefs.mirrorAlwaysOnTop);
+  let initW = isPad ? 780 : 420;
+  let initH = isPad ? 560 : 860;
+  let initX = (isPad ? 540 : 100) + cascade;
+  let initY = 80 + cascade;
+
+  if (isSubWindow && parentSlot) {
+    const parentWin = mirrorWindows.get(parentSlot);
+    if (parentWin && !parentWin.isDestroyed()) {
+      const pb = parentWin.getBounds();
+      const wa = screen.getDisplayMatching(pb).workArea;
+      const subCount = Array.from(mirrorWindows.keys()).filter((k) => k.startsWith(`${parentSlot}::app::`)).length;
+      initW = Math.min(pb.width, 460);
+      initH = pb.height;
+      initX = pb.x + pb.width + 8 + (subCount * (initW + 8));
+      initY = pb.y;
+      if (initX + initW > wa.x + wa.width) {
+        initX = Math.max(wa.x, wa.x + wa.width - initW - (subCount % 3) * 24);
+      }
+      initY = Math.max(wa.y, Math.min(wa.y + wa.height - initH, initY));
+    }
+  }
+
   const win = new BrowserWindow({
-    width: isPad ? 780 : 420,
-    height: isPad ? 560 : 860,
-    x: (isPad ? 540 : 100) + cascade,
-    y: 80 + cascade,
-    minWidth: 320,
-    minHeight: 420,
+    width: initW,
+    height: initH,
+    x: initX,
+    y: initY,
+    minWidth: 240,
+    minHeight: 240,
+    frame: false,
+    hasShadow: true,
     alwaysOnTop: pinnedOnTop,
     autoHideMenuBar: true,
     backgroundColor: '#090d16',
@@ -69,8 +252,73 @@ function openMirrorWindow({ slot = 'phone', deviceType = '', url = '/mirror.html
     win.setAlwaysOnTop(true, 'floating');
   }
 
+  const mState = {
+    isPad,
+    contentRatio: isPad ? 16 / 10 : 9 / 20,
+    chromeHeight: 82,
+    lastPortraitLong: isPad ? 760 : 820,
+    lastLandscapeLong: isPad ? 860 : 820,
+    watchTopbar: false,
+    watchNavbar: false,
+    hoverTimer: null,
+    lastInTop: false,
+    lastInBottom: false,
+    syncingBounds: false,
+    resizeSnapTimer: null,
+  };
+  mirrorWindowStates.set(win, mState);
+  if (typeof win.setAspectRatio === 'function') {
+    win.setAspectRatio(initW / initH);
+  }
+
+  win.on('resized', () => {
+    if (mState.syncingBounds || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+    if (mState.resizeSnapTimer) clearTimeout(mState.resizeSnapTimer);
+    mState.resizeSnapTimer = setTimeout(() => {
+      mState.resizeSnapTimer = null;
+      if (mState.syncingBounds || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+      const b = win.getBounds();
+      const wa = screen.getDisplayMatching(b).workArea;
+      const stageH = Math.max(200, b.height - mState.chromeHeight);
+      const exactW = Math.round(stageH * mState.contentRatio);
+      const isLandscape = mState.contentRatio > 1.05;
+      const chosenLong = Math.max(exactW, stageH);
+      if (isLandscape) mState.lastLandscapeLong = Math.max(320, chosenLong);
+      else mState.lastPortraitLong = Math.max(320, chosenLong);
+      if (Math.abs(b.width - exactW) > 2) {
+        const clamped = computeMirrorTargetBounds({
+          currentBounds: b,
+          workArea: wa,
+          contentRatio: mState.contentRatio,
+          chromeHeight: mState.chromeHeight,
+          preferredLongSide: chosenLong,
+        });
+        mState.syncingBounds = true;
+        try {
+          if (typeof win.setAspectRatio === 'function') win.setAspectRatio(0);
+          win.setBounds(clamped, false);
+          if (typeof win.setAspectRatio === 'function') {
+            win.setAspectRatio(clamped.width / Math.max(1, clamped.height));
+          }
+        } finally {
+          setTimeout(() => {
+            mState.syncingBounds = false;
+          }, 60);
+        }
+      } else if (typeof win.setAspectRatio === 'function') {
+        win.setAspectRatio(b.width / Math.max(1, b.height));
+      }
+    }, 40);
+  });
+
   mirrorWindows.set(effectiveSlot, win);
   win.on('closed', () => {
+    stopMirrorHoverWatch(mState);
+    if (mState.resizeSnapTimer) {
+      clearTimeout(mState.resizeSnapTimer);
+      mState.resizeSnapTimer = null;
+    }
+    mirrorWindowStates.delete(win);
     if (mirrorWindows.get(effectiveSlot) === win) {
       mirrorWindows.delete(effectiveSlot);
     }
@@ -251,6 +499,58 @@ ipcMain.handle('mirror-set-always-on-top', (event, enabled) => {
 ipcMain.handle('mirror-get-always-on-top', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   return Boolean(win && !win.isDestroyed() && win.isAlwaysOnTop());
+});
+
+ipcMain.handle('mirror-sync-aspect', (event, { contentWidth = 0, contentHeight = 0, chromeHeight, resizeWindow = true } = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const state = mirrorWindowStates.get(win);
+  if (!state) return false;
+  const cw = Number(contentWidth) || 0;
+  const ch = Number(contentHeight) || 0;
+  if (cw > 0 && ch > 0) {
+    state.contentRatio = Math.max(0.35, Math.min(2.8, cw / ch));
+  }
+  if (chromeHeight !== undefined && Number.isFinite(Number(chromeHeight))) {
+    state.chromeHeight = Math.max(0, Math.min(120, Math.round(Number(chromeHeight))));
+  }
+  return applyMirrorAspectBounds(win, state, { resizeWindow: Boolean(resizeWindow) });
+});
+
+ipcMain.handle('mirror-adapt-orientation', (event, { mode = 'default', contentWidth = 0, contentHeight = 0 } = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return false;
+  const state = mirrorWindowStates.get(win);
+  const cw = Number(contentWidth) || 0;
+  const ch = Number(contentHeight) || 0;
+  const ratio = cw > 0 && ch > 0
+    ? cw / ch
+    : (mode === 'default' ? 9 / 20 : 20 / 9);
+  if (state) {
+    state.contentRatio = Math.max(0.35, Math.min(2.8, ratio));
+    return applyMirrorAspectBounds(win, state, { resizeWindow: true });
+  }
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const next = computeMirrorTargetBounds({
+    currentBounds: b,
+    workArea: wa,
+    contentRatio: ratio,
+    chromeHeight: 82,
+    preferredLongSide: Math.max(b.width, b.height),
+  });
+  win.setBounds(next, false);
+  return { width: next.width, height: next.height };
+});
+
+ipcMain.on('mirror-set-auto-hide-watch', (event, { topbar = false, navbar = false } = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return;
+  const state = mirrorWindowStates.get(win);
+  if (!state) return;
+  state.watchTopbar = Boolean(topbar);
+  state.watchNavbar = Boolean(navbar);
+  startMirrorHoverWatch(win, state);
 });
 
 ipcMain.handle('vivo-login-device-info', () => ({

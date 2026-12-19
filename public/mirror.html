@@ -28,7 +28,7 @@
     }
     .topbar {
       height: 40px;
-      padding: 0 12px;
+      padding: 0 10px 0 12px;
       background: var(--bar);
       border-bottom: 1px solid var(--border);
       display: flex;
@@ -38,13 +38,68 @@
       font-size: 12px;
       flex-shrink: 0;
       position: relative;
-      z-index: 20;
+      z-index: 40;
+      -webkit-app-region: drag;
+      transition: opacity 220ms cubic-bezier(0.4, 0, 0.2, 1), transform 220ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .topbar-actions, .topbar button, .topbar select, .more-wrap, .more-menu, .win-ctl-group {
+      -webkit-app-region: no-drag;
+    }
+    .win-ctl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: 4px;
+      padding-left: 6px;
+      border-left: 1px solid var(--border);
+    }
+    .win-ctl-btn {
+      width: 26px;
+      height: 24px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1;
+    }
+    .win-ctl-btn:hover {
+      background: #1e293b;
+      border-color: transparent;
+      color: #fff;
+    }
+    .win-ctl-btn.close:hover {
+      background: #dc2626;
+      color: #fff;
+    }
+    body.auto-hide-topbar .topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      background: rgba(17, 24, 39, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      opacity: 0;
+      transform: translate3d(0, -6px, 0);
+      pointer-events: none;
+    }
+    body.auto-hide-topbar.reveal-topbar .topbar {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+      pointer-events: auto;
+      transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1), transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
     }
     .title-wrap {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex: 1;
       min-width: 0;
+      overflow: hidden;
     }
     .dot {
       width: 8px;
@@ -65,6 +120,11 @@
       color: var(--muted);
       font-size: 11px;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    @media (max-width: 430px) {
+      .meta-badge { display: none; }
     }
     .topbar-actions {
       display: flex;
@@ -192,7 +252,119 @@
     .ui-select-check { font-size: 11px; font-weight: 700; color: var(--accent); opacity: 0; }
     .ui-select-opt.selected .ui-select-check { opacity: 1; }
     @media (prefers-reduced-motion: reduce) {
-      .more-menu, .more-menu.open, .ui-select-menu, .ui-select-menu.open { transition: none !important; transform: none !important; }
+      .more-menu, .more-menu.open, .app-win-menu, .app-win-menu.open, .ui-select-menu, .ui-select-menu.open, .topbar, .navbar, .mirror-toast { transition: none !important; transform: none !important; }
+    }
+    .app-win-wrap {
+      position: relative;
+      display: inline-flex;
+      -webkit-app-region: no-drag;
+    }
+    .btn-icon-only {
+      width: 28px;
+      height: 26px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .app-win-dot {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease;
+    }
+    .app-win-dot.on { opacity: 1; }
+    .app-win-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      width: 248px;
+      background: #111827;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translate3d(0, -10px, 0) scaleY(0.92);
+      transform-origin: top right;
+      transition:
+        grid-template-rows 200ms cubic-bezier(0.4, 0, 0.2, 1),
+        transform 200ms cubic-bezier(0.4, 0, 0.2, 1),
+        opacity 160ms cubic-bezier(0.4, 0, 0.2, 1),
+        visibility 200ms;
+      z-index: 105;
+      -webkit-app-region: no-drag;
+    }
+    .app-win-menu.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translate3d(0, 0, 0) scaleY(1);
+      transition:
+        grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+        visibility 0ms;
+    }
+    .app-win-menu-inner { overflow: hidden; min-height: 0; }
+    .app-win-menu-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+    .app-search-input {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 7px;
+      padding: 6px 9px;
+      font-size: 12px;
+      outline: none;
+    }
+    .app-search-input:focus { border-color: var(--accent); }
+    .app-picker-list {
+      max-height: 240px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .app-picker-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: transparent;
+      border-color: transparent;
+      text-align: left;
+      font-size: 12px;
+    }
+    .app-picker-item:hover {
+      background: rgba(148, 163, 184, 0.14);
+      border-color: transparent;
+    }
+    .app-picker-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text);
+    }
+    .app-picker-tag {
+      font-size: 10px;
+      color: var(--muted);
+      flex-shrink: 0;
     }
     .more-row {
       display: flex;
@@ -208,6 +380,93 @@
     .more-hint { font-size: 11px; color: var(--muted); line-height: 1.4; }
     .more-divider { height: 1px; background: var(--border); }
     .more-btn-full { width: 100%; text-align: center; padding: 6px 10px; }
+    .more-btn-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .more-btn-pair button {
+      padding: 6px 8px;
+      font-size: 12px;
+      text-align: center;
+    }
+    .more-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .more-switch {
+      position: relative;
+      width: 34px;
+      height: 18px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .more-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .more-switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: #334155;
+      border: 1px solid #475569;
+      transition: background-color 180ms ease, border-color 180ms ease;
+    }
+    .more-switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #e2e8f0;
+      transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease;
+    }
+    .more-switch input:checked + .more-switch-track {
+      background: #0284c7;
+      border-color: #38bdf8;
+    }
+    .more-switch input:checked + .more-switch-track::after {
+      transform: translateX(16px);
+      background: #fff;
+    }
+    body.auto-hide-topbar.auto-hide-navbar .stage { padding: 0; }
+    .mirror-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 54px;
+      transform: translate3d(-50%, 10px, 0);
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #334155;
+      color: #f8fafc;
+      font-size: 12px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 150;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      transition: opacity 200ms ease, transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .mirror-toast.show {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0);
+    }
+    .mirror-toast.err {
+      border-color: #ef4444;
+      color: #fecaca;
+    }
+    body.auto-hide-navbar .mirror-toast { bottom: 20px; }
     .stage {
       flex: 1;
       min-height: 0;
@@ -215,17 +474,16 @@
       align-items: center;
       justify-content: center;
       position: relative;
-      padding: 6px;
-      background: #030712;
+      padding: 0;
+      overflow: hidden;
+      background: #000;
     }
     canvas {
+      display: block;
       max-width: 100%;
       max-height: 100%;
-      width: auto;
-      height: auto;
-      object-fit: contain;
-      border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      border-radius: 0;
+      box-shadow: none;
       background: #000;
       cursor: crosshair;
       touch-action: none;
@@ -246,19 +504,44 @@
     }
     .navbar {
       height: 42px;
-      padding: 0 12px;
+      padding: 0 8px;
       background: var(--bar);
       border-top: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      gap: 6px;
       flex-shrink: 0;
+      position: relative;
+      z-index: 35;
+      transition: opacity 220ms cubic-bezier(0.4, 0, 0.2, 1), transform 220ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    body.auto-hide-navbar .navbar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(17, 24, 39, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+      pointer-events: none;
+    }
+    body.auto-hide-navbar.reveal-navbar .navbar {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+      pointer-events: auto;
+      transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1), transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
     }
     .navbar button {
-      min-width: 54px;
-      padding: 5px 10px;
+      min-width: 52px;
+      padding: 5px 8px;
       font-size: 12px;
+    }
+    .navbar .nav-vol-btn {
+      min-width: 42px;
+      padding: 5px 7px;
     }
   </style>
 </head>
@@ -270,10 +553,26 @@
       <span id="metaBadge" class="meta-badge"></span>
     </div>
     <div class="topbar-actions">
-      <button id="btnAlwaysOnTop" type="button" onclick="toggleAlwaysOnTop()" title="固定投屏窗口在最前端" aria-pressed="false" style="display:none;">📌 置顶</button>
-      <button onclick="tapKey(24)" title="音量加">🔊 +</button>
-      <button onclick="tapKey(25)" title="音量减">🔉 -</button>
-      <button onclick="tapKey(26)" title="电源 / 熄屏">⏻ 电源</button>
+      <div class="app-win-wrap" id="appWinWrap">
+        <button id="btnNewAppWindow" class="btn-icon-only" type="button" onclick="onNewAppWindowClick(event)" title="新建窗口打开" aria-label="新建窗口打开" aria-haspopup="true" aria-expanded="false">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="7" y="2.5" width="10.5" height="10.5" rx="2.4" opacity="0.72" />
+            <rect x="2.5" y="7" width="10.5" height="10.5" rx="2.4" fill="var(--bar)" />
+            <path d="M7.75 9.8v4.9M5.3 12.25h4.9" />
+          </svg>
+          <span id="newAppDot" class="app-win-dot"></span>
+        </button>
+        <div id="appWindowMenu" class="app-win-menu" onclick="event.stopPropagation()">
+          <div class="app-win-menu-inner">
+            <div class="app-win-menu-body">
+              <button id="btnOpenCurApp" class="more-btn-full" type="button" onclick="openCurrentForegroundSubWindow()" style="display:none;"></button>
+              <input id="appSearchInput" class="app-search-input" type="text" placeholder="搜索应用打开新窗口..." oninput="renderAppPickerList()" />
+              <div id="appPickerList" class="app-picker-list"><div class="more-hint">正在加载应用列表...</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button id="btnPower" type="button" onclick="tapKey(26)" title="电源 / 熄屏" aria-pressed="false">⏻ 电源</button>
       <div class="more-wrap">
         <button id="btnMoreMenu" class="btn-more" type="button" onclick="toggleMoreMenu(event)" title="画质、帧率、音频与截屏设置" aria-haspopup="true" aria-expanded="false">⋮</button>
         <div id="moreMenu" class="more-menu" onclick="event.stopPropagation()">
@@ -305,12 +604,44 @@
                 </select>
               </div>
               <div id="audioOutputHint" class="more-hint" style="display:none;">仅 ADB 低延迟投屏支持切换电脑播放</div>
+              <div class="more-row">
+                <span>屏幕方向</span>
+                <select id="orientationSelect" title="投屏画面方向" onchange="onOrientationChange()">
+                  <option value="default" selected>默认</option>
+                  <option value="left">左横屏</option>
+                  <option value="right">右横屏</option>
+                </select>
+              </div>
+              <div class="more-divider"></div>
+              <button id="btnAlwaysOnTop" class="more-btn-full" type="button" onclick="toggleAlwaysOnTop()" title="固定投屏窗口在最前端" aria-pressed="false" style="display:none;">📌 窗口置顶</button>
+              <label class="more-toggle" title="鼠标移出顶部区域后渐隐标题栏">
+                <span>自动隐藏标题栏</span>
+                <span class="more-switch">
+                  <input id="autoHideTopbarCheck" type="checkbox" onchange="onAutoHideBarsChange()" />
+                  <span class="more-switch-track"></span>
+                </span>
+              </label>
+              <label class="more-toggle" title="鼠标移出底部区域后渐隐虚拟导航栏">
+                <span>自动隐藏虚拟导航栏</span>
+                <span class="more-switch">
+                  <input id="autoHideNavbarCheck" type="checkbox" onchange="onAutoHideBarsChange()" />
+                  <span class="more-switch-track"></span>
+                </span>
+              </label>
               <div class="more-divider"></div>
               <button id="btnRefreshOrient" class="more-btn-full" type="button" onclick="refreshOrientation(); closeMoreMenu();" title="同步设备横竖屏方向" style="display:none;">↻ 适配横竖屏方向</button>
-              <button class="more-btn-full" type="button" onclick="takeScreenshot(); closeMoreMenu();" title="保存当前画面截图">📸 截屏</button>
+              <div class="more-btn-pair">
+                <button id="btnPcScreenshot" type="button" onclick="takePcScreenshot(); closeMoreMenu();" title="截取当前投屏画面并保存到电脑">💻 电脑截图</button>
+                <button id="btnPhoneScreenshot" type="button" onclick="takePhoneScreenshot(); closeMoreMenu();" title="触发手机原生系统截屏并保存到手机相册">📱 手机截屏</button>
+              </div>
             </div>
           </div>
         </div>
+      </div>
+      <div id="mirrorWinCtls" class="win-ctl-group" style="display:none;">
+        <button class="win-ctl-btn" type="button" onclick="mirrorWinCtl('minimize')" title="最小化">─</button>
+        <button class="win-ctl-btn" type="button" onclick="mirrorWinCtl('toggle-maximize')" title="最大化 / 还原">□</button>
+        <button class="win-ctl-btn close" type="button" onclick="mirrorWinCtl('close')" title="关闭投屏">×</button>
       </div>
     </div>
   </header>
@@ -323,14 +654,19 @@
   </main>
 
   <footer class="navbar">
-    <button onclick="tapKey(4)" title="返回 (Back)">◀ 返回</button>
-    <button onclick="tapKey(3)" title="主页 (Home)">● 主页</button>
-    <button onclick="tapKey(187)" title="多任务 (Recents)">▢ 任务</button>
+    <button class="nav-vol-btn" type="button" onclick="tapKey(25)" title="音量减">🔉 −</button>
+    <button type="button" onclick="tapKey(4)" title="返回 (Back)">◀ 返回</button>
+    <button type="button" onclick="tapKey(3)" title="主页 (Home)">● 主页</button>
+    <button type="button" onclick="tapKey(187)" title="多任务 (Recents)">▢ 任务</button>
+    <button class="nav-vol-btn" type="button" onclick="tapKey(24)" title="音量加">🔊 +</button>
   </footer>
+  <div id="mirrorToast" class="mirror-toast" role="status" aria-live="polite"></div>
 
   <script>
     const params = new URLSearchParams(location.search);
     const slot = String(params.get('slot') || '').trim() || 'phone';
+    const isSubWindow = params.get('sub') === '1';
+    const initialAppName = String(params.get('appName') || '').trim();
     const canvas = document.getElementById('screenCanvas');
     const ctx = canvas.getContext('2d');
     const statusDot = document.getElementById('statusDot');
@@ -341,15 +677,54 @@
     const fpsSelect = document.getElementById('fpsSelect');
     const audioOutputSelect = document.getElementById('audioOutputSelect');
     const audioOutputHint = document.getElementById('audioOutputHint');
+    const orientationSelect = document.getElementById('orientationSelect');
+    const autoHideTopbarCheck = document.getElementById('autoHideTopbarCheck');
+    const autoHideNavbarCheck = document.getElementById('autoHideNavbarCheck');
+    const mirrorToastEl = document.getElementById('mirrorToast');
     const btnMoreMenu = document.getElementById('btnMoreMenu');
     const moreMenu = document.getElementById('moreMenu');
+    const appWinWrap = document.getElementById('appWinWrap');
+    const btnNewAppWindow = document.getElementById('btnNewAppWindow');
+    const newAppDot = document.getElementById('newAppDot');
+    const appWindowMenu = document.getElementById('appWindowMenu');
+    const btnOpenCurApp = document.getElementById('btnOpenCurApp');
+    const appSearchInput = document.getElementById('appSearchInput');
+    const appPickerList = document.getElementById('appPickerList');
     const btnRefreshOrient = document.getElementById('btnRefreshOrient');
+    const btnPower = document.getElementById('btnPower');
+
+    let latestBgCast = null;
+    let cachedLaunchApps = [];
+    let cachedForegroundApp = null;
+    if (isSubWindow) {
+      if (appWinWrap) appWinWrap.style.display = 'none';
+      if (btnPower) btnPower.style.display = 'none';
+      if (initialAppName && deviceTitle) {
+        deviceTitle.textContent = initialAppName;
+        document.title = `${initialAppName} · 投屏`;
+      }
+    }
 
     let ws = null;
     let decoder = null;
     let currentCodec = 'avc1.42e01f';
     let currentSource = '10381';
     let currentAudioOutput = 'phone';
+    let screenOffActive = false;
+    let orientationMode = 'default'; // 'default' | 'left' | 'right'
+    let autoHideTopbar = false;
+    let autoHideNavbar = false;
+    let hoverZoneState = { inTop: false, inBottom: false, inside: false };
+    let topbarShowTimer = null;
+    let topbarHideTimer = null;
+    let navbarShowTimer = null;
+    let navbarHideTimer = null;
+    let lastSyncedAspectKey = '';
+    let mirrorToastTimer = null;
+    let rawCanvas = null;
+    let rawCtx = null;
+    let rawW = 0;
+    let rawH = 0;
     let audioCtx = null;
     let audioNextTime = 0;
     let accelPreference = 'prefer-hardware';
@@ -362,11 +737,332 @@
     let lastFpsTick = Date.now();
     let pointerDown = false;
 
+    function updatePowerButton() {
+      if (!btnPower) return;
+      if (currentSource === 'adb') {
+        btnPower.classList.toggle('btn-active', screenOffActive);
+        btnPower.setAttribute('aria-pressed', screenOffActive ? 'true' : 'false');
+        btnPower.title = screenOffActive
+          ? '设备物理屏幕已关闭（电脑仍可操控），点击恢复亮屏'
+          : '关闭设备物理屏幕（电脑仍可操控）';
+      } else {
+        btnPower.classList.remove('btn-active');
+        btnPower.setAttribute('aria-pressed', 'false');
+        btnPower.title = '电源 / 熄屏';
+      }
+    }
+
+    function showMirrorToast(message, isError = false) {
+      if (!mirrorToastEl) return;
+      mirrorToastEl.textContent = String(message || '');
+      mirrorToastEl.classList.toggle('err', Boolean(isError));
+      mirrorToastEl.classList.add('show');
+      if (mirrorToastTimer) clearTimeout(mirrorToastTimer);
+      mirrorToastTimer = setTimeout(() => {
+        mirrorToastEl.classList.remove('show');
+        mirrorToastTimer = null;
+      }, 2400);
+    }
+
     function updateMetaText() {
       const srcTag = currentSource === 'adb' ? ' · ADB' : '';
       const audTag = currentSource === 'adb' && currentAudioOutput === 'pc' ? ' · 电脑音频' : '';
-      metaBadge.textContent = `${canvas.width}×${canvas.height}${fpsDisplay ? ` · ${fpsDisplay} FPS` : ''}${srcTag}${audTag}`;
+      const offTag = currentSource === 'adb' && screenOffActive ? ' · 已熄屏' : '';
+      const oriTag = orientationMode === 'left' ? ' · 左横屏' : orientationMode === 'right' ? ' · 右横屏' : '';
+      metaBadge.textContent = `${canvas.width}×${canvas.height}${fpsDisplay ? ` · ${fpsDisplay} FPS` : ''}${srcTag}${audTag}${offTag}${oriTag}`;
     }
+
+    function ensureRawCanvas() {
+      if (!rawCanvas && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        rawCanvas = document.createElement('canvas');
+        rawCtx = rawCanvas && typeof rawCanvas.getContext === 'function' ? rawCanvas.getContext('2d') : null;
+      }
+      return rawCtx ? rawCanvas : null;
+    }
+
+    function getMirrorChromeHeight() {
+      return (autoHideTopbar ? 0 : 40) + (autoHideNavbar ? 0 : 42);
+    }
+
+    function layoutCanvasToStage() {
+      const stage = canvas && canvas.parentElement ? canvas.parentElement : document.querySelector('.stage');
+      if (!stage || !canvas || !canvas.style) return;
+      const sw = Number(stage.clientWidth) || 0;
+      const sh = Number(stage.clientHeight) || 0;
+      const cw = Number(canvas.width) || 0;
+      const ch = Number(canvas.height) || 0;
+      if (sw <= 0 || sh <= 0 || cw <= 0 || ch <= 0) return;
+      const scale = Math.min(sw / cw, sh / ch);
+      canvas.style.width = `${Math.max(1, Math.floor(cw * scale))}px`;
+      canvas.style.height = `${Math.max(1, Math.floor(ch * scale))}px`;
+    }
+
+    function syncMirrorWindowAspect(force = false) {
+      if (!window.vivoMirrorWin || typeof window.vivoMirrorWin.syncAspectRatio !== 'function') return;
+      const rotated = orientationMode === 'left' || orientationMode === 'right';
+      let effW = Number(canvas.width) || 0;
+      let effH = Number(canvas.height) || 0;
+      if (rawW > 0 && rawH > 0) {
+        effW = rotated ? rawH : rawW;
+        effH = rotated ? rawW : rawH;
+      } else if (deviceWidth > 0 && deviceHeight > 0) {
+        effW = rotated ? deviceHeight : deviceWidth;
+        effH = rotated ? deviceWidth : deviceHeight;
+      }
+      if (effW <= 0 || effH <= 0) return;
+      const chromeHeight = getMirrorChromeHeight();
+      const key = `${Math.round((effW / effH) * 1000)}:${chromeHeight}`;
+      if (!force && key === lastSyncedAspectKey) return;
+      lastSyncedAspectKey = key;
+      window.vivoMirrorWin.syncAspectRatio({
+        contentWidth: effW,
+        contentHeight: effH,
+        chromeHeight,
+        resizeWindow: true,
+      }).catch(() => {});
+    }
+
+    function renderRotatedFrame() {
+      if (!rawCanvas || !rawW || !rawH) return;
+      const rotated = orientationMode === 'left' || orientationMode === 'right';
+      const targetW = rotated ? rawH : rawW;
+      const targetH = rotated ? rawW : rawH;
+      const sizeChanged = canvas.width !== targetW || canvas.height !== targetH;
+      if (sizeChanged) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        updateMetaText();
+        layoutCanvasToStage();
+        syncMirrorWindowAspect(false);
+      }
+      if (typeof ctx.save === 'function' && typeof ctx.translate === 'function' && typeof ctx.rotate === 'function' && typeof ctx.restore === 'function') {
+        ctx.save();
+        ctx.clearRect(0, 0, targetW, targetH);
+        if (orientationMode === 'left') {
+          ctx.translate(0, targetH);
+          ctx.rotate(-Math.PI / 2);
+        } else if (orientationMode === 'right') {
+          ctx.translate(targetW, 0);
+          ctx.rotate(Math.PI / 2);
+        }
+        ctx.drawImage(rawCanvas, 0, 0, rawW, rawH);
+        ctx.restore();
+      } else {
+        ctx.drawImage(rawCanvas, 0, 0, canvas.width, canvas.height);
+      }
+    }
+
+    function mapNormalizedOrientationCoords(relX, relY, mode = orientationMode) {
+      const rx = Math.max(0, Math.min(1, Number(relX) || 0));
+      const ry = Math.max(0, Math.min(1, Number(relY) || 0));
+      if (mode === 'left') return { u: 1 - ry, v: rx };
+      if (mode === 'right') return { u: ry, v: 1 - rx };
+      return { u: rx, v: ry };
+    }
+
+    function onOrientationChange() {
+      const next = orientationSelect && (orientationSelect.value === 'left' || orientationSelect.value === 'right')
+        ? orientationSelect.value
+        : 'default';
+      orientationMode = next;
+      try { localStorage.setItem('vivo_mirror_orientation', orientationMode); } catch (_) {}
+      renderRotatedFrame();
+      layoutCanvasToStage();
+      updateMetaText();
+      if (window.vivoMirrorWin && typeof window.vivoMirrorWin.syncAspectRatio === 'function') {
+        syncMirrorWindowAspect(true);
+      } else if (window.vivoMirrorWin && typeof window.vivoMirrorWin.adaptOrientation === 'function') {
+        const rotated = orientationMode === 'left' || orientationMode === 'right';
+        const refW = rawW || deviceWidth || canvas.width || 720;
+        const refH = rawH || deviceHeight || canvas.height || 1600;
+        window.vivoMirrorWin.adaptOrientation({
+          mode: orientationMode,
+          contentWidth: rotated ? refH : refW,
+          contentHeight: rotated ? refW : refH,
+        }).catch(() => {});
+      }
+    }
+
+    function applyAutoHideBarClasses() {
+      if (!document.body || !document.body.classList) return;
+      document.body.classList.toggle('auto-hide-topbar', autoHideTopbar);
+      document.body.classList.toggle('auto-hide-navbar', autoHideNavbar);
+      if (!autoHideTopbar) document.body.classList.remove('reveal-topbar');
+      if (!autoHideNavbar) document.body.classList.remove('reveal-navbar');
+      if (autoHideTopbarCheck) autoHideTopbarCheck.checked = autoHideTopbar;
+      if (autoHideNavbarCheck) autoHideNavbarCheck.checked = autoHideNavbar;
+    }
+
+    function isAnyMirrorMenuOpen() {
+      if (moreMenu && moreMenu.classList.contains('open')) return true;
+      if (appWindowMenu && appWindowMenu.classList.contains('open')) return true;
+      const selMenu = document.getElementById('animatedSelectMenu');
+      return Boolean(selMenu && selMenu.classList && selMenu.classList.contains('open'));
+    }
+
+    function clearBarTimers(which) {
+      if (which === 'top') {
+        if (topbarShowTimer) { clearTimeout(topbarShowTimer); topbarShowTimer = null; }
+        if (topbarHideTimer) { clearTimeout(topbarHideTimer); topbarHideTimer = null; }
+      } else {
+        if (navbarShowTimer) { clearTimeout(navbarShowTimer); navbarShowTimer = null; }
+        if (navbarHideTimer) { clearTimeout(navbarHideTimer); navbarHideTimer = null; }
+      }
+    }
+
+    function applyHoverZoneReveal({ inTop = false, inBottom = false, inside = false } = {}) {
+      if (!document.body || !document.body.classList) return;
+      const menuOpen = isAnyMirrorMenuOpen();
+
+      if (autoHideTopbar) {
+        if (menuOpen) {
+          clearBarTimers('top');
+          document.body.classList.add('reveal-topbar');
+        } else if (!pointerDown && inTop) {
+          if (topbarHideTimer) { clearTimeout(topbarHideTimer); topbarHideTimer = null; }
+          if (document.body.classList.contains('reveal-topbar')) {
+            if (topbarShowTimer) { clearTimeout(topbarShowTimer); topbarShowTimer = null; }
+          } else if (!topbarShowTimer) {
+            topbarShowTimer = setTimeout(() => {
+              topbarShowTimer = null;
+              if (autoHideTopbar && !pointerDown && (hoverZoneState.inTop || isAnyMirrorMenuOpen())) {
+                document.body.classList.add('reveal-topbar');
+              }
+            }, 50);
+          }
+        } else {
+          if (topbarShowTimer) { clearTimeout(topbarShowTimer); topbarShowTimer = null; }
+          if (!inside) {
+            if (topbarHideTimer) { clearTimeout(topbarHideTimer); topbarHideTimer = null; }
+            document.body.classList.remove('reveal-topbar');
+          } else if (!topbarHideTimer) {
+            topbarHideTimer = setTimeout(() => {
+              topbarHideTimer = null;
+              if (!isAnyMirrorMenuOpen() && !hoverZoneState.inTop) {
+                document.body.classList.remove('reveal-topbar');
+              }
+            }, 120);
+          }
+        }
+      } else {
+        clearBarTimers('top');
+        document.body.classList.remove('reveal-topbar');
+      }
+
+      if (autoHideNavbar) {
+        if (!pointerDown && inBottom) {
+          if (navbarHideTimer) { clearTimeout(navbarHideTimer); navbarHideTimer = null; }
+          if (document.body.classList.contains('reveal-navbar')) {
+            if (navbarShowTimer) { clearTimeout(navbarShowTimer); navbarShowTimer = null; }
+          } else if (!navbarShowTimer) {
+            navbarShowTimer = setTimeout(() => {
+              navbarShowTimer = null;
+              if (autoHideNavbar && !pointerDown && hoverZoneState.inBottom) {
+                document.body.classList.add('reveal-navbar');
+              }
+            }, 50);
+          }
+        } else {
+          if (navbarShowTimer) { clearTimeout(navbarShowTimer); navbarShowTimer = null; }
+          if (!inside) {
+            if (navbarHideTimer) { clearTimeout(navbarHideTimer); navbarHideTimer = null; }
+            document.body.classList.remove('reveal-navbar');
+          } else if (!navbarHideTimer) {
+            navbarHideTimer = setTimeout(() => {
+              navbarHideTimer = null;
+              if (!hoverZoneState.inBottom) {
+                document.body.classList.remove('reveal-navbar');
+              }
+            }, 120);
+          }
+        }
+      } else {
+        clearBarTimers('bottom');
+        document.body.classList.remove('reveal-navbar');
+      }
+    }
+
+    function sendAutoHideWatchToMain() {
+      if (window.vivoMirrorWin && typeof window.vivoMirrorWin.setAutoHideWatch === 'function') {
+        window.vivoMirrorWin.setAutoHideWatch({
+          topbar: autoHideTopbar,
+          navbar: autoHideNavbar,
+        });
+      }
+    }
+
+    function onAutoHideBarsChange() {
+      autoHideTopbar = Boolean(autoHideTopbarCheck && autoHideTopbarCheck.checked);
+      autoHideNavbar = Boolean(autoHideNavbarCheck && autoHideNavbarCheck.checked);
+      try {
+        localStorage.setItem('vivo_mirror_auto_hide_topbar', autoHideTopbar ? '1' : '0');
+        localStorage.setItem('vivo_mirror_auto_hide_navbar', autoHideNavbar ? '1' : '0');
+      } catch (_) {}
+      applyAutoHideBarClasses();
+      sendAutoHideWatchToMain();
+      if (autoHideTopbar && isAnyMirrorMenuOpen()) {
+        document.body.classList.add('reveal-topbar');
+      }
+      layoutCanvasToStage();
+      syncMirrorWindowAspect(true);
+    }
+
+    (function initAutoHideBarsAndOrientation() {
+      try {
+        autoHideTopbar = localStorage.getItem('vivo_mirror_auto_hide_topbar') === '1';
+        autoHideNavbar = localStorage.getItem('vivo_mirror_auto_hide_navbar') === '1';
+        const savedOri = localStorage.getItem('vivo_mirror_orientation');
+        if (savedOri === 'left' || savedOri === 'right' || savedOri === 'default') {
+          orientationMode = savedOri;
+          if (orientationSelect) orientationSelect.value = orientationMode;
+        }
+      } catch (_) {}
+      applyAutoHideBarClasses();
+
+      // In Electron, use main-process OS cursor polling (immune to Windows HTCAPTION drag-region bugs)
+      if (window.vivoMirrorWin && typeof window.vivoMirrorWin.setAutoHideWatch === 'function') {
+        if (typeof window.vivoMirrorWin.onHoverZone === 'function') {
+          window.vivoMirrorWin.onHoverZone((zone) => {
+            hoverZoneState = {
+              inTop: Boolean(zone && zone.inTop),
+              inBottom: Boolean(zone && zone.inBottom),
+              inside: Boolean(zone && zone.inside),
+            };
+            applyHoverZoneReveal(hoverZoneState);
+          });
+        }
+        sendAutoHideWatchToMain();
+      } else if (typeof document.addEventListener === 'function') {
+        document.addEventListener('pointermove', (ev) => {
+          const py = typeof ev.clientY === 'number' ? ev.clientY : -1;
+          const target = ev.target;
+          const vh = window.innerHeight || 800;
+          const inTop = (py >= 0 && py <= 44) ||
+            isAnyMirrorMenuOpen() ||
+            Boolean(target && target.closest && target.closest('.topbar, #moreMenu, #animatedSelectMenu'));
+          const inBottom = (py >= 0 && vh - py <= 46) ||
+            Boolean(target && target.closest && target.closest('.navbar'));
+          hoverZoneState = { inTop, inBottom, inside: true };
+          applyHoverZoneReveal(hoverZoneState);
+        });
+        document.addEventListener('mouseleave', () => {
+          hoverZoneState = { inTop: false, inBottom: false, inside: false };
+          applyHoverZoneReveal(hoverZoneState);
+        });
+      }
+
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('resize', layoutCanvasToStage);
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        const stageEl = document.querySelector('.stage');
+        if (stageEl) {
+          const ro = new ResizeObserver(layoutCanvasToStage);
+          ro.observe(stageEl);
+        }
+      }
+      layoutCanvasToStage();
+    })();
 
     function ensureAudioContext() {
       if (typeof AudioContext === 'undefined' && typeof webkitAudioContext === 'undefined') return null;
@@ -416,6 +1112,7 @@
     function toggleMoreMenu(ev) {
       if (ev) ev.stopPropagation();
       if (!moreMenu) return;
+      closeAppWindowMenu();
       const open = !moreMenu.classList.contains('open');
       if (!open) closeMirrorSelectMenu();
       moreMenu.classList.toggle('open', open);
@@ -432,6 +1129,153 @@
       if (btnMoreMenu) {
         btnMoreMenu.setAttribute('aria-expanded', 'false');
         btnMoreMenu.classList.remove('btn-active');
+      }
+      if (autoHideTopbar) {
+        applyHoverZoneReveal(hoverZoneState);
+      }
+    }
+
+    function closeAppWindowMenu() {
+      if (!appWindowMenu || !appWindowMenu.classList.contains('open')) return;
+      appWindowMenu.classList.remove('open');
+      if (btnNewAppWindow) {
+        btnNewAppWindow.setAttribute('aria-expanded', 'false');
+        btnNewAppWindow.classList.remove('btn-active');
+      }
+      if (autoHideTopbar) {
+        applyHoverZoneReveal(hoverZoneState);
+      }
+    }
+
+    function renderAppPickerList() {
+      if (!appPickerList) return;
+      const q = String((appSearchInput && appSearchInput.value) || '').trim().toLowerCase();
+      const list = (cachedLaunchApps || []).filter((a) => {
+        if (!q) return true;
+        return String(a.name || '').toLowerCase().includes(q) || String(a.packageName || '').toLowerCase().includes(q);
+      });
+      if (!list.length) {
+        appPickerList.innerHTML = `<div class="more-hint">${cachedLaunchApps.length ? '未找到匹配的应用' : '暂未获取到可分窗应用列表'}</div>`;
+        return;
+      }
+      appPickerList.innerHTML = '';
+      list.slice(0, 80).forEach((app) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'app-picker-item';
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'app-picker-name';
+        nameSpan.textContent = app.name || app.packageName;
+        const tagSpan = document.createElement('span');
+        tagSpan.className = 'app-picker-tag';
+        tagSpan.textContent = app.isSystem ? '系统' : '应用';
+        btn.appendChild(nameSpan);
+        btn.appendChild(tagSpan);
+        btn.title = app.packageName;
+        btn.addEventListener('click', () => {
+          closeAppWindowMenu();
+          openSubWindowForApp(app.packageName, app.name || app.packageName);
+        });
+        appPickerList.appendChild(btn);
+      });
+    }
+
+    function openCurrentForegroundSubWindow() {
+      if (!cachedForegroundApp || !cachedForegroundApp.packageName) return;
+      closeAppWindowMenu();
+      openSubWindowForApp(cachedForegroundApp.packageName, cachedForegroundApp.name || cachedForegroundApp.packageName);
+    }
+
+    async function loadLaunchAppsForPicker() {
+      if (appPickerList) {
+        appPickerList.innerHTML = '<div class="more-hint">正在加载应用列表...</div>';
+      }
+      try {
+        const resp = await fetch(`/api/mirror/apps?slot=${encodeURIComponent(slot)}`);
+        const data = await resp.json();
+        cachedLaunchApps = Array.isArray(data && data.apps) ? data.apps : [];
+        cachedForegroundApp = (data && data.foreground) || null;
+        if (btnOpenCurApp) {
+          if (cachedForegroundApp && cachedForegroundApp.packageName) {
+            btnOpenCurApp.style.display = 'block';
+            btnOpenCurApp.textContent = `新建窗口打开：${cachedForegroundApp.name || cachedForegroundApp.packageName}`;
+          } else {
+            btnOpenCurApp.style.display = 'none';
+          }
+        }
+        renderAppPickerList();
+        return data;
+      } catch (err) {
+        if (appPickerList) {
+          appPickerList.innerHTML = `<div class="more-hint">加载失败：${err.message}</div>`;
+        }
+        return null;
+      }
+    }
+
+    async function openSubWindowForApp(packageName = '', appName = '') {
+      showMirrorToast(`正在新建窗口：${appName || packageName || '当前应用'}...`);
+      try {
+        const resp = await fetch('/api/mirror/subwindow/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot, packageName, appName }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          throw new Error((data && data.error) || `HTTP ${resp.status}`);
+        }
+        if (data.openInBrowser && data.url) {
+          window.open(data.url, '_blank', 'width=420,height=860');
+        }
+        showMirrorToast(`已在新窗口打开 ${data.appName || data.packageName || '应用'}`);
+      } catch (err) {
+        showMirrorToast(err.message || '新建应用窗口失败', true);
+      }
+    }
+
+    async function onNewAppWindowClick(ev) {
+      if (ev) ev.stopPropagation();
+      closeMoreMenu();
+      // Official 10381 WebCodecs 1-click flow when device reports a castable foreground app
+      if (currentSource === '10381' && latestBgCast && latestBgCast.canOpenSubWindow && latestBgCast.appPackageName) {
+        await openSubWindowForApp(latestBgCast.appPackageName, latestBgCast.appName || latestBgCast.appPackageName);
+        return;
+      }
+      if (!appWindowMenu) return;
+      const open = !appWindowMenu.classList.contains('open');
+      if (open) {
+        if (currentSource === '10381') {
+          const info = await loadLaunchAppsForPicker();
+          if ((!info || (!info.hasAdb && !(info.foreground && info.foreground.packageName)))) {
+            showMirrorToast('请先在手机上打开要分窗的应用，再点击「新建窗口打开」', true);
+            return;
+          }
+        }
+        appWindowMenu.classList.add('open');
+        if (btnNewAppWindow) {
+          btnNewAppWindow.setAttribute('aria-expanded', 'true');
+          btnNewAppWindow.classList.add('btn-active');
+        }
+        if (currentSource === 'adb') {
+          loadLaunchAppsForPicker();
+        }
+        if (appSearchInput && typeof appSearchInput.focus === 'function') {
+          appSearchInput.focus();
+        }
+      } else {
+        closeAppWindowMenu();
+      }
+    }
+
+    function updateBgCastUi(info) {
+      latestBgCast = info || null;
+      const canCast = Boolean(latestBgCast && latestBgCast.canOpenSubWindow && latestBgCast.appPackageName);
+      if (newAppDot) newAppDot.classList.toggle('on', canCast);
+      if (btnNewAppWindow) {
+        btnNewAppWindow.title = canCast && latestBgCast.appName
+          ? `新建窗口打开：${latestBgCast.appName}`
+          : '新建窗口打开';
       }
     }
 
@@ -598,7 +1442,10 @@
       window.addEventListener('blur', () => { if (activeSelect) closeMenu(); });
     })();
 
-    document.addEventListener('click', closeMoreMenu);
+    document.addEventListener('click', () => {
+      closeMoreMenu();
+      closeAppWindowMenu();
+    });
 
     function onMirrorOptionChange() {
       if (currentSource === 'adb' && audioOutputSelect) {
@@ -646,16 +1493,28 @@
       waitingForKeyFrame = true;
       decoder = new VideoDecoder({
         output(frame) {
-          const sizeChanged =
-            frame.displayWidth &&
-            frame.displayHeight &&
-            (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight);
-          if (sizeChanged) {
-            canvas.width = frame.displayWidth;
-            canvas.height = frame.displayHeight;
-            updateMetaText();
+          const fw = frame.displayWidth || canvas.width;
+          const fh = frame.displayHeight || canvas.height;
+          const rc = ensureRawCanvas();
+          if (rc && rawCtx && fw && fh) {
+            if (rc.width !== fw || rc.height !== fh) {
+              rc.width = fw;
+              rc.height = fh;
+            }
+            rawW = fw;
+            rawH = fh;
+            rawCtx.drawImage(frame, 0, 0, fw, fh);
+            renderRotatedFrame();
+          } else {
+            if (fw && fh && (canvas.width !== fw || canvas.height !== fh)) {
+              canvas.width = fw;
+              canvas.height = fh;
+              updateMetaText();
+              layoutCanvasToStage();
+              syncMirrorWindowAspect(false);
+            }
+            ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
           }
-          ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
           frame.close();
           hasRenderedFrame = true;
           overlayMsg.style.display = 'none';
@@ -715,18 +1574,21 @@
       const rect = canvas.getBoundingClientRect();
       const relX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
       const relY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height)));
-      let w = deviceWidth || canvas.width || 1260;
-      let h = deviceHeight || canvas.height || 2800;
-      const canvasLandscape = canvas.width > canvas.height;
+      const mapped = mapNormalizedOrientationCoords(relX, relY, orientationMode);
+      const srcW = rawW || (orientationMode === 'default' ? canvas.width : canvas.height) || 1260;
+      const srcH = rawH || (orientationMode === 'default' ? canvas.height : canvas.width) || 2800;
+      let w = deviceWidth || srcW;
+      let h = deviceHeight || srcH;
+      const frameLandscape = srcW > srcH;
       const deviceLandscape = w > h;
-      if (canvasLandscape !== deviceLandscape) {
+      if (frameLandscape !== deviceLandscape) {
         const tmp = w;
         w = h;
         h = tmp;
       }
       return {
-        point_x: Math.round(relX * w),
-        point_y: Math.round(relY * h),
+        point_x: Math.round(mapped.u * w),
+        point_y: Math.round(mapped.v * h),
         screen_width: w,
         screen_height: h,
       };
@@ -759,8 +1621,19 @@
     canvas.addEventListener('wheel', (ev) => {
       ev.preventDefault();
       const pos = mapToDeviceCoords(ev);
-      const vscroll = ev.deltaY === 0 ? 0 : ev.deltaY > 0 ? -1 : 1;
-      const hscroll = ev.deltaX === 0 ? 0 : ev.deltaX > 0 ? -1 : 1;
+      let vscroll = ev.deltaY === 0 ? 0 : ev.deltaY > 0 ? -1 : 1;
+      let hscroll = ev.deltaX === 0 ? 0 : ev.deltaX > 0 ? -1 : 1;
+      if (orientationMode === 'left') {
+        const tv = -hscroll;
+        const th = vscroll;
+        vscroll = tv;
+        hscroll = th;
+      } else if (orientationMode === 'right') {
+        const tv = hscroll;
+        const th = -vscroll;
+        vscroll = tv;
+        hscroll = th;
+      }
       sendCtrl({ type: 'scroll', hscroll, vscroll, wheel_ratio: 1, ...pos });
     }, { passive: false });
 
@@ -778,9 +1651,10 @@
     };
 
     window.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && moreMenu && moreMenu.classList.contains('open')) {
+      if (ev.key === 'Escape' && ((moreMenu && moreMenu.classList.contains('open')) || (appWindowMenu && appWindowMenu.classList.contains('open')))) {
         ev.preventDefault();
         closeMoreMenu();
+        closeAppWindowMenu();
         return;
       }
       if (keyMap[ev.key] !== undefined) {
@@ -798,11 +1672,33 @@
       setTimeout(() => sendCtrl({ type: 'keycode', action: 1, keycode }), 40);
     }
 
-    function takeScreenshot() {
+    function takePcScreenshot() {
       const a = document.createElement('a');
       a.download = `vivo-${slot}-${Date.now()}.png`;
       a.href = canvas.toDataURL('image/png');
       a.click();
+      showMirrorToast('已保存电脑截图');
+    }
+    const takeScreenshot = takePcScreenshot;
+
+    function takePhoneScreenshot() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        showMirrorToast('投屏未连接，无法触发手机截屏', true);
+        return;
+      }
+      sendCtrl({ type: 'phone_screenshot' });
+      showMirrorToast('正在触发手机截屏...');
+    }
+
+    function mirrorWinCtl(action) {
+      if (!window.vivoMirrorWin) return;
+      if (action === 'minimize' && typeof window.vivoMirrorWin.minimize === 'function') {
+        window.vivoMirrorWin.minimize();
+      } else if (action === 'toggle-maximize' && typeof window.vivoMirrorWin.toggleMaximize === 'function') {
+        window.vivoMirrorWin.toggleMaximize();
+      } else if (action === 'close' && typeof window.vivoMirrorWin.close === 'function') {
+        window.vivoMirrorWin.close();
+      }
     }
 
     let isAlwaysOnTop = false;
@@ -812,7 +1708,7 @@
       if (!btn) return;
       btn.classList.toggle('btn-active', isAlwaysOnTop);
       btn.setAttribute('aria-pressed', isAlwaysOnTop ? 'true' : 'false');
-      btn.textContent = isAlwaysOnTop ? '📌 已置顶' : '📌 置顶';
+      btn.textContent = isAlwaysOnTop ? '📌 取消窗口置顶' : '📌 窗口置顶';
       btn.title = isAlwaysOnTop ? '取消窗口最前端固定' : '固定投屏窗口在最前端';
     }
 
@@ -826,8 +1722,10 @@
 
     (function initAlwaysOnTop() {
       const btn = document.getElementById('btnAlwaysOnTop');
+      const winCtls = document.getElementById('mirrorWinCtls');
       if (!window.vivoMirrorWin) return;
-      if (btn) btn.style.display = '';
+      if (btn) btn.style.display = 'block';
+      if (winCtls) winCtls.style.display = 'inline-flex';
       if (typeof window.vivoMirrorWin.getAlwaysOnTop === 'function') {
         window.vivoMirrorWin.getAlwaysOnTop().then(syncAlwaysOnTopUi).catch(() => {});
       }
@@ -858,6 +1756,10 @@
               if (msg.width && msg.height) {
                 deviceWidth = Number(msg.width);
                 deviceHeight = Number(msg.height);
+                if (!hasRenderedFrame) {
+                  syncMirrorWindowAspect(false);
+                  layoutCanvasToStage();
+                }
               }
               if (msg.source) {
                 currentSource = String(msg.source);
@@ -872,12 +1774,20 @@
                 if (currentAudioOutput === 'pc') ensureAudioContext();
                 else audioNextTime = 0;
               }
+              if (msg.screenOff !== undefined) {
+                screenOffActive = Boolean(msg.screenOff);
+              }
               if (msg.quality !== undefined) qualitySelect.value = String(msg.quality);
               if (msg.fps !== undefined) fpsSelect.value = String(msg.fps);
               if (msg.codec) ensureDecoder(msg.codec);
+              updatePowerButton();
               updateMetaText();
             } else if (msg.type === 'config') {
               if (msg.codec) ensureDecoder(msg.codec);
+            } else if (msg.type === 'bg_cast') {
+              updateBgCastUi(msg);
+            } else if (msg.type === 'screenshot_result') {
+              showMirrorToast(msg.message || (msg.ok ? '手机截屏成功' : '手机截屏失败'), !msg.ok);
             }
           } catch (_) {}
           return;

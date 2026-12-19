@@ -20,6 +20,17 @@ const { ExtScreenManager } = require('./ext-screen');
 const { FileManagerClient, resolvePcReceiveDir } = require('./file-manager');
 const { ClipboardSyncManager } = require('./clipboard-sync');
 const { VivoNotesManager } = require('./vivo-notes');
+const {
+  sanitizeExportFileName,
+  buildContentDisposition,
+  vnoteHtmlToMarkdown,
+  markdownToVnoteHtml,
+  vnoteHtmlToPlainText,
+  buildNoteDocxBuffer,
+  buildNoteMarkdownZipBuffer,
+  parseVnoteHtmlToBlocks,
+  guessImageExtFromMime,
+} = require('./note-export');
 const { VivoCalendarManager } = require('./vivo-calendar');
 const { VivoRecorderManager } = require('./vivo-recorder');
 const { TaskRelayManager } = require('./task-relay');
@@ -30,19 +41,19 @@ const { VivoTwsManager } = require('./vivo-tws-manager');
 const { AppPrefsStore } = require('./app-prefs');
 const { REPO_URL, AUTHOR_URL, checkForUpdates } = require('./app-updater');
 
-const APP_VERSION = String((require('../package.json') || {}).version || '1.1.0');
+const APP_VERSION = String((require('../package.json') || {}).version || '1.1.5');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > 1024 * 1024) {
+      if (size > maxBytes) {
         reject(new Error('Request body too large'));
         req.destroy();
         return;
@@ -63,6 +74,148 @@ function readJsonBody(req) {
     });
     req.on('error', reject);
   });
+}
+
+function decodeDataUrlBuffer(dataUrl) {
+  const m = String(dataUrl || '').match(/^data:([^;,]+)?(;base64)?,([\s\S]*)$/i);
+  if (!m) return null;
+  const mimeType = m[1] || 'application/octet-stream';
+  const isBase64 = Boolean(m[2]);
+  const buffer = isBase64
+    ? Buffer.from(m[3], 'base64')
+    : Buffer.from(decodeURIComponent(m[3]), 'utf8');
+  return { buffer, mimeType };
+}
+
+async function resolveSingleNoteAsset(notesManager, { noteGuid = '', guid = '', filename = '', src = '' } = {}) {
+  const srcStr = String(src || '').trim();
+  if (srcStr.startsWith('data:')) {
+    const decoded = decodeDataUrlBuffer(srcStr);
+    if (decoded && decoded.buffer.length) return decoded;
+  }
+  if (srcStr.startsWith('/api/notes/media/')) {
+    const mediaId = srcStr.slice('/api/notes/media/'.length).split('?')[0];
+    const item = notesManager.getCachedMedia(mediaId);
+    if (item && Buffer.isBuffer(item.buffer)) {
+      return { buffer: item.buffer, mimeType: item.mimeType || 'application/octet-stream', filename: item.fileName || filename };
+    }
+  }
+  let resGuid = String(guid || '').trim();
+  let resName = String(filename || '').trim();
+  let resNoteGuid = String(noteGuid || '').trim();
+  if (srcStr.startsWith('/api/notes/cloud-resource')) {
+    try {
+      const qIdx = srcStr.indexOf('?');
+      const params = new URLSearchParams(qIdx >= 0 ? srcStr.slice(qIdx + 1) : '');
+      if (!resNoteGuid) resNoteGuid = params.get('noteGuid') || '';
+      if (!resGuid) resGuid = params.get('guid') || params.get('resGuid') || '';
+      if (!resName) resName = params.get('name') || params.get('filename') || '';
+    } catch (_) {}
+  }
+  if (resGuid || resName) {
+    try {
+      const item = await notesManager.fetchCloudResource({
+        noteGuid: resNoteGuid,
+        resGuid,
+        filename: resName,
+      });
+      if (item && Buffer.isBuffer(item.buffer) && item.buffer.length) {
+        return { buffer: item.buffer, mimeType: item.contentType || 'application/octet-stream', filename: resName || resGuid };
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+function collectAssetBlocksRecursive(blocks = [], out = [], includeNonImages = false) {
+  for (const b of blocks || []) {
+    if (!b) continue;
+    if (b.type === 'image') out.push(b);
+    else if (includeNonImages && b.type === 'attachment' && b.kind !== 'share' && b.kind !== 'hdw') out.push(b);
+    else if (b.type === 'blockquote' && Array.isArray(b.blocks)) {
+      collectAssetBlocksRecursive(b.blocks, out, includeNonImages);
+    }
+  }
+  return out;
+}
+
+async function collectNoteExportAssets(notesManager, { guid = '', html = '', isHandwrite = false, includeNonImages = false } = {}) {
+  const blocks = parseVnoteHtmlToBlocks(html);
+  const rawAssets = collectAssetBlocksRecursive(blocks, [], includeNonImages);
+  const resolved = [];
+  const usedNames = new Set();
+
+  const makeUniqueName = (baseName, mimeType, isImage, idx) => {
+    const ext = isImage
+      ? `.${guessImageExtFromMime(mimeType, baseName)}`
+      : (path.extname(String(baseName || '')).slice(0, 10) || '.bin');
+    const rawStem = path.basename(String(baseName || ''), path.extname(String(baseName || '')));
+    const stem = sanitizeExportFileName(rawStem || `${isImage ? 'image' : 'file'}-${idx}`, `${isImage ? 'image' : 'file'}-${idx}`);
+    let candidate = `${stem}${ext}`;
+    let seq = 2;
+    while (usedNames.has(candidate.toLowerCase())) {
+      candidate = `${stem}-${seq}${ext}`;
+      seq += 1;
+    }
+    usedNames.add(candidate.toLowerCase());
+    return candidate;
+  };
+
+  let idx = 1;
+  for (const blk of rawAssets) {
+    const asset = await resolveSingleNoteAsset(notesManager, {
+      noteGuid: guid,
+      guid: blk.guid,
+      filename: blk.filename,
+      src: blk.src,
+    });
+    if (!asset) continue;
+    const isImage = blk.type === 'image' || String(asset.mimeType || '').startsWith('image/');
+    const fileName = makeUniqueName(blk.filename || blk.name || blk.alt || `${isImage ? 'image' : 'attachment'}-${idx}`, asset.mimeType, isImage, idx);
+    resolved.push({
+      key: `${blk.guid || ''}|${blk.filename || ''}|${blk.src || ''}`,
+      guid: blk.guid || '',
+      filename: blk.filename || fileName,
+      src: blk.src || '',
+      alt: blk.alt || blk.name || fileName,
+      name: fileName,
+      zipPath: `attachments/${fileName}`,
+      mimeType: asset.mimeType || 'application/octet-stream',
+      buffer: asset.buffer,
+      isImage,
+    });
+    idx += 1;
+  }
+
+  if (isHandwrite && guid) {
+    try {
+      const hdw = await notesManager.getHandwritingPages(guid);
+      const pages = Array.isArray(hdw && hdw.pages) ? hdw.pages : [];
+      for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
+        const p = pages[pIdx] || {};
+        const url = p.backgroundUrl || p.srcUrl || '';
+        if (!url) continue;
+        const asset = await resolveSingleNoteAsset(notesManager, { noteGuid: guid, src: url });
+        if (!asset) continue;
+        const fileName = makeUniqueName(`page-${pIdx + 1}`, asset.mimeType, true, idx);
+        resolved.push({
+          key: `hdw-page-${pIdx + 1}`,
+          guid: '',
+          filename: fileName,
+          src: url,
+          alt: `第 ${pIdx + 1} 页`,
+          name: fileName,
+          zipPath: `attachments/${fileName}`,
+          mimeType: asset.mimeType || 'image/png',
+          buffer: asset.buffer,
+          isImage: true,
+        });
+        idx += 1;
+      }
+    } catch (_) {}
+  }
+
+  return resolved;
 }
 
 function readRawBuffer(req, maxBytes = 200 * 1024 * 1024) {
@@ -1528,6 +1681,51 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/mirror/apps') {
+        const slot = String(urlObj.searchParams.get('slot') || '').trim() || activeSlot || 'phone';
+        const result = await webMirror.listLaunchableApps(slot, { adbManager });
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mirror/subwindow/open') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || '').trim() || activeSlot || 'phone';
+        const packageName = String(body.packageName || '').trim();
+        const appName = String(body.appName || '').trim();
+        const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message });
+        const sub = await webMirror.openSubWindow(slot, {
+          packageName,
+          appName,
+          adbManager,
+          onLog,
+          onStateChange: broadcastFeatures,
+        });
+        const url = `/mirror.html?slot=${encodeURIComponent(sub.slot)}&sub=1&appName=${encodeURIComponent(sub.appName || '')}`;
+        let openInBrowser = false;
+        if (onOpenMirrorWindow) {
+          onOpenMirrorWindow({
+            slot: sub.slot,
+            parentSlot: slot,
+            isSubWindow: true,
+            deviceType: 'phone',
+            url,
+            title: sub.appName || sub.packageName || '应用窗口',
+          });
+        } else {
+          openInBrowser = true;
+        }
+        broadcastFeatures();
+        sendJson(res, 200, {
+          ok: true,
+          ...sub,
+          url,
+          openInBrowser,
+          screenMirror: getCombinedMirrorStatus(),
+        });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/adb/wireless-pair') {
         const body = await readJsonBody(req);
         const result = await adbManager.pairWireless(body.ip, body.port, body.code);
@@ -1821,6 +2019,13 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/camera/install-driver') {
         const check = await cameraShare.installVirtualCameraDriver();
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, driver: check, cameraShare: cameraShare.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/uninstall-driver') {
+        const check = await cameraShare.uninstallVirtualCameraDriver();
         broadcastFeatures();
         sendJson(res, 200, { ok: true, driver: check, cameraShare: cameraShare.getStatus() });
         return;
@@ -2341,6 +2546,155 @@ function createAppServer({
         const guid = urlObj.searchParams.get('guid') || '';
         const hdw = await notesManager.getHandwritingPages(guid);
         sendJson(res, 200, { ok: true, ...hdw });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/markdown/convert') {
+        const body = await readJsonBody(req, 10 * 1024 * 1024);
+        const direction = String(body.direction || 'md2html').toLowerCase();
+        const raw = String(body.content || '');
+        if (direction === 'html2md') {
+          const converted = vnoteHtmlToMarkdown(raw, {
+            title: body.title || '',
+            includeTitle: Boolean(body.includeTitle),
+          });
+          sendJson(res, 200, {
+            ok: true,
+            markdown: converted.markdown,
+            html: raw,
+            attachments: converted.attachments,
+          });
+          return;
+        }
+        const html = markdownToVnoteHtml(raw);
+        sendJson(res, 200, { ok: true, html, markdown: raw });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/notes/export') {
+        const body = await readJsonBody(req, 20 * 1024 * 1024);
+        const format = String(body.format || '').toLowerCase();
+        const guid = String(body.guid || '');
+        const title = String(body.title || '').trim() || '无标题笔记';
+        const safeBase = sanitizeExportFileName(title, 'note');
+        const isHandwrite = Boolean(body.isHandwrite);
+        const updatedAt = body.updatedAt ? String(body.updatedAt) : '';
+        let html = String(body.content || '');
+        if (isHandwrite && !html.trim() && body.plainText && String(body.plainText).trim() && String(body.plainText).trim() !== '[手写笔记]') {
+          html = String(body.plainText)
+            .split(/\r?\n/)
+            .map((line) => `<p style="text-align:left;"><span style="font-size:16px;">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span></p>`)
+            .join('');
+        }
+
+        if (format === 'txt') {
+          const txt = vnoteHtmlToPlainText(html, { title, includeTitle: true });
+          const buf = Buffer.from(txt, 'utf8');
+          res.writeHead(200, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Disposition': buildContentDisposition(`${safeBase}.txt`),
+            'Content-Length': buf.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(buf);
+          return;
+        }
+
+        if (format === 'md') {
+          const converted = vnoteHtmlToMarkdown(html, { title, includeTitle: true });
+          const buf = Buffer.from(converted.markdown, 'utf8');
+          res.writeHead(200, {
+            'Content-Type': 'text/markdown; charset=utf-8',
+            'Content-Disposition': buildContentDisposition(`${safeBase}.md`),
+            'Content-Length': buf.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(buf);
+          return;
+        }
+
+        if (format === 'md-preview') {
+          const converted = vnoteHtmlToMarkdown(html, { title, includeTitle: true });
+          const renderedHtml = markdownToVnoteHtml(converted.markdown);
+          const attachmentCount = (converted.attachments || []).length + (isHandwrite ? 1 : 0);
+          sendJson(res, 200, {
+            ok: true,
+            title,
+            fileName: `${safeBase}.md`,
+            zipFileName: `${safeBase}.zip`,
+            markdown: converted.markdown,
+            renderedHtml,
+            attachmentCount,
+            hasAttachments: attachmentCount > 0,
+          });
+          return;
+        }
+
+        if (format === 'md-zip') {
+          const assets = await collectNoteExportAssets(notesManager, {
+            guid,
+            html,
+            isHandwrite,
+            includeNonImages: true,
+          });
+          const assetMap = new Map();
+          for (const a of assets) assetMap.set(a.key, a);
+          const converted = vnoteHtmlToMarkdown(html, {
+            title,
+            includeTitle: true,
+            resolveAttachment(blk) {
+              const key = `${blk.guid || ''}|${blk.filename || ''}|${blk.src || ''}`;
+              const hit = assetMap.get(key);
+              if (hit) return { mdPath: hit.zipPath, alt: hit.alt, name: hit.name };
+              return null;
+            },
+          });
+          let mdText = converted.markdown;
+          if (isHandwrite) {
+            const pageAssets = assets.filter((a) => String(a.key || '').startsWith('hdw-page-'));
+            if (pageAssets.length) {
+              mdText += '\n' + pageAssets.map((p) => `![${p.alt}](${p.zipPath})`).join('\n\n') + '\n';
+            }
+          }
+          const zipBuf = buildNoteMarkdownZipBuffer({
+            title: safeBase,
+            markdown: mdText,
+            attachments: assets,
+          });
+          res.writeHead(200, {
+            'Content-Type': 'application/zip',
+            'Content-Disposition': buildContentDisposition(`${safeBase}.zip`),
+            'Content-Length': zipBuf.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(zipBuf);
+          return;
+        }
+
+        if (format === 'docx') {
+          const assets = await collectNoteExportAssets(notesManager, {
+            guid,
+            html,
+            isHandwrite,
+            includeNonImages: false,
+          });
+          const docxBuf = buildNoteDocxBuffer({
+            title,
+            html,
+            updatedAt,
+            images: assets.filter((a) => a.isImage),
+          });
+          res.writeHead(200, {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'Content-Disposition': buildContentDisposition(`${safeBase}.docx`),
+            'Content-Length': docxBuf.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(docxBuf);
+          return;
+        }
+
+        sendJson(res, 400, { ok: false, error: `不支持的导出格式: ${format}` });
         return;
       }
 

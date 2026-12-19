@@ -69,7 +69,7 @@ function fetchJson(targetUrl, { headers = {}, timeoutMs = 10000, maxRedirects = 
       {
         method: 'GET',
         headers: {
-          'User-Agent': 'vivo-connect-updater/1.1.0',
+          'User-Agent': 'vivo-connect-updater/1.1.5',
           Accept: 'application/vnd.github+json',
           ...headers,
         },
@@ -117,8 +117,8 @@ function normalizeVersionStr(v) {
  * Check GitHub Releases (falling back to tags if no formal release is published) for updates.
  * @param {{ currentVersion?: string, apiBaseUrl?: string, timeoutMs?: number }} [opts]
  */
-async function checkForUpdates({ currentVersion = '1.1.0', apiBaseUrl = 'https://api.github.com', timeoutMs = 10000 } = {}) {
-  const cur = normalizeVersionStr(currentVersion) || '1.1.0';
+async function checkForUpdates({ currentVersion = '1.1.5', apiBaseUrl = 'https://api.github.com', timeoutMs = 10000 } = {}) {
+  const cur = normalizeVersionStr(currentVersion) || '1.1.5';
   const base = String(apiBaseUrl || 'https://api.github.com').replace(/\/+$/, '');
   const releasesUrl = `${REPO_URL}/releases`;
 

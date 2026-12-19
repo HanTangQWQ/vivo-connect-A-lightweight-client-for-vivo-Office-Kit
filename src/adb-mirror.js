@@ -623,8 +623,17 @@ class AdbMirrorSession {
 
     if (cmd.type === 'keycode') {
       const action = Number(cmd.action) || 0;
+      const keycode = Number(cmd.keycode) || 0;
+      if (keycode === 26) {
+        if (action === 0) {
+          this.setScreenOff(!this.screenOff).catch((err) => {
+            this.onLog('warn', `切换 ADB 息屏保控失败 (${this.slot}): ${err.message}`);
+          });
+        }
+        return true;
+      }
       if (action === 0) {
-        return this._enqueueInput(['keyevent', String(Number(cmd.keycode) || 0)]);
+        return this._enqueueInput(['keyevent', String(keycode)]);
       }
       return true;
     }
@@ -639,6 +648,15 @@ class AdbMirrorSession {
     }
 
     return false;
+  }
+
+  async takePhoneScreenshot() {
+    if (!this.adbManager || !this.serial) {
+      throw new Error('ADB 设备未就绪');
+    }
+    await this.adbManager.runAdb(['-s', this.serial, 'shell', 'input', 'keyevent', '120'], 5000);
+    this.onLog('info', `已触发手机原生截屏 (${this.slot}): keyevent 120`);
+    return { ok: true };
   }
 
   stop() {

@@ -45,14 +45,33 @@ const {
   encodeScrcpyTouch,
   encodeScrcpyScroll,
   encodeScrcpySetDisplayPower,
+  encodeScrcpyStartApp,
+  parseScrcpyAppList,
+  parseAdbForegroundPackage,
   ScrcpyVideoParser,
   ScrcpyAudioParser,
   ScrcpyMirrorSession,
 } = require('../src/scrcpy-mirror');
+const {
+  parseTouchscreenEventPaths,
+  buildEvdevGrabDex,
+  buildTouchGuardShellScript,
+  isPhysicalPowerKeyDownLine,
+} = require('../src/adb-evdev-grab');
 const { ClipboardSyncManager, parseIncomingClipboardPayload } = require('../src/clipboard-sync');
 const { TaskRelayManager, HANDOFF_PC_ACTION, TELECOM_EVENT, CALL_STATE, buildPcConfigPayload, extractAdtsPayload, isLikelyImageBuffer } = require('../src/task-relay');
 const { DeviceRegistry } = require('../src/device-registry');
 const { VivoNotesManager, NoteMaodunCipher, extractNotePlainText, parseZipEntries, compareNotesForDisplay, NOTE_ACTION_CODE, NOTE_WS_CODE } = require('../src/vivo-notes');
+const {
+  sanitizeExportFileName,
+  createZipBuffer,
+  readImageDimensions,
+  vnoteHtmlToMarkdown,
+  markdownToVnoteHtml,
+  vnoteHtmlToPlainText,
+  buildNoteDocxBuffer,
+  buildNoteMarkdownZipBuffer,
+} = require('../src/note-export');
 const { CameraShareManager, VCAM_FRIENDLY_NAME } = require('../src/camera-share');
 const { PcModeManager, PC_MODE_HASH_ID, mapPcModeAuthError } = require('../src/pc-mode');
 const {
@@ -2129,7 +2148,7 @@ async function testScrcpyV5VideoParserAndControlEncoders() {
   const modeIdx = padCalls.indexOf('settings put system screen_brightness_mode 1');
   assert.ok(offIdx !== -1 && resetIdx > offIdx && keyIdx > resetIdx && briIdx > keyIdx && modeIdx > briIdx);
 
-  // OLED phone (slot: 'phone') with non-zero brightness skips power-off 0 kick to avoid flicker
+  // OLED phone (slot: 'phone') on OriginOS 7 / Android 17 also requires DisplayManagerService wake reset
   const phoneCalls = [];
   const phoneSess = new ScrcpyMirrorSession({
     adbManager: {
@@ -2158,7 +2177,12 @@ async function testScrcpyV5VideoParserAndControlEncoders() {
   assert.strictEqual(phoneWrites.length, 2);
   assert.ok(phoneWrites[0].equals(Buffer.from([0x0a, 0x00])));
   assert.ok(phoneWrites[1].equals(Buffer.from([0x0a, 0x01])));
-  assert.strictEqual(phoneCalls.includes('cmd display power-off 0'), false);
+  const pOffIdx = phoneCalls.indexOf('cmd display power-off 0');
+  const pResetIdx = phoneCalls.indexOf('cmd display power-reset 0');
+  const pKeyIdx = phoneCalls.indexOf('input keyevent 224');
+  const pBriIdx = phoneCalls.indexOf('cmd display set-brightness 0.45');
+  const pModeIdx = phoneCalls.indexOf('settings put system screen_brightness_mode 1');
+  assert.ok(pOffIdx !== -1 && pResetIdx > pOffIdx && pKeyIdx > pResetIdx && pBriIdx > pKeyIdx && pModeIdx > pBriIdx);
 }
 
 async function testMultiDeviceRegistryAndDynamicClipboardRelay() {
@@ -4946,7 +4970,7 @@ async function testScrcpyAudioParserAndNotesUiGuards() {
   assert.ok(mirrorHtml.includes('id="audioOutputSelect"'));
   assert.ok(mirrorHtml.includes('id="qualitySelect"'));
   assert.ok(mirrorHtml.includes('id="fpsSelect"'));
-  assert.ok(mirrorHtml.includes('takeScreenshot()'));
+  assert.ok(mirrorHtml.includes('takePcScreenshot()') && mirrorHtml.includes('takePhoneScreenshot()'));
   assert.ok(mirrorHtml.includes('tapKey(24)') && mirrorHtml.includes('tapKey(25)') && mirrorHtml.includes('tapKey(26)'));
   assert.ok(!mirrorHtml.includes('btnScreenOff') && !mirrorHtml.includes('熄屏控制'));
   assert.ok(mirrorHtml.includes('playPcmAudioChunk'));
@@ -5606,7 +5630,7 @@ async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
 
 async function testAppUpdaterAndPrefsEndpoints() {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.1.0');
+  assert.strictEqual(pkg.version, '1.1.5');
 
   const updater = require('../src/app-updater');
   assert.strictEqual(updater.compareSemver('1.2.0', '1.1.0'), 1);
@@ -5625,9 +5649,9 @@ async function testAppUpdaterAndPrefsEndpoints() {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          tag_name: mode === 'same' ? 'v1.1.0' : 'v1.2.0',
-          name: mode === 'same' ? 'v1.1.0' : 'v1.2.0 Release',
-          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.1.0' : 'v1.2.0'}`,
+          tag_name: mode === 'same' ? 'v1.1.5' : 'v1.2.0',
+          name: mode === 'same' ? 'v1.1.5' : 'v1.2.0 Release',
+          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.1.5' : 'v1.2.0'}`,
           published_at: '2026-12-18T12:00:00Z',
           body: 'Fix & polish',
         })
@@ -5636,7 +5660,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     }
     if (req.url.includes('/tags')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.1.5' }, { name: 'v1.0.0' }]));
+      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.1.6' }, { name: 'v1.0.0' }]));
       return;
     }
     res.writeHead(404);
@@ -5679,7 +5703,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     // 1. /api/app/info + /api/status version & links
     const infoRes = await reqJson('GET', '/api/app/info');
     assert.strictEqual(infoRes.status, 200);
-    assert.strictEqual(infoRes.data.version, '1.1.0');
+    assert.strictEqual(infoRes.data.version, '1.1.5');
     assert.strictEqual(infoRes.data.repoUrl, 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit');
     assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
 
@@ -5714,7 +5738,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const uTag = await reqJson('GET', '/api/app/check-update');
     assert.strictEqual(uTag.data.ok, true);
     assert.strictEqual(uTag.data.source, 'tag');
-    assert.strictEqual(uTag.data.latestVersion, '1.1.5');
+    assert.strictEqual(uTag.data.latestVersion, '1.1.6');
     assert.strictEqual(uTag.data.hasUpdate, true);
 
     mode = '404-empty';
@@ -5763,7 +5787,7 @@ async function testV110UiAndElectronGuards() {
   assert.ok(indexHtml.includes('id="btnCheckUpdate"'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ'));
-  assert.ok(indexHtml.includes('v1.1.0'));
+  assert.ok(indexHtml.includes('v1.1.5'));
 
   // Earbud noise card symmetry & hover tooltip cleanup
   assert.ok(indexHtml.includes('.tws-grid > .card { margin: 0 !important; display: flex; flex-direction: column; }'));
@@ -5937,6 +5961,862 @@ async function testV110UiAndElectronGuards() {
   assert.strictEqual(typeof mirCtx.toggleAlwaysOnTop, 'function');
 }
 
+async function testAdbPowerButtonScreenOffControl() {
+  const flush = () => new Promise((r) => setTimeout(r, 15));
+
+  // 1. ScrcpyMirrorSession: keycode 26 toggles hardware display power without injecting KEYCODE_POWER
+  const scrcpyCalls = [];
+  const scrcpyWrites = [];
+  const scrcpySess = new ScrcpyMirrorSession({
+    adbManager: {
+      async runAdb(args) {
+        const cmdLine = args.slice(3).join(' ');
+        scrcpyCalls.push(cmdLine);
+        if (cmdLine === 'cmd display get-brightness') return { stdout: '0.42' };
+        if (cmdLine === 'settings get system screen_brightness') return { stdout: '108' };
+        if (cmdLine === 'settings get system screen_brightness_mode') return { stdout: '1' };
+        return { stdout: '' };
+      },
+    },
+    serial: 'PHONE-SCRCPY',
+    slot: 'phone',
+  });
+  scrcpySess.running = true;
+  scrcpySess._controlSocket = {
+    destroyed: false,
+    writable: true,
+    write(buf) {
+      scrcpyWrites.push(Buffer.from(buf));
+    },
+  };
+  // Pre-cache display state like startup pre-capture does
+  await scrcpySess._captureDisplayState();
+  scrcpyCalls.length = 0;
+
+  // setScreenOff(true) with cached state must write [0x0a, 0x00] synchronously with 0 ADB calls
+  const syncPromise = scrcpySess.setScreenOff(true);
+  assert.strictEqual(scrcpyWrites.length, 1);
+  assert.ok(scrcpyWrites[0].equals(Buffer.from([0x0a, 0x00])));
+  assert.strictEqual(scrcpyCalls.length, 0);
+  await syncPromise;
+  assert.strictEqual(scrcpySess.screenOff, true);
+
+  // Restore via power button tap (action 0 then action 1)
+  assert.strictEqual(scrcpySess.sendControl({ type: 'keycode', action: 0, keycode: 26 }), true);
+  assert.strictEqual(scrcpySess.sendControl({ type: 'keycode', action: 1, keycode: 26 }), true);
+  await flush();
+  assert.strictEqual(scrcpySess.screenOff, false);
+  assert.strictEqual(scrcpyWrites.length, 2);
+  assert.ok(scrcpyWrites[1].equals(Buffer.from([0x0a, 0x01])));
+  assert.ok(!scrcpyWrites.some((b) => b[0] === 0x00), 'Must never emit TYPE_INJECT_KEYCODE for keycode 26');
+
+  // Tap again (action 0 then action 1) -> turns screen off once, key-up ignored
+  assert.strictEqual(scrcpySess.sendControl({ type: 'keycode', action: 0, keycode: 26 }), true);
+  assert.strictEqual(scrcpySess.sendControl({ type: 'keycode', action: 1, keycode: 26 }), true);
+  await flush();
+  assert.strictEqual(scrcpySess.screenOff, true);
+  assert.strictEqual(scrcpyWrites.length, 3);
+  assert.ok(scrcpyWrites[2].equals(Buffer.from([0x0a, 0x00])));
+  assert.ok(!scrcpyWrites.some((b) => b[0] === 0x00), 'Must never emit TYPE_INJECT_KEYCODE for keycode 26');
+
+  // 2. AdbMirrorSession fallback: keycode 26 toggles screen-off保控 without input keyevent 26
+  const adbCalls = [];
+  const adbSess = new AdbMirrorSession({
+    adbManager: {
+      async runAdb(args) {
+        const cmdLine = args.slice(3).join(' ');
+        adbCalls.push(cmdLine);
+        if (cmdLine === 'settings get system screen_brightness') return { stdout: '120' };
+        if (cmdLine === 'settings get system screen_brightness_mode') return { stdout: '0' };
+        if (cmdLine === 'settings get global stay_on_while_plugged_in') return { stdout: '0' };
+        if (cmdLine === 'cmd display get-brightness') return { stdout: '0.5' };
+        return { stdout: '' };
+      },
+    },
+    serial: 'PHONE-ADB',
+    slot: 'phone',
+  });
+  adbSess.running = true;
+
+  assert.strictEqual(adbSess.sendControl({ type: 'keycode', action: 0, keycode: 26 }), true);
+  assert.strictEqual(adbSess.sendControl({ type: 'keycode', action: 1, keycode: 26 }), true);
+  await flush();
+  assert.strictEqual(adbSess.screenOff, true);
+  assert.ok(!adbCalls.includes('input keyevent 26'), 'Must never run input keyevent 26');
+
+  assert.strictEqual(adbSess.sendControl({ type: 'keycode', action: 0, keycode: 26 }), true);
+  assert.strictEqual(adbSess.sendControl({ type: 'keycode', action: 1, keycode: 26 }), true);
+  await flush();
+  assert.strictEqual(adbSess.screenOff, false);
+  assert.ok(!adbCalls.includes('input keyevent 26'), 'Must never run input keyevent 26');
+
+  // 3. WebMirrorManager: ADB session serializes keycode 26 toggles and broadcasts meta; 10381 forwards KEYCODE_EVENT
+  const mgr = new WebMirrorManager();
+  const toggleOrder = [];
+  let releaseFirst;
+  const firstGate = new Promise((r) => { releaseFirst = r; });
+  let adbScreenOffState = false;
+  let adbSendControlCalls = 0;
+
+  const broadcasted = [];
+  const fakeAdbSession = {
+    source: 'adb',
+    running: true,
+    quality: 2,
+    targetFps: 60,
+    screenOff: false,
+    screenOffMode: '',
+    audioOutput: 'phone',
+    deviceName: 'Test Phone',
+    width: 1260,
+    height: 2800,
+    codec: 'avc1.64002a',
+    viewers: new Set(),
+    adbSession: {
+      sendControl() {
+        adbSendControlCalls += 1;
+        return true;
+      },
+      async setScreenOff(enabled) {
+        toggleOrder.push(Boolean(enabled));
+        if (toggleOrder.length === 1) {
+          await firstGate;
+        }
+        adbScreenOffState = Boolean(enabled);
+        return { screenOff: adbScreenOffState, mode: adbScreenOffState ? 'scrcpy-power-off' : '' };
+      },
+    },
+  };
+  mgr.sessions.set('phone', fakeAdbSession);
+  mgr._broadcastJson = (_sess, payload) => broadcasted.push(payload);
+
+  // Rapid double-tap on power button: down -> up (first), down -> up (second)
+  assert.strictEqual(mgr.sendControl('phone', { type: 'keycode', action: 0, keycode: 26 }), true);
+  assert.strictEqual(mgr.sendControl('phone', { type: 'keycode', action: 1, keycode: 26 }), true);
+  assert.strictEqual(mgr.sendControl('phone', { type: 'keycode', action: 0, keycode: 26 }), true);
+  assert.strictEqual(mgr.sendControl('phone', { type: 'keycode', action: 1, keycode: 26 }), true);
+  await flush();
+  assert.deepStrictEqual(toggleOrder, [true], 'Second toggle must wait until first toggle finishes');
+  releaseFirst();
+  await fakeAdbSession._screenOffChain;
+  assert.deepStrictEqual(toggleOrder, [true, false]);
+  assert.strictEqual(adbSendControlCalls, 0, 'WebMirrorManager must intercept keycode 26 before adbSession.sendControl');
+  assert.strictEqual(fakeAdbSession.screenOff, false);
+  assert.strictEqual(fakeAdbSession._pendingScreenOff, undefined);
+  assert.strictEqual(broadcasted.length, 2);
+  assert.strictEqual(broadcasted[0].type, 'meta');
+  assert.strictEqual(broadcasted[0].screenOff, true);
+  assert.strictEqual(broadcasted[1].type, 'meta');
+  assert.strictEqual(broadcasted[1].screenOff, false);
+
+  // 10381 session still forwards KEYCODE_EVENT(26) unchanged
+  const sent10381 = [];
+  mgr.sessions.set('pad', {
+    source: '10381',
+    running: true,
+    sessionId: 7,
+    controlWs: {
+      readyState: 1,
+      send(msg) {
+        sent10381.push(msg);
+      },
+    },
+  });
+  assert.strictEqual(mgr.sendControl('pad', { type: 'keycode', action: 0, keycode: 26 }), true);
+  assert.strictEqual(mgr.sendControl('pad', { type: 'keycode', action: 1, keycode: 26 }), true);
+  assert.strictEqual(sent10381.length, 2);
+  assert.ok(sent10381[0].startsWith('KEYCODE_EVENT:') && sent10381[0].includes('"keycode":26'));
+  assert.ok(sent10381[1].startsWith('KEYCODE_EVENT:') && sent10381[1].includes('"keycode":26'));
+
+  // 4. adb-evdev-grab helpers: parseTouchscreenEventPaths, buildEvdevGrabDex, buildTouchGuardShellScript, isPhysicalPowerKeyDownLine
+  const sampleDumpsysInput = [
+    'Event Hub State:',
+    '  BuiltInKeyboardId: -2',
+    '  Devices:',
+    '    1: Xiaomi Smart Band 10 7483',
+    '      Classes: KEYBOARD | BATTERY | EXTERNAL',
+    '      Path: /dev/input/event8',
+    '    2: vivo_ts',
+    '      Classes: KEYBOARD | TOUCH | TOUCH_MT | BATTERY',
+    '      Path: /dev/input/event6',
+    '    3: vivo_ts_fp',
+    '      Classes: KEYBOARD | TOUCH | TOUCH_MT | BATTERY',
+    '      Path: /dev/input/event5',
+    '    4: virtual_touch',
+    '      Classes: TOUCH | TOUCH_MT | VIRTUAL',
+    '      Path: /dev/input/event9',
+    '    5: gpio-keys',
+    '      Classes: KEYBOARD',
+    '      Path: /dev/input/event0',
+    'Input Reader State:',
+    '  Device 7: vivo_ts',
+  ].join('\n');
+  assert.deepStrictEqual(parseTouchscreenEventPaths(sampleDumpsysInput), [
+    '/dev/input/event6',
+    '/dev/input/event5',
+  ]);
+
+  const dexBuf = buildEvdevGrabDex();
+  assert.strictEqual(dexBuf.subarray(0, 8).toString('latin1'), 'dex\n035\0');
+  assert.strictEqual(dexBuf.readUInt32LE(32), dexBuf.length);
+  const expectedSha1 = crypto.createHash('sha1').update(dexBuf.subarray(32)).digest();
+  assert.ok(dexBuf.subarray(12, 32).equals(expectedSha1), 'DEX SHA-1 signature must match');
+  let a = 1;
+  let b = 0;
+  for (let i = 12; i < dexBuf.length; i += 1) {
+    a = (a + dexBuf[i]) % 65521;
+    b = (b + a) % 65521;
+  }
+  const expectedAdler = ((b << 16) | a) >>> 0;
+  assert.strictEqual(dexBuf.readUInt32LE(8), expectedAdler, 'DEX Adler-32 checksum must match');
+  assert.ok(dexBuf.includes(Buffer.from('LEvdevGrab;')));
+  assert.ok(dexBuf.includes(Buffer.from('Landroid/system/Os;')));
+
+  const fullScript = buildTouchGuardShellScript({
+    eventPaths: ['/dev/input/event6', '/dev/input/event5', '/dev/input/event6; rm -rf /'],
+  });
+  assert.ok(fullScript.includes('app_process / EvdevGrab /dev/input/event6 /dev/input/event5'));
+  assert.ok(!fullScript.includes('rm -rf'));
+  assert.ok(fullScript.includes('getevent -l'));
+  assert.ok(fullScript.includes('cmd display power-reset 0'));
+  assert.ok(fullScript.includes('input keyevent 224'));
+
+  const fallbackScript = buildTouchGuardShellScript({ eventPaths: [] });
+  assert.ok(fallbackScript.includes('__VIVO_TOUCH_GUARD_READY__:0'));
+  assert.ok(!fallbackScript.includes('app_process / EvdevGrab'));
+
+  assert.strictEqual(isPhysicalPowerKeyDownLine('/dev/input/event1: EV_KEY       KEY_POWER            DOWN'), true);
+  assert.strictEqual(isPhysicalPowerKeyDownLine('/dev/input/event1: EV_KEY       KEY_POWER            UP'), false);
+  assert.strictEqual(isPhysicalPowerKeyDownLine('/dev/input/event1: EV_KEY       KEY_VOLUMEUP         DOWN'), false);
+
+  // 5. ScrcpyMirrorSession physical KEY_POWER DOWN watcher triggers onRequestScreenOn once and _stopTouchGuard writes 'w\n'
+  let wakeCount = 0;
+  const wakeSess = new ScrcpyMirrorSession({
+    adbManager: { async runAdb() { return { stdout: '' }; } },
+    serial: 'PHONE-WAKE',
+    slot: 'phone',
+    onRequestScreenOn: () => { wakeCount += 1; },
+  });
+  wakeSess.running = true;
+  wakeSess.screenOff = true;
+  wakeSess._handleTouchGuardLine('/dev/input/event1: EV_KEY       KEY_POWER            DOWN');
+  wakeSess._handleTouchGuardLine('/dev/input/event1: EV_KEY       KEY_POWER            DOWN');
+  await new Promise((r) => setTimeout(r, 220));
+  assert.strictEqual(wakeCount, 1);
+
+  const writtenChunks = [];
+  let stdinEnded = false;
+  let fakeClosed = false;
+  wakeSess._touchGuardProc = {
+    killed: false,
+    stdin: {
+      destroyed: false,
+      writable: true,
+      write(data) { writtenChunks.push(data); },
+      end() { stdinEnded = true; },
+    },
+    once(ev, cb) {
+      if (ev === 'close') {
+        fakeClosed = true;
+        setImmediate(cb);
+      }
+    },
+    kill() {},
+  };
+  await wakeSess._stopTouchGuard({ waitMs: 200 });
+  assert.deepStrictEqual(writtenChunks, ['w\n']);
+  assert.strictEqual(stdinEnded, true);
+  assert.strictEqual(fakeClosed, true);
+  assert.strictEqual(wakeSess._touchGuardProc, null);
+}
+
+async function testNoteMarkdownAndExportWorkflow() {
+  // 1. Filename sanitization
+  assert.strictEqual(sanitizeExportFileName('会议纪要: Q4/计划*?.md', 'note'), '会议纪要 Q4 计划 .md');
+  assert.strictEqual(sanitizeExportFileName('   ', 'fallback'), 'fallback');
+
+  // 2. Minimal 1x1 PNG fixture
+  const png1x1 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  assert.deepStrictEqual(readImageDimensions(png1x1, 'image/png'), { width: 1, height: 1 });
+
+  // 3. Markdown -> OriginOS HTML (including XSS sanitization)
+  const mdInput = [
+    '# 周会纪要',
+    '',
+    '这里有 **加粗**、*斜体*、~~删除~~、==重点高亮==、`code()`、[安全链接](https://example.com) 和 [恶意](javascript:alert(1))。',
+    '',
+    '<script>alert(1)</script>',
+    '',
+    '- [x] 完成接口设计',
+    '- [ ] 联调测试',
+    '',
+    '- 列表 A',
+    '- 列表 B',
+    '',
+    '> 引用说明',
+    '',
+    '```js',
+    'console.log("hi");',
+    '```',
+    '',
+    '| 列1 | 列2 |',
+    '| --- | --- |',
+    '| 值1 | 值2 |',
+    '',
+    '---',
+  ].join('\n');
+
+  const vnoteHtml = markdownToVnoteHtml(mdInput);
+  assert.ok(vnoteHtml.includes('<h1>周会纪要</h1>'));
+  assert.ok(vnoteHtml.includes('<strong>加粗</strong>'));
+  assert.ok(vnoteHtml.includes('<em>斜体</em>'));
+  assert.ok(vnoteHtml.includes('<del>删除</del>'));
+  assert.ok(vnoteHtml.includes('<vnote-mark type="1" vcolor="yellow">重点高亮</vnote-mark>'));
+  assert.ok(vnoteHtml.includes('<code>code()</code>'));
+  assert.ok(vnoteHtml.includes('href="https://example.com"'));
+  assert.ok(!vnoteHtml.includes('javascript:alert'));
+  assert.ok(!vnoteHtml.includes('<script>'));
+  assert.ok(vnoteHtml.includes('<todo-item done="true">'));
+  assert.ok(vnoteHtml.includes('<todo-item done="false">'));
+  assert.ok(vnoteHtml.includes('<vnote-divider'));
+  assert.ok(vnoteHtml.includes('<table><thead><tr><th>列1</th><th>列2</th></tr></thead>'));
+  assert.ok(vnoteHtml.includes('<blockquote>'));
+  assert.ok(vnoteHtml.includes('data-lang="js"'));
+
+  // 4. OriginOS HTML (including vnote-table / vnote-image / vnote-mark) -> Markdown & Plain Text
+  const originHtml = [
+    vnoteHtml,
+    '<vnote-table><table-tr><table-td>原子表头</table-td><table-td>备注</table-td></table-tr><table-tr><table-td>A</table-td><table-td>B</table-td></table-tr></vnote-table>',
+    '<vnote-image guid="img123" filename="photo.png"></vnote-image>',
+    '<vnote-audio2 guid="aud456" filename="voice.m4a" name="录音片段"></vnote-audio2>',
+  ].join('');
+
+  const mdOut = vnoteHtmlToMarkdown(originHtml, { title: '导出测试', includeTitle: true });
+  assert.ok(mdOut.markdown.startsWith('# 导出测试'));
+  assert.ok(mdOut.markdown.includes('==重点高亮=='));
+  assert.ok(mdOut.markdown.includes('- [x] 完成接口设计'));
+  assert.ok(mdOut.markdown.includes('- [ ] 联调测试'));
+  assert.ok(mdOut.markdown.includes('| 原子表头 | 备注 |'));
+  assert.ok(mdOut.markdown.includes('![photo.png](photo.png)'));
+  assert.ok(mdOut.markdown.includes('🎵 录音片段'));
+  assert.strictEqual(mdOut.attachments.length, 2);
+
+  const plainOut = vnoteHtmlToPlainText(originHtml, { title: '导出测试', includeTitle: true });
+  assert.ok(plainOut.includes('导出测试'));
+  assert.ok(plainOut.includes('[x] 完成接口设计'));
+  assert.ok(plainOut.includes('[图片: photo.png]'));
+  assert.ok(!plainOut.includes('<vnote-mark'));
+
+  // 5. Word .docx build & ZIP inspection
+  const docxBuf = buildNoteDocxBuffer({
+    title: 'Word测试笔记',
+    html: originHtml,
+    updatedAt: '2026-12-19 12:00',
+    images: [{ guid: 'img123', filename: 'photo.png', buffer: png1x1, mimeType: 'image/png' }],
+  });
+  const docxEntries = parseZipEntries(docxBuf);
+  assert.ok(docxEntries.has('[Content_Types].xml'));
+  assert.ok(docxEntries.has('_rels/.rels'));
+  assert.ok(docxEntries.has('word/styles.xml'));
+  assert.ok(docxEntries.has('word/_rels/document.xml.rels'));
+  assert.ok(docxEntries.has('word/document.xml'));
+  assert.ok(docxEntries.has('word/media/image1.png'));
+  assert.ok(docxEntries.get('word/media/image1.png').equals(png1x1));
+  const docXml = docxEntries.get('word/document.xml').toString('utf8');
+  assert.ok(docXml.includes('Word测试笔记'));
+  assert.ok(docXml.includes('w:val="Heading1"'));
+  assert.ok(docXml.includes('<w:tbl>'));
+  assert.ok(docXml.includes('<w:drawing>'));
+  assert.ok(docXml.includes('FFF3A8')); // highlight shading
+  assert.ok(docXml.includes('☑ '));
+
+  // 6. Markdown .zip bundle build & ZIP inspection
+  const mdZipBuf = buildNoteMarkdownZipBuffer({
+    title: '打包笔记',
+    markdown: '# 打包笔记\n\n![photo.png](attachments/photo.png)\n',
+    attachments: [{ zipPath: 'attachments/photo.png', buffer: png1x1 }],
+  });
+  const mdZipEntries = parseZipEntries(mdZipBuf);
+  assert.ok(mdZipEntries.has('打包笔记.md'));
+  assert.ok(mdZipEntries.has('attachments/photo.png'));
+  assert.ok(mdZipEntries.get('attachments/photo.png').equals(png1x1));
+
+  // 7. Generic ZIP sanity check
+  const genericZip = createZipBuffer([{ name: 'hello.txt', data: '你好世界' }]);
+  assert.strictEqual(parseZipEntries(genericZip).get('hello.txt').toString('utf8'), '你好世界');
+
+  // 8. HTTP end-to-end tests against createAppServer
+  const fakeApp = createAppServer({ callbackPort: 0 });
+  const fakePort = await listenWithRetry(fakeApp.server, 0);
+  const reqPost = (urlPath, payload) => new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify(payload), 'utf8');
+    const r = http.request({
+      hostname: '127.0.0.1',
+      port: fakePort,
+      path: urlPath,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    r.on('error', reject);
+    r.write(body);
+    r.end();
+  });
+
+  try {
+    const conv1 = await reqPost('/api/notes/markdown/convert', {
+      direction: 'md2html',
+      content: '## 标题\n\n==重点==',
+    });
+    assert.strictEqual(conv1.status, 200);
+    const conv1Json = JSON.parse(conv1.body.toString('utf8'));
+    assert.strictEqual(conv1Json.ok, true);
+    assert.ok(conv1Json.html.includes('<h2>标题</h2>'));
+    assert.ok(conv1Json.html.includes('<vnote-mark'));
+
+    const conv2 = await reqPost('/api/notes/markdown/convert', {
+      direction: 'html2md',
+      content: conv1Json.html,
+      title: '示例',
+      includeTitle: true,
+    });
+    assert.strictEqual(conv2.status, 200);
+    const conv2Json = JSON.parse(conv2.body.toString('utf8'));
+    assert.ok(conv2Json.markdown.includes('# 示例'));
+    assert.ok(conv2Json.markdown.includes('## 标题'));
+    assert.ok(conv2Json.markdown.includes('==重点=='));
+
+    const dataImgHtml = `<p>正文</p><img src="data:image/png;base64,${png1x1.toString('base64')}" alt="inline.png" />`;
+
+    const expTxt = await reqPost('/api/notes/export', { format: 'txt', title: '测试导出', content: dataImgHtml });
+    assert.strictEqual(expTxt.status, 200);
+    assert.ok(String(expTxt.headers['content-type']).includes('text/plain'));
+    assert.ok(String(expTxt.headers['content-disposition']).includes('.txt'));
+    assert.ok(expTxt.body.toString('utf8').includes('测试导出'));
+
+    const expMd = await reqPost('/api/notes/export', { format: 'md', title: '测试导出', content: conv1Json.html });
+    assert.strictEqual(expMd.status, 200);
+    assert.ok(String(expMd.headers['content-type']).includes('text/markdown'));
+    assert.ok(expMd.body.toString('utf8').includes('==重点=='));
+
+    const expPreview = await reqPost('/api/notes/export', { format: 'md-preview', title: '测试导出', content: dataImgHtml });
+    assert.strictEqual(expPreview.status, 200);
+    const previewJson = JSON.parse(expPreview.body.toString('utf8'));
+    assert.strictEqual(previewJson.hasAttachments, true);
+    assert.strictEqual(previewJson.attachmentCount, 1);
+
+    const expZip = await reqPost('/api/notes/export', { format: 'md-zip', title: '测试导出', content: dataImgHtml });
+    assert.strictEqual(expZip.status, 200);
+    assert.ok(String(expZip.headers['content-type']).includes('application/zip'));
+    const zipParsed = parseZipEntries(expZip.body);
+    assert.ok(zipParsed.has('测试导出.md'));
+    assert.ok(Array.from(zipParsed.keys()).some((k) => k.startsWith('attachments/')));
+
+    const expDocx = await reqPost('/api/notes/export', { format: 'docx', title: '测试导出', content: dataImgHtml });
+    assert.strictEqual(expDocx.status, 200);
+    assert.ok(String(expDocx.headers['content-type']).includes('wordprocessingml.document'));
+    const docxParsed = parseZipEntries(expDocx.body);
+    assert.ok(docxParsed.has('word/document.xml'));
+    assert.ok(docxParsed.has('word/media/image1.png'));
+
+    const expBad = await reqPost('/api/notes/export', { format: 'pdf', title: '测试' });
+    assert.strictEqual(expBad.status, 400);
+  } finally {
+    if (typeof fakeApp.server.closeAllConnections === 'function') fakeApp.server.closeAllConnections();
+    await new Promise((r) => fakeApp.server.close(r));
+  }
+
+  // 9. UI guard checks
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  for (const token of [
+    'id="btnNoteExport"',
+    'id="noteExportMenu"',
+    'id="noteMarkdownPane"',
+    'id="noteMarkdownInput"',
+    'id="noteMarkdownPreview"',
+    'id="noteMdExportModal"',
+    'id="noteMdFileInput"',
+    'function setNoteEditorMode(',
+    'function exportCurrentNote(',
+    'function triggerImportMarkdownFile(',
+    'function exportRichNoteAsImage(',
+  ]) {
+    assert.ok(indexHtml.includes(token), `public/index.html missing expected notes Markdown/export token: ${token}`);
+  }
+}
+
+async function testMirrorEnhancementsAndCameraUninstall() {
+  const vm = require('vm');
+  const rootDir = path.resolve(__dirname, '..');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  const mirrorHtml = fs.readFileSync(path.join(rootDir, 'public', 'mirror.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  const mirrorPreload = fs.readFileSync(path.join(rootDir, 'electron', 'mirror-preload.js'), 'utf8');
+
+  // 1. Notes export animated dropdown & Share Camera unregister UI guards
+  assert.ok(indexHtml.includes('.note-export-menu-inner'), 'index.html should wrap #noteExportMenu with collapse inner container');
+  assert.ok(indexHtml.includes('grid-template-rows: 0fr;'), 'index.html should animate #noteExportMenu collapse');
+  assert.ok(indexHtml.includes('.note-export-menu, .note-export-menu.open'), 'index.html reduced-motion should include .note-export-menu');
+  assert.ok(indexHtml.includes('id="camUninstallDriverBtn"'));
+  assert.ok(indexHtml.includes('async function uninstallCameraDriver()'));
+
+  // 2. Frameless mirror window + IPC guards
+  assert.ok(mainJs.includes('frame: false'), 'mirror window must be frameless');
+  assert.ok(mainJs.includes("ipcMain.handle('mirror-adapt-orientation'"));
+  assert.ok(mainJs.includes("ipcMain.handle('mirror-sync-aspect'"));
+  assert.ok(mainJs.includes("ipcMain.on('mirror-set-auto-hide-watch'"));
+  assert.ok(mainJs.includes('mirror-hover-zone'));
+  assert.ok(mainJs.includes('setAspectRatio'));
+  assert.ok(mainJs.includes('getCursorScreenPoint'));
+  assert.ok(mainJs.includes("win.on('resized'"));
+  for (const token of ['minimize:', 'toggleMaximize:', 'close:', 'adaptOrientation:', 'syncAspectRatio:', 'setAutoHideWatch:', 'onHoverZone:']) {
+    assert.ok(mirrorPreload.includes(token), `mirror-preload.js missing ${token}`);
+  }
+
+  // 3. mirror.html UI & orientation coordinate math verification
+  for (const token of [
+    'id="orientationSelect"',
+    'value="default"',
+    'value="left"',
+    'value="right"',
+    'id="autoHideTopbarCheck"',
+    'id="autoHideNavbarCheck"',
+    'body.auto-hide-topbar .topbar',
+    'body.auto-hide-navbar .navbar',
+    'id="btnPcScreenshot"',
+    'id="btnPhoneScreenshot"',
+    'id="mirrorWinCtls"',
+    'id="mirrorToast"',
+    '-webkit-app-region: drag',
+    '-webkit-app-region: no-drag',
+    'layoutCanvasToStage',
+    'syncMirrorWindowAspect',
+    'applyHoverZoneReveal',
+    'getMirrorChromeHeight',
+    'padding: 0;',
+  ]) {
+    assert.ok(mirrorHtml.includes(token), `mirror.html missing ${token}`);
+  }
+  assert.ok(!mirrorHtml.includes('id="mirrorSideRail"'), 'mirrorSideRail should be removed');
+  const topbarBlock = mirrorHtml.slice(mirrorHtml.indexOf('<header class="topbar">'), mirrorHtml.indexOf('</header>'));
+  const moreMenuBlock = mirrorHtml.slice(mirrorHtml.indexOf('id="moreMenu"'), mirrorHtml.indexOf('id="mirrorWinCtls"'));
+  const navbarBlock = mirrorHtml.slice(mirrorHtml.indexOf('<footer class="navbar">'), mirrorHtml.indexOf('</footer>'));
+  assert.ok(topbarBlock.indexOf('id="btnPower"') < topbarBlock.indexOf('id="moreMenu"'), 'btnPower should be in topbar before moreMenu');
+  assert.ok(moreMenuBlock.includes('id="btnAlwaysOnTop"'), 'btnAlwaysOnTop should live inside #moreMenu');
+  const volDownIdx = navbarBlock.indexOf('tapKey(25)');
+  const backIdx = navbarBlock.indexOf('tapKey(4)');
+  const homeIdx = navbarBlock.indexOf('tapKey(3)');
+  const recentsIdx = navbarBlock.indexOf('tapKey(187)');
+  const volUpIdx = navbarBlock.indexOf('tapKey(24)');
+  assert.ok(
+    volDownIdx >= 0 && backIdx > volDownIdx && homeIdx > backIdx && recentsIdx > homeIdx && volUpIdx > recentsIdx,
+    'navbar button order must be: vol-, back, home, recents, vol+'
+  );
+  assert.ok(!mirrorHtml.includes('btnScreenOff'), 'mirror.html must not add btnScreenOff');
+  assert.ok(!mirrorHtml.includes('熄屏控制'), 'mirror.html must not add 熄屏控制');
+
+  // Verify mapNormalizedOrientationCoords math in isolation
+  const fnMatch = mirrorHtml.match(/function mapNormalizedOrientationCoords\([\s\S]*?\n    \}/);
+  assert.ok(fnMatch, 'mirror.html must define mapNormalizedOrientationCoords');
+  const mathCtx = { orientationMode: 'default', Math, Number };
+  vm.createContext(mathCtx);
+  vm.runInContext(fnMatch[0], mathCtx);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(mathCtx.mapNormalizedOrientationCoords(0.25, 0.75, 'default'))), { u: 0.25, v: 0.75 });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(mathCtx.mapNormalizedOrientationCoords(0, 0, 'left'))), { u: 1, v: 0 });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(mathCtx.mapNormalizedOrientationCoords(0, 1, 'left'))), { u: 0, v: 0 });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(mathCtx.mapNormalizedOrientationCoords(1, 0, 'right'))), { u: 0, v: 0 });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(mathCtx.mapNormalizedOrientationCoords(0, 0, 'right'))), { u: 0, v: 1 });
+
+  // 4. WebMirrorManager phone screenshot (10381 PHONE_SCREENSHOT + PHONE_SCREENSHOT_NOTIFY, and ADB keyevent 120)
+  const wm = new WebMirrorManager();
+  const sent10381 = [];
+  const broadcasts10381 = [];
+  wm.sessions.set('phone', {
+    slot: 'phone',
+    running: true,
+    source: '10381',
+    sessionId: 7,
+    controlWs: { readyState: 1, send(msg) { sent10381.push(msg); } },
+    viewers: new Set(),
+    _onLog() {},
+  });
+  wm._broadcastJson = (sess, obj) => broadcasts10381.push({ slot: sess.slot, obj });
+  const r10381 = await wm.triggerPhoneScreenshot('phone');
+  assert.strictEqual(r10381.ok, true);
+  assert.strictEqual(r10381.source, '10381');
+  assert.deepStrictEqual(sent10381, ['PHONE_SCREENSHOT:{"sessionId":7}']);
+  wm._handleDeviceControlTextMessage(wm.sessions.get('phone'), 'PHONE_SCREENSHOT_NOTIFY:success');
+  assert.strictEqual(broadcasts10381.length, 1);
+  assert.strictEqual(broadcasts10381[0].obj.type, 'screenshot_result');
+  assert.strictEqual(broadcasts10381[0].obj.ok, true);
+  wm._handleDeviceControlTextMessage(wm.sessions.get('phone'), 'PHONE_SCREENSHOT_NOTIFY:fail');
+  assert.strictEqual(broadcasts10381[1].obj.ok, false);
+
+  const adbCmds = [];
+  const adbSess = new ScrcpyMirrorSession({
+    adbManager: { async runAdb(args) { adbCmds.push(args); return { stdout: '' }; } },
+    serial: 'PHONE-SCR',
+    slot: 'phone',
+  });
+  const broadcastsAdb = [];
+  wm.sessions.set('phone', {
+    slot: 'phone',
+    running: true,
+    source: 'adb',
+    adbSession: adbSess,
+    viewers: new Set(),
+    _onLog() {},
+  });
+  wm._broadcastJson = (sess, obj) => broadcastsAdb.push({ slot: sess.slot, obj });
+  const rAdb = await wm.triggerPhoneScreenshot('phone');
+  assert.strictEqual(rAdb.ok, true);
+  assert.strictEqual(rAdb.source, 'adb');
+  assert.deepStrictEqual(adbCmds, [['-s', 'PHONE-SCR', 'shell', 'input', 'keyevent', '120']]);
+  assert.strictEqual(broadcastsAdb.length, 1);
+  assert.strictEqual(broadcastsAdb[0].obj.type, 'screenshot_result');
+  assert.strictEqual(broadcastsAdb[0].obj.ok, true);
+
+  // Also verify AdbMirrorSession.takePhoneScreenshot
+  const adbLegacyCmds = [];
+  const legacySess = new AdbMirrorSession({
+    adbManager: { async runAdb(args) { adbLegacyCmds.push(args); return { stdout: '' }; } },
+    serial: 'PAD-SCR',
+    slot: 'pad',
+  });
+  await legacySess.takePhoneScreenshot();
+  assert.deepStrictEqual(adbLegacyCmds, [['-s', 'PAD-SCR', 'shell', 'input', 'keyevent', '120']]);
+
+  // 5. POST /api/camera/uninstall-driver route
+  const app = createAppServer({ callbackPort: 0 });
+  let stopCalledReason = '';
+  const origStop = app.cameraShare.stop.bind(app.cameraShare);
+  app.cameraShare.stop = (reason) => {
+    stopCalledReason = reason;
+    return origStop(reason);
+  };
+  let uninstallCalls = 0;
+  app.cameraShare.uninstallVirtualCameraDriver = async () => {
+    uninstallCalls += 1;
+    app.cameraShare.stop('uninstall-driver');
+    app.cameraShare.driverCheck = { checked: true, installed: false, friendlyName: VCAM_FRIENDLY_NAME, checkedAt: Date.now() };
+    return app.cameraShare.driverCheck;
+  };
+  const port = await listenWithRetry(app.server, 0);
+  try {
+    const res = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/camera/uninstall-driver',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': 2 },
+      }, (r) => {
+        let raw = '';
+        r.on('data', (c) => (raw += c));
+        r.on('end', () => resolve({ statusCode: r.statusCode, data: JSON.parse(raw) }));
+      });
+      req.on('error', reject);
+      req.end('{}');
+    });
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(res.data.ok, true);
+    assert.strictEqual(res.data.driver.installed, false);
+    assert.strictEqual(uninstallCalls, 1);
+    assert.strictEqual(stopCalledReason, 'uninstall-driver');
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
+async function testMultiAppSubWindowBothEngines() {
+  // 1. scrcpy TYPE_START_APP wire encoding
+  const startPkgBuf = encodeScrcpyStartApp('tv.danmaku.bili');
+  assert.ok(startPkgBuf);
+  assert.strictEqual(startPkgBuf[0], 16);
+  assert.strictEqual(startPkgBuf[1], Buffer.byteLength('tv.danmaku.bili', 'utf8'));
+  assert.strictEqual(startPkgBuf.subarray(2).toString('utf8'), 'tv.danmaku.bili');
+  assert.strictEqual(encodeScrcpyStartApp('   '), null);
+
+  // 2. parseScrcpyAppList (dedupe + user apps first) & parseAdbForegroundPackage
+  const parsedApps = parseScrcpyAppList([
+    'List of apps:',
+    ' - 系统设置                          com.android.settings',
+    ' * 微信                              com.tencent.mm',
+    ' * 哔哩哔哩                          tv.danmaku.bili',
+    ' * 微信                              com.tencent.mm',
+  ].join('\n'));
+  assert.strictEqual(parsedApps.length, 3);
+  assert.strictEqual(parsedApps[0].isSystem, false);
+  assert.strictEqual(parsedApps[1].isSystem, false);
+  assert.strictEqual(parsedApps[2].packageName, 'com.android.settings');
+  assert.strictEqual(parsedApps[2].isSystem, true);
+
+  assert.strictEqual(
+    parseAdbForegroundPackage('  topResumedActivity=ActivityRecord{abc u0 tv.danmaku.bili/.MainActivityV2 t123}'),
+    'tv.danmaku.bili'
+  );
+  assert.strictEqual(
+    parseAdbForegroundPackage('  mCurrentFocus=Window{123 u0 com.tencent.mm/com.tencent.mm.ui.LauncherUI}'),
+    'com.tencent.mm'
+  );
+
+  // 3. WebMirrorManager 10381 BG_CAST + /mirror/app_screens sub-window sharing parent controlWs
+  const wm = new WebMirrorManager();
+  const parentCtrlSent = [];
+  let parentCtrlClosed = false;
+  const parentBroadcasts = [];
+  const parentSess = {
+    slot: 'phone',
+    running: true,
+    source: '10381',
+    quality: 2,
+    targetFps: 60,
+    sessionId: 0,
+    connector: {
+      status: 'connected',
+      getSnapshot: () => ({ ip: '127.0.0.1', mirrorPort: 10381, wsScheme: 'ws', token: 'tok' }),
+    },
+    controlWs: {
+      readyState: 1,
+      send(msg) { parentCtrlSent.push(msg); },
+      close() { parentCtrlClosed = true; },
+    },
+    ownsControlWs: true,
+    viewers: new Set(),
+    _onLog() {},
+  };
+  wm.sessions.set('phone', parentSess);
+  wm._broadcastJson = (sess, obj) => {
+    if (sess.slot === 'phone') parentBroadcasts.push(obj);
+  };
+
+  wm._handleBgCastMessage(
+    parentSess,
+    'BG_CAST:{"appName":"哔哩哔哩","appPackageName":"tv.danmaku.bili","isCanShowAppName":true,"appBgCastType":0,"isEnterPrivacyPage":false}'
+  );
+  assert.strictEqual(parentSess.bgCast.canOpenSubWindow, true);
+  assert.strictEqual(parentBroadcasts[0].type, 'bg_cast');
+  assert.strictEqual(parentBroadcasts[0].appName, '哔哩哔哩');
+
+  // Mock /mirror/app_screens WebSocket
+  const subWsSent = [];
+  const fakeSubWs = new EventEmitter();
+  fakeSubWs.readyState = 1;
+  fakeSubWs.send = (m) => subWsSent.push(m);
+  fakeSubWs.close = () => { fakeSubWs.readyState = 3; };
+  let connectedPath = '';
+  wm._connectDeviceWsWithFallback = async ({ path: wsPath }) => {
+    connectedPath = wsPath;
+    return { ws: fakeSubWs, scheme: 'ws', url: `ws://127.0.0.1:10381${wsPath}` };
+  };
+
+  const subRes = await wm.openSubWindow('phone', {});
+  assert.strictEqual(subRes.ok, true);
+  assert.strictEqual(subRes.source, '10381');
+  assert.strictEqual(subRes.packageName, 'tv.danmaku.bili');
+  assert.strictEqual(connectedPath, '/mirror/app_screens');
+  assert.ok(subWsSent[0].startsWith('SCREEN_START:'));
+  const startJson = JSON.parse(subWsSent[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(startJson.app_package_name, 'tv.danmaku.bili');
+  assert.strictEqual(startJson.winId, subRes.winId);
+
+  // Device assigns sessionId=5 to sub-window; control events must route through shared parent controlWs with sessionId=5
+  fakeSubWs.emit('message', 'DEVICE_INFO:{"sessionId":5,"video_width":360,"video_height":800}');
+  assert.strictEqual(wm.sessions.get(subRes.slot).sessionId, 5);
+  assert.strictEqual(wm.sendControl(subRes.slot, { type: 'keycode', action: 0, keycode: 4 }), true);
+  assert.ok(parentCtrlSent[0].includes('"sessionId":5'));
+
+  // Closing sub-window MUST NOT close parent controlWs
+  wm.stop(subRes.slot);
+  assert.strictEqual(parentCtrlClosed, false);
+  assert.strictEqual(wm.sessions.has(subRes.slot), false);
+  assert.strictEqual(wm.sessions.has('phone'), true);
+
+  // 4. Closing parent cascades to child sub-windows
+  const fakeSubWs2 = new EventEmitter();
+  fakeSubWs2.readyState = 1;
+  fakeSubWs2.send = () => {};
+  fakeSubWs2.close = () => { fakeSubWs2.readyState = 3; };
+  wm._connectDeviceWsWithFallback = async () => ({ ws: fakeSubWs2, scheme: 'ws', url: 'ws://127.0.0.1:10381/mirror/app_screens' });
+  const subRes2 = await wm.openSubWindow('phone', { packageName: 'com.tencent.mm', appName: '微信' });
+  assert.ok(wm.sessions.has(subRes2.slot));
+  wm.stop('phone');
+  assert.strictEqual(wm.sessions.has(subRes2.slot), false);
+  assert.strictEqual(parentCtrlClosed, true);
+
+  // 5. Server HTTP endpoints: GET /api/mirror/apps & POST /api/mirror/subwindow/open
+  const app = createAppServer({ callbackPort: 0 });
+  app.webMirror.listLaunchableApps = async (slot) => ({
+    source: 'adb',
+    slot,
+    hasAdb: true,
+    foreground: { packageName: 'tv.danmaku.bili', name: '哔哩哔哩' },
+    bgCast: null,
+    apps: [{ name: '哔哩哔哩', packageName: 'tv.danmaku.bili', isSystem: false }],
+  });
+  app.webMirror.openSubWindow = async (slot, opts) => ({
+    ok: true,
+    slot: `${slot}::app::1`,
+    parentSlot: slot,
+    source: 'adb',
+    packageName: opts.packageName || 'tv.danmaku.bili',
+    appName: opts.appName || '哔哩哔哩',
+    winId: '101',
+  });
+  const port = await listenWithRetry(app.server, 0);
+  try {
+    const appsRes = await new Promise((resolve, reject) => {
+      http.get({ hostname: '127.0.0.1', port, path: '/api/mirror/apps?slot=phone' }, (r) => {
+        let raw = ''; r.on('data', (c) => (raw += c));
+        r.on('end', () => resolve({ statusCode: r.statusCode, data: JSON.parse(raw) }));
+      }).on('error', reject);
+    });
+    assert.strictEqual(appsRes.statusCode, 200);
+    assert.strictEqual(appsRes.data.ok, true);
+    assert.strictEqual(appsRes.data.apps[0].packageName, 'tv.danmaku.bili');
+
+    const openRes = await new Promise((resolve, reject) => {
+      const payload = JSON.stringify({ slot: 'phone', packageName: 'tv.danmaku.bili', appName: '哔哩哔哩' });
+      const req = http.request({
+        hostname: '127.0.0.1', port, path: '/api/mirror/subwindow/open', method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+      }, (r) => {
+        let raw = ''; r.on('data', (c) => (raw += c));
+        r.on('end', () => resolve({ statusCode: r.statusCode, data: JSON.parse(raw) }));
+      });
+      req.on('error', reject);
+      req.end(payload);
+    });
+    assert.strictEqual(openRes.statusCode, 200);
+    assert.strictEqual(openRes.data.ok, true);
+    assert.ok(openRes.data.url.includes('sub=1'));
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+
+  // 6. UI guards in public/mirror.html
+  const mirrorHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'mirror.html'), 'utf8');
+  const topbar = mirrorHtml.slice(mirrorHtml.indexOf('<header class="topbar">'), mirrorHtml.indexOf('</header>'));
+  assert.ok(topbar.includes('id="btnNewAppWindow"'));
+  assert.ok(topbar.indexOf('id="btnNewAppWindow"') < topbar.indexOf('id="btnPower"'), 'btnNewAppWindow must appear left of btnPower');
+  assert.ok(mirrorHtml.includes('id="appWindowMenu"'));
+  assert.ok(mirrorHtml.includes('title="新建窗口打开"'));
+  assert.ok(mirrorHtml.includes('function onNewAppWindowClick('));
+  assert.ok(mirrorHtml.includes('function openSubWindowForApp('));
+  const btnBlock = topbar.slice(topbar.indexOf('id="btnNewAppWindow"'), topbar.indexOf('</button>', topbar.indexOf('id="btnNewAppWindow"')));
+  assert.ok(btnBlock.includes('<svg') && !btnBlock.includes('新建窗口打开<'), 'btnNewAppWindow should be icon-only with no visible text');
+}
+
 async function run() {
   await testMockPhoneHandshakeAndFallback();
   console.log('[PASS] testMockPhoneHandshakeAndFallback');
@@ -6032,7 +6912,15 @@ async function run() {
   console.log('[PASS] testAppUpdaterAndPrefsEndpoints');
   await testV110UiAndElectronGuards();
   console.log('[PASS] testV110UiAndElectronGuards');
-  console.log('ALL TESTS PASSED (47/47)');
+  await testAdbPowerButtonScreenOffControl();
+  console.log('[PASS] testAdbPowerButtonScreenOffControl');
+  await testNoteMarkdownAndExportWorkflow();
+  console.log('[PASS] testNoteMarkdownAndExportWorkflow');
+  await testMirrorEnhancementsAndCameraUninstall();
+  console.log('[PASS] testMirrorEnhancementsAndCameraUninstall');
+  await testMultiAppSubWindowBothEngines();
+  console.log('[PASS] testMultiAppSubWindowBothEngines');
+  console.log('ALL TESTS PASSED (51/51)');
 }
 
 run().catch((err) => {

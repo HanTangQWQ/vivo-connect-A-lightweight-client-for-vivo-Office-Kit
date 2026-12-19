@@ -2,10 +2,18 @@
 
 const fs = require('fs');
 const net = require('net');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { extractH264Nalus, buildAvcCodecString } = require('./adb-mirror');
+const {
+  TOUCH_GUARD_DEVICE_DEX_PATH,
+  parseTouchscreenEventPaths,
+  buildEvdevGrabDex,
+  buildTouchGuardShellScript,
+  isPhysicalPowerKeyDownLine,
+} = require('./adb-evdev-grab');
 
 const SCRCPY_VERSION = '5.0.1';
 const SCRCPY_DEVICE_JAR_PATH = '/data/local/tmp/scrcpy-server.jar';
@@ -99,6 +107,93 @@ function encodeScrcpyScroll({ x = 0, y = 0, screenW = 1260, screenH = 2800, hscr
 
 function encodeScrcpySetDisplayPower(on) {
   return Buffer.from([10, on ? 1 : 0]);
+}
+
+function encodeScrcpyStartApp(packageName) {
+  const raw = String(packageName || '').trim();
+  if (!raw) return null;
+  let utf8 = Buffer.from(raw, 'utf8');
+  if (utf8.length > 255) {
+    utf8 = utf8.subarray(0, 255);
+  }
+  const buf = Buffer.allocUnsafe(2 + utf8.length);
+  buf.writeUInt8(16, 0); // ControlMessage.TYPE_START_APP
+  buf.writeUInt8(utf8.length, 1);
+  utf8.copy(buf, 2);
+  return buf;
+}
+
+function parseScrcpyAppList(stdout = '') {
+  const lines = String(stdout || '').split(/\r?\n/);
+  const seen = new Set();
+  const apps = [];
+  for (const line of lines) {
+    const m = line.match(/^\s*([*-])\s+(.+?)\s{2,}([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\s*$/);
+    if (!m) continue;
+    const isSystem = m[1] === '-';
+    const name = m[2].trim();
+    const packageName = m[3].trim();
+    if (!packageName || seen.has(packageName)) continue;
+    seen.add(packageName);
+    apps.push({ name: name || packageName, packageName, isSystem });
+  }
+  apps.sort((a, b) => {
+    if (a.isSystem !== b.isSystem) return a.isSystem ? 1 : -1;
+    return String(a.name).localeCompare(String(b.name), 'zh-CN');
+  });
+  return apps;
+}
+
+function parseAdbForegroundPackage(dumpsysOut = '') {
+  const text = String(dumpsysOut || '');
+  const patterns = [
+    /topResumedActivity=ActivityRecord\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
+    /mResumedActivity:\s*ActivityRecord\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
+    /mCurrentFocus=Window\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
+    /mFocusedApp=ActivityRecord\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return '';
+}
+
+async function listScrcpyApps(adbManager, serial, { serverPath = null, timeoutMs = 12000 } = {}) {
+  if (!adbManager || !serial) return [];
+  const jar = serverPath || resolveScrcpyServerPath();
+  if (!jar || !fs.existsSync(jar)) return [];
+  await adbManager.runAdb(['-s', serial, 'push', jar, SCRCPY_DEVICE_JAR_PATH], 15000);
+  const res = await adbManager.runAdb(
+    [
+      '-s',
+      serial,
+      'shell',
+      `CLASSPATH=${SCRCPY_DEVICE_JAR_PATH}`,
+      'app_process',
+      '/',
+      'com.genymobile.scrcpy.Server',
+      SCRCPY_VERSION,
+      'list_apps=true',
+    ],
+    timeoutMs
+  );
+  return parseScrcpyAppList(`${(res && res.stdout) || ''}\n${(res && res.stderr) || ''}`);
+}
+
+async function getAdbForegroundApp(adbManager, serial) {
+  if (!adbManager || !serial) return '';
+  try {
+    const res = await adbManager.runAdb(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], 4000);
+    const pkg = parseAdbForegroundPackage(res && res.stdout);
+    if (pkg) return pkg;
+  } catch (_) {}
+  try {
+    const res2 = await adbManager.runAdb(['-s', serial, 'shell', 'dumpsys', 'window', 'displays'], 4000);
+    return parseAdbForegroundPackage(res2 && res2.stdout);
+  } catch (_) {
+    return '';
+  }
 }
 
 /**
@@ -294,12 +389,18 @@ class ScrcpyMirrorSession {
     initialHeight = 2800,
     screenOff = false,
     audioOutput = 'phone',
+    newDisplay = false,
+    startAppPackage = '',
+    vdDestroyContent = true,
+    vdSystemDecorations = false,
+    displayImePolicy = 'local',
     serverPath = null,
     onFrame = () => {},
     onAudioFrame = () => {},
     onMeta = () => {},
     onLog = () => {},
     onExit = () => {},
+    onRequestScreenOn = null,
   }) {
     this.adbManager = adbManager;
     this.serial = serial;
@@ -310,10 +411,23 @@ class ScrcpyMirrorSession {
     this.fps = Number(fps) || 60;
     this.width = Number(initialWidth) || 1260;
     this.height = Number(initialHeight) || 2800;
-    this.screenOff = Boolean(screenOff);
+    this.newDisplay = newDisplay;
+    this.startAppPackage = String(startAppPackage || '').trim();
+    this.vdDestroyContent = Boolean(vdDestroyContent);
+    this.vdSystemDecorations = Boolean(vdSystemDecorations);
+    this.displayImePolicy = String(displayImePolicy || 'local');
+    this.screenOff = this.newDisplay ? false : Boolean(screenOff);
     this.audioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
     this._screenOffMode = this.screenOff ? 'scrcpy-power-off' : '';
     this._savedDisplayState = null;
+    this._captureDisplayPromise = null;
+    this._touchEventPaths = null;
+    this._touchGuardDexPushed = false;
+    this._touchMetaPromise = null;
+    this._touchGuardProc = null;
+    this._touchGuardBuf = '';
+    this._physicalWakeTriggered = false;
+    this._physicalWakeTimer = null;
     this.serverPath = serverPath || resolveScrcpyServerPath();
 
     this.onFrame = onFrame;
@@ -321,6 +435,7 @@ class ScrcpyMirrorSession {
     this.onMeta = onMeta;
     this.onLog = onLog;
     this.onExit = onExit;
+    this.onRequestScreenOn = typeof onRequestScreenOn === 'function' ? onRequestScreenOn : null;
 
     this.running = false;
     this._scid = '';
@@ -437,10 +552,18 @@ class ScrcpyMirrorSession {
       `max_fps=${this.fps}`,
       'tunnel_forward=true',
       'control=true',
-      'stay_awake=true',
+      ...(this.newDisplay
+        ? [
+            `new_display=${typeof this.newDisplay === 'string' ? this.newDisplay : ''}`,
+            `vd_destroy_content=${this.vdDestroyContent ? 'true' : 'false'}`,
+            `vd_system_decorations=${this.vdSystemDecorations ? 'true' : 'false'}`,
+            `display_ime_policy=${this.displayImePolicy}`,
+            'stay_awake=false',
+            'power_on=false',
+          ]
+        : ['stay_awake=true', 'power_on=true']),
       'clipboard_autosync=false',
       'cleanup=true',
-      'power_on=true',
       'send_dummy_byte=true',
       'send_device_meta=false',
       'send_stream_meta=true',
@@ -556,11 +679,22 @@ class ScrcpyMirrorSession {
       }
     });
 
-    if (this.screenOff) {
-      await this._captureDisplayState();
+    if (this.newDisplay) {
+      if (this.startAppPackage) {
+        this.startApp(this.startAppPackage);
+      }
+      this.onLog('info', `已启动虚拟屏应用窗口 (${this.slot}): ${this.startAppPackage || '空白虚拟屏'}`);
+    } else if (this.screenOff) {
+      if (!this._savedDisplayState) {
+        await this._captureDisplayState();
+      }
       this._writeControl(encodeScrcpySetDisplayPower(false));
       this._screenOffMode = 'scrcpy-power-off';
+      await this._startTouchGuard().catch(() => {});
       this.onLog('info', `已开启硬件熄屏控制 (${this.slot}): 物理屏幕已关闭，触控与投屏保持实时响应`);
+    } else {
+      this._captureDisplayState().catch(() => {});
+      this._prepareTouchGuardMeta().catch(() => {});
     }
   }
 
@@ -576,34 +710,206 @@ class ScrcpyMirrorSession {
 
   async _captureDisplayState() {
     if (!this.adbManager || !this.serial) return null;
-    const [floatRaw, sysBriRaw, sysModeRaw] = await Promise.all([
-      this._safeShellGet(['cmd', 'display', 'get-brightness']),
-      this._safeShellGet(['settings', 'get', 'system', 'screen_brightness']),
-      this._safeShellGet(['settings', 'get', 'system', 'screen_brightness_mode']),
-    ]);
-    const floatVal = Number.parseFloat(floatRaw);
-    const sysVal = Number.parseInt(sysBriRaw, 10);
-    const state = {
-      floatBrightness: Number.isFinite(floatVal) && floatVal > 0.001 && floatVal <= 1 ? floatVal : null,
-      sysBrightness: Number.isFinite(sysVal) && sysVal > 0 ? sysVal : null,
-      sysMode: sysModeRaw === '0' || sysModeRaw === '1' ? sysModeRaw : null,
-    };
-    this._savedDisplayState = state;
-    return state;
+    if (this._captureDisplayPromise) {
+      return this._captureDisplayPromise;
+    }
+    const p = (async () => {
+      const [floatRaw, sysBriRaw, sysModeRaw] = await Promise.all([
+        this._safeShellGet(['cmd', 'display', 'get-brightness']),
+        this._safeShellGet(['settings', 'get', 'system', 'screen_brightness']),
+        this._safeShellGet(['settings', 'get', 'system', 'screen_brightness_mode']),
+      ]);
+      const floatVal = Number.parseFloat(floatRaw);
+      const sysVal = Number.parseInt(sysBriRaw, 10);
+      const state = {
+        floatBrightness: Number.isFinite(floatVal) && floatVal > 0.001 && floatVal <= 1 ? floatVal : null,
+        sysBrightness: Number.isFinite(sysVal) && sysVal > 0 ? sysVal : null,
+        sysMode: sysModeRaw === '0' || sysModeRaw === '1' ? sysModeRaw : null,
+      };
+      this._savedDisplayState = state;
+      return state;
+    })();
+    this._captureDisplayPromise = p;
+    try {
+      return await p;
+    } finally {
+      if (this._captureDisplayPromise === p) {
+        this._captureDisplayPromise = null;
+      }
+    }
+  }
+
+  async _prepareTouchGuardMeta() {
+    if (!this.adbManager || !this.adbManager.adbPath || !this.serial) return;
+    if (this._touchMetaPromise) {
+      return this._touchMetaPromise;
+    }
+    const p = (async () => {
+      const tasks = [];
+      if (!this._touchEventPaths) {
+        tasks.push(
+          this._safeShellGet(['dumpsys', 'input']).then((out) => {
+            this._touchEventPaths = parseTouchscreenEventPaths(out);
+          })
+        );
+      }
+      if (!this._touchGuardDexPushed) {
+        tasks.push(
+          (async () => {
+            const tmpPath = path.join(
+              os.tmpdir(),
+              `vivo-touch-guard-${process.pid}-${crypto.randomBytes(4).toString('hex')}.dex`
+            );
+            try {
+              fs.writeFileSync(tmpPath, buildEvdevGrabDex());
+              await this.adbManager.runAdb(['-s', this.serial, 'push', tmpPath, TOUCH_GUARD_DEVICE_DEX_PATH], 5000);
+              this._touchGuardDexPushed = true;
+            } catch (err) {
+              this.onLog('warn', `推送熄屏触控锁组件失败 (${this.slot}): ${err.message}`);
+            } finally {
+              try {
+                fs.rmSync(tmpPath, { force: true });
+              } catch (_) {}
+            }
+          })()
+        );
+      }
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
+    })();
+    this._touchMetaPromise = p;
+    try {
+      await p;
+    } finally {
+      if (this._touchMetaPromise === p) {
+        this._touchMetaPromise = null;
+      }
+    }
+  }
+
+  _handleTouchGuardLine(line) {
+    if (!this.running || !this.screenOff || this._physicalWakeTriggered) return;
+    if (!isPhysicalPowerKeyDownLine(line)) return;
+    this._physicalWakeTriggered = true;
+    this.onLog('info', `检测到设备实体电源键按下 (${this.slot})，正在恢复亮屏与触控...`);
+    if (this._physicalWakeTimer) {
+      clearTimeout(this._physicalWakeTimer);
+    }
+    this._physicalWakeTimer = setTimeout(() => {
+      this._physicalWakeTimer = null;
+      this._triggerPhysicalPowerWake();
+    }, 150);
+    if (typeof this._physicalWakeTimer.unref === 'function') {
+      this._physicalWakeTimer.unref();
+    }
+  }
+
+  _triggerPhysicalPowerWake() {
+    if (!this.running || !this.screenOff) return;
+    if (this.onRequestScreenOn) {
+      this.onRequestScreenOn();
+    } else {
+      this.setScreenOff(false).catch((err) => {
+        this.onLog('warn', `实体电源键唤醒失败 (${this.slot}): ${err.message}`);
+      });
+    }
+  }
+
+  async _startTouchGuard() {
+    if (!this.adbManager || !this.adbManager.adbPath || !this.serial) return;
+    await this._stopTouchGuard({ waitMs: 250 });
+    if (!this.running || !this.screenOff) return;
+
+    if (!this._touchEventPaths || !this._touchGuardDexPushed) {
+      const metaPromise = this._touchMetaPromise || this._prepareTouchGuardMeta();
+      await Promise.race([
+        metaPromise.catch(() => {}),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
+    }
+    if (!this.running || !this.screenOff) return;
+
+    const eventPaths = this._touchGuardDexPushed && Array.isArray(this._touchEventPaths) ? this._touchEventPaths : [];
+    const script = buildTouchGuardShellScript({ eventPaths });
+    const proc = spawn(this.adbManager.adbPath, ['-s', this.serial, 'shell', script], {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    this._touchGuardProc = proc;
+    this._touchGuardBuf = '';
+    this._physicalWakeTriggered = false;
+
+    proc.stdout.on('data', (chunk) => {
+      if (this._touchGuardProc !== proc) return;
+      this._touchGuardBuf += chunk.toString('utf8');
+      const parts = this._touchGuardBuf.split(/\r?\n/);
+      this._touchGuardBuf = parts.pop() || '';
+      for (const line of parts) {
+        this._handleTouchGuardLine(line);
+      }
+    });
+    proc.on('error', () => {
+      if (this._touchGuardProc === proc) this._touchGuardProc = null;
+    });
+    proc.on('close', () => {
+      if (this._touchGuardProc === proc) this._touchGuardProc = null;
+    });
+  }
+
+  async _stopTouchGuard({ waitMs = 450 } = {}) {
+    if (this._physicalWakeTimer) {
+      clearTimeout(this._physicalWakeTimer);
+      this._physicalWakeTimer = null;
+    }
+    const proc = this._touchGuardProc;
+    this._touchGuardProc = null;
+    this._touchGuardBuf = '';
+    this._physicalWakeTriggered = false;
+    if (!proc) return;
+
+    await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        try {
+          if (!proc.killed) proc.kill();
+        } catch (_) {}
+        done();
+      }, waitMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      if (typeof proc.once === 'function') {
+        proc.once('close', done);
+      }
+      try {
+        if (proc.stdin && !proc.stdin.destroyed && proc.stdin.writable) {
+          proc.stdin.write('w\n');
+          proc.stdin.end();
+        } else if (!proc.killed && typeof proc.kill === 'function') {
+          proc.kill();
+          done();
+        } else {
+          done();
+        }
+      } catch (_) {
+        try {
+          if (!proc.killed && typeof proc.kill === 'function') proc.kill();
+        } catch (_) {}
+        done();
+      }
+    });
   }
 
   async _ensurePhysicalDisplayWake(savedState) {
     if (!this.adbManager || !this.serial) return;
-    const currentRaw = await this._safeShellGet(['cmd', 'display', 'get-brightness']);
-    const currentVal = Number.parseFloat(currentRaw);
-    const brightnessZero = !Number.isFinite(currentVal) || currentVal <= 0.001;
-    const isPadSlot = /^pad/i.test(String(this.slot || ''));
-    if (!isPadSlot && !brightnessZero) {
-      return;
-    }
 
     await this.adbManager.runAdb(['-s', this.serial, 'shell', 'cmd', 'display', 'power-off', '0'], 2500).catch(() => {});
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 80));
     await this.adbManager.runAdb(['-s', this.serial, 'shell', 'cmd', 'display', 'power-reset', '0'], 2500).catch(() => {});
     await this.adbManager.runAdb(['-s', this.serial, 'shell', 'input', 'keyevent', '224'], 2500).catch(() => {});
 
@@ -621,7 +927,7 @@ class ScrcpyMirrorSession {
         .runAdb(['-s', this.serial, 'shell', 'settings', 'put', 'system', 'screen_brightness_mode', savedState.sysMode], 2500)
         .catch(() => {});
     }
-    this.onLog('info', `已执行 LCD 背光唤醒恢复 (${this.slot})`);
+    this.onLog('info', `已执行物理屏幕唤醒恢复 (${this.slot})`);
   }
 
   _writeControl(buf) {
@@ -650,17 +956,35 @@ class ScrcpyMirrorSession {
   async setScreenOff(enabled) {
     const next = Boolean(enabled);
     if (next) {
-      await this._captureDisplayState();
-    }
-    if (!this._writeControl(encodeScrcpySetDisplayPower(!next))) {
-      throw new Error('scrcpy 控制通道未就绪');
-    }
-    this.screenOff = next;
-    this._screenOffMode = next ? 'scrcpy-power-off' : '';
-    if (!next) {
+      if (!this._savedDisplayState) {
+        if (this._captureDisplayPromise) {
+          await Promise.race([
+            this._captureDisplayPromise.catch(() => {}),
+            new Promise((r) => setTimeout(r, 250)),
+          ]);
+        } else {
+          await this._captureDisplayState();
+        }
+      }
+      if (!this._writeControl(encodeScrcpySetDisplayPower(false))) {
+        throw new Error('scrcpy 控制通道未就绪');
+      }
+      this.screenOff = true;
+      this._screenOffMode = 'scrcpy-power-off';
+      await this._startTouchGuard().catch(() => {});
+    } else {
+      await this._stopTouchGuard().catch(() => {});
+      if (!this._writeControl(encodeScrcpySetDisplayPower(true))) {
+        throw new Error('scrcpy 控制通道未就绪');
+      }
+      this.screenOff = false;
+      this._screenOffMode = '';
       const saved = this._savedDisplayState;
       this._savedDisplayState = null;
       await this._ensurePhysicalDisplayWake(saved);
+      if (this.running && !this.screenOff) {
+        this._captureDisplayState().catch(() => {});
+      }
     }
     this.onLog(
       'info',
@@ -728,10 +1052,20 @@ class ScrcpyMirrorSession {
     }
 
     if (cmd.type === 'keycode') {
+      const action = Number(cmd.action) || 0;
+      const keycode = Number(cmd.keycode) || 0;
+      if (keycode === 26) {
+        if (action === 0) {
+          this.setScreenOff(!this.screenOff).catch((err) => {
+            this.onLog('warn', `切换硬件熄屏失败 (${this.slot}): ${err.message}`);
+          });
+        }
+        return true;
+      }
       return this._writeControl(
         encodeScrcpyKeycode({
-          action: Number(cmd.action) || 0,
-          keycode: Number(cmd.keycode) || 0,
+          action,
+          keycode,
           repeat: 0,
           metastate: Number(cmd.metastate) || 0,
         })
@@ -746,7 +1080,23 @@ class ScrcpyMirrorSession {
     return false;
   }
 
+  startApp(packageName) {
+    const buf = encodeScrcpyStartApp(packageName);
+    if (!buf) return false;
+    return this._writeControl(buf);
+  }
+
+  async takePhoneScreenshot() {
+    if (!this.adbManager || !this.serial) {
+      throw new Error('ADB 设备未就绪');
+    }
+    await this.adbManager.runAdb(['-s', this.serial, 'shell', 'input', 'keyevent', '120'], 5000);
+    this.onLog('info', `已触发手机原生截屏 (${this.slot}): keyevent 120`);
+    return { ok: true };
+  }
+
   _teardownTransport() {
+    this._stopTouchGuard({ waitMs: 250 }).catch(() => {});
     if (this.screenOff && !this._reconfiguring) {
       if (this._controlSocket && !this._controlSocket.destroyed && this._controlSocket.writable) {
         try {
@@ -809,6 +1159,11 @@ module.exports = {
   encodeScrcpyTouch,
   encodeScrcpyScroll,
   encodeScrcpySetDisplayPower,
+  encodeScrcpyStartApp,
+  parseScrcpyAppList,
+  parseAdbForegroundPackage,
+  listScrcpyApps,
+  getAdbForegroundApp,
   ScrcpyVideoParser,
   ScrcpyAudioParser,
   ScrcpyMirrorSession,

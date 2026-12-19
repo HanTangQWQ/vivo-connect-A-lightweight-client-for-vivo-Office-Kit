@@ -1,3 +1,5 @@
+<img width="1315" height="955" alt="屏幕截图 2026-12-19 140152" src="https://github.com/user-attachments/assets/ac51450d-9a3a-435b-9022-b7d5b5aa141a" />
+
 # vivo 轻连（vivo-connect-v1） — v1.1.5
 
 基于 vivo 办公套件（`pcsuite` v7.0.6 / v7.2.1）协议研究实现的轻量桌面客户端：**Electron + 本地 Node.js HTTP/WS 服务**，支持多台手机 / 平板并发互联，把投屏、手机端电脑模式、扩展屏、共享摄像头、键鼠协同、任务接力、剪贴板、文件互传与原子笔记 / 日历 / 录音同步集中在一个 Material You 风格的界面里。相比官方套件，不再启动后台常驻与强制开机自启，实现了双端分设备剪贴板同步、ADB 低延迟平板与手机并发投屏、LCD 熄屏背光恢复、手机屏幕扩展、v7.2.1 系统服务鉴权兼容以及原子笔记 OriginOS 富文本/连续互通。

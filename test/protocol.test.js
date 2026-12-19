@@ -6817,6 +6817,79 @@ async function testMultiAppSubWindowBothEngines() {
   assert.ok(btnBlock.includes('<svg') && !btnBlock.includes('新建窗口打开<'), 'btnNewAppWindow should be icon-only with no visible text');
 }
 
+async function testInnoInstallerAndLocalePruning() {
+  const { pruneUnusedLocales } = require('../scripts/build-exe');
+  const { generateInnoScript, toNumericVersion } = require('../scripts/pack-installer');
+  const { buildSetupComponentsScript } = require('../scripts/pack-release');
+
+  // 1. Verify locale pruning keeps only zh-CN.pak and en-US.pak
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-locale-prune-'));
+  try {
+    const localesDir = path.join(tmpDir, 'locales');
+    fs.mkdirSync(localesDir, { recursive: true });
+    fs.writeFileSync(path.join(localesDir, 'zh-CN.pak'), Buffer.alloc(10));
+    fs.writeFileSync(path.join(localesDir, 'en-US.pak'), Buffer.alloc(12));
+    fs.writeFileSync(path.join(localesDir, 'fr.pak'), Buffer.alloc(20));
+    fs.writeFileSync(path.join(localesDir, 'de.pak'), Buffer.alloc(30));
+    fs.writeFileSync(path.join(localesDir, 'ja.pak'), Buffer.alloc(40));
+
+    const stats = pruneUnusedLocales(tmpDir);
+    assert.strictEqual(stats.removedCount, 3);
+    assert.strictEqual(stats.savedBytes, 90);
+    assert.deepStrictEqual(stats.kept, ['en-US.pak', 'zh-CN.pak']);
+    assert.deepStrictEqual(fs.readdirSync(localesDir).sort(), ['en-US.pak', 'zh-CN.pak']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. Verify Inno Setup script generation for public (nobin) and full installers
+  assert.strictEqual(toNumericVersion('v1.1.5'), '1.1.5.0');
+  const nobinIss = generateInnoScript({
+    appVersion: '1.1.5',
+    tag: 'v1.1.5',
+    sourceDir: 'C:\\stage\\nobin',
+    outputDir: 'C:\\release',
+    outputBaseName: 'vivo-connect-v1.1.5-win32-x64-setup-nobin',
+    licenseFile: 'C:\\repo\\LICENSE',
+    isFull: false,
+  });
+  assert.ok(nobinIss.includes('AppId={{B7D5A3F8-4C92-4E6A-9D12-8F3C6E21B904}}'));
+  assert.ok(nobinIss.includes('Compression=lzma2/ultra64'));
+  assert.ok(nobinIss.includes('SolidCompression=yes'));
+  assert.ok(nobinIss.includes('PrivilegesRequired=lowest'));
+  assert.ok(nobinIss.includes('VersionInfoVersion=1.1.5.0'));
+  assert.ok(nobinIss.includes('Name: "syncpcsuite"'));
+  assert.ok(nobinIss.includes('setup-components.ps1'));
+  assert.ok(nobinIss.includes('-FromInstaller'));
+  assert.ok(nobinIss.includes('StopRunningAppProcesses'));
+  assert.ok(nobinIss.includes('[Messages]'));
+
+  const fullIss = generateInnoScript({
+    appVersion: '1.1.5',
+    tag: 'v1.1.5',
+    sourceDir: 'C:\\dist\\full',
+    outputDir: 'C:\\release',
+    outputBaseName: 'vivo-connect-v1.1.5-win32-x64-setup-full',
+    isFull: true,
+    chineseIslPath: 'C:\\Inno\\Languages\\ChineseSimplified.isl',
+  });
+  assert.ok(fullIss.includes('SolidCompression=yes'));
+  assert.ok(fullIss.includes('VersionInfoVersion=1.1.5.0'));
+  assert.ok(fullIss.includes('ChineseSimplified.isl'));
+  assert.ok(!fullIss.includes('syncpcsuite'));
+  assert.ok(!fullIss.includes('setup-components.ps1'));
+
+  // 3. Verify setup-components.ps1 supports -FromInstaller gracefully
+  const setupScript = buildSetupComponentsScript();
+  assert.ok(setupScript.includes('[switch]$FromInstaller'));
+  assert.ok(setupScript.includes('if ($FromInstaller)'));
+
+  // 4. Verify package.json scripts
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.strictEqual(pkg.scripts['pack:installer'], 'node scripts/pack-installer.js');
+  assert.strictEqual(pkg.scripts['pack:installer:full'], 'node scripts/pack-installer.js --full');
+}
+
 async function run() {
   await testMockPhoneHandshakeAndFallback();
   console.log('[PASS] testMockPhoneHandshakeAndFallback');
@@ -6920,7 +6993,9 @@ async function run() {
   console.log('[PASS] testMirrorEnhancementsAndCameraUninstall');
   await testMultiAppSubWindowBothEngines();
   console.log('[PASS] testMultiAppSubWindowBothEngines');
-  console.log('ALL TESTS PASSED (51/51)');
+  await testInnoInstallerAndLocalePruning();
+  console.log('[PASS] testInnoInstallerAndLocalePruning');
+  console.log('ALL TESTS PASSED (52/52)');
 }
 
 run().catch((err) => {

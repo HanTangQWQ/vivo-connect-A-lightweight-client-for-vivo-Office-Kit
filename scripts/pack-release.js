@@ -99,7 +99,8 @@ function copyDirSync(src, dest) {
 function buildSetupComponentsScript() {
   return [
     'param(',
-    "    [string]$PcsuiteDir = ''",
+    "    [string]$PcsuiteDir = '',",
+    '    [switch]$FromInstaller',
     ')',
     '',
     '$ErrorActionPreference = "Stop"',
@@ -160,8 +161,12 @@ function buildSetupComponentsScript() {
     '',
     'while (-not (Test-PcsuiteDir $PcsuiteDir)) {',
     '    Write-Host "未自动检测到官方 vivo 办公套件 (pcsuite) 安装目录。" -ForegroundColor Yellow',
-    '    $inputPath = Read-Host "请输入 pcsuite 目录路径（例如 D:\\vivo\\pcsuite，回车退出）"',
+    '    $inputPath = Read-Host "请输入 pcsuite 目录路径（例如 D:\\vivo\\pcsuite，回车跳过）"',
     '    if ([string]::IsNullOrWhiteSpace($inputPath)) {',
+    '        if ($FromInstaller) {',
+    '            Write-Host "[setup] 已跳过组件同步。后续可在开始菜单运行「同步官方组件」。" -ForegroundColor Yellow',
+    '            exit 0',
+    '        }',
     '        throw "未提供有效的 pcsuite 目录，已取消同步。"',
     '    }',
     '    $PcsuiteDir = $inputPath.Trim().Trim([char]34)',
@@ -208,6 +213,7 @@ function buildSetupComponentsScript() {
     'Write-Host ""',
     'Write-Host ("[setup] 组件同步完成: " + ($synced -join ", ")) -ForegroundColor Green',
     'Write-Host "[setup] 现在可运行 vivo-connect.exe。"',
+    'if ($FromInstaller) { Start-Sleep -Milliseconds 1200 }',
   ].join('\r\n') + '\r\n';
 }
 
@@ -358,7 +364,20 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('[pack-release] FAILED:', err.message || err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[pack-release] FAILED:', err.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  PROPRIETARY_RESOURCE_DIRS,
+  readPackageVersion,
+  sanitizeTag,
+  stopOccupyingProcesses,
+  copyDirSync,
+  buildSetupComponentsScript,
+  buildReleaseReadmeText,
+  computeFileSha256,
+};

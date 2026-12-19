@@ -19,6 +19,36 @@ const SRC_VIVOCAMERA = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoCamera');
 const SRC_CAM_FILTER_X64 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'x64', 'camera', 'Filters.dll');
 const SRC_CAM_FILTER_X86 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'win32', 'camera', 'Filters.dll');
 const LOCAL_ELECTRON_DIST = path.join(PROJECT_ROOT, 'node_modules', 'electron', 'dist');
+const KEEP_LOCALES = new Set(['zh-cn.pak', 'en-us.pak']);
+
+function pruneUnusedLocales(appDir, keepSet = KEEP_LOCALES) {
+  const localesDir = path.join(appDir, 'locales');
+  if (!fs.existsSync(localesDir)) {
+    return { removedCount: 0, savedBytes: 0, kept: [] };
+  }
+  let removedCount = 0;
+  let savedBytes = 0;
+  const kept = [];
+  for (const entry of fs.readdirSync(localesDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const lower = entry.name.toLowerCase();
+    if (!lower.endsWith('.pak')) continue;
+    const filePath = path.join(localesDir, entry.name);
+    if (keepSet.has(lower)) {
+      kept.push(entry.name);
+      continue;
+    }
+    try {
+      savedBytes += fs.statSync(filePath).size;
+      fs.rmSync(filePath, { force: true });
+      removedCount += 1;
+    } catch (_) {
+      // ignore single file removal error
+    }
+  }
+  kept.sort();
+  return { removedCount, savedBytes, kept };
+}
 
 function copyDirSync(src, dest) {
   if (!fs.existsSync(src)) {
@@ -146,6 +176,11 @@ async function build() {
     }
     outDir = appPaths[0];
   }
+  const localeStats = pruneUnusedLocales(outDir);
+  if (localeStats.removedCount > 0) {
+    const savedMb = (localeStats.savedBytes / (1024 * 1024)).toFixed(2);
+    console.log(`[build-exe] Pruned ${localeStats.removedCount} unused Chromium locales (~${savedMb} MB), kept: ${localeStats.kept.join(', ')}`);
+  }
   const resDir = path.join(outDir, 'resources');
   const destVivoes = path.join(resDir, 'vivoesService');
   const destAdb = path.join(resDir, 'adb');
@@ -218,7 +253,15 @@ async function build() {
   console.log(`[build-exe] Build complete: ${exePath}`);
 }
 
-build().catch((err) => {
-  console.error('[build-exe] FAILED:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  build().catch((err) => {
+    console.error('[build-exe] FAILED:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  KEEP_LOCALES,
+  pruneUnusedLocales,
+  build,
+};

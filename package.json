@@ -23,7 +23,9 @@
     "test": "node test/protocol.test.js",
     "pack": "node scripts/build-exe.js",
     "pack:release": "node scripts/pack-release.js",
-    "pack:release:full": "node scripts/pack-release.js --full"
+    "pack:release:full": "node scripts/pack-release.js --full",
+    "pack:installer": "node scripts/pack-installer.js",
+    "pack:installer:full": "node scripts/pack-installer.js --full"
   },
   "dependencies": {
     "qrcode": "^1.5.4"

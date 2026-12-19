@@ -134,9 +134,10 @@ vivo-connect-v1/
 ├─ scripts/
 │  ├─ build-exe.js         打包脚本（组装 Electron 与精简原生组件）
 │  ├─ build-bt-helper.js   Windows 蓝牙控制辅助程序编译脚本
-│  ├─ pack-release.js      GitHub 公开无官方二进制版 / 完整版 Release 一键打包脚本
+│  ├─ pack-release.js      GitHub 公开无官方二进制版 / 完整版 Release .zip 一键打包脚本
+│  ├─ pack-installer.js    Inno Setup 6 单文件安装程序打包脚本（LZMA2 固实压缩 + 自动同步组件）
 │  └─ bt-helper/           自研零依赖 C# Windows 蓝牙 P/Invoke 桥接源码（vivo-bt-helper.exe）
-├─ test/protocol.test.js   协议与模块回归测试（51 项）
+├─ test/protocol.test.js   协议与模块回归测试（52 项）
 ├─ vendor/adb/             scrcpy-server.jar
 └─ start.bat               免安装启动（node src/server.js --open）
 ```
@@ -228,7 +229,7 @@ start.bat
 ## 测试与打包
 
 ```bash
-# 回归测试（51 项：连接握手、v7.2.1 鉴权、投屏置顶/自动隐藏/方向/多应用子窗、ADB 熄屏 EvdevGrab、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头与驱动卸载、耳机专区与三品牌协议、原子笔记 Markdown 与导出、账号昵称刷新、日历年视图、应用偏好与更新检测等）
+# 回归测试（52 项：连接握手、v7.2.1 鉴权、投屏置顶/自动隐藏/方向/多应用子窗、ADB 熄屏 EvdevGrab、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头与驱动卸载、耳机专区与三品牌协议、原子笔记 Markdown 与导出、账号昵称刷新、日历年视图、应用偏好与更新检测、语言包裁剪与 Inno Setup 安装脚本生成等）
 npm test
 
 # 打包 Windows x64 免安装运行目录
@@ -240,9 +241,16 @@ npm run pack:release
 # 打包包含全部官方组件的完整绿色版压缩包（仅建议用于个人备份或私有分发）
 npm run pack:release:full
 
+# 打包 Inno Setup 6 单文件安装程序（LZMA2 固实压缩，自动裁剪无用 Chromium 语言包仅保留中英文）
+# 需先安装 Inno Setup 6：winget install --id JRSoftware.InnoSetup --exact --scope user
+npm run pack:installer        # 公开版安装程序（安装时可自动检测并同步本机 pcsuite 组件）
+npm run pack:installer:full   # 完整版安装程序（自动对重复 DLL 固实去重，仅建议个人备份）
+
 # 可选参数：跳过重新编译直接使用现有 dist/，或自定义发布版本号
 npm run pack:release -- --skip-build --tag=v1.1.5
 npm run pack:release:full -- --skip-build --tag=v1.1.5
+npm run pack:installer -- --skip-build --tag=v1.1.5
+npm run pack:installer:full -- --skip-build --tag=v1.1.5
 ```
 
 产物：
@@ -251,6 +259,8 @@ npm run pack:release:full -- --skip-build --tag=v1.1.5
 dist/vivo-connect-win32-x64/vivo-connect.exe
 release/vivo-connect-<tag>-win32-x64-nobin.zip (+ .sha256)
 release/vivo-connect-<tag>-win32-x64-full.zip  (+ .sha256)
+release/vivo-connect-<tag>-win32-x64-setup-nobin.exe (+ .sha256)
+release/vivo-connect-<tag>-win32-x64-setup-full.exe  (+ .sha256)
 ```
 
 > `pack:release` / `pack:release:full` 会自动结束占用 `dist/vivo-connect-win32-x64/` 的客户端及辅助进程（以及位于 `dist/` 内的内置 `vivoesService_x64.exe`）后再打包，避免文件锁定错误。

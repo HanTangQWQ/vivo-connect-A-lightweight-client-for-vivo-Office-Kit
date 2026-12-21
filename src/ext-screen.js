@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { isPadModelHint } = require('./adb-manager');
 
 /**
  * Manages VivoExtScreen.exe process lifecycle and WS extscreen handshake.
@@ -129,7 +130,7 @@ class ExtScreenManager {
 
     const snap = connector.getSnapshot();
     const d = snap.deviceInfo || {};
-    const isPad = (d.deviceType || snap.deviceType || '').toLowerCase() === 'pad' || /^(DPD|IPA)/i.test(String(d.product || '')) || /^pad/i.test(String(slot || ''));
+    const isPad = (d.deviceType || snap.deviceType || '').toLowerCase() === 'pad' || isPadModelHint(d.product || '') || /^pad/i.test(String(slot || ''));
     const effectiveSlot = String(slot || '').trim() || (isPad ? 'pad' : 'phone');
     const existing = this.sessions.get(effectiveSlot);
     if (existing && ((existing.child && !existing.child.killed) || existing.launchedByService)) {

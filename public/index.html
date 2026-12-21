@@ -1912,6 +1912,30 @@
       font-size: 13px; line-height: 1.6; display: none;
     }
     .update-box.show { display: block; }
+    .fm-album-toolbar { display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+    .fm-album-toolbar.show { display: flex; }
+    .fm-bucket-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .fm-bucket-chip { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; border: 1px solid var(--md-outline-variant); background: var(--md-surface-low); color: var(--md-on-surface-var); cursor: pointer; }
+    .fm-bucket-chip.active { background: var(--md-primary); color: #fff; border-color: var(--md-primary); }
+    .fm-album-grid { display: none; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; margin-top: 8px; }
+    .fm-album-grid.show { display: grid; }
+    .fm-album-card { position: relative; border-radius: 14px; overflow: hidden; background: var(--md-surface-low); border: 1px solid var(--md-outline-variant); cursor: pointer; aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center; }
+    .fm-album-card:hover { border-color: var(--md-primary); }
+    .fm-album-card img, .fm-album-card video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .fm-album-card .album-check { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; z-index: 3; accent-color: var(--md-primary); cursor: pointer; }
+    .fm-album-card .album-badge { position: absolute; top: 8px; right: 8px; padding: 2px 7px; border-radius: 999px; font-size: 11px; background: rgba(15, 23, 42, 0.72); color: #fff; z-index: 2; }
+    .fm-album-card .album-meta { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 8px 6px; font-size: 11px; color: #fff; background: linear-gradient(transparent, rgba(15, 23, 42, 0.82)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fm-album-card .album-play { position: absolute; width: 38px; height: 38px; border-radius: 50%; background: rgba(15, 23, 42, 0.65); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; z-index: 2; pointer-events: none; }
+    .album-lightbox-stage { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; padding: 16px; min-height: 0; }
+    .album-lightbox-media { max-width: 100%; max-height: calc(100vh - 120px); border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.45); background: #000; }
+    .album-nav-btn { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; border-radius: 50%; border: none; background: rgba(15,23,42,0.68); color: #fff; font-size: 22px; cursor: pointer; z-index: 4; display: flex; align-items: center; justify-content: center; }
+    .album-nav-btn.prev { left: 16px; }
+    .album-nav-btn.next { right: 16px; }
+    .note-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; max-height: 420px; overflow-y: auto; margin-top: 12px; }
+    .note-picker-item { border-radius: 10px; overflow: hidden; border: 1px solid var(--md-outline-variant); background: var(--md-surface-low); aspect-ratio: 1 / 1; cursor: pointer; position: relative; }
+    .note-picker-item:hover { border-color: var(--md-primary); }
+    .note-picker-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .note-picker-item span { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 6px 4px; font-size: 10px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,0.75)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tws-dev-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
     @media (prefers-reduced-motion: reduce) {
       .shell, .drawer, .page, .topbar-fade-in, .spring-card-in, .modal, .modal-back.open, .transfer-dock.open, .nav, .nav-dot, .cal-anim-enter, .cal-anim-next, .cal-anim-prev {
@@ -2172,6 +2196,8 @@
               <option value="7">大小降序</option>
             </select>
             <button id="btnFmMkdir" class="sm" onclick="fmMkdir()" disabled>新建文件夹</button>
+            <button id="btnFmBatchZip" class="sm" onclick="fmBatchDownloadZip()" disabled>打包下载 (.zip)</button>
+            <button id="btnFmSavePc" class="sm" onclick="fmBatchSaveToPc()" disabled>保存到电脑</button>
             <button id="btnFmUpload" class="primary sm" onclick="triggerFmUpload()" disabled>上传文件</button>
             <input id="fmFileInput" type="file" multiple style="display:none;" onchange="handleFmFileSelected(this)" />
           </div>
@@ -2179,12 +2205,20 @@
             <input id="fmSearchInput" type="text" placeholder="全局搜索文件名..." style="flex:1;" onkeydown="if(event.key==='Enter')fmSearch()" />
             <button id="btnFmSearch" class="sm" onclick="fmSearch()" disabled>搜索</button>
           </div>
+          <div class="fm-album-toolbar" id="fmAlbumToolbar">
+            <div class="fm-bucket-chips" id="fmBucketChips"></div>
+            <div class="seg" role="tablist" aria-label="相册视图">
+              <button id="fmViewGridBtn" type="button" class="active" onclick="setFmMediaView('grid')">网格</button>
+              <button id="fmViewListBtn" type="button" onclick="setFmMediaView('list')">列表</button>
+            </div>
+          </div>
           <div class="fm-table-wrap" id="fmDropWrap" data-drop-slot="fm-current" title="拖拽电脑文件到此处将直接上传到当前浏览的目录">
-            <div class="hint" style="margin:0 0 8px;">提示：拖拽电脑文件到此列表将直接上传至当前浏览目录（在「全部存储」中即上方输入框目录）；拖拽到首页或左侧设备栏则固定发送至 <code>/Download/vivo办公套件</code>。</div>
-            <table class="fm-table">
-              <thead><tr><th>名称</th><th style="width:100px;">大小</th><th style="width:170px;">修改时间</th><th style="width:150px;">操作</th></tr></thead>
+            <div class="hint" style="margin:0 0 8px;">提示：拖拽电脑文件到此列表将直接上传至当前浏览目录（在「全部存储」中即上方输入框目录）；拖拽到首页或左侧设备栏则固定发送至 <code>/Download/vivo办公套件</code>。支持勾选多个文件或文件夹打包下载。</div>
+            <div id="fmAlbumGrid" class="fm-album-grid"></div>
+            <table class="fm-table" id="fmTableEl">
+              <thead><tr><th style="width:32px; text-align:center;"><input type="checkbox" id="fmSelectAll" onchange="fmToggleSelectAll(this.checked)" title="全选" /></th><th>名称</th><th style="width:100px;">大小</th><th style="width:170px;">修改时间</th><th style="width:210px;">操作</th></tr></thead>
               <tbody id="fmListBody">
-                <tr><td colspan="4" style="text-align:center; color:var(--muted); padding:28px;">连接设备后可浏览、上传、下载和删除文件</td></tr>
+                <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:28px;">连接设备后可浏览、上传、下载和删除文件</td></tr>
               </tbody>
             </table>
           </div>
@@ -2225,6 +2259,15 @@
             </div>
             <div id="esList" class="device-list">
               <div class="empty">手机 10380 服务休眠时，可扫描并在手机端弹出授权 / 唤醒</div>
+            </div>
+            <div id="savedDevicesCard">
+              <div class="divider"></div>
+              <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+                <div class="sub-title" style="margin:0;">常用设备 · 快捷连接</div>
+                <button id="btnQuickReconnectAll" class="primary sm" onclick="quickConnectAllSaved()">一键重连全部</button>
+              </div>
+              <div id="savedDevicesList" class="device-list"></div>
+              <div class="hint" style="margin:8px 0 0;">支持有线 USB、固定无线 5555、Android 11+ 无线调试 mDNS 自动发现新端口与 vivo 预连接唤醒；若手机重启过，Android 系统会关闭 5555 端口（需插线重开或开启「无线调试」）。</div>
             </div>
           </div>
 
@@ -2348,9 +2391,20 @@
             <div class="page-sub">云端笔记同步 + 手机查看接力 + 跨端拍照 / 扫描 / 涂鸦插入</div>
           </div>
           <div class="chips">
+            <button id="btnXiaomiNotesLogin" class="sm" onclick="onXiaomiNotesLoginClick()">☁ 登录小米云笔记</button>
             <button class="sm" onclick="createNewNoteBook()">新建笔记本</button>
             <button class="sm" onclick="createNewNote()">新建笔记</button>
             <button id="btnSyncNotes" class="primary sm" onclick="onSyncNotesClick()">同步云端笔记到电脑</button>
+          </div>
+        </div>
+
+        <div id="xiaomiNotesGuideBanner" class="relay-banner" style="display:none; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35);">
+          <div>
+            <strong>📘 小米笔记同步提示</strong>
+            <div style="font-size:12px; opacity:.9;">平板「小米创作」手写笔记与 <code>/Documents/XiaomiNotes</code> 已通过 ADB 自动直读；系统「小米笔记」因 HyperOS 权限限制需登录小米云服务 (<code>i.mi.com</code>) 后完整双向同步。</div>
+          </div>
+          <div class="row">
+            <button class="primary sm" onclick="loginXiaomiNotes()">登录小米云笔记</button>
           </div>
         </div>
 
@@ -2398,6 +2452,7 @@
                   </div>
                 </div>
               </div>
+              <button id="btnSendToXiaomiNotes" class="sm" onclick="sendCurrentNoteToXiaomiNotes()" title="通过系统分享将当前笔记发送到小米笔记">📲 发送到小米笔记</button>
               <button id="btnNotePopout" class="sm" onclick="openCurrentNoteInWindow()" title="在独立窗口中编辑此笔记">🗗 独立窗口</button>
               <button class="danger sm" onclick="deleteCurrentNote()">删除</button>
             </div>
@@ -2470,7 +2525,7 @@
               <button id="calViewBtnList" type="button" onclick="setCalView('list')">列表</button>
             </div>
             <button class="sm" onclick="exportCalendarIcs()">导出 .ics</button>
-            <button id="btnSyncCalendar" class="sm" onclick="syncCalendar()">同步云端</button>
+            <button id="btnSyncCalendar" class="sm" onclick="syncCalendar()">同步日程</button>
             <button class="primary sm" onclick="openCalEventModal()">+ 新建日程</button>
           </div>
         </div>
@@ -2540,7 +2595,7 @@
         <div class="topbar">
           <div>
             <h1 class="page-title">录音机同步</h1>
-            <div class="page-sub">云端录音（含转写/纪要）+ 已连接设备本地录音直读与在线试听</div>
+            <div class="page-sub">vivo 云端录音（含转写/纪要）+ 小米/Android 设备本地录音直读与在线试听</div>
           </div>
           <div class="chips">
             <select id="recSourceFilter" onchange="renderRecorderList()">
@@ -2548,6 +2603,7 @@
               <option value="device">已连接设备本地</option>
               <option value="cloud">vivo 云端同步</option>
             </select>
+            <button id="btnOpenRecApp" class="sm" onclick="openDeviceRecorderApp()" title="在连接的手机/平板上打开录音机">🎙 打开设备录音机</button>
             <button id="btnSyncRecorder" class="primary sm" onclick="syncRecorder()">同步录音</button>
           </div>
         </div>
@@ -3211,6 +3267,43 @@
     </div>
   </div>
 
+  <!-- WebCodecs 通用扩展屏弹窗 -->
+  <div class="modal-back" id="webExtScreenModal" onclick="if(event.target===this)closeWebExtScreenModal()">
+    <div class="modal" style="max-width:620px;">
+      <div class="row" style="justify-content:space-between; align-items:center;">
+        <h2 style="margin:0;">WebCodecs 通用扩展屏 <span id="webExtTargetLabel" class="tag" style="margin-left:6px;"></span></h2>
+        <button class="sm text" type="button" onclick="refreshWebExtSources()">刷新画面源</button>
+      </div>
+      <div class="hint" style="margin:8px 0 12px;">免装手机端 APK：通过 ADB 反向通道或局域网在手机/平板全屏接收电脑屏幕或指定应用窗口。若需真正多出一块 Windows 扩展显示器，可配合开源 Virtual-Display-Driver 使用。</div>
+      <div class="row" style="gap:8px; margin-bottom:10px;">
+        <select id="webExtSourceSelect" style="flex:1; min-width:220px;"></select>
+        <select id="webExtResSelect" title="分辨率">
+          <option value="1280x720">720P (1280×720)</option>
+          <option value="1920x1080" selected>1080P (1920×1080)</option>
+          <option value="2560x1440">2K (2560×1440)</option>
+        </select>
+        <select id="webExtFpsSelect" title="帧率">
+          <option value="30">30 FPS</option>
+          <option value="60" selected>60 FPS</option>
+        </select>
+      </div>
+      <div id="webExtActivePanel" style="display:none; padding:12px; border-radius:12px; background:var(--md-surface-container-high); margin-bottom:12px;">
+        <div class="row" style="justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-weight:600; font-size:13px;" id="webExtStatusText">扩展屏推流中</div>
+            <div class="hint" style="margin:4px 0 0; word-break:break-all;" id="webExtUrlText"></div>
+          </div>
+          <img id="webExtQrImg" alt="扩展屏二维码" style="width:92px; height:92px; border-radius:8px; background:#fff; padding:4px; display:none;" />
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px; justify-content:flex-end; gap:8px;">
+        <button class="sm text" type="button" onclick="closeWebExtScreenModal()">关闭弹窗</button>
+        <button id="btnStopWebExt" class="danger" type="button" onclick="stopWebExtFromModal()" style="display:none;">停止扩展屏</button>
+        <button id="btnStartWebExt" class="primary" type="button" onclick="startWebExtFromModal()">开始扩展投送</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 笔记未保存改动提示弹窗 -->
   <div class="modal-back" id="noteUnsavedModal" onclick="if(event.target===this)resolveNoteUnsavedModal('cancel')">
     <div class="modal" style="max-width:440px;">
@@ -3243,6 +3336,40 @@
         <button id="btnExportMdZip" class="sm" type="button" onclick="downloadNoteExportMd('md-zip')">导出含附件 .zip</button>
         <button class="primary sm" type="button" onclick="downloadNoteExportMd('md')">导出 .md</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 相册图片 / 视频大图预览灯箱 -->
+  <div class="note-lightbox-back" id="albumMediaLightbox" onclick="if(event.target===this || event.target.id==='albumLightboxStage')closeAlbumLightbox()">
+    <div class="note-lightbox-bar">
+      <div style="min-width:0; flex:1;">
+        <div id="albumLightboxTitle" class="note-lightbox-title">媒体预览</div>
+        <div id="albumLightboxMeta" style="font-size:11px; color:#cbd5e1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
+      </div>
+      <div class="note-lightbox-actions">
+        <span id="albumLightboxCount" style="font-size:12px; color:#cbd5e1; margin-right:4px;"></span>
+        <button class="sm primary" type="button" onclick="downloadCurrentAlbumLightbox()">下载</button>
+        <button class="sm danger" type="button" onclick="deleteCurrentAlbumLightbox()">删除</button>
+        <button class="sm" type="button" onclick="closeAlbumLightbox()">关闭</button>
+      </div>
+    </div>
+    <div id="albumLightboxStage" class="album-lightbox-stage">
+      <button class="album-nav-btn prev" type="button" onclick="stepAlbumLightbox(-1)" aria-label="上一项">‹</button>
+      <img id="albumLightboxImg" class="album-lightbox-media" alt="预览" style="display:none;" />
+      <video id="albumLightboxVideo" class="album-lightbox-media" controls playsinline style="display:none;"></video>
+      <button class="album-nav-btn next" type="button" onclick="stepAlbumLightbox(1)" aria-label="下一项">›</button>
+    </div>
+  </div>
+
+  <!-- 笔记插入设备相册图片选择器 -->
+  <div class="modal-back" id="noteAlbumPickerModal" onclick="if(event.target===this)closeNoteAlbumPicker()">
+    <div class="modal" style="max-width:680px; width:92vw;">
+      <div class="row" style="justify-content:space-between; align-items:center;">
+        <h2 style="margin:0;">从设备相册选择图片</h2>
+        <button class="sm text" type="button" onclick="closeNoteAlbumPicker()">关闭</button>
+      </div>
+      <div id="noteAlbumPickerStatus" class="hint" style="margin-top:6px;">正在读取设备相册...</div>
+      <div id="noteAlbumPickerGrid" class="note-picker-grid"></div>
     </div>
   </div>
 
@@ -3328,10 +3455,15 @@
         lastRefreshAt: 0,
         loading: false,
         dirty: false,
+        mediaView: localStorage.getItem('vivo_fm_media_view') || 'grid',
+        bucketFilter: '__all__',
+        displayItems: [],
+        lightboxIdx: -1,
       },
       usbDevices: [],
       lanDevices: [],
       esDevices: [],
+      savedDevices: [],
       logs: [],
       relay: {
         config: { phoneCall: true, verifyCode: true, verifyCodeAutoCopy: true, notify: true, picture: true, suppressNotifyWhileMirroring: true },
@@ -3373,10 +3505,42 @@
       return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
     }
 
+    function isAdbOnlyConn(conn) {
+      if (!conn || typeof conn !== 'object') return false;
+      if (conn.mode === 'adb' || conn.isAdbOnly) return true;
+      return Boolean(conn.deviceInfo && conn.deviceInfo.isGenericAdb);
+    }
+
+    let _lastConnRenderSig = '';
     function renderConnection(conn) {
       if (!conn) return;
       const wasConnected = state.connection && state.connection.status === 'connected';
       state.connection = conn;
+
+      const d0 = conn.deviceInfo || {};
+      const connSig = JSON.stringify([
+        conn.status,
+        conn.mode,
+        conn.serial,
+        conn.ip,
+        conn.port,
+        conn.scheme,
+        conn.wsScheme,
+        conn.connectionId,
+        conn.heartbeatCount,
+        conn.lastError,
+        d0.mobileDeviceName,
+        d0.deviceType,
+        d0.batteryLevel,
+        d0.batteryCharging,
+        d0.availableByte,
+        d0.totalByte,
+        (conn.steps || []).map((s) => `${s.id}:${s.status}:${s.detail}`).join('|'),
+      ]);
+      if (connSig === _lastConnRenderSig) {
+        return;
+      }
+      _lastConnRenderSig = connSig;
 
       const badge = document.getElementById('connBadge');
       const stateText = document.getElementById('connStateText');
@@ -3395,17 +3559,22 @@
       };
       stateText.textContent = statusMap[conn.status] || conn.status;
 
+      const adbOnly = isAdbOnlyConn(conn);
       const isConnected = conn.status === 'connected';
       const isBusy = conn.status === 'connecting';
       disconnectBtn.disabled = !isConnected && !isBusy;
-      document.getElementById('btnHb').disabled = !isConnected;
-      document.getElementById('btnBaseInfo').disabled = !isConnected;
-      document.getElementById('btnTest').disabled = !isConnected;
-      document.getElementById('btnWsSend').disabled = !isConnected;
+      document.getElementById('btnHb').disabled = !isConnected || adbOnly;
+      document.getElementById('btnBaseInfo').disabled = !isConnected || adbOnly;
+      document.getElementById('btnTest').disabled = !isConnected || adbOnly;
+      document.getElementById('btnWsSend').disabled = !isConnected || adbOnly;
       renderFeatureButtons(isConnected);
       renderFmControls(isConnected);
       if (isConnected && !wasConnected) {
-        loadFmFiles().catch(() => {});
+        if (currentPage === 'files') {
+          loadFmFiles().catch(() => {});
+        } else {
+          state.fm.dirty = true;
+        }
       }
       if (state.esDevices && state.esDevices.length) {
         renderEsDevices(state.esDevices);
@@ -3413,9 +3582,11 @@
 
       if (isConnected || isBusy) {
         protoBadge.style.display = 'inline-flex';
-        protoBadge.textContent = `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`;
+        protoBadge.textContent = adbOnly
+          ? `ADB · 通用安卓 · ${conn.serial || '-'}`
+          : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`;
         hbBadge.style.display = 'inline-flex';
-        hbBadge.textContent = `心跳: ${conn.heartbeatCount || 0}`;
+        hbBadge.textContent = adbOnly ? 'ADB 在线' : `心跳: ${conn.heartbeatCount || 0}`;
       } else {
         protoBadge.style.display = 'none';
         hbBadge.style.display = 'none';
@@ -3462,40 +3633,66 @@
       `).join('');
     }
 
+    let _lastUsbRenderSig = '';
     function renderUsbDevices(devices) {
       state.usbDevices = devices || [];
       const box = document.getElementById('usbList');
+      if (!box) return;
       if (!state.usbDevices.length) {
-        box.innerHTML = '<div class="empty">未检测到 USB ADB 设备。请用数据线连接手机并开启「开发者选项 -> USB 调试」。</div>';
+        if (_lastUsbRenderSig !== '__EMPTY__') {
+          _lastUsbRenderSig = '__EMPTY__';
+          box.innerHTML = '<div class="empty">未检测到 ADB 设备（支持 vivo 与其他品牌 Android）。请用数据线连接设备并开启「开发者选项 -> USB 调试」，或在下方连接无线调试。</div>';
+        }
         return;
       }
+      const activeEntries = getAllDeviceEntries().filter((c) => c && c.status === 'connected');
+      const usbSig = JSON.stringify([
+        state.usbDevices.map((dev) => `${dev.serial}|${dev.state}|${dev.model}|${dev.brandLabel}|${dev.deviceType}|${dev.transport}|${dev.pcsuiteInstalled}|${dev.screenLocked}|${dev.hardwareId}`),
+        activeEntries.map((c) => `${c.slot}|${c.serial}|${c.hardwareId}`),
+      ]);
+      if (usbSig === _lastUsbRenderSig) {
+        return;
+      }
+      _lastUsbRenderSig = usbSig;
       box.innerHTML = state.usbDevices.map((dev) => {
-        const ready = dev.state === 'device' && dev.pcsuiteInstalled !== false;
+        const online = dev.state === 'device';
+        const vivoReady = online && dev.pcsuiteInstalled === true;
         const typeLabel = dev.deviceType === 'pad' ? '平板' : '手机';
+        const brandTag = dev.brandLabel ? `<span class="tag">${escapeHtml(dev.brandLabel)}</span>` : '';
         let stateTag = `<span class="tag ok">ADB 已授权</span>`;
-        if (dev.state === 'unauthorized') stateTag = `<span class="tag warn">请在手机上允许 USB 调试</span>`;
+        if (dev.state === 'unauthorized') stateTag = `<span class="tag warn">请在设备上允许 USB 调试</span>`;
         else if (dev.state !== 'device') stateTag = `<span class="tag err">${escapeHtml(dev.state)}</span>`;
 
         const pkgTag = dev.pcsuiteInstalled === false
-          ? `<span class="tag err">未安装 pcsuite</span>`
+          ? `<span class="tag">通用 Android (ADB)</span>`
           : dev.pcsuiteInstalled === true
             ? `<span class="tag ok">pcsuite 已安装</span>`
             : '';
         const lockTag = dev.screenLocked === true ? `<span class="tag warn">当前锁屏</span>` : '';
+        const linkedSlot = activeEntries.find(
+          (c) =>
+            c.serial === dev.serial ||
+            (dev.hardwareId && (c.hardwareId === dev.hardwareId || (c.deviceInfo && c.deviceInfo.hardwareId === dev.hardwareId))) ||
+            (c.adb && (c.adb.serial === dev.serial || (dev.hardwareId && c.adb.hardwareId === dev.hardwareId)))
+        );
+        const connectedTag = linkedSlot ? `<span class="tag ok">已连接 (${escapeHtml(linkedSlot.slot)})</span>` : '';
 
         const isWireless = dev.transport ? dev.transport === 'wireless' : String(dev.serial || '').includes(':');
         const transportTag = `<span class="tag ${isWireless ? 'warn' : 'ok'}">${isWireless ? '无线 ADB' : '有线 ADB'}</span>`;
+        const devTypeArg = dev.deviceType === 'pad' ? 'pad' : 'phone';
         return `
           <div class="device-item">
             <div>
-              <div class="device-name">${escapeHtml(dev.model || dev.serial)} <span class="tag">${typeLabel}</span>${transportTag}</div>
-              <div class="device-meta">序列号: ${escapeHtml(dev.serial)}${dev.connbaseId ? ` · connbase_id: ${escapeHtml(dev.connbaseId)}` : ''}</div>
+              <div class="device-name">${escapeHtml(dev.model || dev.serial)} ${brandTag}<span class="tag">${typeLabel}</span>${transportTag}${connectedTag}</div>
+              <div class="device-meta">序列号: ${escapeHtml(dev.serial)}${dev.androidVersion ? ` · Android ${escapeHtml(dev.androidVersion)}` : ''}${dev.connbaseId ? ` · connbase_id: ${escapeHtml(dev.connbaseId)}` : ''}</div>
               <div class="device-meta" style="margin-top:4px;">${stateTag}${pkgTag}${lockTag}</div>
             </div>
-            <div style="display:flex; gap:6px; align-items:center;">
-              ${!isWireless && dev.state === 'device' ? `<button onclick="enableDeviceTcpip('${escapeHtml(dev.serial)}')" title="开启 5555 无线 ADB 端口">转无线 5555</button>` : ''}
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              ${!isWireless && online ? `<button onclick="enableDeviceTcpip('${escapeHtml(dev.serial)}')" title="开启 5555 无线 ADB 端口">转无线 5555</button>` : ''}
               ${isWireless ? `<button class="danger sm" onclick="disconnectWirelessAdb('${escapeHtml(dev.serial)}')" title="断开此无线 ADB 连接">断开无线</button>` : ''}
-              <button class="primary" onclick="connectUsb('${escapeHtml(dev.serial)}', '${dev.deviceType === 'pad' ? 'pad' : 'phone'}')" ${ready ? '' : 'disabled'}>USB 连接</button>
+              ${dev.pcsuiteInstalled === true ? `<button class="primary" onclick="connectUsb('${escapeHtml(dev.serial)}', '${devTypeArg}')" ${vivoReady ? '' : 'disabled'}>USB 连接</button>` : ''}
+              <button class="${dev.pcsuiteInstalled === true ? '' : 'primary'}" onclick="connectAdbDevice('${escapeHtml(dev.serial)}', '${devTypeArg}')" ${online ? '' : 'disabled'}>ADB 连接</button>
+              <button onclick="connectAndMirrorAdb('${escapeHtml(dev.serial)}', '${devTypeArg}')" ${online ? '' : 'disabled'}>一键投屏</button>
             </div>
           </div>
         `;
@@ -3920,7 +4117,9 @@
       const sl = String(s || '').toLowerCase();
       const c = state.connections && state.connections[s];
       const dt = String((c && ((c.deviceInfo && c.deviceInfo.deviceType) || c.deviceType)) || '').toLowerCase();
-      return dt === 'pad' || sl === 'pad' || sl.startsWith('pad-') || sl.startsWith('pad_');
+      if (dt === 'pad' || dt === 'tablet') return true;
+      if (dt === 'phone') return false;
+      return sl === 'pad' || sl.startsWith('pad-') || sl.startsWith('pad_');
     }
     function slotName(s) {
       const c = state.connections && state.connections[s];
@@ -4107,9 +4306,31 @@
       const scheme = document.getElementById('schemeSelect').value;
       const token = document.getElementById('manualToken').value.trim();
       try {
-        await api('/api/usb/connect', 'POST', { serial, scheme, token, deviceType });
+        await api('/api/usb/connect', 'POST', { serial, scheme, token, deviceType, mode: 'usb' });
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'USB', message: err.message });
+        showToast(`USB 连接失败: ${err.message}`);
+      }
+    }
+
+    async function connectAdbDevice(serial, deviceType = '') {
+      try {
+        const res = await api('/api/adb/connect', 'POST', { serial, deviceType });
+        if (res.connections) renderConnections(res.connections);
+        const name = (res.connection && res.connection.deviceInfo && res.connection.deviceInfo.mobileDeviceName) || serial;
+        showToast(`通用 ADB 设备已连接: ${name}`, '', null, 'success');
+        return res;
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
+        showToast(`ADB 连接失败: ${err.message}`);
+        return null;
+      }
+    }
+
+    async function connectAndMirrorAdb(serial, deviceType = '') {
+      const res = await connectAdbDevice(serial, deviceType);
+      if (res && res.slot) {
+        await startMirror(res.slot, true);
       }
     }
 
@@ -4477,6 +4698,8 @@
 
     function renderConnections(payload) {
       if (!payload) return;
+      _batchRenderDepth += 1;
+      try {
       state.connections = payload;
       const activeSlot = payload.activeSlot || 'phone';
       const entries = getAllDeviceEntries();
@@ -4543,7 +4766,7 @@
       const noteSel = document.getElementById('noteContSlotSelect');
       if (noteSel) {
         const cur = noteSel.value;
-        const connectedList = entries.filter((d) => d.status === 'connected');
+        const connectedList = entries.filter((d) => d.status === 'connected' && !isAdbOnlyConn(d));
         noteSel.innerHTML = connectedList.length
           ? connectedList.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))}</option>`).join('')
           : '<option value="phone">无已连接设备</option>';
@@ -4552,7 +4775,7 @@
       const camSel = document.getElementById('camSlotSelect');
       if (camSel) {
         const curCam = camSel.value;
-        const phoneList = entries.filter((d) => !isPadSlot(d.slot));
+        const phoneList = entries.filter((d) => !isPadSlot(d.slot) && !isAdbOnlyConn(d));
         const connectedPhone = phoneList.find((d) => d.status === 'connected');
         camSel.innerHTML = phoneList.length
           ? phoneList.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))}${d.status === 'connected' ? ' (在线)' : ' (未连接)'}</option>`).join('')
@@ -4575,8 +4798,12 @@
       }
       if (state.esDevices && state.esDevices.length) renderEsDevices(state.esDevices);
       if (state.lanDevices && state.lanDevices.length) renderLanDevices(state.lanDevices);
+      if (state.savedDevices && state.savedDevices.length) renderSavedDevices(state.savedDevices);
       renderFeatureButtons();
       if (typeof renderRelayDeviceSwitches === 'function') renderRelayDeviceSwitches();
+      } finally {
+        _batchRenderDepth = Math.max(0, _batchRenderDepth - 1);
+      }
     }
 
     async function sendHeartbeat() {
@@ -4646,8 +4873,14 @@
       es.addEventListener('es-devices', (ev) => {
         renderEsDevices(JSON.parse(ev.data));
       });
+      es.addEventListener('saved-devices', (ev) => {
+        renderSavedDevices(JSON.parse(ev.data || '[]'));
+      });
       es.addEventListener('account', (ev) => {
         renderAccount(JSON.parse(ev.data));
+      });
+      es.addEventListener('xiaomi-account', (ev) => {
+        renderXiaomiNotesAccount(JSON.parse(ev.data || '{}'));
       });
       es.addEventListener('qr-status', (ev) => {
         renderQrStatus(JSON.parse(ev.data));
@@ -4810,6 +5043,7 @@
             const slot = d.slot;
             const pad = isPadSlot(slot);
             const ok = d.status === 'connected';
+            const adbOnly = isAdbOnlyConn(d);
             const adbMatch = findAdbForSlot(slot);
             const mRun = Boolean(mSlots[slot] && mSlots[slot].running);
             const eRun = Boolean(eSlots[slot] && eSlots[slot].running);
@@ -4821,23 +5055,26 @@
             const pcStarting = Boolean(pcState.starting);
             const title = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机');
             const badgeText = ok ? title : (adbMatch ? `${title} (仅ADB在线)` : `${pad ? '平板' : '手机'} (未连接)`);
-            const subTag = `<span class="tag">${escapeHtml(pad ? '平板' : '手机')}</span>${adbMatch ? `<span class="tag ok" style="margin-left:4px;">ADB ${adbTransportLabel(adbMatch)}</span>` : ''}${kmActive ? '<span class="tag ok" style="margin-left:4px;">键鼠协同中</span>' : ''}${pcRun ? '<span class="tag ok" style="margin-left:4px;">电脑模式中</span>' : ''}`;
-            const kmButtons = (pad || kmActive) ? `
+            const brandLabel = (d.deviceInfo && d.deviceInfo.brandLabel) || '';
+            const genericTag = adbOnly ? `<span class="tag" style="margin-left:4px;">${escapeHtml(brandLabel ? `${brandLabel} · 通用ADB` : '通用ADB')}</span>` : '';
+            const subTag = `<span class="tag">${escapeHtml(pad ? '平板' : '手机')}</span>${genericTag}${adbMatch ? `<span class="tag ok" style="margin-left:4px;">ADB ${adbTransportLabel(adbMatch)}</span>` : ''}${kmActive ? '<span class="tag ok" style="margin-left:4px;">键鼠协同中</span>' : ''}${pcRun ? '<span class="tag ok" style="margin-left:4px;">电脑模式中</span>' : ''}`;
+            const kmButtons = (!adbOnly && (pad || kmActive)) ? `
                   <span style="width:1px; height:22px; background:var(--border);"></span>
                   <button class="sm" onclick="startKeyMouse('${escapeHtml(slot)}')" ${!ok || kmActive || kmOpening ? 'disabled' : ''}>${kmOpening ? '协同开启中…' : '键鼠协同'}</button>
                   <button class="danger sm" onclick="stopKeyMouse('${escapeHtml(slot)}')" style="display:${kmActive ? 'inline-block' : 'none'};">关闭键鼠</button>
                   ${kmActive ? `<button class="sm" onclick="openKeyMouseSettingsModal()">协同设置</button>` : ''}` : '';
-            const pcModeButtons = !pad ? `
+            const pcModeButtons = (!adbOnly && !pad) ? `
                   <button class="sm ${pcRun ? 'km-active' : ''}" onclick="${pcRun ? `stopPcMode('${escapeHtml(slot)}')` : `startPcMode('${escapeHtml(slot)}')`}" ${pcStarting || (!ok && !pcRun) ? 'disabled' : ''}>${pcStarting ? '启动中…' : pcRun ? '关闭电脑模式' : '电脑模式'}</button>` : '';
+            const extClick = adbOnly ? `openWebExtScreenModal('${escapeHtml(slot)}')` : `startExtScreen('${escapeHtml(slot)}')`;
             return `
-              <div class="feature-row" data-drop-slot="${escapeHtml(slot)}" title="可将文件直接拖拽到此行发送到 /Download/vivo办公套件">
+              <div class="feature-row" data-drop-slot="${escapeHtml(slot)}" title="${adbOnly ? '通用 ADB 设备（支持低延迟投屏、文件读写、剪贴板与扩展屏）' : '可将文件直接拖拽到此行发送到 /Download/vivo办公套件'}">
                 <div class="feature-label">${escapeHtml(badgeText)} ${subTag}</div>
                 <div class="toolbar" style="margin:0;">
                   <button class="primary sm" data-mirror-btn="${escapeHtml(slot)}" onclick="startMirror('${escapeHtml(slot)}')" ${(!ok && !adbMatch && mirrorEngine !== 'adb') || mRun ? 'disabled' : ''}>投屏</button>
                   <button class="sm" data-adb-mirror-btn="${escapeHtml(slot)}" onclick="startMirror('${escapeHtml(slot)}', true)" ${mRun ? 'disabled' : ''}>ADB直投</button>
                   <button class="danger sm" onclick="stopMirror('${escapeHtml(slot)}')" style="display:${mRun ? 'inline-block' : 'none'};">关闭投屏</button>
                   <span style="width:1px; height:22px; background:var(--border);"></span>
-                  <button class="sm" onclick="startExtScreen('${escapeHtml(slot)}')" ${!ok || eRun ? 'disabled' : ''}>扩展屏</button>
+                  <button class="sm" onclick="${extClick}" ${!ok || eRun ? 'disabled' : ''}>扩展屏</button>
                   <button class="danger sm" onclick="stopExtScreen('${escapeHtml(slot)}')" style="display:${eRun ? 'inline-block' : 'none'};">关闭扩展</button>${kmButtons}${pcModeButtons}
                 </div>
               </div>
@@ -5178,9 +5415,11 @@
         box.innerHTML = listDevices.map((d) => {
           const s = d.slot;
           const st = slotsMap[s] || {};
+          const adbOnly = isAdbOnlyConn(d);
           const ok = d.status === 'connected';
           const count = st.syncCount || 0;
-          const sub = st.enabled ? `已开启 · 同步 ${count} 次` : (ok ? '未开启同步' : '等待设备连接');
+          const modeLabel = adbOnly ? 'ADB 常驻双向' : '同步';
+          const sub = st.enabled ? `已开启 (${modeLabel}) · 同步 ${count} 次` : (ok ? '未开启同步' : '等待设备连接');
           return `
             <div class="switch-row">
               <label class="lead">
@@ -5493,8 +5732,10 @@
     async function startMirror(slot = 'phone', preferAdb = false) {
       const isAuto = preferAdb === 'auto';
       const isMulti = slot === 'both' || slot === 'all';
+      const slotConn = !isMulti && state.connections ? state.connections[slot] : null;
+      const isAdbOnlySlot = isAdbOnlyConn(slotConn);
       const engineEl = document.getElementById('mirrorEngineSelect');
-      const explicitAdb = !isAuto && (Boolean(preferAdb) || (engineEl && engineEl.value === 'adb'));
+      const explicitAdb = !isAuto && (Boolean(preferAdb) || isAdbOnlySlot || (engineEl && engineEl.value === 'adb'));
       const engine = isAuto ? 'auto' : explicitAdb ? 'adb' : (engineEl ? engineEl.value : 'web');
       const btn = isMulti
         ? document.getElementById('btnDualMirror')
@@ -5574,6 +5815,10 @@
     }
 
     async function startExtScreen(slot = 'pad') {
+      const conn = state.connections && state.connections[slot];
+      if (isAdbOnlyConn(conn)) {
+        return openWebExtScreenModal(slot);
+      }
       // 扩展屏方向与模式已固定为默认（平板左侧扩展 / 手机上方竖屏，扩展模式）
       const direction = isPadSlot(slot) ? 90 : 0;
       const isClone = false;
@@ -5583,11 +5828,238 @@
         renderFeatureButtons();
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'EXTSCR', message: err.message });
-        renderFeatureButtons();
+        if (/VivoExtScreen|未找到|不可用/i.test(err.message)) {
+          openWebExtScreenModal(slot);
+        } else {
+          renderFeatureButtons();
+        }
       }
     }
 
+    let _webExtModalSlot = 'pad';
+    const _webExtCaptures = new Map(); // slot -> { stream, ws, encoder, timer, stopped }
+
+    async function refreshWebExtSources() {
+      const sel = document.getElementById('webExtSourceSelect');
+      if (!sel) return;
+      if (!window.vivoExt || typeof window.vivoExt.getCaptureSources !== 'function') {
+        sel.innerHTML = '<option value="">当前浏览器模式不支持桌面捕获（请使用客户端 .exe）</option>';
+        return;
+      }
+      try {
+        const data = await window.vivoExt.getCaptureSources();
+        const sources = (data && data.sources) || [];
+        const displays = (data && data.displays) || [];
+        sel.innerHTML = sources.map((s) => {
+          let label = s.name || s.id;
+          if (s.kind === 'screen') {
+            const disp = displays.find((d) => String(d.id) === String(s.displayId));
+            const tag = disp ? (disp.primary ? ' [主屏幕]' : ' [扩展显示器]') : ' [屏幕]';
+            label = `${label}${tag}`;
+          } else {
+            label = `[窗口] ${label}`;
+          }
+          return `<option value="${escapeHtml(s.id)}">${escapeHtml(label)}</option>`;
+        }).join('');
+      } catch (err) {
+        sel.innerHTML = `<option value="">获取画面源失败: ${escapeHtml(err.message)}</option>`;
+      }
+    }
+
+    async function openWebExtScreenModal(slot = 'pad') {
+      _webExtModalSlot = slot || 'pad';
+      const lbl = document.getElementById('webExtTargetLabel');
+      if (lbl) lbl.textContent = slotName(_webExtModalSlot);
+      const modal = document.getElementById('webExtScreenModal');
+      if (modal) modal.classList.add('open');
+      await refreshWebExtSources();
+      syncWebExtModalUi();
+    }
+
+    function closeWebExtScreenModal() {
+      const modal = document.getElementById('webExtScreenModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function syncWebExtModalUi() {
+      const extSt = state.features && state.features.extScreen && state.features.extScreen.slots && state.features.extScreen.slots[_webExtModalSlot];
+      const running = Boolean(extSt && extSt.running && extSt.mode === 'webcodecs');
+      const panel = document.getElementById('webExtActivePanel');
+      const btnStart = document.getElementById('btnStartWebExt');
+      const btnStop = document.getElementById('btnStopWebExt');
+      const statusTxt = document.getElementById('webExtStatusText');
+      const urlTxt = document.getElementById('webExtUrlText');
+      const qrImg = document.getElementById('webExtQrImg');
+      if (panel) panel.style.display = running ? 'block' : 'none';
+      if (btnStop) btnStop.style.display = running ? 'inline-block' : 'none';
+      if (btnStart) btnStart.textContent = running ? '切换画面源' : '开始扩展投送';
+      if (running) {
+        if (statusTxt) statusTxt.textContent = `扩展屏运行中 (${extSt.sourceName || '桌面'}) · 已连接接收端: ${extSt.viewers || 0}`;
+        if (urlTxt) urlTxt.textContent = `设备访问地址: ${extSt.lanUrl || extSt.url || ''}`;
+        if (qrImg) {
+          if (extSt.qrDataUrl) {
+            qrImg.src = extSt.qrDataUrl;
+            qrImg.style.display = 'block';
+          } else {
+            qrImg.style.display = 'none';
+          }
+        }
+      }
+    }
+
+    function stopWebExtCapture(slot) {
+      const target = slot && slot !== 'all' ? [slot] : Array.from(_webExtCaptures.keys());
+      for (const s of target) {
+        const cap = _webExtCaptures.get(s);
+        if (!cap) continue;
+        cap.stopped = true;
+        _webExtCaptures.delete(s);
+        if (cap.timer) clearInterval(cap.timer);
+        if (cap.encoder) { try { cap.encoder.close(); } catch (_) {} }
+        if (cap.stream) { try { cap.stream.getTracks().forEach((t) => t.stop()); } catch (_) {} }
+        if (cap.ws && cap.ws.readyState < 2) { try { cap.ws.close(); } catch (_) {} }
+      }
+    }
+
+    async function startWebExtCapture(slot, { sourceId, sourceName, width, height, fps }) {
+      stopWebExtCapture(slot);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('当前环境不支持桌面视频捕获');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: 'desktop',
+            chromeMediaSourceId: sourceId,
+            maxWidth: width,
+            maxHeight: height,
+            maxFrameRate: fps,
+          },
+        },
+      });
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProto}//${location.host}/api/extscreen/ingest?slot=${encodeURIComponent(slot)}`);
+      ws.binaryType = 'arraybuffer';
+      const cap = { stream, ws, encoder: null, timer: null, stopped: false };
+      _webExtCaptures.set(slot, cap);
+
+      await new Promise((resolve, reject) => {
+        ws.onopen = resolve;
+        ws.onerror = () => reject(new Error('扩展屏推流通道连接失败'));
+      });
+      if (cap.stopped) return;
+
+      ws.send(JSON.stringify({ type: 'meta', sourceName, width, height, fps }));
+
+      const track = stream.getVideoTracks()[0];
+      const settings = track.getSettings ? track.getSettings() : {};
+      const encW = Math.max(320, Math.min(width, Number(settings.width) || width));
+      const encH = Math.max(240, Math.min(height, Number(settings.height) || height));
+
+      if (typeof VideoEncoder !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined') {
+        const codec = 'avc1.42002a';
+        ws.send(JSON.stringify({ type: 'config', codec, width: encW, height: encH, sourceName }));
+        const encoder = new VideoEncoder({
+          output(chunk) {
+            if (cap.stopped || ws.readyState !== 1) return;
+            const buf = new Uint8Array(1 + chunk.byteLength);
+            buf[0] = chunk.type === 'key' ? 1 : 0;
+            chunk.copyTo(buf.subarray(1));
+            ws.send(buf);
+          },
+          error(err) {
+            appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'WEB-EXT', message: `编码器异常: ${err.message}` });
+          },
+        });
+        encoder.configure({
+          codec,
+          width: encW,
+          height: encH,
+          bitrate: 6000000,
+          framerate: fps,
+          avc: { format: 'annexb' },
+          latencyMode: 'realtime',
+        });
+        cap.encoder = encoder;
+        const processor = new MediaStreamTrackProcessor({ track });
+        const reader = processor.readable.getReader();
+        let frameIdx = 0;
+        (async () => {
+          while (!cap.stopped) {
+            const { value: frame, done } = await reader.read();
+            if (done || !frame) break;
+            if (cap.stopped) { frame.close(); break; }
+            if (encoder.encodeQueueSize <= 3) {
+              encoder.encode(frame, { keyFrame: frameIdx % (fps * 2) === 0 });
+              frameIdx += 1;
+            }
+            frame.close();
+          }
+        })().catch(() => {});
+      } else {
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        video.muted = true;
+        await video.play();
+        const cvs = document.createElement('canvas');
+        cvs.width = encW;
+        cvs.height = encH;
+        const ctx2d = cvs.getContext('2d');
+        cap.timer = setInterval(() => {
+          if (cap.stopped || ws.readyState !== 1) return;
+          ctx2d.drawImage(video, 0, 0, encW, encH);
+          cvs.toBlob((blob) => {
+            if (!blob || cap.stopped || ws.readyState !== 1) return;
+            blob.arrayBuffer().then((ab) => {
+              const out = new Uint8Array(1 + ab.byteLength);
+              out[0] = 3;
+              out.set(new Uint8Array(ab), 1);
+              ws.send(out);
+            });
+          }, 'image/jpeg', 0.78);
+        }, Math.round(1000 / Math.min(30, fps)));
+      }
+    }
+
+    async function startWebExtFromModal() {
+      const sel = document.getElementById('webExtSourceSelect');
+      const resSel = document.getElementById('webExtResSelect');
+      const fpsSel = document.getElementById('webExtFpsSelect');
+      const sourceId = sel ? sel.value : '';
+      const sourceName = sel && sel.selectedOptions && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '桌面扩展屏';
+      if (!sourceId) {
+        showToast('请先选择要投送的显示器或应用窗口');
+        return;
+      }
+      const [w, h] = String((resSel && resSel.value) || '1920x1080').split('x').map(Number);
+      const fps = Number((fpsSel && fpsSel.value) || 60);
+      try {
+        const res = await api('/api/extscreen/web/start', 'POST', {
+          slot: _webExtModalSlot,
+          sourceId,
+          sourceName,
+          width: w || 1920,
+          height: h || 1080,
+          fps,
+        });
+        state.features.extScreen = res.extScreen;
+        await startWebExtCapture(_webExtModalSlot, { sourceId, sourceName, width: w || 1920, height: h || 1080, fps });
+        renderFeatureButtons();
+        syncWebExtModalUi();
+        showToast('WebCodecs 扩展屏已启动，手机/平板正在自动打开接收端', '', null, 'success');
+      } catch (err) {
+        showToast(`启动 WebCodecs 扩展屏失败: ${err.message}`);
+      }
+    }
+
+    async function stopWebExtFromModal() {
+      await stopExtScreen(_webExtModalSlot);
+      syncWebExtModalUi();
+    }
+
     async function stopExtScreen(slot = 'all') {
+      stopWebExtCapture(slot);
       try {
         const res = await api('/api/extscreen/stop', 'POST', { slot });
         state.features.extScreen = res.extScreen;
@@ -5620,7 +6092,7 @@
     }
 
     function renderFmControls(isConnected) {
-      for (const id of ['btnFmAuth', 'btnFmRefresh', 'btnFmRoot', 'btnFmUp', 'btnFmGo', 'fmSortSelect', 'btnFmMkdir', 'btnFmUpload', 'btnFmSearch']) {
+      for (const id of ['btnFmAuth', 'btnFmRefresh', 'btnFmRoot', 'btnFmUp', 'btnFmGo', 'fmSortSelect', 'btnFmMkdir', 'btnFmBatchZip', 'btnFmSavePc', 'btnFmUpload', 'btnFmSearch']) {
         const el = document.getElementById(id);
         if (el) el.disabled = !isConnected;
       }
@@ -5648,6 +6120,7 @@
       document.querySelectorAll('#page-files .fm-tab').forEach((el) => el.classList.remove('active'));
       btn.classList.add('active');
       state.fm.type = btn.getAttribute('data-type') || 'REQUEST_POSTS_FILELIST';
+      state.fm.bucketFilter = '__all__';
       state.fm.lastSignature = '';
       if (state.fm.type === 'REQUEST_POSTS_FILELIST') {
         document.getElementById('fmPathInput').value = state.fm.path || '/';
@@ -5658,6 +6131,161 @@
         loadFmFiles({ silent: false }).catch(() => {});
       }
     }
+
+    const FM_BUCKET_LABELS = {
+      Camera: '相机',
+      Screenshots: '截屏',
+      WeiXin: '微信',
+      WeChat: '微信',
+      ScreenRecorder: '录屏',
+      Pictures: '图片',
+      Download: '下载',
+      Movies: '影片',
+      DCIM: '相册',
+      QQ_Images: 'QQ 图片',
+      'vivo轻连': 'vivo轻连',
+    };
+
+    function isFmMediaTab() {
+      return state.fm.type === 'REQUEST_POSTS_IMAGELIST' || state.fm.type === 'REQUEST_POSTS_VIDEOLIST';
+    }
+
+    function formatFmBucketLabel(raw) {
+      const key = String(raw || '').trim();
+      if (!key) return '其他';
+      return FM_BUCKET_LABELS[key] || key;
+    }
+
+    function setFmMediaView(mode) {
+      state.fm.mediaView = mode === 'list' ? 'list' : 'grid';
+      localStorage.setItem('vivo_fm_media_view', state.fm.mediaView);
+      const gb = document.getElementById('fmViewGridBtn');
+      const lb = document.getElementById('fmViewListBtn');
+      if (gb) gb.classList.toggle('active', state.fm.mediaView === 'grid');
+      if (lb) lb.classList.toggle('active', state.fm.mediaView === 'list');
+      state.fm.lastSignature = '';
+      renderFmItems(state.fm.items || [], { silent: false });
+    }
+
+    function selectFmBucketFilter(bucket) {
+      state.fm.bucketFilter = bucket || '__all__';
+      state.fm.lastSignature = '';
+      renderFmItems(state.fm.items || [], { silent: false });
+    }
+
+    function renderFmAlbumToolbar(allItems) {
+      const bar = document.getElementById('fmAlbumToolbar');
+      const chips = document.getElementById('fmBucketChips');
+      if (!bar || !chips) return;
+      if (!isFmMediaTab()) {
+        bar.classList.remove('show');
+        return;
+      }
+      bar.classList.add('show');
+      const gb = document.getElementById('fmViewGridBtn');
+      const lb = document.getElementById('fmViewListBtn');
+      if (gb) gb.classList.toggle('active', state.fm.mediaView !== 'list');
+      if (lb) lb.classList.toggle('active', state.fm.mediaView === 'list');
+
+      const counts = new Map();
+      for (const it of allItems || []) {
+        const b = String(it.bucketName || (it.savePath ? it.savePath.split('/').slice(-2, -1)[0] : '') || '其他').trim() || '其他';
+        counts.set(b, (counts.get(b) || 0) + 1);
+      }
+      const cur = state.fm.bucketFilter || '__all__';
+      const sortedBuckets = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+      const html = [
+        `<button type="button" class="fm-bucket-chip ${cur === '__all__' ? 'active' : ''}" onclick="selectFmBucketFilter('__all__')">全部 (${(allItems || []).length})</button>`,
+        ...sortedBuckets.map(([b, cnt]) =>
+          `<button type="button" class="fm-bucket-chip ${cur === b ? 'active' : ''}" onclick="selectFmBucketFilter('${escapeHtml(b)}')">${escapeHtml(formatFmBucketLabel(b))} (${cnt})</button>`
+        ),
+      ];
+      chips.innerHTML = html.join('');
+    }
+
+    function openAlbumLightbox(idx) {
+      const list = state.fm.displayItems || [];
+      if (!list.length || idx < 0 || idx >= list.length) return;
+      state.fm.lightboxIdx = idx;
+      const item = list[idx];
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      const fullPath = getFmItemFullPath(item);
+      const inlineUrl = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(fullPath)}&inline=1`;
+      const isVideo = item.mediaType === 'video' || state.fm.type === 'REQUEST_POSTS_VIDEOLIST' || /\.(mp4|mkv|mov|avi|webm|3gp|flv|m4v)$/i.test(item.fileName || fullPath);
+
+      const modal = document.getElementById('albumMediaLightbox');
+      const img = document.getElementById('albumLightboxImg');
+      const vid = document.getElementById('albumLightboxVideo');
+      const titleEl = document.getElementById('albumLightboxTitle');
+      const metaEl = document.getElementById('albumLightboxMeta');
+      const countEl = document.getElementById('albumLightboxCount');
+      if (!modal || !img || !vid) return;
+
+      if (titleEl) titleEl.textContent = item.fileName || item.name || '媒体预览';
+      const metaParts = [];
+      if (item.bucketName) metaParts.push(formatFmBucketLabel(item.bucketName));
+      if (item.width && item.height) metaParts.push(`${item.width}×${item.height}`);
+      if (isVideo && item.duration) metaParts.push(formatAudioDurationMs(item.duration));
+      if (item.fileSize || item.size) metaParts.push(formatBytes(item.fileSize || item.size));
+      if (item.date) metaParts.push(new Date(Number(item.date)).toLocaleString());
+      if (metaEl) metaEl.textContent = metaParts.join(' · ');
+      if (countEl) countEl.textContent = `${idx + 1} / ${list.length}`;
+
+      if (isVideo) {
+        img.style.display = 'none';
+        img.removeAttribute('src');
+        vid.style.display = 'block';
+        vid.src = inlineUrl;
+        vid.play().catch(() => {});
+      } else {
+        vid.pause();
+        vid.style.display = 'none';
+        vid.removeAttribute('src');
+        img.style.display = 'block';
+        img.src = inlineUrl;
+      }
+      modal.classList.add('open');
+    }
+
+    function closeAlbumLightbox() {
+      const modal = document.getElementById('albumMediaLightbox');
+      const vid = document.getElementById('albumLightboxVideo');
+      if (vid) { vid.pause(); vid.removeAttribute('src'); }
+      if (modal) modal.classList.remove('open');
+      state.fm.lightboxIdx = -1;
+    }
+
+    function stepAlbumLightbox(delta) {
+      const list = state.fm.displayItems || [];
+      if (!list.length || state.fm.lightboxIdx < 0) return;
+      const next = (state.fm.lightboxIdx + delta + list.length) % list.length;
+      openAlbumLightbox(next);
+    }
+
+    function downloadCurrentAlbumLightbox() {
+      const item = (state.fm.displayItems || [])[state.fm.lightboxIdx];
+      if (!item) return;
+      const fullPath = getFmItemFullPath(item);
+      fmDownload(fullPath, item.fileName || item.name || 'media', item.fileSize || item.size || 0);
+    }
+
+    function deleteCurrentAlbumLightbox() {
+      const item = (state.fm.displayItems || [])[state.fm.lightboxIdx];
+      if (!item) return;
+      const fullPath = getFmItemFullPath(item);
+      if (fullPath) {
+        closeAlbumLightbox();
+        fmDelete(fullPath);
+      }
+    }
+
+    document.addEventListener('keydown', (ev) => {
+      const modal = document.getElementById('albumMediaLightbox');
+      if (!modal || !modal.classList.contains('open')) return;
+      if (ev.key === 'Escape') closeAlbumLightbox();
+      else if (ev.key === 'ArrowLeft') stepAlbumLightbox(-1);
+      else if (ev.key === 'ArrowRight') stepAlbumLightbox(1);
+    });
 
     async function requestFmAuth() {
       try {
@@ -5715,46 +6343,188 @@
 
     function renderFmItems(items, { silent = false } = {}) {
       const sorted = sortFmDisplayItems(items || []);
-      const sig = buildFmItemsSignature(sorted);
+      const sig = `${buildFmItemsSignature(sorted)}::${state.fm.mediaView}::${state.fm.bucketFilter}`;
       state.fm.items = sorted;
       const tbody = document.getElementById('fmListBody');
+      const gridEl = document.getElementById('fmAlbumGrid');
+      const tableEl = document.getElementById('fmTableEl');
       if (!tbody) return false;
       if (silent && state.fm.lastSignature && sig === state.fm.lastSignature) {
         return false;
       }
       state.fm.lastSignature = sig;
-      if (!state.fm.items.length) {
+      renderFmAlbumToolbar(sorted);
+
+      const isMedia = isFmMediaTab();
+      const bucket = state.fm.bucketFilter || '__all__';
+      const displayItems = isMedia && bucket !== '__all__'
+        ? sorted.filter((it) => {
+            const b = String(it.bucketName || (it.savePath ? it.savePath.split('/').slice(-2, -1)[0] : '') || '其他').trim() || '其他';
+            return b === bucket;
+          })
+        : sorted;
+      state.fm.displayItems = displayItems;
+
+      const useGrid = isMedia && state.fm.mediaView !== 'list' && gridEl;
+      if (gridEl) gridEl.classList.toggle('show', Boolean(useGrid));
+      if (tableEl) tableEl.style.display = useGrid ? 'none' : '';
+
+      const selAll = document.getElementById('fmSelectAll');
+      if (selAll) selAll.checked = false;
+
+      if (useGrid) {
+        if (!displayItems.length) {
+          gridEl.innerHTML = '<div class="empty" style="grid-column:1/-1; padding:28px;">当前相册暂无图片或视频</div>';
+          return true;
+        }
+        const slot = (state.connections && state.connections.activeSlot) || 'phone';
+        gridEl.innerHTML = displayItems.map((item, idx) => {
+          const origIdx = sorted.indexOf(item);
+          const fullPath = getFmItemFullPath(item);
+          const url = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(fullPath)}&inline=1`;
+          const isVideo = item.mediaType === 'video' || state.fm.type === 'REQUEST_POSTS_VIDEOLIST' || /\.(mp4|mkv|mov|avi|webm|3gp|flv|m4v)$/i.test(item.fileName || fullPath);
+          const name = item.fileName || item.name || (fullPath ? fullPath.split('/').pop() : '媒体');
+          const durTxt = isVideo && item.duration ? formatAudioDurationMs(item.duration) : '';
+          return `
+            <div class="fm-album-card" onclick="openAlbumLightbox(${idx})" title="${escapeHtml(name)}">
+              <input type="checkbox" class="fm-row-check album-check" data-idx="${origIdx}" onclick="event.stopPropagation();" />
+              ${durTxt ? `<span class="album-badge">${escapeHtml(durTxt)}</span>` : (item.bucketName ? `<span class="album-badge">${escapeHtml(formatFmBucketLabel(item.bucketName))}</span>` : '')}
+              ${isVideo ? `<video src="${escapeHtml(url)}#t=0.1" preload="metadata" muted></video><span class="album-play">▶</span>` : `<img src="${escapeHtml(url)}" loading="lazy" alt="${escapeHtml(name)}" />`}
+              <div class="album-meta">${escapeHtml(name)}</div>
+            </div>
+          `;
+        }).join('');
+        return true;
+      }
+
+      if (!displayItems.length) {
         let emptyText = '当前目录为空（若首次访问请先点击「请求权限」并在手机端允许）';
         if (state.fm.type === 'REQUEST_POSTS_FILELIST') {
           emptyText = state.fm.listSource === 'adb'
             ? '当前目录为空'
             : '当前目录在手机媒体库索引中为空（vivo 10380 协议仅查询 Android MediaStore，第三方应用新建文件、.apk/.apks 或含 .nomedia 的目录需在「连接中心」为当前设备连接有线/无线 ADB 以启用实时文件系统读取；若首次访问请先点击「请求权限」）';
         }
-        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--muted); padding:20px;">${emptyText}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:20px;">${emptyText}</td></tr>`;
         return true;
       }
-      tbody.innerHTML = state.fm.items.map((item, idx) => {
+      tbody.innerHTML = displayItems.map((item) => {
+        const idx = sorted.indexOf(item);
         const isDir = Boolean(item.isDirectory || item.isDir || item.fileType === 1 || item.type === 'dir');
         const name = item.fileName || item.name || (item.savePath ? item.savePath.split('/').pop() : '未知');
         const sizeText = isDir ? '-' : formatBytes(item.fileSize || item.size || 0);
         const mtime = item.date || item.modifyTime || item.modifiedTime;
         const timeText = mtime ? new Date(Number(mtime) || mtime).toLocaleString() : '-';
+        const dispIdx = displayItems.indexOf(item);
+        const previewBtn = !isDir && isMedia ? `<button class="sm" onclick="openAlbumLightbox(${dispIdx})">预览</button>` : '';
         const actionHtml = isDir
-          ? `<button class="sm" onclick="fmOpenByIdx(${idx})">进入</button>`
-          : `<button class="sm primary" onclick="fmDownloadByIdx(${idx})">下载</button>`;
+          ? `<button class="sm" onclick="fmOpenByIdx(${idx})">进入</button><button class="sm" onclick="fmDownloadZipByIdx(${idx})">打包下载</button>`
+          : `${previewBtn}<button class="sm primary" onclick="fmDownloadByIdx(${idx})">下载</button>`;
         return `
           <tr>
-            <td>${isDir ? '📁' : '📄'} ${escapeHtml(name)}</td>
+            <td style="text-align:center;"><input type="checkbox" class="fm-row-check" data-idx="${idx}" /></td>
+            <td>${isDir ? '📁' : (isMedia ? '🖼' : '📄')} ${escapeHtml(name)}</td>
             <td>${escapeHtml(sizeText)}</td>
             <td>${escapeHtml(timeText)}</td>
             <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
               ${actionHtml}
+              <button class="sm" onclick="fmRenameByIdx(${idx})">重命名</button>
               <button class="sm danger" onclick="fmDeleteByIdx(${idx})">删除</button>
             </div></td>
           </tr>
         `;
       }).join('');
       return true;
+    }
+
+    function fmToggleSelectAll(checked) {
+      document.querySelectorAll('.fm-row-check').forEach((el) => {
+        el.checked = Boolean(checked);
+      });
+    }
+
+    function getSelectedFmPaths() {
+      const paths = [];
+      document.querySelectorAll('.fm-row-check:checked').forEach((el) => {
+        const idx = Number(el.getAttribute('data-idx'));
+        const full = getFmItemFullPath((state.fm.items || [])[idx]);
+        if (full) paths.push(full);
+      });
+      return paths;
+    }
+
+    async function fmDownloadZipPaths(paths, zipName = '') {
+      if (!paths || !paths.length) {
+        showToast('请先勾选要下载的文件或文件夹');
+        return;
+      }
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      try {
+        showToast(`正在打包下载 (${paths.length} 项)...`, '', null, 'success', 3000);
+        const res = await fetch('/api/fm/download-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot, paths, zipName: zipName || `vivo-files-${Date.now()}.zip` }),
+        });
+        if (!res.ok) {
+          let errMsg = `HTTP ${res.status}`;
+          try { const j = await res.json(); if (j && j.error) errMsg = j.error; } catch (_) {}
+          throw new Error(errMsg);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = zipName || `vivo-files-${Date.now()}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      } catch (err) {
+        showToast(`打包下载失败: ${err.message}`);
+      }
+    }
+
+    function fmDownloadZipByIdx(idx) {
+      const item = (state.fm.items || [])[idx];
+      const fullPath = getFmItemFullPath(item);
+      if (!fullPath) return;
+      const name = (item && (item.fileName || item.name)) || 'folder';
+      fmDownloadZipPaths([fullPath], `${name}.zip`);
+    }
+
+    function fmBatchDownloadZip() {
+      return fmDownloadZipPaths(getSelectedFmPaths());
+    }
+
+    async function fmBatchSaveToPc() {
+      const paths = getSelectedFmPaths();
+      if (!paths.length) {
+        showToast('请先勾选要保存到电脑的文件或文件夹');
+        return;
+      }
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      try {
+        const res = await api('/api/fm/save-to-pc', 'POST', { slot, paths });
+        showToast(`已保存 ${res.savedPaths ? res.savedPaths.length : paths.length} 项到 ${res.saveDir}`, '', null, 'success');
+      } catch (err) {
+        showToast(`保存失败: ${err.message}`);
+      }
+    }
+
+    async function fmRenameByIdx(idx) {
+      const item = (state.fm.items || [])[idx];
+      const fullPath = getFmItemFullPath(item);
+      if (!fullPath) return;
+      const oldName = (item && (item.fileName || item.name)) || '';
+      const newName = prompt('请输入新名称:', oldName);
+      if (!newName || !newName.trim() || newName.trim() === oldName) return;
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      try {
+        await api('/api/fm/rename', 'POST', { slot, oldPath: fullPath, newName: newName.trim() });
+        scheduleFmMutationRefresh({ slot, expectedNames: [newName.trim()] });
+      } catch (err) {
+        showToast(`重命名失败: ${err.message}`);
+      }
     }
 
     function getFmItemFullPath(item) {
@@ -6084,9 +6854,10 @@
       const files = Array.from((input && input.files) || []);
       if (!files.length) return;
       const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      const activeConn = state.connections && state.connections[slot];
       const targetDir = state.fm.type === 'REQUEST_POSTS_FILELIST'
         ? (document.getElementById('fmPathInput').value.trim() || '/')
-        : '/Download/vivo办公套件';
+        : (isFmMediaTab() && isAdbOnlyConn(activeConn) ? '/Pictures/vivo轻连' : '/Download/vivo办公套件');
       const btn = document.getElementById('btnFmUpload');
       btn.disabled = true;
       btn.textContent = '上传中...';
@@ -6158,6 +6929,7 @@
         renderEarbudsPage();
         renderServiceBadge(status.service, status.es);
         renderAccount(status.account, status.canNativeLogin);
+        renderXiaomiNotesAccount(status.xiaomiAccount || { loggedIn: false });
         renderQrStatus(status.qrStatus);
         renderLocalIps(status.localIps);
         renderEsStatus(status.es);
@@ -6170,6 +6942,7 @@
         else renderConnection(status.connection);
         renderUsbDevices(status.usbDevices);
         renderLanDevices(status.lanDevices);
+        renderSavedDevices(status.savedDevices || []);
         refreshUsbDevices();
 
         if (isNoteWindow) {
@@ -6189,6 +6962,18 @@
           return;
         }
 
+        if (autoEnabled && Array.isArray(status.savedDevices) && status.savedDevices.some((d) => d.autoReconnect !== false)) {
+          api('/api/devices/auto-reconnect', 'POST', {})
+            .then((ar) => {
+              if (ar && ar.connections) renderConnections(ar.connections);
+              if (ar && Array.isArray(ar.savedDevices)) renderSavedDevices(ar.savedDevices);
+              const okCount = Array.isArray(ar && ar.results) ? ar.results.filter((x) => x.ok && !x.alreadyConnected).length : 0;
+              if (okCount > 0) {
+                showToast(`已自动快捷重连 ${okCount} 台常用设备`, '', null, 'success');
+              }
+            })
+            .catch(() => {});
+        }
         if (autoEnabled && status.es && status.es.available) {
           try {
             appendLog({ time: new Date().toISOString(), level: 'info', tag: 'AUTO', message: '正在自动扫描预连接设备...' });
@@ -6446,6 +7231,7 @@
       const slot = c.activeSlot || 'phone';
       const conn = c[slot] || state.connection || {};
       const ok = conn.status === 'connected';
+      const adbOnly = isAdbOnlyConn(conn);
       const d = conn.deviceInfo || {};
       const isPad = isPadSlot(slot);
       const label = isPad ? '平板' : '手机';
@@ -6464,12 +7250,18 @@
       const total = Number(d.totalByte), avail = Number(d.availableByte);
       const stEl = document.getElementById('heroStorage');
       const bar = document.getElementById('heroStorageBar');
+      const batTxt = d.batteryLevel !== null && d.batteryLevel !== undefined ? ` · 电量 ${d.batteryLevel}%${d.batteryCharging ? '⚡' : ''}` : '';
       if (ok && total > 0) {
         const used = Math.max(0, total - (avail || 0));
-        stEl.textContent = `存储：已用 ${formatBytes(used)} / ${formatBytes(total)}`;
+        const prefix = adbOnly ? `${d.brandLabel || d.mobileBrand || 'Android'} · ` : '';
+        stEl.textContent = `${prefix}存储：已用 ${formatBytes(used)} / ${formatBytes(total)}${batTxt}`;
         bar.style.width = `${Math.min(100, (used / total) * 100).toFixed(1)}%`;
+      } else if (ok && adbOnly) {
+        const brandTxt = d.brandLabel || d.mobileBrand || 'Android';
+        stEl.textContent = `${brandTxt} · 通用 ADB 已连接${batTxt}`;
+        bar.style.width = '0';
       } else {
-        stEl.textContent = ok ? '已连接' : '前往「连接中心」建立连接';
+        stEl.textContent = ok ? `已连接${batTxt}` : '前往「连接中心」建立连接';
         bar.style.width = '0';
       }
       const art = document.getElementById('heroArt');
@@ -6489,10 +7281,10 @@
       const pmRunning = Boolean(pm.running);
       const pmStarting = Boolean(pm.starting);
       if (pmBtn) {
-        pmBtn.style.display = !isPad ? '' : 'none';
+        pmBtn.style.display = (!isPad && !adbOnly) ? '' : 'none';
         pmBtn.classList.toggle('km-active', pmRunning);
         pmBtn.lastChild.textContent = pmStarting ? '开启中…' : pmRunning ? '关闭电脑模式' : '电脑模式';
-        pmBtn.disabled = isPad || pmStarting || (!ok && !pmRunning);
+        pmBtn.disabled = isPad || adbOnly || pmStarting || (!ok && !pmRunning);
       }
       const kmBtn = document.getElementById('heroKeyMouseBtn');
       const kmSetBtn = document.getElementById('heroKeyMouseSettingsBtn');
@@ -6501,13 +7293,13 @@
       const kmActive = Boolean(km.active);
       const kmOpening = Boolean(km.opening);
       if (kmBtn) {
-        kmBtn.style.display = isPad ? '' : 'none';
+        kmBtn.style.display = (isPad && !adbOnly) ? '' : 'none';
         kmBtn.classList.toggle('km-active', kmActive);
         kmBtn.lastChild.textContent = kmOpening ? '开启中…' : kmActive ? '关闭键鼠协同' : '键鼠协同';
-        kmBtn.disabled = !isPad || kmOpening || (!ok && !kmActive);
+        kmBtn.disabled = !isPad || adbOnly || kmOpening || (!ok && !kmActive);
       }
       if (kmSetBtn) {
-        kmSetBtn.style.display = (isPad && kmActive) ? '' : 'none';
+        kmSetBtn.style.display = (isPad && !adbOnly && kmActive) ? '' : 'none';
       }
       const sub = document.getElementById('profileSub');
       const av = document.getElementById('avatarLetter');
@@ -6528,12 +7320,15 @@
       }
       syncNav();
     }
+    let _batchRenderDepth = 0;
     (function wrapRenderers() {
       for (const name of ['renderConnections', 'renderConnection', 'renderFeatureButtons', 'renderAccount', 'renderUsbDevices']) {
         const orig = window[name];
         window[name] = function () {
           const r = orig.apply(this, arguments);
-          try { renderHero(); } catch (_) {}
+          if (_batchRenderDepth === 0) {
+            try { renderHero(); } catch (_) {}
+          }
           return r;
         };
       }
@@ -6582,6 +7377,135 @@
       });
       document.addEventListener('mousedown', () => { tip.style.display = 'none'; });
     })();
+
+    function formatSavedStrategyLabel(strategy) {
+      const map = {
+        'already-connected': '已在连接中',
+        'usb-10380': '有线 vivo USB',
+        'adb-usb': '有线 ADB',
+        'adb-wireless-online': '在线无线 ADB',
+        'adb-mdns': 'mDNS 自动发现无线调试',
+        'adb-wireless': '无线 ADB',
+        'es-preconnect': 'vivo 近场预连接',
+        'lan': 'vivo 局域网',
+      };
+      return map[strategy] || '快捷连接';
+    }
+
+    function findConnectedEntryForSaved(saved) {
+      if (!saved) return null;
+      return getAllDeviceEntries().find((c) => {
+        if (!c || c.status !== 'connected') return false;
+        const d = c.deviceInfo || {};
+        if (saved.hardwareId && (c.hardwareId === saved.hardwareId || d.hardwareId === saved.hardwareId)) return true;
+        if (saved.deviceId && (c.connectedDeviceId === saved.deviceId || d.phoneBleId === saved.deviceId)) return true;
+        if (saved.usbSerial && c.serial === saved.usbSerial) return true;
+        if (saved.wirelessSerial && c.serial === saved.wirelessSerial) return true;
+        if (saved.lanIp && c.ip === saved.lanIp && c.mode !== 'adb') return true;
+        return false;
+      }) || null;
+    }
+
+    function renderSavedDevices(devices) {
+      state.savedDevices = Array.isArray(devices) ? devices : [];
+      const card = document.getElementById('savedDevicesCard');
+      const box = document.getElementById('savedDevicesList');
+      const allBtn = document.getElementById('btnQuickReconnectAll');
+      if (!card || !box) return;
+      card.style.display = '';
+      if (allBtn) allBtn.disabled = !state.savedDevices.length;
+      if (!state.savedDevices.length) {
+        box.innerHTML = '<div class="empty">暂无已记录的常用设备，连接成功过一次后会自动保存在此处，支持一键快捷连接</div>';
+        return;
+      }
+      const onlineUsb = (state.usbDevices || []).filter((d) => d && d.state === 'device');
+      box.innerHTML = state.savedDevices.map((dev) => {
+        const linked = findConnectedEntryForSaved(dev);
+        const usbReady = !linked && onlineUsb.some((u) => (dev.hardwareId && u.hardwareId === dev.hardwareId) || (dev.usbSerial && u.serial === dev.usbSerial));
+        const typeLabel = dev.deviceType === 'pad' ? '平板' : '手机';
+        const brandTag = dev.brandLabel ? `<span class="tag">${escapeHtml(dev.brandLabel)}</span>` : '';
+        const statusTag = linked
+          ? `<span class="tag ok">已连接 (${escapeHtml(linked.slot)})</span>`
+          : usbReady
+            ? `<span class="tag ok">USB 就绪</span>`
+            : `<span class="tag">已记录</span>`;
+        const pinTag = dev.pinned ? '<span class="tag ok">置顶</span>' : '';
+        const addrHint = dev.wirelessSerial || (dev.wlanIp ? `${dev.wlanIp}${dev.wirelessPort ? ':' + dev.wirelessPort : ''}` : '') || dev.usbSerial || '-';
+        const timeText = dev.lastConnectedAt ? new Date(dev.lastConnectedAt).toLocaleString() : '-';
+        return `
+          <div class="device-item">
+            <div>
+              <div class="device-name">${escapeHtml(dev.name)} ${brandTag}<span class="tag">${typeLabel}</span>${pinTag}${statusTag}</div>
+              <div class="device-meta">上次通道: ${escapeHtml(dev.lastMode || 'adb')} · 地址/序列号: ${escapeHtml(addrHint)} · 上次连接: ${escapeHtml(timeText)}</div>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              ${linked
+                ? `<button class="sm" onclick="switchActiveSlot('${escapeHtml(linked.slot)}')">切换查看</button>`
+                : `<button class="primary sm" onclick="quickConnectSavedDevice('${escapeHtml(dev.id)}', false)">一键连接</button>`}
+              <button class="sm" onclick="quickConnectSavedDevice('${escapeHtml(dev.id)}', true)">连接并投屏</button>
+              <button class="sm ${dev.autoReconnect !== false ? 'km-active' : ''}" onclick="toggleSavedDeviceProp('${escapeHtml(dev.id)}', { autoReconnect: ${dev.autoReconnect === false ? 'true' : 'false'} })" title="启动时自动尝试重连">${dev.autoReconnect !== false ? '自动重连: 开' : '自动重连: 关'}</button>
+              <button class="sm" onclick="toggleSavedDeviceProp('${escapeHtml(dev.id)}', { pinned: ${dev.pinned ? 'false' : 'true'} })">${dev.pinned ? '取消置顶' : '置顶'}</button>
+              <button class="danger sm" onclick="deleteSavedDevice('${escapeHtml(dev.id)}')">移除</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function quickConnectSavedDevice(id, openMirror = false) {
+      try {
+        showToast('正在尝试快捷连接常用设备...', '', null, 'success', 3000);
+        const res = await api('/api/devices/quick-connect', 'POST', { id });
+        if (res.connections) renderConnections(res.connections);
+        if (Array.isArray(res.savedDevices)) renderSavedDevices(res.savedDevices);
+        const name = (res.connection && res.connection.deviceInfo && res.connection.deviceInfo.mobileDeviceName) || res.slot;
+        showToast(`已连接「${name}」(${formatSavedStrategyLabel(res.strategy)})`, '', null, 'success');
+        if (openMirror && res.slot) {
+          await startMirror(res.slot, true);
+        }
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'QUICK', message: err.message });
+        showToast(err.message, '连接中心', () => navTo('connect'), undefined, 10000);
+      }
+    }
+
+    async function quickConnectAllSaved() {
+      try {
+        const res = await api('/api/devices/quick-connect', 'POST', { all: true });
+        if (res.connections) renderConnections(res.connections);
+        if (Array.isArray(res.savedDevices)) renderSavedDevices(res.savedDevices);
+        const results = Array.isArray(res.results) ? res.results : [];
+        const okList = results.filter((r) => r.ok);
+        const failList = results.filter((r) => !r.ok);
+        if (okList.length && !failList.length) {
+          showToast(`已一键重连全部 ${okList.length} 台设备`, '', null, 'success');
+        } else if (okList.length) {
+          showToast(`成功重连 ${okList.length} 台，${failList.length} 台未响应（请检查 USB 或无线调试开关）`, '', null, 'success', 7000);
+        } else {
+          showToast(failList[0] ? failList[0].error : '暂无可连接的常用设备', '连接中心', () => navTo('connect'), undefined, 8000);
+        }
+      } catch (err) {
+        showToast(`一键重连失败: ${err.message}`);
+      }
+    }
+
+    async function toggleSavedDeviceProp(id, patch) {
+      try {
+        const res = await api('/api/devices/saved/update', 'POST', { id, ...(patch || {}) });
+        if (Array.isArray(res.devices)) renderSavedDevices(res.devices);
+      } catch (err) {
+        showToast(`更新设备设置失败: ${err.message}`);
+      }
+    }
+
+    async function deleteSavedDevice(id) {
+      try {
+        const res = await api('/api/devices/saved/delete', 'POST', { id });
+        if (Array.isArray(res.devices)) renderSavedDevices(res.devices);
+      } catch (err) {
+        showToast(`移除失败: ${err.message}`);
+      }
+    }
 
     function setAutoClip(on) { localStorage.setItem('vivo_auto_clip', on ? '1' : '0'); }
 
@@ -8637,6 +9561,58 @@
       if (fmtBar) fmtBar.style.display = '';
     }
 
+    function renderXiaomiNotesAccount(acc) {
+      state.xiaomiAccount = acc && typeof acc === 'object' ? acc : { loggedIn: false };
+      const btn = document.getElementById('btnXiaomiNotesLogin');
+      const banner = document.getElementById('xiaomiNotesGuideBanner');
+      const loggedIn = Boolean(state.xiaomiAccount.loggedIn);
+      if (btn) {
+        btn.textContent = loggedIn ? `☁ 小米云已登录 (${state.xiaomiAccount.userId || ''})` : '☁ 登录小米云笔记';
+        btn.title = loggedIn ? '点击退出小米云笔记登录' : '登录 i.mi.com 读取并双向同步系统小米笔记';
+        btn.classList.toggle('km-active', loggedIn);
+      }
+      if (banner) {
+        const hasAdbDev = getAllDeviceEntries().some((c) => c && c.status === 'connected' && c.mode === 'adb');
+        banner.style.display = (!loggedIn && hasAdbDev) ? 'flex' : 'none';
+      }
+    }
+
+    function onXiaomiNotesLoginClick() {
+      if (state.xiaomiAccount && state.xiaomiAccount.loggedIn) {
+        logoutXiaomiNotes();
+      } else {
+        loginXiaomiNotes();
+      }
+    }
+
+    async function loginXiaomiNotes() {
+      const btn = document.getElementById('btnXiaomiNotesLogin');
+      if (btn) { btn.disabled = true; btn.textContent = '正在打开登录窗口...'; }
+      try {
+        const res = await api('/api/notes/xiaomi/login', 'POST', {});
+        renderXiaomiNotesAccount(res.account || { loggedIn: false });
+        showToast('已登录小米云笔记，正在同步平板笔记...', '', null, 'success');
+        await syncNotes(false);
+      } catch (err) {
+        showToast(`登录小米云笔记失败: ${err.message}`);
+      } finally {
+        if (btn) btn.disabled = false;
+        renderXiaomiNotesAccount(state.xiaomiAccount || { loggedIn: false });
+      }
+    }
+
+    async function logoutXiaomiNotes() {
+      if (!confirm('确认退出小米云笔记登录？')) return;
+      try {
+        const res = await api('/api/notes/xiaomi/logout', 'POST', {});
+        renderXiaomiNotesAccount(res.account || { loggedIn: false });
+        showToast('已退出小米云笔记');
+        await syncNotes(true);
+      } catch (err) {
+        showToast(`退出失败: ${err.message}`);
+      }
+    }
+
     async function syncNotes(silent = false) {
       const btn = document.getElementById('btnSyncNotes');
       if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
@@ -8645,7 +9621,10 @@
         state.notes.books = res.notebooks || res.books || [];
         state.notes.notes = res.notes || [];
         state.notes.stats = res.stats || null;
+        state.notes.sources = res.sources || [];
         state.notes.loaded = true;
+        if (res.xiaomiAccount) renderXiaomiNotesAccount(res.xiaomiAccount);
+        if (res.xiaomiError && !silent) showToast(`小米云笔记同步提示: ${res.xiaomiError}`);
         renderNoteBookList();
         renderNotesList();
       } catch (err) {
@@ -8655,12 +9634,15 @@
           el.innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
         }
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '同步云端笔记到电脑'; }
+        const srcs = Array.isArray(state.notes.sources) ? state.notes.sources : [];
+        const isAdbOnly = srcs.includes('adb') && !srcs.includes('cloud') && !srcs.includes('xiaomi-cloud');
+        if (btn) { btn.disabled = false; btn.textContent = isAdbOnly ? '同步设备笔记' : '同步云端笔记到电脑'; }
+        renderXiaomiNotesAccount(state.xiaomiAccount || { loggedIn: false });
       }
     }
 
     function onSyncNotesClick() {
-      guardNoteUnsaved('同步云端笔记到电脑前', async () => {
+      guardNoteUnsaved('同步笔记前', async () => {
         await syncNotes(false);
         const curGuid = state.notes.selectedGuid;
         if (curGuid && (state.notes.notes || []).some((n) => String(n.guid) === String(curGuid))) {
@@ -8752,8 +9734,11 @@
         const timeStr = ts ? new Date(ts).toLocaleString() : '';
         const badges = [];
         if (n.isPinned || Number(n.stickTop) === 1) badges.push('<span title="置顶">📌</span>');
+        if (n.isCreation || n.source === 'adb-creation') badges.push('<span title="小米创作手写">🎨</span>');
+        if (n.source === 'xiaomi-cloud') badges.push('<span title="小米云笔记">☁</span>');
         if (n.isHandwrite || Number(n.type) === 100) badges.push('<span title="手写笔记">✍️</span>');
         if (n.isLocked || Number(n.encryptType) === 1) badges.push('<span title="已加锁">🔒</span>');
+        if (n.readOnly && !n.isLocked) badges.push('<span title="只读">👁</span>');
         return `
           <div class="note-card ${state.notes.selectedGuid === n.guid ? 'active' : ''}" onclick="openNoteDetail('${escapeHtml(n.guid)}')">
             <div class="note-card-head">
@@ -8871,7 +9856,7 @@
         if (editor) {
           const raw = String(n.content || n.text || '');
           editor.innerHTML = hydrateNoteHtmlForEditor(raw, n.guid || guid);
-          if (n.isLocked || Number(n.encryptType) === 1) {
+          if (n.isLocked || Number(n.encryptType) === 1 || n.readOnly) {
             editor.setAttribute('contenteditable', 'false');
           } else {
             editor.setAttribute('contenteditable', 'true');
@@ -8953,7 +9938,15 @@
           state.notes.currentNote = res.note;
         }
         captureNoteSavedSnapshot();
-        showToast('笔记已保存并同步到 vivo 云端');
+        const isAdbNote = Boolean(res && (res.source === 'adb' || String(res.guid || '').startsWith('adbnote:')));
+        const isXmNote = Boolean(res && (res.source === 'xiaomi-cloud' || String(res.guid || '').startsWith('xmnote:')));
+        showToast(
+          isXmNote
+            ? '笔记已保存并同步到小米云笔记'
+            : isAdbNote
+              ? '笔记已保存并同步到设备 (/Documents/XiaomiNotes)'
+              : '笔记已保存并同步到 vivo 云端'
+        );
         await syncNotes(true);
         return true;
       } catch (err) {
@@ -8964,13 +9957,76 @@
 
     async function deleteCurrentNote() {
       if (!state.notes.selectedGuid) return;
-      if (!confirm('确认删除当前笔记并同步到云端？')) return;
+      const isAdbNote = String(state.notes.selectedGuid).startsWith('adbnote:');
+      const isXmNote = String(state.notes.selectedGuid).startsWith('xmnote:');
+      if (!confirm(isXmNote ? '确认删除当前笔记并同步到小米云笔记？' : isAdbNote ? '确认从设备删除当前笔记？' : '确认删除当前笔记并同步到云端？')) return;
       try {
         await api('/api/notes/delete', 'POST', { guids: [state.notes.selectedGuid] });
         createNewNote({ force: true });
         await syncNotes(true);
       } catch (err) {
         showToast(`删除笔记失败: ${err.message}`);
+      }
+    }
+
+    async function sendCurrentNoteToXiaomiNotes() {
+      const slot = document.getElementById('noteContSlotSelect')?.value || (state.connections && state.connections.activeSlot) || 'phone';
+      const title = (document.getElementById('noteTitleInput')?.value || '').trim();
+      const content = getActiveNoteVnoteHtml();
+      const plainText = state.notes.editorMode === 'markdown' ? (document.getElementById('noteMarkdownInput')?.value || '') : '';
+      try {
+        const res = await api('/api/notes/send-to-device', 'POST', { slot, title, content, plainText });
+        showToast(res.fallbackChooser ? '已唤起系统分享，请选择笔记应用' : '已发送到小米笔记，请在平板上保存', '', null, 'success');
+      } catch (err) {
+        showToast(`发送到小米笔记失败: ${err.message}`);
+      }
+    }
+
+    async function openNoteAlbumPicker(slot) {
+      const modal = document.getElementById('noteAlbumPickerModal');
+      const statusEl = document.getElementById('noteAlbumPickerStatus');
+      const gridEl = document.getElementById('noteAlbumPickerGrid');
+      if (!modal || !statusEl || !gridEl) return;
+      statusEl.textContent = '正在读取设备相册...';
+      gridEl.innerHTML = '';
+      modal.classList.add('open');
+      try {
+        const res = await api('/api/fm/list', 'POST', { slot, type: 'REQUEST_POSTS_IMAGELIST', pageIndex: 0, pageNumber: 120 });
+        const items = (res.items || []).slice(0, 120);
+        if (!items.length) {
+          statusEl.textContent = '未在设备相册中找到图片';
+          return;
+        }
+        statusEl.textContent = `点击图片即可插入当前笔记（共 ${items.length} 张）`;
+        gridEl.innerHTML = items.map((it) => {
+          const p = it.savePath || it.path || '';
+          const name = it.fileName || it.name || p.split('/').pop() || '图片';
+          const thumbUrl = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&inline=1`;
+          return `<div class="note-picker-item" onclick="pickNoteAlbumImage('${escapeHtml(slot)}', '${escapeHtml(p).replace(/'/g, '&#39;')}')" title="${escapeHtml(name)}"><img src="${escapeHtml(thumbUrl)}" loading="lazy" alt="${escapeHtml(name)}" /><span>${escapeHtml(name)}</span></div>`;
+        }).join('');
+      } catch (err) {
+        statusEl.textContent = `读取设备相册失败: ${err.message}`;
+      }
+    }
+
+    function closeNoteAlbumPicker() {
+      const modal = document.getElementById('noteAlbumPickerModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    async function pickNoteAlbumImage(slot, remotePath) {
+      closeNoteAlbumPicker();
+      const st = document.getElementById('noteContStatus');
+      if (st) st.textContent = '正在读取并插入所选图片...';
+      try {
+        const res = await api('/api/notes/insert-device-image', 'POST', { slot, path: remotePath });
+        if (insertNoteActionResultIntoEditor('takeAlbum', res)) {
+          if (st) st.textContent = '已插入设备相册图片';
+          showToast('已插入设备相册图片', '', null, 'success');
+        }
+      } catch (err) {
+        if (st) st.textContent = `插入图片失败: ${err.message}`;
+        showToast(`插入图片失败: ${err.message}`);
       }
     }
 
@@ -9050,12 +10106,18 @@
         showToast('请先在连接中心连接手机或平板后再调用设备');
         return;
       }
+      if (isAdbOnlyConn(conn) && action === 'takeAlbum') {
+        openNoteAlbumPicker(slot);
+        return;
+      }
       const st = document.getElementById('noteContStatus');
-      const labelMap = { takePhoto: '拍照', takeDoc: '文档扫描', takeGraffiti: '手机涂鸦', takeAlbum: '设备相册' };
+      const labelMap = { takePhoto: isAdbOnlyConn(conn) ? '截屏插入' : '拍照', takeDoc: '文档扫描', takeGraffiti: '手机涂鸦', takeAlbum: '设备相册' };
       const label = labelMap[action] || action;
       state.noteContinuity = { activeAction: action, slot };
       syncNoteContinuityButtons();
-      if (st) st.textContent = `已向 ${slotName(slot)} 发送「${label}」请求，请在手机/平板端操作...`;
+      if (st) st.textContent = isAdbOnlyConn(conn) && action === 'takePhoto'
+        ? `正在抓取 ${slotName(slot)} 当前屏幕截图...`
+        : `已向 ${slotName(slot)} 发送「${label}」请求，请在手机/平板端操作...`;
       try {
         const res = await api('/api/notes/take-action', 'POST', { slot, action, timeoutMs: 180000 });
         state.noteContinuity = { activeAction: '', slot };
@@ -9140,6 +10202,9 @@
       '#99E1E5', '#9FC9FF', '#BCBCEC', '#D9AE8F',
     ];
     const CAL_NAME_MAP = {
+      calendar_displayname_xiaomi: '小米日历',
+      calendar_displayname_local: '本地日历',
+      calendar_displayname_holiday: '节假日',
       'local account': '个人',
       'local calendar': '个人',
       'vivo default': '工作',
@@ -9540,6 +10605,7 @@
         const res = await api('/api/calendar/sync', 'POST', {});
         state.calendar.calendars = res.calendars || [];
         state.calendar.events = res.events || [];
+        state.calendar.sources = res.sources || [];
         state.calendar.loaded = true;
         state.calendar.lastSyncAt = res.lastSyncAt || new Date().toISOString();
         renderCalendarFilters();
@@ -9548,7 +10614,7 @@
         if (!silent) showToast(`日历同步失败: ${err.message}`);
         renderCalendar();
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '同步云端'; }
+        if (btn) { btn.disabled = false; btn.textContent = '同步日程'; }
       }
     }
 
@@ -9773,10 +10839,16 @@
       const subEl = document.getElementById('calSyncSummary');
       if (subEl) {
         if (!loaded) {
-          subEl.textContent = 'vivo 云端日程双向同步 · 年 / 月 / 周 / 列表 · ICS 导出';
+          subEl.textContent = '支持小米/Android 设备日历 (ADB) 与 vivo 云端日程 · 年 / 月 / 周 / 列表 · ICS 导出';
         } else {
           const tStr = lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-          subEl.textContent = `共 ${(events || []).length} 条日程 · ${(state.calendar.calendars || []).length} 个日历源${tStr ? ` · 最近同步 ${tStr}` : ''}`;
+          const srcs = state.calendar.sources || [];
+          const srcLabel = srcs.includes('cloud') && srcs.includes('adb')
+            ? '云端 + 设备 ADB'
+            : srcs.includes('adb')
+              ? '设备日历 (ADB)'
+              : 'vivo 云端';
+          subEl.textContent = `${srcLabel} · 共 ${(events || []).length} 条日程 · ${(state.calendar.calendars || []).length} 个日历源${tStr ? ` · 最近同步 ${tStr}` : ''}`;
         }
       }
     }
@@ -10279,10 +11351,13 @@
       state.calendar.editingCalendarId = targetCalId;
 
       if (calSel) {
-        if (cals.length) {
-          calSel.innerHTML = cals.map((c) => {
+        const selectableCals = ev ? cals : cals.filter((c) => c.writable !== false);
+        const listForSelect = selectableCals.length ? selectableCals : cals;
+        if (listForSelect.length) {
+          calSel.innerHTML = listForSelect.map((c) => {
             const id = String(c.guid || c.calendarId || c.id || '');
-            return `<option value="${escapeHtml(id)}">${escapeHtml(calFriendlyName(c))}</option>`;
+            const tag = c.source === 'adb' ? ' · 设备' : '';
+            return `<option value="${escapeHtml(id)}">${escapeHtml(calFriendlyName(c))}${tag}</option>`;
           }).join('');
           if (targetCalId && Array.from(calSel.options).some((o) => o.value === targetCalId)) {
             calSel.value = targetCalId;
@@ -10355,7 +11430,7 @@
     }
 
     async function deleteCalEvent(guid) {
-      if (!confirm('确认删除该日程并同步到 vivo 云端？')) return;
+      if (!confirm('确认删除该日程并同步？')) return;
       try {
         await api('/api/calendar/event/delete', 'POST', { guid });
         await syncCalendar(true);
@@ -10409,7 +11484,7 @@
       });
       state.recorder.filtered = filtered;
       if (!filtered.length) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">暂无匹配的录音记录（云端录音需登录账号，本地录音需先连接手机/平板并授予文件权限）</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">暂无匹配的录音记录（支持小米 /MIUI/sound_recorder、通用 /Recordings 目录直读及 vivo 云端录音）</td></tr>';
         return;
       }
       tbody.innerHTML = filtered.map((item, idx) => {
@@ -10423,13 +11498,14 @@
         const ts = item.modifiedAt || item.createTime || 0;
         const t = ts ? new Date(Number(ts) || ts).toLocaleString() : '-';
         const sz = item.size !== undefined ? item.size : (item.fileSize || 0);
+        const durTxt = Number(item.durationMs) > 0 ? ` · ${formatAudioDurationMs(item.durationMs)}` : '';
         const dlUrl = item.downloadUrl || item.streamUrl || (item.slot && item.filePath ? `/api/fm/download?slot=${encodeURIComponent(item.slot)}&path=${encodeURIComponent(item.filePath)}` : '');
         const canPlay = Boolean(item.streamUrl || (item.slot && item.filePath));
         return `
           <tr>
             <td>🎙 ${escapeHtml(item.title || item.fileName || '未命名录音')}</td>
             <td>${srcBadge}</td>
-            <td>${escapeHtml(formatBytes(sz))}</td>
+            <td>${escapeHtml(formatBytes(sz) + durTxt)}</td>
             <td>${escapeHtml(t)}</td>
             <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
               <button class="sm primary" onclick="playRecording(${idx})" ${!canPlay ? 'disabled' : ''}>播放</button>
@@ -10439,6 +11515,16 @@
           </tr>
         `;
       }).join('');
+    }
+
+    async function openDeviceRecorderApp() {
+      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      try {
+        await api('/api/recorder/open-app', 'POST', { slot });
+        showToast('已在设备上打开录音机应用', '', null, 'success');
+      } catch (err) {
+        showToast(`打开录音机失败: ${err.message}`);
+      }
     }
 
     function downloadRecording(idx) {
@@ -10574,15 +11660,17 @@
       box.innerHTML = entries.map((d) => {
         const slot = d.slot;
         const pad = isPadSlot(slot);
+        const adbOnly = isAdbOnlyConn(d);
         const ok = d.status === 'connected';
         const title = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机');
         const enabled = devMap[slot] !== false;
+        const subText = `${pad ? '平板' : '手机'}${adbOnly ? ' (ADB免装)' : ''} · ${ok ? '在线' : '未连接'}`;
         return `
           <div class="relay-dev-pill">
             <label class="lead" style="margin:0; width:100%; justify-content:space-between;">
               <span style="min-width:0;">
                 <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(title)}</div>
-                <div class="sw-sub">${escapeHtml(pad ? '平板' : '手机')} · ${ok ? '在线' : '未连接'}</div>
+                <div class="sw-sub">${escapeHtml(subText)}</div>
               </span>
               <span class="switch"><input type="checkbox" ${enabled ? 'checked' : ''} onchange="toggleRelayDevice('${escapeHtml(slot)}', this.checked)" /><span class="track"></span></span>
             </label>

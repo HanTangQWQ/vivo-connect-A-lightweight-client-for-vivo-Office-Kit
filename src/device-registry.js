@@ -1,6 +1,7 @@
 'use strict';
 
 const { VivoConnector } = require('./vivo-connector');
+const { isPadModelHint } = require('./adb-manager');
 
 /**
  * Dynamic multi-device connector registry supporting arbitrary numbers of phones and tablets
@@ -91,22 +92,28 @@ class DeviceRegistry {
     if (s === 'phone' || s.startsWith('phone-') || s.startsWith('phone_')) return 'phone';
     const t = String(deviceType || '').toLowerCase();
     if (t === 'pad' || t === 'tablet') return 'pad';
-    if (/^(DPD|IPA)/i.test(String(product || ''))) return 'pad';
+    if (isPadModelHint(product)) {
+      return 'pad';
+    }
     return 'phone';
   }
 
   /**
    * Find an already-registered slot matching the given device identity (connected, connecting, or matching cached identity).
    */
-  findMatchingSlot({ deviceId = '', serial = '', ip = '', port = 0, deviceType = '' } = {}) {
+  findMatchingSlot({ deviceId = '', serial = '', hardwareId = '', ip = '', port = 0, deviceType = '' } = {}) {
     const idStr = String(deviceId || '').trim();
     const serStr = String(serial || '').trim();
+    const hwStr = String(hardwareId || '').trim();
     const ipStr = String(ip || '').trim();
     const portNum = Number(port) || 0;
     const reqBase = deviceType ? this.inferBaseType({ deviceType }) : '';
     for (const [slot, conn] of this.map.entries()) {
       if (!conn) continue;
       const d = conn.deviceInfo || {};
+      if (hwStr && (conn.hardwareId === hwStr || d.hardwareId === hwStr || conn.connectedDeviceId === hwStr)) {
+        return slot;
+      }
       if (idStr && (conn.connectedDeviceId === idStr || d.phoneBleId === idStr || d.mobileDeviceId === idStr)) {
         return slot;
       }
@@ -132,13 +139,13 @@ class DeviceRegistry {
   /**
    * Allocate or reuse a slot for connecting a phone or tablet without overwriting another connected device.
    */
-  allocateSlot({ slot = '', deviceType = '', deviceId = '', serial = '', ip = '', port = 0, product = '' } = {}) {
+  allocateSlot({ slot = '', deviceType = '', deviceId = '', serial = '', hardwareId = '', ip = '', port = 0, product = '' } = {}) {
     const explicit = String(slot || '').trim();
     if (explicit) {
       return this.ensureSlot(explicit);
     }
 
-    const existing = this.findMatchingSlot({ deviceId, serial, ip, port, deviceType });
+    const existing = this.findMatchingSlot({ deviceId, serial, hardwareId, ip, port, deviceType });
     if (existing) {
       return this.ensureSlot(existing);
     }

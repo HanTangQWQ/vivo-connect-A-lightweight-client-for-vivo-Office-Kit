@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vivo 轻连 · 投屏标题栏</title>
+  <style>
+    :root {
+      --bar: #111827;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .topbar-shell {
+      height: 40px;
+      padding: 0 10px 0 12px;
+      background: var(--bar);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      cursor: grab;
+      transform: translate3d(0, 100%, 0);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+    .topbar-shell.visible {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+      pointer-events: auto;
+      transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease;
+    }
+    .topbar-shell.dragging {
+      cursor: grabbing;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .topbar-shell, .topbar-shell.visible { transition: none !important; transform: none !important; }
+    }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #f59e0b;
+      flex-shrink: 0;
+    }
+    .dot.live { background: #22c55e; }
+    .dot.err { background: #ef4444; }
+    .device-title {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .meta-badge {
+      color: var(--muted);
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    @media (max-width: 430px) {
+      .meta-badge { display: none; }
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    button {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 180ms ease, background-color 180ms ease;
+    }
+    button:hover { border-color: var(--accent); color: #fff; }
+    button.btn-active { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
+    .btn-icon-only {
+      width: 28px;
+      height: 26px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .btn-more {
+      min-width: 30px;
+      padding: 4px 9px;
+      font-weight: 700;
+      font-size: 14px;
+      line-height: 1.1;
+    }
+    .app-win-dot {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: 0;
+      pointer-events: none;
+    }
+    .app-win-dot.on { opacity: 1; }
+    .win-ctl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: 4px;
+      padding-left: 6px;
+      border-left: 1px solid var(--border);
+    }
+    .win-ctl-btn {
+      width: 26px;
+      height: 24px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1;
+    }
+    .win-ctl-btn:hover {
+      background: #1e293b;
+      border-color: transparent;
+      color: #fff;
+    }
+    .win-ctl-btn.close:hover {
+      background: #dc2626;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <header id="shell" class="topbar-shell">
+    <div class="title-wrap">
+      <span id="statusDot" class="dot"></span>
+      <span id="deviceTitle" class="device-title">正在连接投屏...</span>
+      <span id="metaBadge" class="meta-badge"></span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btnNewAppWindow" class="btn-icon-only" type="button" onclick="sendAction('toggle-app-win')" title="新建窗口打开" aria-label="新建窗口打开">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="7" y="2.5" width="10.5" height="10.5" rx="2.4" opacity="0.72" />
+          <rect x="2.5" y="7" width="10.5" height="10.5" rx="2.4" fill="var(--bar)" />
+          <path d="M7.75 9.8v4.9M5.3 12.25h4.9" />
+        </svg>
+        <span id="newAppDot" class="app-win-dot"></span>
+      </button>
+      <button id="btnPower" type="button" onclick="sendAction('power')" title="电源 / 熄屏">⏻ 电源</button>
+      <button id="btnMoreMenu" class="btn-more" type="button" onclick="sendAction('toggle-more')" title="画质、帧率、音频与截屏设置">⋮</button>
+      <div class="win-ctl-group">
+        <button class="win-ctl-btn" type="button" onclick="sendAction('minimize')" title="最小化">─</button>
+        <button class="win-ctl-btn" type="button" onclick="sendAction('toggle-maximize')" title="最大化 / 还原">□</button>
+        <button class="win-ctl-btn close" type="button" onclick="sendAction('close')" title="关闭投屏">×</button>
+      </div>
+    </div>
+  </header>
+  <script>
+    const shell = document.getElementById('shell');
+    const statusDot = document.getElementById('statusDot');
+    const deviceTitle = document.getElementById('deviceTitle');
+    const metaBadge = document.getElementById('metaBadge');
+    const btnNewAppWindow = document.getElementById('btnNewAppWindow');
+    const newAppDot = document.getElementById('newAppDot');
+    const btnPower = document.getElementById('btnPower');
+    const btnMoreMenu = document.getElementById('btnMoreMenu');
+
+    function sendAction(name) {
+      if (window.vivoMirrorTopbar && typeof window.vivoMirrorTopbar.action === 'function') {
+        window.vivoMirrorTopbar.action(name);
+      }
+    }
+
+    function applyState(s) {
+      if (!s || typeof s !== 'object') return;
+      if (s.title !== undefined) deviceTitle.textContent = String(s.title || '');
+      if (s.meta !== undefined) metaBadge.textContent = String(s.meta || '');
+      if (s.dotClass !== undefined) statusDot.className = String(s.dotClass || 'dot');
+      if (s.showAppWin !== undefined) btnNewAppWindow.style.display = s.showAppWin ? 'inline-flex' : 'none';
+      if (s.showPower !== undefined) btnPower.style.display = s.showPower ? 'inline-flex' : 'none';
+      if (s.powerActive !== undefined) btnPower.classList.toggle('btn-active', Boolean(s.powerActive));
+      if (s.powerTitle !== undefined) btnPower.title = String(s.powerTitle || '电源 / 熄屏');
+      if (s.newAppDotOn !== undefined) newAppDot.classList.toggle('on', Boolean(s.newAppDotOn));
+      if (s.newAppTitle !== undefined) btnNewAppWindow.title = String(s.newAppTitle || '新建窗口打开');
+      if (s.moreActive !== undefined) btnMoreMenu.classList.toggle('btn-active', Boolean(s.moreActive));
+      if (s.appMenuActive !== undefined) btnNewAppWindow.classList.toggle('btn-active', Boolean(s.appMenuActive));
+    }
+
+    let dragging = false;
+    let useMainAnchorDrag = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    shell.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      dragging = true;
+      lastX = ev.screenX;
+      lastY = ev.screenY;
+      shell.classList.add('dragging');
+      try { shell.setPointerCapture(ev.pointerId); } catch (_) {}
+      if (window.vivoMirrorTopbar && typeof window.vivoMirrorTopbar.dragStart === 'function') {
+        useMainAnchorDrag = true;
+        window.vivoMirrorTopbar.dragStart();
+      } else {
+        useMainAnchorDrag = false;
+      }
+    });
+    shell.addEventListener('pointermove', (ev) => {
+      if (!dragging || useMainAnchorDrag) return;
+      const dx = ev.screenX - lastX;
+      const dy = ev.screenY - lastY;
+      if (dx === 0 && dy === 0) return;
+      lastX = ev.screenX;
+      lastY = ev.screenY;
+      if (window.vivoMirrorTopbar && typeof window.vivoMirrorTopbar.dragDelta === 'function') {
+        window.vivoMirrorTopbar.dragDelta({ dx, dy });
+      }
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      shell.classList.remove('dragging');
+      if (useMainAnchorDrag && window.vivoMirrorTopbar && typeof window.vivoMirrorTopbar.dragEnd === 'function') {
+        window.vivoMirrorTopbar.dragEnd();
+      }
+      useMainAnchorDrag = false;
+    };
+    shell.addEventListener('pointerup', endDrag);
+    shell.addEventListener('pointercancel', endDrag);
+    window.addEventListener('blur', endDrag);
+
+    if (window.vivoMirrorTopbar) {
+      if (typeof window.vivoMirrorTopbar.onState === 'function') {
+        window.vivoMirrorTopbar.onState(applyState);
+      }
+      if (typeof window.vivoMirrorTopbar.onVisible === 'function') {
+        window.vivoMirrorTopbar.onVisible((vis) => {
+          if (vis) {
+            void shell.offsetHeight;
+            shell.classList.add('visible');
+          } else {
+            shell.classList.remove('visible');
+          }
+        });
+      }
+    }
+  </script>
+</body>
+</html>

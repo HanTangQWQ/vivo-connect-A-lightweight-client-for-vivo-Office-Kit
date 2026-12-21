@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>vivo 轻连 · 扩展屏接收端</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #060911;
+      color: #eef2ff;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+    }
+    .stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    .hud {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(15, 22, 36, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(10px);
+      font-size: 12px;
+      z-index: 20;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    .hud.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -14px);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #f59e0b;
+    }
+    .dot.live { background: #22c55e; }
+    .dot.err { background: #ef4444; }
+    button {
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      background: rgba(6, 9, 17, 0.88);
+      z-index: 10;
+      font-size: 14px;
+      color: #cbd5e1;
+      text-align: center;
+      padding: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud" id="hudBar">
+    <span class="dot" id="statusDot"></span>
+    <span id="hudTitle">正在连接扩展屏…</span>
+    <span id="hudMeta" style="opacity:.75;"></span>
+    <button type="button" onclick="toggleFillMode()" id="btnFit">适配: 等比</button>
+    <button type="button" onclick="toggleFullscreen()">全屏</button>
+  </div>
+  <div class="stage" id="stage">
+    <canvas id="extCanvas"></canvas>
+  </div>
+  <div class="overlay" id="overlay">
+    <div id="overlayText">正在等待电脑端扩展屏画面…</div>
+    <button type="button" onclick="toggleFullscreen()">点击进入全屏</button>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const slot = params.get('slot') || 'pad';
+    const canvas = document.getElementById('extCanvas');
+    const ctx = canvas.getContext('2d');
+    const hudBar = document.getElementById('hudBar');
+    const statusDot = document.getElementById('statusDot');
+    const hudTitle = document.getElementById('hudTitle');
+    const hudMeta = document.getElementById('hudMeta');
+    const overlay = document.getElementById('overlay');
+    const overlayText = document.getElementById('overlayText');
+    const btnFit = document.getElementById('btnFit');
+
+    let fillMode = false;
+    let decoder = null;
+    let currentCodec = 'avc1.42e01f';
+    let waitingForKey = true;
+    let hasFrame = false;
+    let fpsCount = 0;
+    let lastFpsAt = Date.now();
+    let hudTimer = null;
+    let ws = null;
+
+    function showHudTemporarily() {
+      hudBar.classList.remove('hidden');
+      clearTimeout(hudTimer);
+      hudTimer = setTimeout(() => {
+        if (hasFrame) hudBar.classList.add('hidden');
+      }, 3000);
+    }
+
+    function toggleFillMode() {
+      fillMode = !fillMode;
+      canvas.style.width = fillMode ? '100vw' : '';
+      canvas.style.height = fillMode ? '100vh' : '';
+      canvas.style.objectFit = fillMode ? 'fill' : 'contain';
+      btnFit.textContent = fillMode ? '适配: 铺满' : '适配: 等比';
+      showHudTemporarily();
+    }
+
+    function toggleFullscreen() {
+      const el = document.documentElement;
+      if (!document.fullscreenElement && el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {});
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      showHudTemporarily();
+    }
+
+    function ensureDecoder(codec) {
+      if (typeof VideoDecoder === 'undefined') return null;
+      const target = codec || currentCodec || 'avc1.42e01f';
+      if (decoder && decoder.state === 'configured' && currentCodec === target) {
+        return decoder;
+      }
+      if (decoder) {
+        try { decoder.close(); } catch (_) {}
+      }
+      currentCodec = target;
+      waitingForKey = true;
+      decoder = new VideoDecoder({
+        output(frame) {
+          const fw = frame.displayWidth || canvas.width || 1280;
+          const fh = frame.displayHeight || canvas.height || 720;
+          if (canvas.width !== fw || canvas.height !== fh) {
+            canvas.width = fw;
+            canvas.height = fh;
+          }
+          ctx.drawImage(frame, 0, 0, fw, fh);
+          frame.close();
+          if (!hasFrame) {
+            hasFrame = true;
+            overlay.style.display = 'none';
+            statusDot.className = 'dot live';
+            showHudTemporarily();
+          }
+          fpsCount += 1;
+          const now = Date.now();
+          if (now - lastFpsAt >= 1000) {
+            const fps = Math.round((fpsCount * 1000) / (now - lastFpsAt));
+            hudMeta.textContent = `${fw}×${fh} · ${fps} FPS`;
+            fpsCount = 0;
+            lastFpsAt = now;
+          }
+        },
+        error() {
+          waitingForKey = true;
+        },
+      });
+      decoder.configure({ codec: currentCodec, optimizeForLatency: true });
+      return decoder;
+    }
+
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/api/extscreen/view?slot=${encodeURIComponent(slot)}`);
+      ws.binaryType = 'arraybuffer';
+
+      ws.onopen = () => {
+        statusDot.className = 'dot live';
+        hudTitle.textContent = '扩展屏已连接';
+      };
+
+      ws.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'meta' || msg.type === 'config') {
+              if (msg.sourceName) hudTitle.textContent = msg.sourceName;
+              if (msg.codec) ensureDecoder(msg.codec);
+            }
+          } catch (_) {}
+          return;
+        }
+        const bytes = new Uint8Array(ev.data);
+        if (bytes.length < 2) return;
+        const pktType = bytes[0];
+        const payload = bytes.subarray(1);
+        if (pktType === 3) {
+          const blob = new Blob([payload], { type: 'image/jpeg' });
+          createImageBitmap(blob).then((bmp) => {
+            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+              canvas.width = bmp.width;
+              canvas.height = bmp.height;
+            }
+            ctx.drawImage(bmp, 0, 0);
+            bmp.close();
+            if (!hasFrame) {
+              hasFrame = true;
+              overlay.style.display = 'none';
+              showHudTemporarily();
+            }
+          }).catch(() => {});
+          return;
+        }
+        const dec = ensureDecoder(currentCodec);
+        if (!dec || dec.state !== 'configured') return;
+        const isKey = pktType === 1;
+        if (waitingForKey && !isKey) return;
+        waitingForKey = false;
+        try {
+          dec.decode(new EncodedVideoChunk({
+            type: isKey ? 'key' : 'delta',
+            timestamp: Math.round(performance.now() * 1000),
+            data: payload,
+          }));
+        } catch (_) {
+          waitingForKey = true;
+        }
+      };
+
+      ws.onclose = () => {
+        statusDot.className = 'dot err';
+        overlay.style.display = 'flex';
+        overlayText.textContent = '扩展屏连接已断开，正在尝试重连…';
+        hasFrame = false;
+        setTimeout(connect, 1800);
+      };
+    }
+
+    document.getElementById('stage').addEventListener('pointerdown', (e) => {
+      showHudTemporarily();
+      if (!ws || ws.readyState !== 1 || !canvas.width || !canvas.height) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      ws.send(JSON.stringify({ type: 'touch', action: 'down', x: nx, y: ny }));
+    });
+
+    connect();
+  </script>
+</body>
+</html>

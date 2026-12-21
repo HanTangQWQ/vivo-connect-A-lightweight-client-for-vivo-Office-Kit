@@ -6,6 +6,54 @@ const http = require('http');
 const https = require('https');
 const path = require('path');
 const zlib = require('zlib');
+const { parseContentQueryOutput, AdbManager } = require('./adb-manager');
+const {
+  vnoteHtmlToMarkdown,
+  markdownToVnoteHtml,
+  vnoteHtmlToPlainText,
+  sanitizeExportFileName,
+} = require('./note-export');
+
+const ADB_NOTES_ROOT = '/storage/emulated/0/Documents/XiaomiNotes';
+const ADB_NOTES_INDEX = `${ADB_NOTES_ROOT}/.index.json`;
+const ADB_NOTES_STORE = `${ADB_NOTES_ROOT}/.store`;
+const ADB_MICREATION_ENTS = '/storage/emulated/0/Android/data/com.miui.creation/files/ents';
+
+function parseMiCreationRecognizeJson(rawJson) {
+  let parsed;
+  try {
+    parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+  } catch (_) {
+    return '';
+  }
+  const list = parsed && Array.isArray(parsed.list) ? parsed.list : [];
+  if (!list.length) return '';
+  const byPage = new Map();
+  for (const item of list) {
+    if (!item || item.label === undefined || item.label === null) continue;
+    const pIdx = Number(item.pageIndex || 0);
+    if (!byPage.has(pIdx)) byPage.set(pIdx, []);
+    byPage.get(pIdx).push(item);
+  }
+  const pageNumbers = Array.from(byPage.keys()).sort((a, b) => a - b);
+  const pageTexts = [];
+  for (const pIdx of pageNumbers) {
+    const words = byPage.get(pIdx).sort((a, b) => {
+      const idDiff = Number(a.id || 0) - Number(b.id || 0);
+      if (idDiff !== 0) return idDiff;
+      const wDiff = Number(a.wordIndex || 0) - Number(b.wordIndex || 0);
+      if (wDiff !== 0) return wDiff;
+      const yDiff = Number(a.y || 0) - Number(b.y || 0);
+      if (Math.abs(yDiff) > 25) return yDiff;
+      return Number(a.x || 0) - Number(b.x || 0);
+    });
+    const text = words.map((w) => String(w.label || '')).join('').trim();
+    if (text) {
+      pageTexts.push(pageNumbers.length > 1 ? `【第 ${pIdx + 1} 页】\n${text}` : text);
+    }
+  }
+  return pageTexts.join('\n\n').trim();
+}
 
 /**
  * Exact production RSA+AES key header extracted from official pcsuite (`VNoteServerMaodun`, module 5224 PROD_ENV, keyVersion=1).
@@ -320,10 +368,11 @@ function compareNotesForDisplay(a, b) {
 }
 
 class VivoNotesManager extends EventEmitter {
-  constructor({ gatewayBaseUrl = 'https://psuite.vivo.com.cn/vbusiness', accountManager = null, requestFn = null, binaryFetchFn = null } = {}) {
+  constructor({ gatewayBaseUrl = 'https://psuite.vivo.com.cn/vbusiness', accountManager = null, xiaomiNotesClient = null, requestFn = null, binaryFetchFn = null } = {}) {
     super();
     this.gatewayBaseUrl = gatewayBaseUrl.replace(/\/+$/, '');
     this.accountManager = accountManager;
+    this.xiaomiNotesClient = xiaomiNotesClient;
     this.cipher = new NoteMaodunCipher();
     this._requestFn = requestFn;
     this._binaryFetchFn = binaryFetchFn;
@@ -332,6 +381,7 @@ class VivoNotesManager extends EventEmitter {
     this.stats = { totalNotes: 0, uncategorizedNotes: 0, encryptedNotes: 0, byBook: {} };
     this.lastUpdateCount = 0;
     this.lastSyncAt = null;
+    this.activeSources = [];
     this.activeRelay = null; // { slot, deviceName, guid, title, notebookGuid, receivedAt }
     this._pendingActions = new Map(); // slot -> Map<action, { resolve, reject, timer, connector }>
     this._mediaCache = new Map(); // mediaId -> { fileName, mimeType, buffer, createdAt }
@@ -467,7 +517,358 @@ class VivoNotesManager extends EventEmitter {
     };
   }
 
-  async syncNotesAndBooks() {
+  _hasVivoAuth() {
+    const auth = this.accountManager && this.accountManager.getRawAccount();
+    return Boolean(auth && auth.openId && auth.token);
+  }
+
+  _hasXiaomiAuth() {
+    return Boolean(this.xiaomiNotesClient && typeof this.xiaomiNotesClient.isLoggedIn === 'function' && this.xiaomiNotesClient.isLoggedIn());
+  }
+
+  _resolveAdbTargets(adbCtx = null) {
+    if (!adbCtx || !adbCtx.registry || !adbCtx.adbManager) return [];
+    const { registry, adbBindings } = adbCtx;
+    const targets = [];
+    for (const [slot, conn] of registry.entries()) {
+      if (!conn || conn.status !== 'connected' || conn.mode !== 'adb') continue;
+      const serial = (adbBindings && adbBindings.get(slot)?.serial) || conn.serial || '';
+      if (!serial) continue;
+      const info = conn.deviceInfo || {};
+      targets.push({
+        slot,
+        serial,
+        deviceName: info.mobileDeviceName || slot,
+        brandLabel: info.brandLabel || info.mobileBrand || '',
+      });
+    }
+    return targets;
+  }
+
+  async _readAdbNotesIndex(adbManager, serial) {
+    try {
+      const raw = await adbManager.readTextFile(serial, ADB_NOTES_INDEX, 10000);
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          version: 1,
+          notebooks: Array.isArray(parsed.notebooks) ? parsed.notebooks : [],
+          notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+        };
+      }
+    } catch (_) {
+      // Index may not exist yet
+    }
+    return { version: 1, notebooks: [], notes: [] };
+  }
+
+  async _writeAdbNotesIndex(adbManager, serial, indexObj) {
+    await adbManager.writeTextFile(serial, ADB_NOTES_INDEX, JSON.stringify(indexObj, null, 2), 12000);
+  }
+
+  async _probeMiuiNativeNotes(adbManager, serial, slot, deviceName) {
+    const notebooks = [];
+    const notes = [];
+    try {
+      const folderKeys = ['_id', 'subject', 'modified_date'];
+      const noteKeys = ['_id', 'folder_id', 'subject', 'snippet', 'modified_date', 'created_date'];
+      const [fRes, nRes] = await Promise.all([
+        adbManager.runAdb(['-s', serial, 'shell', `content query --uri content://notes/folder --projection ${folderKeys.join(':')}`], 6000).catch(() => ({ stdout: '' })),
+        adbManager.runAdb(['-s', serial, 'shell', `content query --uri content://notes/note --projection ${noteKeys.join(':')}`], 6000).catch(() => ({ stdout: '' })),
+      ]);
+      const noteRows = parseContentQueryOutput((nRes && nRes.stdout) || '', noteKeys);
+      if (!noteRows.length) return { notebooks, notes };
+      const folderRows = parseContentQueryOutput((fRes && fRes.stdout) || '', folderKeys);
+      const folderNames = new Map();
+      for (const fr of folderRows) {
+        if (fr._id) folderNames.set(String(fr._id), String(fr.subject || '').trim());
+      }
+      const miuiBookGuid = `adbbook:${slot}:miui-readonly`;
+      notebooks.push({
+        guid: miuiBookGuid,
+        name: '小米笔记 (系统只读)',
+        nameNew: '小米笔记 (系统只读)',
+        source: 'adb-miui',
+        slot,
+        serial,
+        deviceName,
+        readOnly: true,
+        count: noteRows.length,
+        sort: -1,
+        updateTime: Date.now(),
+      });
+      for (const r of noteRows) {
+        const nid = String(r._id || '').trim();
+        if (!nid) continue;
+        const rawText = String(r.snippet || '').trim();
+        const folderLabel = r.folder_id ? folderNames.get(String(r.folder_id)) || '' : '';
+        const title = String(r.subject || '').trim() || rawText.split(/\r?\n/)[0] || `小米笔记 ${nid}`;
+        const mtime = Number(r.modified_date || r.created_date || 0);
+        const ctime = Number(r.created_date || mtime || 0);
+        notes.push({
+          guid: `adbmiui:${slot}:${nid}`,
+          noteBookGuid: miuiBookGuid,
+          title,
+          titleText: title,
+          content: markdownToVnoteHtml(rawText),
+          plainText: rawText,
+          previewText: `${folderLabel ? `[${folderLabel}] ` : ''}${rawText}`.slice(0, 140),
+          createTime: ctime,
+          updateTime: mtime,
+          contentUpdateTime: mtime,
+          type: 1,
+          encryptType: 0,
+          isHandwrite: false,
+          isLocked: false,
+          isPinned: false,
+          readOnly: true,
+          source: 'adb-miui',
+          slot,
+          serial,
+          deviceName,
+        });
+      }
+    } catch (_) {
+      // MIUI NotesProvider may be empty or restricted on this ROM
+    }
+    return { notebooks, notes };
+  }
+
+  async _scanMiCreationNotes(adbManager, serial, slot, deviceName, brandLabel = '') {
+    const notebooks = [];
+    const notes = [];
+    if (!adbManager || typeof adbManager.listDirectory !== 'function') return { notebooks, notes };
+    let entDirs = [];
+    try {
+      entDirs = await adbManager.listDirectory(serial, ADB_MICREATION_ENTS, { timeoutMs: 8000, showHidden: false });
+    } catch (_) {
+      return { notebooks, notes };
+    }
+    const validDirs = entDirs.filter((d) => d && d.isDirectory && d.savePath);
+    if (!validDirs.length) return { notebooks, notes };
+
+    const bookGuid = `adbbook:${slot}:mi-creation`;
+    for (const dir of validDirs) {
+      let ocrText = '';
+      try {
+        const rawOcr = await adbManager.readTextFile(serial, `${dir.savePath}/miuiRecognize.json`, 8000);
+        ocrText = parseMiCreationRecognizeJson(rawOcr);
+      } catch (_) {
+        // Optional OCR JSON
+      }
+      const thumbFiles = await adbManager
+        .listDirectory(serial, `${dir.savePath}/thumbnail`, { timeoutMs: 6000, showHidden: false })
+        .catch(() => []);
+      const subFiles = await adbManager
+        .listDirectory(serial, dir.savePath, { timeoutMs: 6000, showHidden: false })
+        .catch(() => []);
+
+      const pagePaths = thumbFiles
+        .filter((f) => f && !f.isDirectory && f.savePath)
+        .sort((a, b) => String(a.fileName || '').localeCompare(String(b.fileName || '')))
+        .map((f) => f.savePath);
+      const imagePaths = subFiles
+        .filter((f) => f && !f.isDirectory && /\.(png|jpe?g|webp)$/i.test(f.fileName || ''))
+        .map((f) => f.savePath);
+
+      const mtime = Number(dir.date || 0);
+      const dateLabel = mtime ? new Date(mtime).toLocaleDateString('zh-CN') : dir.fileName.slice(-6);
+      const ocrSnippet = ocrText.replace(/\s+/g, ' ').trim();
+      const title = ocrSnippet ? `手写 · ${ocrSnippet.slice(0, 18)}` : `小米创作手写 (${dateLabel})`;
+      const preview = ocrSnippet
+        ? `${pagePaths.length ? `[${pagePaths.length} 页] ` : ''}${ocrSnippet}`.slice(0, 140)
+        : `共 ${pagePaths.length || imagePaths.length || 0} 张手写页面/图片（只读预览）`;
+
+      const htmlParts = [];
+      htmlParts.push('<p style="text-align:left; color:#64748b; font-size:12px;">来源：小米创作 (com.miui.creation) · 平板本地手写直读</p>');
+      if (ocrText) {
+        const safeOcr = ocrText
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        htmlParts.push(`<blockquote style="border-left:3px solid #6366f1; padding:8px 12px; margin:8px 0; white-space:pre-wrap;">${safeOcr}</blockquote>`);
+      }
+      for (let i = 0; i < pagePaths.length; i += 1) {
+        const p = pagePaths[i];
+        const url = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&inline=1`;
+        htmlParts.push(`<p style="text-align:left; font-size:12px; color:#64748b;">第 ${i + 1} 页预览</p>`);
+        htmlParts.push(`<p style="text-align:left;"><img src="${url}" style="max-width:100%; border-radius:8px; background:#fff;" /></p>`);
+      }
+      for (const p of imagePaths) {
+        const url = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&inline=1`;
+        htmlParts.push(`<p style="text-align:left;"><img src="${url}" style="max-width:100%; border-radius:8px;" /></p>`);
+      }
+
+      notes.push({
+        guid: `adbcreation:${slot}:${dir.fileName}`,
+        noteBookGuid: bookGuid,
+        title,
+        titleText: title,
+        content: htmlParts.join('\n'),
+        plainText: ocrText,
+        previewText: preview,
+        pagePaths,
+        imagePaths,
+        createTime: mtime,
+        updateTime: mtime,
+        contentUpdateTime: mtime,
+        type: 1,
+        encryptType: 0,
+        isHandwrite: false,
+        isCreation: true,
+        isLocked: false,
+        isPinned: false,
+        readOnly: true,
+        source: 'adb-creation',
+        slot,
+        serial,
+        deviceName,
+        brandLabel,
+      });
+    }
+
+    if (notes.length > 0) {
+      notebooks.push({
+        guid: bookGuid,
+        name: '小米创作 · 平板手写',
+        nameNew: '小米创作 · 平板手写',
+        source: 'adb-creation',
+        slot,
+        serial,
+        deviceName,
+        readOnly: true,
+        count: notes.length,
+        sort: -1,
+        updateTime: Date.now(),
+      });
+    }
+    return { notebooks, notes };
+  }
+
+  async syncAdbNotes(adbCtx = null) {
+    const targets = this._resolveAdbTargets(adbCtx);
+    if (!targets.length) return { notebooks: [], notes: [] };
+    const { adbManager } = adbCtx;
+    const notebooks = [];
+    const notes = [];
+
+    for (const t of targets) {
+      const idx = await this._readAdbNotesIndex(adbManager, t.serial);
+      const bookCounts = new Map();
+      const knownMdPaths = new Set();
+
+      const seenNoteIds = new Set();
+      for (const n of idx.notes) {
+        if (!n || !n.id) continue;
+        seenNoteIds.add(String(n.id));
+        if (n.mdPath) knownMdPaths.add(String(n.mdPath));
+        const bookGuid = n.bookId && String(n.bookId) !== '0' ? `adbbook:${t.slot}:${n.bookId}` : '0';
+        if (bookGuid !== '0') bookCounts.set(bookGuid, (bookCounts.get(bookGuid) || 0) + 1);
+        const title = String(n.title || '').trim() || '无标题笔记';
+        const preview = String(n.previewText || '').slice(0, 140);
+        const ts = Number(n.updateTime || n.createTime || 0);
+        notes.push({
+          guid: `adbnote:${t.slot}:${n.id}`,
+          adbNoteId: String(n.id),
+          noteBookGuid: bookGuid,
+          title,
+          titleText: title,
+          previewText: preview,
+          mdPath: n.mdPath || '',
+          storePath: n.storePath || `${ADB_NOTES_STORE}/${n.id}.json`,
+          createTime: Number(n.createTime || ts),
+          updateTime: ts,
+          contentUpdateTime: ts,
+          type: 1,
+          encryptType: 0,
+          isHandwrite: false,
+          isLocked: false,
+          isPinned: Boolean(n.isPinned),
+          stickTop: n.isPinned ? 1 : 0,
+          readOnly: false,
+          source: 'adb',
+          slot: t.slot,
+          serial: t.serial,
+          deviceName: t.deviceName,
+          brandLabel: t.brandLabel,
+        });
+      }
+
+      // Discover user-placed .md / .txt files in /Documents/XiaomiNotes (read-only/editable import)
+      try {
+        if (typeof adbManager.listDirectory === 'function') {
+          const entries = await adbManager.listDirectory(t.serial, ADB_NOTES_ROOT, { timeoutMs: 8000, showHidden: false });
+          for (const f of entries) {
+            if (!f || f.isDirectory || !f.fileName || !/\.(md|markdown|txt)$/i.test(f.fileName)) continue;
+            if (knownMdPaths.has(f.savePath)) continue;
+            const extId = `ext_${crypto.createHash('md5').update(f.savePath).digest('hex').slice(0, 12)}`;
+            if (seenNoteIds.has(extId)) continue;
+            const title = f.fileName.replace(/\.[^.]+$/, '') || f.fileName;
+            const ts = Number(f.date || 0);
+            notes.push({
+              guid: `adbnote:${t.slot}:${extId}`,
+              adbNoteId: extId,
+              noteBookGuid: '0',
+              title,
+              titleText: title,
+              previewText: `设备文件: ${f.fileName}`,
+              mdPath: f.savePath,
+              storePath: `${ADB_NOTES_STORE}/${extId}.json`,
+              externalFile: true,
+              createTime: ts,
+              updateTime: ts,
+              contentUpdateTime: ts,
+              type: 1,
+              encryptType: 0,
+              isHandwrite: false,
+              isLocked: false,
+              isPinned: false,
+              stickTop: 0,
+              readOnly: false,
+              source: 'adb',
+              slot: t.slot,
+              serial: t.serial,
+              deviceName: t.deviceName,
+              brandLabel: t.brandLabel,
+            });
+          }
+        }
+      } catch (_) {
+        // Folder doesn't exist yet — completely normal
+      }
+
+      for (const b of idx.notebooks) {
+        if (!b || !b.id) continue;
+        const g = `adbbook:${t.slot}:${b.id}`;
+        notebooks.push({
+          guid: g,
+          adbBookId: String(b.id),
+          name: String(b.name || '未命名笔记本'),
+          nameNew: String(b.name || '未命名笔记本'),
+          count: bookCounts.get(g) || 0,
+          createTime: Number(b.createTime || 0),
+          updateTime: Number(b.updateTime || b.createTime || 0),
+          sort: Number(b.sort || 0),
+          source: 'adb',
+          slot: t.slot,
+          serial: t.serial,
+          deviceName: t.deviceName,
+        });
+      }
+
+      const miuiRes = await this._probeMiuiNativeNotes(adbManager, t.serial, t.slot, t.deviceName);
+      notebooks.push(...miuiRes.notebooks);
+      notes.push(...miuiRes.notes);
+
+      const creationRes = await this._scanMiCreationNotes(adbManager, t.serial, t.slot, t.deviceName, t.brandLabel);
+      notebooks.push(...creationRes.notebooks);
+      notes.push(...creationRes.notes);
+    }
+
+    return { notebooks, notes };
+  }
+
+  async _syncVivoCloudNotesAndBooks() {
     await this.fetchSyncState(0).catch(() => {});
     const [booksRaw, statsRaw] = await Promise.all([
       this._cloudRequest('/noteBook/getList', { maxEntries: 100000 }, { encrypt: false }),
@@ -518,7 +919,7 @@ class VivoNotesManager extends EventEmitter {
       dedupedNotes.push(n);
     }
 
-    this.notes = dedupedNotes
+    const cloudNotes = dedupedNotes
       .map((n) => {
         const plainContent = extractNotePlainText(n.content || '');
         const digest = String(n.contentDigest || n.summary || '').trim();
@@ -532,6 +933,7 @@ class VivoNotesManager extends EventEmitter {
           isHandwrite,
           isLocked,
           isPinned,
+          source: 'cloud',
           titleText: String(n.title || '').trim() || firstLine || (isHandwrite ? '手写笔记' : '无标题笔记'),
           previewText: (digest || plainContent).slice(0, 140),
         };
@@ -541,7 +943,7 @@ class VivoNotesManager extends EventEmitter {
     const localByBook = {};
     let localUncat = 0;
     let localEncrypted = 0;
-    for (const n of this.notes) {
+    for (const n of cloudNotes) {
       if (n.isLocked) {
         localEncrypted += 1;
         continue;
@@ -553,28 +955,97 @@ class VivoNotesManager extends EventEmitter {
 
     const remoteOther = (statsRaw && statsRaw.otherNotes && typeof statsRaw.otherNotes === 'object') ? statsRaw.otherNotes : {};
     const mergedByBook = { ...remoteOther, ...localByBook };
-    this.notebooks = booksList
+    const cloudBooks = booksList
       .filter(isAlive)
       .map((b) => {
         const g = String(b.guid || '');
         const cnt = localByBook[g] !== undefined ? localByBook[g] : Number(remoteOther[g] || 0);
-        return { ...b, count: cnt };
+        return { ...b, count: cnt, source: 'cloud' };
       })
       .sort((a, b) => Number(b.sort || 0) - Number(a.sort || 0) || Number(b.updateTime || 0) - Number(a.updateTime || 0));
 
-    this.stats = {
-      totalNotes: this.notes.length || Number((statsRaw && statsRaw.totalNotes) || 0),
-      uncategorizedNotes: localUncat || Number(remoteOther['0'] || 0),
+    return {
+      notebooks: cloudBooks,
+      notes: cloudNotes,
       encryptedNotes: localEncrypted || Number((statsRaw && statsRaw.encryptedNotes) || 0),
+      uncategorizedNotes: localUncat || Number(remoteOther['0'] || 0),
       byBook: mergedByBook,
     };
+  }
 
+  async syncNotesAndBooks(adbCtx = null) {
+    const hasCloud = this._hasVivoAuth();
+    const hasXiaomi = this._hasXiaomiAuth();
+    const adbTargets = this._resolveAdbTargets(adbCtx);
+    if (!hasCloud && !hasXiaomi && !adbTargets.length) {
+      throw new Error('请先连接小米/Android 设备（ADB）、登录小米云笔记或登录 vivo 账号');
+    }
+
+    const activeSources = [];
+    let cloudData = { notebooks: [], notes: [], encryptedNotes: 0, uncategorizedNotes: 0, byBook: {} };
+    let cloudError = '';
+    if (hasCloud) {
+      try {
+        cloudData = await this._syncVivoCloudNotesAndBooks();
+        activeSources.push('cloud');
+      } catch (err) {
+        cloudError = err && err.message ? err.message : String(err);
+        if (!hasXiaomi && !adbTargets.length) throw err;
+      }
+    }
+
+    let xiaomiData = { notebooks: [], notes: [] };
+    let xiaomiError = '';
+    if (hasXiaomi) {
+      try {
+        xiaomiData = await this.xiaomiNotesClient.syncAll();
+        activeSources.push('xiaomi-cloud');
+      } catch (err) {
+        xiaomiError = err && err.message ? err.message : String(err);
+        if (!hasCloud && !adbTargets.length) throw err;
+      }
+    }
+
+    let adbData = { notebooks: [], notes: [] };
+    if (adbTargets.length) {
+      adbData = await this.syncAdbNotes(adbCtx);
+      activeSources.push('adb');
+    }
+
+    this.notes = [...cloudData.notes, ...xiaomiData.notes, ...adbData.notes].sort(compareNotesForDisplay);
+    this.notebooks = [...cloudData.notebooks, ...xiaomiData.notebooks, ...adbData.notebooks];
+    this.activeSources = activeSources;
+
+    const mergedByBook = { ...(cloudData.byBook || {}) };
+    let uncat = 0;
+    let encrypted = 0;
+    for (const n of this.notes) {
+      if (n.isLocked) {
+        encrypted += 1;
+        continue;
+      }
+      const bg = String(n.noteBookGuid || '0');
+      if (bg === '0') uncat += 1;
+      else if (mergedByBook[bg] === undefined) {
+        mergedByBook[bg] = this.notes.filter((x) => !x.isLocked && String(x.noteBookGuid) === bg).length;
+      }
+    }
+    this.stats = {
+      totalNotes: this.notes.length,
+      uncategorizedNotes: uncat,
+      encryptedNotes: Math.max(encrypted, cloudData.encryptedNotes || 0),
+      byBook: mergedByBook,
+    };
     this.lastSyncAt = new Date().toISOString();
 
     return {
       notebooks: this.notebooks,
       notes: this.notes,
       stats: this.stats,
+      sources: activeSources,
+      cloudError,
+      xiaomiError,
+      xiaomiAccount: this.xiaomiNotesClient ? this.xiaomiNotesClient.getPublicAccount() : { loggedIn: false },
       lastSyncAt: this.lastSyncAt,
     };
   }
@@ -624,9 +1095,63 @@ class VivoNotesManager extends EventEmitter {
     return { item: item || {}, resources };
   }
 
-  async getNoteDetail(guid) {
+  async getNoteDetail(guid, adbCtx = null) {
     if (!guid) throw new Error('缺少笔记 guid');
-    const cached = this.notes.find((n) => String(n.guid) === String(guid)) || {};
+    const strGuid = String(guid);
+    if (strGuid.startsWith('xmnote:')) {
+      if (!this.xiaomiNotesClient) throw new Error('未初始化小米云笔记客户端');
+      const noteId = strGuid.slice('xmnote:'.length);
+      return this.xiaomiNotesClient.getNoteDetail(noteId);
+    }
+    if (strGuid.startsWith('adbmiui:') || strGuid.startsWith('adbcreation:')) {
+      const hit = this.notes.find((n) => String(n.guid) === strGuid);
+      if (!hit) throw new Error(strGuid.startsWith('adbcreation:') ? '未找到对应的小米创作笔记' : '未找到对应的小米系统笔记');
+      return { ...hit };
+    }
+    if (strGuid.startsWith('adbnote:')) {
+      const parts = strGuid.split(':');
+      const slot = parts[1] || '';
+      const noteId = parts.slice(2).join(':');
+      const cached = this.notes.find((n) => String(n.guid) === strGuid) || {};
+      const targets = this._resolveAdbTargets(adbCtx);
+      const target = targets.find((t) => t.slot === slot) || targets[0];
+      if (!target || !adbCtx || !adbCtx.adbManager) {
+        return { ...cached, content: cached.content || '', plainText: cached.plainText || cached.previewText || '' };
+      }
+      const storePath = cached.storePath || `${ADB_NOTES_STORE}/${noteId}.json`;
+      try {
+        const rawJson = await adbCtx.adbManager.readTextFile(target.serial, storePath, 10000);
+        const stored = JSON.parse(rawJson);
+        const contentStr = String(stored.content || '');
+        return {
+          ...cached,
+          ...stored,
+          guid: strGuid,
+          noteBookGuid: cached.noteBookGuid || '0',
+          content: contentStr,
+          plainText: extractNotePlainText(contentStr),
+          source: 'adb',
+          slot: target.slot,
+        };
+      } catch (_) {
+        if (cached.mdPath) {
+          try {
+            const mdText = await adbCtx.adbManager.readTextFile(target.serial, cached.mdPath, 10000);
+            const html = markdownToVnoteHtml(mdText);
+            return {
+              ...cached,
+              guid: strGuid,
+              content: html,
+              plainText: mdText,
+              source: 'adb',
+              slot: target.slot,
+            };
+          } catch (_) {}
+        }
+        return { ...cached, guid: strGuid, content: cached.content || '', plainText: cached.previewText || '' };
+      }
+    }
+    const cached = this.notes.find((n) => String(n.guid) === strGuid) || {};
     const [detail, includeRaw] = await Promise.all([
       this._cloudRequest('/note/getContent/v2', { guid: String(guid) }, { encrypt: true }),
       this._cloudRequest('/note/getIncludeItem/v2', { guid: String(guid), syncProtocolVersion: 200 }, { encrypt: true }).catch(() => null),
@@ -946,9 +1471,26 @@ class VivoNotesManager extends EventEmitter {
     throw new Error('该手写笔记缺少云端画布资源');
   }
 
-  async createNoteBook(name) {
+  async createNoteBook(name, adbCtx = null) {
     const cleanName = String(name || '').trim();
     if (!cleanName) throw new Error('请输入笔记本名称');
+    if (!this._hasVivoAuth() && this._hasXiaomiAuth()) {
+      const res = await this.xiaomiNotesClient.createFolder(cleanName);
+      await this.syncNotesAndBooks(adbCtx).catch(() => {});
+      return res;
+    }
+    const adbTargets = this._resolveAdbTargets(adbCtx);
+    if (!this._hasVivoAuth() && adbTargets.length > 0) {
+      const target = adbTargets[0];
+      const idx = await this._readAdbNotesIndex(adbCtx.adbManager, target.serial);
+      const now = Date.now();
+      const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+      const book = { id, name: cleanName, createTime: now, updateTime: now, sort: 0 };
+      idx.notebooks.push(book);
+      await this._writeAdbNotesIndex(adbCtx.adbManager, target.serial, idx);
+      await this.syncNotesAndBooks(adbCtx).catch(() => {});
+      return { source: 'adb', slot: target.slot, guid: `adbbook:${target.slot}:${id}`, notebook: book };
+    }
     const now = Date.now();
     const guid = crypto.randomUUID().replace(/-/g, '');
     const attemptCreate = async () => {
@@ -990,7 +1532,139 @@ class VivoNotesManager extends EventEmitter {
     return res;
   }
 
-  async saveNote({ guid = '', title = '', content = '', noteBookGuid = '0', encryptType = 0 } = {}) {
+  async _saveAdbNote({ guid = '', title = '', content = '', noteBookGuid = '0' } = {}, adbCtx = null) {
+    const targets = this._resolveAdbTargets(adbCtx);
+    if (!targets.length) throw new Error('未检测到已连接的 ADB 设备');
+    const rawGuid = String(guid || '').trim();
+    if (rawGuid.startsWith('adbmiui:')) {
+      throw new Error('小米系统只读笔记不可直接覆盖，请新建笔记或使用「发送到小米笔记」');
+    }
+
+    const isExisting = rawGuid.startsWith('adbnote:');
+    let slot = '';
+    let noteId = '';
+    if (isExisting) {
+      const parts = rawGuid.split(':');
+      slot = parts[1] || '';
+      noteId = parts.slice(2).join(':');
+    }
+    let bookId = '0';
+    const rawBook = String(noteBookGuid || '').trim();
+    if (rawBook.startsWith('adbbook:')) {
+      const parts = rawBook.split(':');
+      if (!slot) slot = parts[1] || '';
+      const candidate = parts.slice(2).join(':');
+      bookId = candidate === 'miui-readonly' ? '0' : candidate;
+    }
+
+    const target = targets.find((t) => t.slot === slot) || targets[0];
+    if (!noteId) noteId = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    const fullGuid = `adbnote:${target.slot}:${noteId}`;
+    const fullBookGuid = bookId && bookId !== '0' ? `adbbook:${target.slot}:${bookId}` : '0';
+
+    const htmlContent = String(content || '').includes('<')
+      ? String(content || '')
+      : String(content || '')
+          .split(/\r?\n/)
+          .map((line) => `<p>${line ? line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : '<br>'}</p>`)
+          .join('');
+    const cleanTitle = String(title || '').trim() || extractNotePlainText(htmlContent).split('\n')[0]?.slice(0, 32) || '无标题笔记';
+    const previewText = extractNotePlainText(htmlContent).slice(0, 140);
+    const now = Date.now();
+
+    const idx = await this._readAdbNotesIndex(adbCtx.adbManager, target.serial);
+    const prevIdx = idx.notes.findIndex((x) => x && String(x.id) === noteId);
+    const prev = prevIdx >= 0 ? idx.notes[prevIdx] : null;
+    const shortId = noteId.slice(0, 6);
+    const safeTitle = sanitizeExportFileName(cleanTitle, 'note').slice(0, 48);
+    const mdPath = (prev && prev.mdPath) || `${ADB_NOTES_ROOT}/${safeTitle}_${shortId}.md`;
+    const storePath = (prev && prev.storePath) || `${ADB_NOTES_STORE}/${noteId}.json`;
+
+    const converted = vnoteHtmlToMarkdown(htmlContent, { title: cleanTitle, includeTitle: true });
+    const record = {
+      id: noteId,
+      bookId,
+      title: cleanTitle,
+      previewText,
+      mdPath,
+      storePath,
+      createTime: (prev && prev.createTime) || now,
+      updateTime: now,
+      isPinned: Boolean(prev && prev.isPinned),
+    };
+    const storeObj = {
+      ...record,
+      content: htmlContent,
+      plainText: extractNotePlainText(htmlContent),
+    };
+
+    await adbCtx.adbManager.writeTextFile(target.serial, storePath, JSON.stringify(storeObj), 12000);
+    await adbCtx.adbManager.writeTextFile(target.serial, mdPath, converted.markdown, 12000);
+
+    if (prevIdx >= 0) idx.notes[prevIdx] = record;
+    else idx.notes.unshift(record);
+    await this._writeAdbNotesIndex(adbCtx.adbManager, target.serial, idx);
+
+    await this.syncNotesAndBooks(adbCtx).catch(() => {});
+    const savedNote = {
+      guid: fullGuid,
+      noteBookGuid: fullBookGuid,
+      title: cleanTitle,
+      titleText: cleanTitle,
+      content: htmlContent,
+      plainText: storeObj.plainText,
+      previewText,
+      mdPath,
+      storePath,
+      createTime: record.createTime,
+      updateTime: now,
+      contentUpdateTime: now,
+      type: 1,
+      encryptType: 0,
+      isHandwrite: false,
+      isLocked: false,
+      isPinned: record.isPinned,
+      source: 'adb',
+      slot: target.slot,
+      deviceName: target.deviceName,
+    };
+    return { guid: fullGuid, note: savedNote, source: 'adb', result: { ok: true, mdPath } };
+  }
+
+  async saveNote({ guid = '', title = '', content = '', noteBookGuid = '0', encryptType = 0 } = {}, adbCtx = null) {
+    const rawGuid = String(guid || '').trim();
+    const rawBook = String(noteBookGuid || '').trim();
+    if (rawGuid.startsWith('adbcreation:') || rawGuid.startsWith('adbmiui:')) {
+      throw new Error('该笔记为只读本地快照，不可直接覆盖，请新建笔记或使用「发送到小米笔记」');
+    }
+    if (
+      rawGuid.startsWith('xmnote:') ||
+      rawBook.startsWith('xmbook:') ||
+      (!this._hasVivoAuth() && this._hasXiaomiAuth() && !rawGuid.startsWith('adbnote:') && !rawBook.startsWith('adbbook:'))
+    ) {
+      const noteId = rawGuid.startsWith('xmnote:') ? rawGuid.slice('xmnote:'.length) : '';
+      const folderId = rawBook.startsWith('xmbook:') ? rawBook.slice('xmbook:'.length) : '0';
+      const xmRes = await this.xiaomiNotesClient.saveNote({ noteId, title, html: content, folderId });
+      await this.syncNotesAndBooks(adbCtx).catch(() => {});
+      const saved = this.notes.find((n) => String(n.guid) === String(xmRes.guid)) || {
+        guid: xmRes.guid,
+        title,
+        titleText: title,
+        content,
+        noteBookGuid: folderId && folderId !== '0' ? `xmbook:${folderId}` : '0',
+        source: 'xiaomi-cloud',
+      };
+      return { guid: xmRes.guid, note: saved, source: 'xiaomi-cloud', result: xmRes };
+    }
+    const adbTargets = this._resolveAdbTargets(adbCtx);
+    if (
+      rawGuid.startsWith('adbnote:') ||
+      rawGuid.startsWith('adbmiui:') ||
+      rawBook.startsWith('adbbook:') ||
+      (!this._hasVivoAuth() && adbTargets.length > 0)
+    ) {
+      return this._saveAdbNote({ guid: rawGuid, title, content, noteBookGuid: rawBook }, adbCtx);
+    }
     const now = Date.now();
     const isNew = !guid;
     const effectiveGuid = guid ? String(guid) : crypto.randomUUID().replace(/-/g, '');
@@ -1096,17 +1770,75 @@ class VivoNotesManager extends EventEmitter {
     return { guid: effectiveGuid, note: { ...lastBuiltNoteItem, guid: effectiveGuid }, result: res };
   }
 
-  async deleteNotes(guids, { permanent = false } = {}) {
+  async deleteNotes(guids, { permanent = false } = {}, adbCtx = null) {
     const list = (Array.isArray(guids) ? guids : [guids]).map(String).filter(Boolean);
     if (!list.length) throw new Error('请选择要删除的笔记');
+    if (list.some((g) => g.startsWith('adbmiui:') || g.startsWith('adbcreation:'))) {
+      throw new Error('小米系统/小米创作只读笔记不可通过 ADB 删除，请在平板对应应用中操作');
+    }
+
+    const xmGuids = list.filter((g) => g.startsWith('xmnote:'));
+    const adbGuids = list.filter((g) => g.startsWith('adbnote:'));
+    const cloudGuids = list.filter((g) => !g.startsWith('adbnote:') && !g.startsWith('xmnote:'));
+    const adbResult = { deleted: [] };
+    const xmResult = { deleted: [] };
+
+    if (xmGuids.length) {
+      if (!this.xiaomiNotesClient) throw new Error('未初始化小米云笔记客户端');
+      for (const g of xmGuids) {
+        const id = g.slice('xmnote:'.length);
+        await this.xiaomiNotesClient.deleteNote(id, { purge: permanent });
+        xmResult.deleted.push(g);
+      }
+      this.notes = this.notes.filter((n) => !xmGuids.includes(String(n.guid)));
+    }
+
+    if (adbGuids.length) {
+      const targets = this._resolveAdbTargets(adbCtx);
+      if (!targets.length) throw new Error('未检测到已连接的 ADB 设备');
+      const bySlot = new Map();
+      for (const g of adbGuids) {
+        const parts = g.split(':');
+        const slot = parts[1] || targets[0].slot;
+        const id = parts.slice(2).join(':');
+        if (!bySlot.has(slot)) bySlot.set(slot, []);
+        bySlot.get(slot).push({ guid: g, id });
+      }
+      for (const [slot, items] of bySlot.entries()) {
+        const target = targets.find((t) => t.slot === slot) || targets[0];
+        const idx = await this._readAdbNotesIndex(adbCtx.adbManager, target.serial);
+        const delPaths = [];
+        const delIds = new Set(items.map((x) => x.id));
+        for (const it of items) {
+          const hitIdx = idx.notes.find((x) => x && String(x.id) === it.id);
+          const cached = this.notes.find((x) => String(x.guid) === it.guid);
+          const mdPath = (hitIdx && hitIdx.mdPath) || (cached && cached.mdPath) || '';
+          const storePath = (hitIdx && hitIdx.storePath) || (cached && cached.storePath) || `${ADB_NOTES_STORE}/${it.id}.json`;
+          if (mdPath) delPaths.push(mdPath);
+          if (storePath) delPaths.push(storePath);
+          adbResult.deleted.push(it.guid);
+        }
+        idx.notes = idx.notes.filter((x) => !x || !delIds.has(String(x.id)));
+        await this._writeAdbNotesIndex(adbCtx.adbManager, target.serial, idx).catch(() => {});
+        if (delPaths.length && typeof adbCtx.adbManager.deletePaths === 'function') {
+          await adbCtx.adbManager.deletePaths(target.serial, delPaths).catch(() => {});
+        }
+      }
+      this.notes = this.notes.filter((n) => !adbGuids.includes(String(n.guid)));
+    }
+
+    if (!cloudGuids.length) {
+      return xmGuids.length ? { source: 'xiaomi-cloud', xiaomi: xmResult, adb: adbResult } : { source: 'adb', ...adbResult };
+    }
+
     const attemptDelete = async () => {
       await this.fetchSyncState(0).catch(() => {});
       return this._cloudRequest(
         '/note/expunge',
         {
           lastUpdateCount: this.lastUpdateCount || 0,
-          delete: permanent ? list : [],
-          remove: permanent ? [] : list,
+          delete: permanent ? cloudGuids : [],
+          remove: permanent ? [] : cloudGuids,
         },
         { encrypt: false }
       );
@@ -1127,8 +1859,8 @@ class VivoNotesManager extends EventEmitter {
         if (usns.length) this.lastUpdateCount = Math.max(this.lastUpdateCount || 0, ...usns);
       }
     }
-    this.notes = this.notes.filter((n) => !list.includes(String(n.guid)));
-    return res;
+    this.notes = this.notes.filter((n) => !cloudGuids.includes(String(n.guid)));
+    return adbGuids.length ? { cloud: res, adb: adbResult } : res;
   }
 
   /**
@@ -1486,13 +2218,94 @@ class VivoNotesManager extends EventEmitter {
    * Call connected phone/tablet continuity action (`takePhoto`, `takeDoc`, `takeGraffiti`, `takeAlbum`, `isSupport`)
    * over 10380 WS and resolve with downloaded images / OCR text.
    */
+  async captureAdbNoteScreenshot(adbManager, serial) {
+    if (!adbManager || !serial) throw new Error('未检测到已连接的 ADB 设备');
+    const buf = await adbManager.captureScreenshotPng(serial, 15000);
+    const fileName = `screenshot_${Date.now()}.png`;
+    const mediaUrl = this._cacheMediaBuffer(buf, fileName, 'image/png');
+    const mediaId = mediaUrl.slice('/api/notes/media/'.length);
+    return {
+      action: 'takePhoto',
+      source: 'adb',
+      media: [{ mediaId, fileName, mimeType: 'image/png', url: mediaUrl }],
+      docText: '',
+    };
+  }
+
+  async cacheDeviceImageForNote(adbManager, serial, remotePath) {
+    if (!adbManager || !serial || !remotePath) throw new Error('缺少设备或图片路径');
+    const buf = await new Promise((resolve, reject) => {
+      const child = adbManager.spawnFileReadStream(serial, remotePath);
+      const chunks = [];
+      const errChunks = [];
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { child.kill(); } catch (_) {}
+        reject(new Error('读取设备图片超时'));
+      }, 25000);
+      child.stdout.on('data', (c) => chunks.push(c));
+      child.stderr.on('data', (c) => errChunks.push(c));
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const data = Buffer.concat(chunks);
+        if (code !== 0 || !data.length) {
+          reject(new Error(Buffer.concat(errChunks).toString('utf8').trim() || `读取设备图片失败 (${code})`));
+          return;
+        }
+        resolve(data);
+      });
+    });
+    const fileName = path.posix.basename(String(remotePath)) || `device_${Date.now()}.jpg`;
+    const mimeType = inferImageContentType('', buf, fileName);
+    const mediaUrl = this._cacheMediaBuffer(buf, fileName, mimeType);
+    const mediaId = mediaUrl.slice('/api/notes/media/'.length);
+    return {
+      action: 'takeAlbum',
+      source: 'adb',
+      media: [{ mediaId, fileName, mimeType, url: mediaUrl }],
+      docText: '',
+    };
+  }
+
+  async sendNoteToXiaomiNotes(adbManager, serial, { title = '', html = '', plainText = '' } = {}) {
+    if (!adbManager || !serial) throw new Error('未检测到已连接的 ADB 设备');
+    const text = String(plainText || '').trim() || vnoteHtmlToPlainText(String(html || ''), { title, includeTitle: false }).trim();
+    const cleanTitle = String(title || '').trim();
+    if (!text && !cleanTitle) throw new Error('当前笔记内容为空');
+    return adbManager.shareTextToApp(serial, {
+      packageName: 'com.miui.notes',
+      title: cleanTitle,
+      text: text || cleanTitle,
+    });
+  }
+
   triggerDeviceAction(
     connector,
     slot,
-    { action = 'takePhoto', requestCode = NOTE_ACTION_CODE.FIRE, isSave = undefined, isContinue = undefined, timeoutMs = 180000 } = {}
+    { action = 'takePhoto', requestCode = NOTE_ACTION_CODE.FIRE, isSave = undefined, isContinue = undefined, timeoutMs = 180000, adbManager = null, adbSerial = '' } = {}
   ) {
     if (!connector || connector.status !== 'connected') {
       throw new Error('请先连接支持原子笔记的手机或平板');
+    }
+    if (connector.mode === 'adb') {
+      const serial = String(adbSerial || connector.serial || '').trim();
+      if (action === 'takePhoto') {
+        return this.captureAdbNoteScreenshot(adbManager, serial);
+      }
+      if (action === 'takeAlbum') {
+        return Promise.reject(new Error('请在页面弹窗中直接选择设备相册图片'));
+      }
+      return Promise.reject(new Error(`ADB 通用模式暂不支持「${action}」，可使用「截屏插入」或「设备相册」`));
     }
     const valid = new Set(['takePhoto', 'takeDoc', 'takeGraffiti', 'takeAlbum', 'isSupport']);
     if (!valid.has(action)) {
@@ -1563,7 +2376,9 @@ class VivoNotesManager extends EventEmitter {
 
   getStatus() {
     return {
-      loggedIn: Boolean(this.accountManager && this.accountManager.getRawAccount()),
+      loggedIn: this._hasVivoAuth(),
+      xiaomiLoggedIn: this._hasXiaomiAuth(),
+      sources: this.activeSources,
       notebookCount: this.notebooks.length,
       noteCount: this.notes.length,
       lastUpdateCount: this.lastUpdateCount,
@@ -1579,7 +2394,10 @@ module.exports = {
   extractNotePlainText,
   parseZipEntries,
   compareNotesForDisplay,
+  parseMiCreationRecognizeJson,
   DEFAULT_NOTE_PUB_HEADER,
   NOTE_ACTION_CODE,
   NOTE_WS_CODE,
+  ADB_NOTES_ROOT,
+  ADB_MICREATION_ENTS,
 };

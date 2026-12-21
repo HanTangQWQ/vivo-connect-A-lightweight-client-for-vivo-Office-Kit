@@ -2,12 +2,13 @@
 
 const os = require('os');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session, desktopCapturer } = require('electron');
 const { resolveOfficialPcDeviceId } = require('../src/vivo-connector');
 const { VivoEsBridge } = require('../src/vivoes-bridge');
 const { VivoEsAuthServer } = require('../src/vivoes-auth');
 const { VivoEsServiceManager } = require('../src/service-manager');
 const { VivoAccountManager } = require('../src/vivo-account');
+const { XiaomiCloudNotesClient } = require('../src/xiaomi-notes');
 const { createAppServer, listenWithRetry } = require('../src/server');
 
 const gotLock = app.requestSingleInstanceLock();
@@ -24,6 +25,7 @@ let isQuitting = false;
 let currentAppPrefs = { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
 const mirrorWindows = new Map();
 const mirrorWindowStates = new Map();
+const topbarToMirrorWin = new WeakMap();
 const noteWindows = new Map();
 
 function computeMirrorTargetBounds({
@@ -92,6 +94,274 @@ function computeMirrorTargetBounds({
   return { x, y, width: targetW, height: targetH };
 }
 
+const MIRROR_TOPBAR_HEIGHT = 40;
+const MIRROR_NAVBAR_HEIGHT = 42;
+
+function computeMirrorOutwardBounds({
+  currentBounds,
+  workArea,
+  prevTopPx = 0,
+  prevBottomPx = 0,
+  prevTopClampShiftPx = 0,
+  prevBottomClampShiftPx = 0,
+  savedStageH = 0,
+  nextTopPx = 0,
+  nextBottomPx = 0,
+}) {
+  const stageH = (savedStageH > 0 && (prevTopPx > 0 || prevBottomPx > 0))
+    ? savedStageH
+    : Math.max(200, currentBounds.height - prevTopPx - prevBottomPx);
+  const stageY = currentBounds.y + prevTopPx - prevTopClampShiftPx + prevBottomClampShiftPx;
+  const nextH = Math.min(workArea.height, stageH + nextTopPx + nextBottomPx);
+  let idealY = stageY - nextTopPx;
+  let topClampShiftPx = 0;
+  let bottomClampShiftPx = 0;
+
+  if (idealY < workArea.y) {
+    topClampShiftPx = workArea.y - idealY;
+    idealY = workArea.y;
+  }
+  const maxY = workArea.y + workArea.height - nextH;
+  if (idealY > maxY) {
+    bottomClampShiftPx = idealY - maxY;
+    idealY = maxY;
+  }
+
+  return {
+    bounds: {
+      x: currentBounds.x,
+      y: Math.round(idealY),
+      width: currentBounds.width,
+      height: Math.round(nextH),
+    },
+    topClampShiftPx,
+    bottomClampShiftPx,
+    nextSavedStageH: (nextTopPx > 0 || nextBottomPx > 0) ? stageH : 0,
+  };
+}
+
+function notifyMirrorInteracting(win, state, reason = '') {
+  if (!win || win.isDestroyed() || !state) return;
+  const interacting = Boolean(state.isResizing || state.isMoving || state.isTopbarDragging);
+  if (interacting === Boolean(state.lastInteractingSent)) return;
+  state.lastInteractingSent = interacting;
+  try {
+    win.webContents.send('mirror-window-interacting', { interacting, reason });
+  } catch (_) {}
+}
+
+function stopDetachedTopbarDrag(win, state) {
+  if (!state) return;
+  if (state.topbarDragTimer) {
+    clearInterval(state.topbarDragTimer);
+    state.topbarDragTimer = null;
+  }
+  const wasDragging = Boolean(state.isTopbarDragging);
+  state.isTopbarDragging = false;
+  state.topbarDragOrigin = null;
+  if (wasDragging) {
+    state.syncingBounds = false;
+    notifyMirrorInteracting(win, state, 'topbar-drag-end');
+  }
+}
+
+function positionMirrorTopbarWindow(win, state) {
+  if (!win || win.isDestroyed() || !state || !state.topbarWin || state.topbarWin.isDestroyed()) return;
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const tbY = Math.max(wa.y, b.y - MIRROR_TOPBAR_HEIGHT);
+  state.topbarWin.setBounds({
+    x: b.x,
+    y: tbY,
+    width: b.width,
+    height: MIRROR_TOPBAR_HEIGHT,
+  }, false);
+  const pinned = win.isAlwaysOnTop();
+  if (state.topbarWin.isAlwaysOnTop() !== pinned) {
+    state.topbarWin.setAlwaysOnTop(pinned, pinned ? 'floating' : 'normal');
+  }
+}
+
+function ensureMirrorTopbarWindow(win, state) {
+  if (!win || win.isDestroyed() || !state) return null;
+  if (state.topbarWin && !state.topbarWin.isDestroyed()) return state.topbarWin;
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const tbY = Math.max(wa.y, b.y - MIRROR_TOPBAR_HEIGHT);
+  const pinned = win.isAlwaysOnTop();
+  const tbWin = new BrowserWindow({
+    width: b.width,
+    height: MIRROR_TOPBAR_HEIGHT,
+    x: b.x,
+    y: tbY,
+    parent: win,
+    frame: false,
+    transparent: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    hasShadow: false,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'mirror-topbar-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  if (pinned) tbWin.setAlwaysOnTop(true, 'floating');
+  state.topbarWin = tbWin;
+  topbarToMirrorWin.set(tbWin, win);
+  tbWin.webContents.on('did-finish-load', () => {
+    if (tbWin.isDestroyed()) return;
+    if (state.lastTopbarState) {
+      tbWin.webContents.send('mirror-topbar-state', state.lastTopbarState);
+    }
+    tbWin.webContents.send('mirror-topbar-visible', Boolean(state.topbarExpanded));
+  });
+  tbWin.on('blur', () => {
+    stopDetachedTopbarDrag(win, state);
+  });
+  tbWin.on('closed', () => {
+    stopDetachedTopbarDrag(win, state);
+    if (state.topbarWin === tbWin) state.topbarWin = null;
+  });
+  tbWin.loadURL(`http://127.0.0.1:${serverPort}/mirror-topbar.html`);
+  return tbWin;
+}
+
+function destroyMirrorTopbarWindow(state) {
+  if (!state) return;
+  if (state.topbarDragTimer) {
+    clearInterval(state.topbarDragTimer);
+    state.topbarDragTimer = null;
+  }
+  state.isTopbarDragging = false;
+  state.topbarDragOrigin = null;
+  if (state.topbarHideTimer) {
+    clearTimeout(state.topbarHideTimer);
+    state.topbarHideTimer = null;
+  }
+  const tbWin = state.topbarWin;
+  state.topbarWin = null;
+  state.topbarExpanded = false;
+  if (tbWin && !tbWin.isDestroyed()) {
+    try { tbWin.destroy(); } catch (_) {}
+  }
+}
+
+function setMirrorTopbarVisible(win, state, visible, { immediate = false } = {}) {
+  if (!win || win.isDestroyed() || !state) return;
+  if (visible && (win.isMaximized() || win.isFullScreen() || win.isMinimized())) return;
+  if (visible) {
+    if (state.topbarHideTimer) {
+      clearTimeout(state.topbarHideTimer);
+      state.topbarHideTimer = null;
+    }
+    const tbWin = ensureMirrorTopbarWindow(win, state);
+    if (!tbWin || tbWin.isDestroyed()) return;
+    positionMirrorTopbarWindow(win, state);
+    state.topbarExpanded = true;
+    if (!tbWin.isVisible()) {
+      tbWin.showInactive();
+    }
+    tbWin.webContents.send('mirror-topbar-visible', true);
+    return;
+  }
+  state.topbarExpanded = false;
+  if (!state.topbarWin || state.topbarWin.isDestroyed()) return;
+  if (state.topbarHideTimer) {
+    clearTimeout(state.topbarHideTimer);
+    state.topbarHideTimer = null;
+  }
+  state.topbarWin.webContents.send('mirror-topbar-visible', false);
+  if (immediate) {
+    if (state.topbarWin.isVisible()) state.topbarWin.hide();
+    return;
+  }
+  state.topbarHideTimer = setTimeout(() => {
+    state.topbarHideTimer = null;
+    if (!state.topbarExpanded && state.topbarWin && !state.topbarWin.isDestroyed() && state.topbarWin.isVisible()) {
+      state.topbarWin.hide();
+    }
+  }, 130);
+}
+
+function applyMirrorOutwardExpand(win, state, { top = false, bottom = false } = {}) {
+  if (!win || win.isDestroyed() || !state) {
+    return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false };
+  }
+  if (win.isMaximized() || win.isFullScreen()) {
+    setMirrorTopbarVisible(win, state, false, { immediate: true });
+    state.expandedTopPx = 0;
+    state.expandedBottomPx = 0;
+    state.topClampShiftPx = 0;
+    state.bottomClampShiftPx = 0;
+    state.savedStageH = 0;
+    return { topPx: 0, bottomPx: 0, overlayFallback: true, detachedTopbar: false };
+  }
+
+  if (state.isResizing || state.isMoving || state.isTopbarDragging) {
+    return {
+      topPx: 0,
+      bottomPx: state.expandedBottomPx || 0,
+      overlayFallback: false,
+      detachedTopbar: Boolean(state.watchTopbar),
+    };
+  }
+
+  // Topbar uses detached companion BrowserWindow — mirrorWin NEVER moves or resizes for topbar (physically 0px jitter!)
+  if (state.watchTopbar) {
+    setMirrorTopbarVisible(win, state, Boolean(top));
+  } else if (state.topbarExpanded || (state.topbarWin && !state.topbarWin.isDestroyed() && state.topbarWin.isVisible())) {
+    setMirrorTopbarVisible(win, state, false);
+  }
+
+  const nextTopPx = 0;
+  const nextBottomPx = state.watchNavbar && Boolean(bottom) ? MIRROR_NAVBAR_HEIGHT : 0;
+  if (nextTopPx === (state.expandedTopPx || 0) && nextBottomPx === (state.expandedBottomPx || 0)) {
+    return { topPx: 0, bottomPx: nextBottomPx, overlayFallback: false, detachedTopbar: Boolean(state.watchTopbar) };
+  }
+
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const res = computeMirrorOutwardBounds({
+    currentBounds: b,
+    workArea: wa,
+    prevTopPx: state.expandedTopPx || 0,
+    prevBottomPx: state.expandedBottomPx || 0,
+    prevTopClampShiftPx: state.topClampShiftPx || 0,
+    prevBottomClampShiftPx: state.bottomClampShiftPx || 0,
+    savedStageH: state.savedStageH || 0,
+    nextTopPx,
+    nextBottomPx,
+  });
+
+  state.syncingBounds = true;
+  if (state.resizeSnapTimer) {
+    clearTimeout(state.resizeSnapTimer);
+    state.resizeSnapTimer = null;
+  }
+  try {
+    if (typeof win.setAspectRatio === 'function') win.setAspectRatio(0);
+    win.setBounds(res.bounds, false);
+    if (nextTopPx === 0 && nextBottomPx === 0 && typeof win.setAspectRatio === 'function') {
+      win.setAspectRatio(res.bounds.width / Math.max(1, res.bounds.height));
+    }
+  } finally {
+    state.expandedTopPx = nextTopPx;
+    state.expandedBottomPx = nextBottomPx;
+    state.topClampShiftPx = res.topClampShiftPx;
+    state.bottomClampShiftPx = res.bottomClampShiftPx;
+    state.savedStageH = res.nextSavedStageH;
+    setTimeout(() => {
+      state.syncingBounds = false;
+    }, 80);
+  }
+  return { topPx: 0, bottomPx: nextBottomPx, overlayFallback: false, detachedTopbar: Boolean(state.watchTopbar) };
+}
+
 function applyMirrorAspectBounds(win, state, { resizeWindow = true, preferredLongSide = 0 } = {}) {
   if (!win || win.isDestroyed() || !state) return false;
   if (win.isMaximized() || win.isFullScreen()) return false;
@@ -100,11 +370,12 @@ function applyMirrorAspectBounds(win, state, { resizeWindow = true, preferredLon
   const ratio = Math.max(0.35, Math.min(2.8, state.contentRatio || (state.isPad ? 16 / 10 : 9 / 20)));
   const isLandscape = ratio > 1.05;
   const desiredLong = preferredLongSide || (isLandscape ? state.lastLandscapeLong : state.lastPortraitLong);
+  const effectiveChromeHeight = (state.chromeHeight || 0) + (state.expandedTopPx || 0) + (state.expandedBottomPx || 0);
   const next = computeMirrorTargetBounds({
     currentBounds: b,
     workArea: wa,
     contentRatio: ratio,
-    chromeHeight: state.chromeHeight,
+    chromeHeight: effectiveChromeHeight,
     preferredLongSide: desiredLong,
   });
 
@@ -142,9 +413,10 @@ function startMirrorHoverWatch(win, state) {
   if (!win || win.isDestroyed() || !state) return;
   if (!state.watchTopbar && !state.watchNavbar) {
     stopMirrorHoverWatch(state);
-    if (state.lastInTop || state.lastInBottom) {
+    if (state.lastInTop || state.lastInBottom || state.lastInside) {
       state.lastInTop = false;
       state.lastInBottom = false;
+      state.lastInside = false;
       if (!win.isDestroyed()) {
         win.webContents.send('mirror-hover-zone', { inTop: false, inBottom: false, inside: false });
       }
@@ -160,18 +432,40 @@ function startMirrorHoverWatch(win, state) {
     let inTop = false;
     let inBottom = false;
     let inside = false;
-    if (win.isVisible() && !win.isMinimized()) {
+    if (state.isTopbarDragging) {
+      inTop = true;
+      inBottom = false;
+      inside = true;
+    } else if (state.isResizing || state.isMoving || state.isCanvasDragging) {
+      return;
+    } else if (win.isVisible() && !win.isMinimized()) {
+      const CORNER_GUARD_PX = 20;
+      const TOP_RESIZE_INSET_PX = 4;
       const pt = screen.getCursorScreenPoint();
       const b = win.getBounds();
-      inside = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
-      const topThresh = state.lastInTop ? 48 : 42;
-      const botThresh = state.lastInBottom ? 50 : 44;
-      inTop = state.watchTopbar && inside && (pt.y - b.y) <= topThresh;
-      inBottom = state.watchNavbar && inside && (b.y + b.height - pt.y) <= botThresh;
+      const stageTop = b.y + (state.expandedTopPx || 0);
+      const stageBottom = b.y + b.height - (state.expandedBottomPx || 0);
+      const inX = pt.x >= b.x && pt.x <= b.x + b.width;
+      const inInnerX = pt.x >= b.x + CORNER_GUARD_PX && pt.x <= b.x + b.width - CORNER_GUARD_PX;
+      let inTopbarWin = false;
+      if (state.topbarExpanded && state.topbarWin && !state.topbarWin.isDestroyed() && state.topbarWin.isVisible()) {
+        const tb = state.topbarWin.getBounds();
+        inTopbarWin = pt.x >= tb.x && pt.x <= tb.x + tb.width && pt.y >= tb.y && pt.y <= tb.y + tb.height;
+      }
+      inside = (inX && pt.y >= b.y && pt.y <= b.y + b.height) || inTopbarWin;
+      const inMirrorTopEdge = (state.topbarExpanded || (state.expandedTopPx || 0) > 0)
+        ? (inX && pt.y >= b.y && pt.y <= stageTop + 20)
+        : (inInnerX && pt.y >= stageTop + TOP_RESIZE_INSET_PX && pt.y <= stageTop + 16);
+      const botZone = (state.expandedBottomPx || 0) > 0
+        ? (inX && pt.y >= stageBottom - 20 && pt.y <= b.y + b.height)
+        : (inInnerX && pt.y >= stageBottom - 16 && pt.y <= stageBottom - TOP_RESIZE_INSET_PX);
+      inTop = state.watchTopbar && (inTopbarWin || inMirrorTopEdge);
+      inBottom = state.watchNavbar && botZone;
     }
-    if (inTop !== state.lastInTop || inBottom !== state.lastInBottom) {
+    if (inTop !== state.lastInTop || inBottom !== state.lastInBottom || inside !== state.lastInside) {
       state.lastInTop = inTop;
       state.lastInBottom = inBottom;
+      state.lastInside = inside;
       win.webContents.send('mirror-hover-zone', { inTop, inBottom, inside });
     }
   }, 40);
@@ -263,6 +557,25 @@ function openMirrorWindow({
     hoverTimer: null,
     lastInTop: false,
     lastInBottom: false,
+    lastInside: false,
+    expandedTopPx: 0,
+    expandedBottomPx: 0,
+    topClampShiftPx: 0,
+    bottomClampShiftPx: 0,
+    savedStageH: 0,
+    topbarWin: null,
+    topbarExpanded: false,
+    topbarHideTimer: null,
+    lastTopbarState: null,
+    isResizing: false,
+    resizeEndTimer: null,
+    isMoving: false,
+    moveEndTimer: null,
+    isTopbarDragging: false,
+    topbarDragTimer: null,
+    topbarDragOrigin: null,
+    isCanvasDragging: false,
+    lastInteractingSent: false,
     syncingBounds: false,
     resizeSnapTimer: null,
   };
@@ -271,15 +584,87 @@ function openMirrorWindow({
     win.setAspectRatio(initW / initH);
   }
 
-  win.on('resized', () => {
+  const markResizing = () => {
     if (mState.syncingBounds || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+    mState.isResizing = true;
+    setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    notifyMirrorInteracting(win, mState, 'resize');
+    if (mState.resizeEndTimer) clearTimeout(mState.resizeEndTimer);
+    mState.resizeEndTimer = setTimeout(() => {
+      mState.resizeEndTimer = null;
+      mState.isResizing = false;
+      notifyMirrorInteracting(win, mState, 'resize-end');
+    }, 220);
+  };
+
+  const markMoving = () => {
+    if (mState.syncingBounds || mState.isTopbarDragging || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+    mState.isMoving = true;
+    setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    notifyMirrorInteracting(win, mState, 'move');
+    if (mState.moveEndTimer) clearTimeout(mState.moveEndTimer);
+    mState.moveEndTimer = setTimeout(() => {
+      mState.moveEndTimer = null;
+      mState.isMoving = false;
+      notifyMirrorInteracting(win, mState, 'move-end');
+    }, 220);
+  };
+
+  const notifyMaximized = () => {
+    if (win.isDestroyed()) return;
+    try {
+      win.webContents.send('mirror-window-maximized', win.isMaximized() || win.isFullScreen());
+    } catch (_) {}
+  };
+
+  win.on('will-resize', markResizing);
+  win.on('resize', markResizing);
+  win.on('will-move', markMoving);
+  win.on('move', markMoving);
+  win.on('moved', () => {
+    if (mState.moveEndTimer) {
+      clearTimeout(mState.moveEndTimer);
+      mState.moveEndTimer = null;
+    }
+    mState.isMoving = false;
+    notifyMirrorInteracting(win, mState, 'moved');
+    if (!mState.syncingBounds) {
+      mState.topClampShiftPx = 0;
+      mState.bottomClampShiftPx = 0;
+      if (mState.topbarWin && !mState.topbarWin.isDestroyed() && mState.topbarWin.isVisible()) {
+        positionMirrorTopbarWindow(win, mState);
+      }
+    }
+  });
+  win.on('minimize', () => setMirrorTopbarVisible(win, mState, false, { immediate: true }));
+  win.on('hide', () => setMirrorTopbarVisible(win, mState, false, { immediate: true }));
+  win.on('maximize', () => {
+    setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    notifyMaximized();
+  });
+  win.on('unmaximize', notifyMaximized);
+  win.on('enter-full-screen', () => {
+    setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    notifyMaximized();
+  });
+  win.on('leave-full-screen', notifyMaximized);
+
+  win.on('resized', () => {
+    if (mState.topbarWin && !mState.topbarWin.isDestroyed() && mState.topbarWin.isVisible()) {
+      positionMirrorTopbarWindow(win, mState);
+    }
+    if (mState.syncingBounds || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+    mState.savedStageH = 0;
+    mState.topClampShiftPx = 0;
+    mState.bottomClampShiftPx = 0;
     if (mState.resizeSnapTimer) clearTimeout(mState.resizeSnapTimer);
     mState.resizeSnapTimer = setTimeout(() => {
       mState.resizeSnapTimer = null;
       if (mState.syncingBounds || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
       const b = win.getBounds();
       const wa = screen.getDisplayMatching(b).workArea;
-      const stageH = Math.max(200, b.height - mState.chromeHeight);
+      const effectiveChromeHeight = (mState.chromeHeight || 0) + (mState.expandedTopPx || 0) + (mState.expandedBottomPx || 0);
+      const stageH = Math.max(200, b.height - effectiveChromeHeight);
       const exactW = Math.round(stageH * mState.contentRatio);
       const isLandscape = mState.contentRatio > 1.05;
       const chosenLong = Math.max(exactW, stageH);
@@ -290,7 +675,7 @@ function openMirrorWindow({
           currentBounds: b,
           workArea: wa,
           contentRatio: mState.contentRatio,
-          chromeHeight: mState.chromeHeight,
+          chromeHeight: effectiveChromeHeight,
           preferredLongSide: chosenLong,
         });
         mState.syncingBounds = true;
@@ -313,6 +698,16 @@ function openMirrorWindow({
 
   mirrorWindows.set(effectiveSlot, win);
   win.on('closed', () => {
+    stopDetachedTopbarDrag(win, mState);
+    if (mState.resizeEndTimer) {
+      clearTimeout(mState.resizeEndTimer);
+      mState.resizeEndTimer = null;
+    }
+    if (mState.moveEndTimer) {
+      clearTimeout(mState.moveEndTimer);
+      mState.moveEndTimer = null;
+    }
+    destroyMirrorTopbarWindow(mState);
     stopMirrorHoverWatch(mState);
     if (mState.resizeSnapTimer) {
       clearTimeout(mState.resizeSnapTimer);
@@ -472,6 +867,97 @@ function openVivoLoginWindow(parentWin, accountManager) {
   });
 }
 
+/**
+ * Open Xiaomi Cloud Notes (`i.mi.com/note/h5`) login window and persist session cookies once authenticated.
+ * @param {BrowserWindow|null} parentWin
+ * @param {XiaomiCloudNotesClient} xiaomiNotesClient
+ */
+function openXiaomiLoginWindow(parentWin, xiaomiNotesClient) {
+  return new Promise(async (resolve, reject) => {
+    let settled = false;
+    let pollTimer = null;
+    const partition = 'persist:xiaomi-login';
+    const loginWin = new BrowserWindow({
+      width: 980,
+      height: 720,
+      parent: parentWin || undefined,
+      modal: Boolean(parentWin),
+      autoHideMenuBar: true,
+      backgroundColor: '#111827',
+      title: '登录小米云笔记 (i.mi.com)',
+      webPreferences: {
+        partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+
+    const stopTimer = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const tryCaptureSession = async () => {
+      if (settled || loginWin.isDestroyed()) return;
+      let curUrl = '';
+      try {
+        curUrl = loginWin.webContents.getURL() || '';
+      } catch (_) {
+        return;
+      }
+      if (!curUrl || !/^https:\/\/([^/]*\.)?i\.mi\.com\b/i.test(curUrl)) return;
+      try {
+        const ses = loginWin.webContents.session;
+        const cookies = await ses.cookies.get({});
+        const miCookies = cookies.filter((c) => c && /(^|\.)i\.mi\.com$/i.test(String(c.domain || '').replace(/^\./, '')));
+        const cookieMap = {};
+        for (const c of miCookies) {
+          if (c.name && c.value !== undefined) cookieMap[c.name] = c.value;
+        }
+        if (!cookieMap.serviceToken || (!cookieMap.userId && !cookieMap.cUserId)) return;
+        const origin = new URL(curUrl).origin;
+        settled = true;
+        stopTimer();
+        xiaomiNotesClient.setSession({
+          origin,
+          cookies: cookieMap,
+          serviceToken: cookieMap.serviceToken,
+          userId: cookieMap.userId || '',
+          cUserId: cookieMap.cUserId || '',
+          ph: cookieMap['i.mi.com_ph'] || '',
+        });
+        await xiaomiNotesClient.verifySession();
+        const pub = xiaomiNotesClient.getPublicAccount();
+        if (!loginWin.isDestroyed()) loginWin.close();
+        resolve(pub);
+      } catch (err) {
+        if (settled) {
+          xiaomiNotesClient.clearSession();
+          if (!loginWin.isDestroyed()) loginWin.close();
+          reject(err);
+        }
+      }
+    };
+
+    loginWin.webContents.on('did-finish-load', tryCaptureSession);
+    loginWin.webContents.on('did-navigate', tryCaptureSession);
+    loginWin.webContents.on('did-navigate-in-page', tryCaptureSession);
+    pollTimer = setInterval(tryCaptureSession, 1500);
+
+    loginWin.on('closed', () => {
+      stopTimer();
+      if (!settled) {
+        settled = true;
+        reject(new Error('已取消登录小米云笔记'));
+      }
+    });
+
+    loginWin.loadURL('https://i.mi.com/note/h5');
+  });
+}
+
 ipcMain.on('win-ctl', (event, action) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
@@ -492,6 +978,10 @@ ipcMain.handle('mirror-set-always-on-top', (event, enabled) => {
   if (!win || win.isDestroyed()) return false;
   const flag = Boolean(enabled);
   win.setAlwaysOnTop(flag, flag ? 'floating' : 'normal');
+  const state = mirrorWindowStates.get(win);
+  if (state && state.topbarWin && !state.topbarWin.isDestroyed()) {
+    state.topbarWin.setAlwaysOnTop(flag, flag ? 'floating' : 'normal');
+  }
   win.webContents.send('mirror-always-on-top', flag);
   return flag;
 });
@@ -543,14 +1033,165 @@ ipcMain.handle('mirror-adapt-orientation', (event, { mode = 'default', contentWi
   return { width: next.width, height: next.height };
 });
 
-ipcMain.on('mirror-set-auto-hide-watch', (event, { topbar = false, navbar = false } = {}) => {
+ipcMain.on('mirror-set-auto-hide-watch', (event, { topbar = false, navbar = false, keepTopExpanded = false, keepBottomExpanded = false } = {}) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
   const state = mirrorWindowStates.get(win);
   if (!state) return;
+  const prevWatchTop = Boolean(state.watchTopbar);
+  const prevWatchBottom = Boolean(state.watchNavbar);
   state.watchTopbar = Boolean(topbar);
   state.watchNavbar = Boolean(navbar);
+
+  if (prevWatchTop && !state.watchTopbar) {
+    setMirrorTopbarVisible(win, state, false);
+    state.expandedTopPx = 0;
+    state.topClampShiftPx = 0;
+    state.savedStageH = 0;
+  } else if (state.watchTopbar && !win.isMaximized() && !win.isFullScreen()) {
+    ensureMirrorTopbarWindow(win, state);
+    if (keepTopExpanded) {
+      setMirrorTopbarVisible(win, state, true);
+    }
+  }
+
+  if (prevWatchBottom && !state.watchNavbar && (state.expandedBottomPx || 0) > 0) {
+    state.expandedBottomPx = 0;
+    state.bottomClampShiftPx = 0;
+    state.savedStageH = 0;
+  } else if (!prevWatchBottom && state.watchNavbar && keepBottomExpanded) {
+    state.expandedBottomPx = MIRROR_NAVBAR_HEIGHT;
+  }
+
   startMirrorHoverWatch(win, state);
+});
+
+ipcMain.handle('mirror-set-auto-hide-expand', (event, { top = false, bottom = false } = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false };
+  const state = mirrorWindowStates.get(win);
+  if (!state) return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false };
+  return applyMirrorOutwardExpand(win, state, { top, bottom });
+});
+
+ipcMain.on('mirror-topbar-sync', (event, payload) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return;
+  const state = mirrorWindowStates.get(win);
+  if (!state) return;
+  state.lastTopbarState = payload && typeof payload === 'object' ? payload : null;
+  if (state.topbarWin && !state.topbarWin.isDestroyed()) {
+    state.topbarWin.webContents.send('mirror-topbar-state', state.lastTopbarState);
+  }
+});
+
+ipcMain.on('mirror-topbar-action', (event, action) => {
+  const tbWin = BrowserWindow.fromWebContents(event.sender);
+  if (!tbWin || tbWin.isDestroyed()) return;
+  const win = topbarToMirrorWin.get(tbWin);
+  if (!win || win.isDestroyed()) return;
+  const act = String(action || '');
+  if (act === 'minimize') {
+    win.minimize();
+    return;
+  }
+  if (act === 'toggle-maximize') {
+    win.isMaximized() ? win.unmaximize() : win.maximize();
+    return;
+  }
+  if (act === 'close') {
+    win.close();
+    return;
+  }
+  if (act === 'toggle-more' || act === 'toggle-app-win') {
+    win.focus();
+  }
+  win.webContents.send('mirror-topbar-action', act);
+});
+
+ipcMain.on('mirror-canvas-dragging', (event, dragging) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return;
+  const state = mirrorWindowStates.get(win);
+  if (!state) return;
+  state.isCanvasDragging = Boolean(dragging);
+});
+
+ipcMain.on('mirror-topbar-drag-start', (event) => {
+  const tbWin = BrowserWindow.fromWebContents(event.sender);
+  if (!tbWin || tbWin.isDestroyed()) return;
+  const win = topbarToMirrorWin.get(tbWin);
+  if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+  const state = mirrorWindowStates.get(win);
+  if (!state) return;
+  stopDetachedTopbarDrag(win, state);
+  const startCursor = screen.getCursorScreenPoint();
+  const startWinBounds = win.getBounds();
+  state.isTopbarDragging = true;
+  state.topbarDragOrigin = { startCursor, startWinBounds };
+  notifyMirrorInteracting(win, state, 'topbar-drag-start');
+
+  state.topbarDragTimer = setInterval(() => {
+    if (!state.isTopbarDragging || win.isDestroyed() || tbWin.isDestroyed()) {
+      stopDetachedTopbarDrag(win, state);
+      return;
+    }
+    const cur = screen.getCursorScreenPoint();
+    const dx = cur.x - startCursor.x;
+    const dy = cur.y - startCursor.y;
+    const nextX = startWinBounds.x + dx;
+    const rawNextY = startWinBounds.y + dy;
+    const wa = screen.getDisplayNearestPoint(cur).workArea;
+    const nextY = Math.max(wa.y + MIRROR_TOPBAR_HEIGHT, rawNextY);
+    const curBounds = win.getBounds();
+    if (curBounds.x === nextX && curBounds.y === nextY) return;
+    state.syncingBounds = true;
+    try {
+      win.setBounds({ x: nextX, y: nextY, width: curBounds.width, height: curBounds.height }, false);
+      state.topClampShiftPx = 0;
+      state.bottomClampShiftPx = 0;
+      positionMirrorTopbarWindow(win, state);
+    } catch (_) {
+      stopDetachedTopbarDrag(win, state);
+    }
+  }, 16);
+});
+
+ipcMain.on('mirror-topbar-drag-end', (event) => {
+  const tbWin = BrowserWindow.fromWebContents(event.sender);
+  if (!tbWin || tbWin.isDestroyed()) return;
+  const win = topbarToMirrorWin.get(tbWin);
+  if (!win || win.isDestroyed()) return;
+  const state = mirrorWindowStates.get(win);
+  if (!state) return;
+  stopDetachedTopbarDrag(win, state);
+});
+
+ipcMain.on('mirror-topbar-drag', (event, { dx = 0, dy = 0 } = {}) => {
+  const tbWin = BrowserWindow.fromWebContents(event.sender);
+  if (!tbWin || tbWin.isDestroyed()) return;
+  const win = topbarToMirrorWin.get(tbWin);
+  if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+  const state = mirrorWindowStates.get(win);
+  const ddx = Math.round(Number(dx) || 0);
+  const ddy = Math.round(Number(dy) || 0);
+  if (ddx === 0 && ddy === 0) return;
+  const b = win.getBounds();
+  const nextX = b.x + ddx;
+  const nextY = b.y + ddy;
+  if (state) state.syncingBounds = true;
+  try {
+    win.setBounds({ x: nextX, y: nextY, width: b.width, height: b.height }, false);
+    if (state) {
+      state.topClampShiftPx = 0;
+      state.bottomClampShiftPx = 0;
+      positionMirrorTopbarWindow(win, state);
+    }
+  } finally {
+    if (state) {
+      setTimeout(() => { state.syncingBounds = false; }, 16);
+    }
+  }
 });
 
 ipcMain.handle('vivo-login-device-info', () => ({
@@ -643,12 +1284,38 @@ ipcMain.handle('shell-open-external', async (_event, url) => {
   return true;
 });
 
+ipcMain.handle('ext-get-capture-sources', async () => {
+  const displays = screen.getAllDisplays().map((d, idx) => ({
+    id: String(d.id),
+    label: d.label || `显示器 ${idx + 1}`,
+    bounds: d.bounds,
+    size: d.size,
+    scaleFactor: d.scaleFactor || 1,
+    primary: Boolean(screen.getPrimaryDisplay().id === d.id),
+  }));
+  const rawSources = await desktopCapturer.getSources({
+    types: ['screen', 'window'],
+    thumbnailSize: { width: 240, height: 150 },
+  });
+  const sources = rawSources.map((s) => ({
+    id: s.id,
+    name: s.name,
+    displayId: s.display_id || '',
+    kind: String(s.id || '').startsWith('screen:') ? 'screen' : 'window',
+    thumbnail: s.thumbnail ? s.thumbnail.toDataURL() : '',
+  }));
+  return { displays, sources };
+});
+
 app.whenReady().then(async () => {
   await vivoesAuthServer.start();
   await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
 
   const accountManager = new VivoAccountManager({
     storePath: path.join(app.getPath('userData'), 'account.json'),
+  });
+  const xiaomiNotesClient = new XiaomiCloudNotesClient({
+    storePath: path.join(app.getPath('userData'), 'xiaomi-account.json'),
   });
 
   await serviceManager.ensureRunning(vivoesBridge, {
@@ -659,10 +1326,12 @@ app.whenReady().then(async () => {
   const appServer = createAppServer({
     callbackPort: 9199,
     accountManager,
+    xiaomiNotesClient,
     serviceManager,
     vivoesBridge,
     vivoesAuthServer,
     appPrefsPath: path.join(app.getPath('userData'), 'app-prefs.json'),
+    savedDevicesPath: path.join(app.getPath('userData'), 'saved-devices.json'),
     onAppPrefsChanged: (nextPrefs) => {
       currentAppPrefs = nextPrefs || { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
     },
@@ -699,6 +1368,7 @@ app.whenReady().then(async () => {
       },
     },
     onOpenLoginWindow: () => openVivoLoginWindow(mainWindow, accountManager),
+    onOpenXiaomiLoginWindow: () => openXiaomiLoginWindow(mainWindow, xiaomiNotesClient),
     onOpenMirrorWindow: (opts) => openMirrorWindow(opts),
     onCloseMirrorWindow: (slot) => closeMirrorWindow(slot),
     onSaveFileDialog: async (defaultPath) => {

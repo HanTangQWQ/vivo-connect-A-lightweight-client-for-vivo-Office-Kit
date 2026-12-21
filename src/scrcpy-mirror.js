@@ -22,6 +22,43 @@ const PACKET_FLAG_CONFIG = 1n << 62n;
 const PACKET_FLAG_KEY_FRAME = 1n << 61n;
 
 /**
+ * Classify scrcpy stdout/stderr lines into user-actionable multi-brand diagnostics.
+ * @param {string} output
+ * @param {string} [brand]
+ * @returns {{ code: string, message: string }|null}
+ */
+function classifyScrcpyError(output = '', brand = '') {
+  const text = String(output || '');
+  if (!text) return null;
+  const b = String(brand || '').trim().toLowerCase();
+  if (/INJECT_EVENTS|SecurityException[^\n]*inject|Permission denial:\s*injectInputEvent/i.test(text)) {
+    if (b === 'xiaomi' || b === 'redmi' || b === 'poco') {
+      return {
+        code: 'INJECT_EVENTS',
+        message: '检测到小米/Redmi 触控反控权限受限：请在手机「开发者选项」中开启「USB 调试（安全设置）」后重新投屏',
+      };
+    }
+    if (b === 'oppo' || b === 'oneplus' || b === 'realme') {
+      return {
+        code: 'INJECT_EVENTS',
+        message: '检测到 OPPO/一加/realme 权限受限：请在「开发者选项」中开启「禁止权限监控」后重新投屏',
+      };
+    }
+    return {
+      code: 'INJECT_EVENTS',
+      message: '设备拒绝触控反控权限 (INJECT_EVENTS)，请在「开发者选项」中开启允许 USB 调试安全控制 / 模拟点击',
+    };
+  }
+  if (/MediaCodec|Encoder[^\n]*(?:error|fail|exception)|createVirtualDisplay/i.test(text)) {
+    return {
+      code: 'ENCODER',
+      message: '设备编码器或虚拟显示初始化异常，可尝试在投屏菜单中降低画质或帧率',
+    };
+  }
+  return null;
+}
+
+/**
  * Locate bundled scrcpy-server.jar (env override -> packaged resources/adb -> vendor/adb).
  * @returns {string|null}
  */
@@ -144,37 +181,157 @@ function parseScrcpyAppList(stdout = '') {
   return apps;
 }
 
+const SCRCPY_LIST_DEVICE_JAR_PATH = '/data/local/tmp/scrcpy-list-server.jar';
+
 function parseAdbForegroundPackage(dumpsysOut = '') {
   const text = String(dumpsysOut || '');
+  if (!text) return '';
   const patterns = [
     /topResumedActivity=ActivityRecord\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
     /mResumedActivity:\s*ActivityRecord\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
+    /Resumed:\s*ActivityRecord\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
     /mCurrentFocus=Window\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
     /mFocusedApp=ActivityRecord\{[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//i,
   ];
-  for (const re of patterns) {
-    const m = text.match(re);
-    if (m && m[1]) return m[1];
+  const matchIn = (str) => {
+    for (const re of patterns) {
+      const m = str.match(re);
+      if (m && m[1]) return m[1];
+    }
+    return '';
+  };
+  const d0Match = /(?:^|\r?\n)\s*Display #0\b/.exec(text);
+  if (d0Match) {
+    const after = text.slice(d0Match.index + d0Match[0].length);
+    const nextHdr = /\r?\n\s{0,2}(?:Display #\d+\b|Display:\s*mDisplayId=|ResumedActivity:|topDisplayFocusedRootTask=|mLastPausedActivity:|mFocusedApp=|Global configuration:|ACTIVITY MANAGER)/i.exec(after);
+    const d0Section = nextHdr ? after.slice(0, nextHdr.index) : after;
+    const hit0 = matchIn(d0Section);
+    if (hit0) return hit0;
   }
-  return '';
+  return matchIn(text);
+}
+
+function parseScrcpyVirtualDisplayIdsAll(dumpsysDisplayOut = '') {
+  const ids = [];
+  const text = String(dumpsysDisplayOut || '');
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
+    const m = line.match(/\bmDisplayId=(\d+)\b/);
+    if (m) {
+      const id = Number(m[1]);
+      if (id > 0 && !ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function parseScrcpyNewDisplayIdFromLog(text = '') {
+  const m = String(text || '').match(/New display:[^\r\n]*\(id=(\d+)\)/i);
+  if (!m) return null;
+  const id = Number(m[1]);
+  return Number.isFinite(id) && id > 0 ? id : null;
+}
+
+function parseScrcpyVirtualDisplayId(dumpsysDisplayOut = '', prevIds = new Set()) {
+  const text = String(dumpsysDisplayOut || '');
+  if (!text) return null;
+  const isKnown = (id) => Boolean(prevIds && typeof prevIds.has === 'function' && prevIds.has(id));
+  // Android 14-17: DisplayInfo{"scrcpy", displayId 16, ...} — MUST skip prevIds so main mirror's display is ignored!
+  for (const m of text.matchAll(/DisplayInfo\{"[^"]*scrcpy[^"]*"[^}]*\bdisplayId\s+(\d+)\b/gi)) {
+    const id = Number(m[1]);
+    if (id > 0 && !isKnown(id)) return id;
+  }
+  // Logical Display / Display Id=N followed by scrcpy metadata
+  for (const m of text.matchAll(/(?:Display Id=|mDisplayId=)(\d+)[\s\S]{0,600}?scrcpy/gi)) {
+    const id = Number(m[1]);
+    if (id > 0 && !isKnown(id)) return id;
+  }
+  const blocks = text.split(/(?=DisplayDeviceInfo\{|Display Id=\d+|mDisplayId=\d+)/);
+  for (const blk of blocks) {
+    if (/scrcpy/i.test(blk)) {
+      const m = blk.match(/\bmDisplayId=(\d+)\b/) || blk.match(/\bdisplayId[=\s]+(\d+)\b/i) || blk.match(/Display Id=(\d+)/i);
+      if (m) {
+        const id = Number(m[1]);
+        if (id > 0 && !isKnown(id)) return id;
+      }
+    }
+  }
+  const virtualMatches = text.matchAll(/mDisplayId=(\d+)[\s\S]{0,300}?type\s+VIRTUAL/gi);
+  for (const m of virtualMatches) {
+    const id = Number(m[1]);
+    if (id > 0 && !isKnown(id)) return id;
+  }
+  const allIds = parseScrcpyVirtualDisplayIdsAll(text);
+  for (let i = allIds.length - 1; i >= 0; i -= 1) {
+    const id = allIds[i];
+    if (!isKnown(id)) return id;
+  }
+  return null;
+}
+
+function hasActiveTaskOnDisplay(dumpsysActivitiesOut = '', displayId = 0) {
+  const targetId = Number(displayId);
+  if (!Number.isFinite(targetId) || targetId <= 0) return false;
+  const text = String(dumpsysActivitiesOut || '');
+  if (!text) return false;
+
+  const escaped = String(targetId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const startRe = new RegExp(`(?:^|\\r?\\n)\\s*Display #${escaped}\\b`, 'i');
+  const startMatch = startRe.exec(text);
+  if (!startMatch) return false;
+
+  const after = text.slice(startMatch.index + startMatch[0].length);
+  const nextHdr = /\r?\n\s{0,2}(?:Display #\d+\b|Display:\s*mDisplayId=|ResumedActivity:|topDisplayFocusedRootTask=|mLastPausedActivity:|mFocusedApp=|Global configuration:|ACTIVITY MANAGER)/i.exec(after);
+  const section = nextHdr ? after.slice(0, nextHdr.index) : after;
+
+  const actLines = section.split(/\r?\n/).filter((l) => /ActivityRecord\{/i.test(l));
+  const liveActLines = actLines.filter((l) => !/\bfinishing=true\b/i.test(l));
+  if (liveActLines.length === 0) return false;
+
+  const hasResumedMarker = /(?:Resumed:|mResumedActivity:|topResumedActivity=)\s*ActivityRecord\{/i.test(section);
+  if (!hasResumedMarker) {
+    const taskLines = section.split(/\r?\n/).filter((l) => /\*?\s*Task\{/i.test(l));
+    if (
+      taskLines.length > 0 &&
+      taskLines.every((l) => /\bvisible=false\b/i.test(l) && /\bvisibleRequested=false\b/i.test(l))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasVisibleWindowOnDisplay(dumpsysOut = '', displayId = 0) {
+  const targetId = Number(displayId);
+  if (!Number.isFinite(targetId) || targetId <= 0) return null;
+  const text = String(dumpsysOut || '');
+  if (!text) return null;
+
+  const escaped = String(targetId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const visBlock = text.match(/mVisibleWindowsWithDisplayId:\[([\s\S]*?)\](?:\r?\n|$)/i);
+  const scope = visBlock ? visBlock[1] : text;
+  const dispMatch = scope.match(new RegExp(`\\bDisplay${escaped}:\\[([^\\]]*)\\]`, 'i'));
+  if (!dispMatch) return null;
+  return dispMatch[1].trim().length > 0;
 }
 
 async function listScrcpyApps(adbManager, serial, { serverPath = null, timeoutMs = 12000 } = {}) {
   if (!adbManager || !serial) return [];
   const jar = serverPath || resolveScrcpyServerPath();
   if (!jar || !fs.existsSync(jar)) return [];
-  await adbManager.runAdb(['-s', serial, 'push', jar, SCRCPY_DEVICE_JAR_PATH], 15000);
+  await adbManager.runAdb(['-s', serial, 'push', jar, SCRCPY_LIST_DEVICE_JAR_PATH], 15000);
   const res = await adbManager.runAdb(
     [
       '-s',
       serial,
       'shell',
-      `CLASSPATH=${SCRCPY_DEVICE_JAR_PATH}`,
+      `CLASSPATH=${SCRCPY_LIST_DEVICE_JAR_PATH}`,
       'app_process',
       '/',
       'com.genymobile.scrcpy.Server',
       SCRCPY_VERSION,
       'list_apps=true',
+      'cleanup=false',
     ],
     timeoutMs
   );
@@ -275,19 +432,25 @@ class ScrcpyVideoParser {
 
       const effectiveKey = isKey || hasIdr;
       let annexB = payload;
+      let outNalus = nalus;
       if (effectiveKey && this.sps && this.pps) {
         const hasSpsHere = nalus.some((n) => n.type === 7);
         const hasPpsHere = nalus.some((n) => n.type === 8);
         if (!hasSpsHere || !hasPpsHere) {
           const sc = Buffer.from([0x00, 0x00, 0x00, 0x01]);
           annexB = Buffer.concat([sc, this.sps, sc, this.pps, payload]);
+          outNalus = [
+            ...(hasSpsHere ? [] : [{ type: 7, data: this.sps }]),
+            ...(hasPpsHere ? [] : [{ type: 8, data: this.pps }]),
+            ...nalus,
+          ];
         }
       }
 
       this.onFrame({
         annexB,
         isKey: effectiveKey,
-        nalus,
+        nalus: outNalus,
         sps: this.sps,
         pps: this.pps,
         codec: this.codec,
@@ -389,6 +552,8 @@ class ScrcpyMirrorSession {
     initialHeight = 2800,
     screenOff = false,
     audioOutput = 'phone',
+    brand = '',
+    sdkVer = null,
     newDisplay = false,
     startAppPackage = '',
     vdDestroyContent = true,
@@ -399,6 +564,7 @@ class ScrcpyMirrorSession {
     onAudioFrame = () => {},
     onMeta = () => {},
     onLog = () => {},
+    onNotice = () => {},
     onExit = () => {},
     onRequestScreenOn = null,
   }) {
@@ -418,6 +584,9 @@ class ScrcpyMirrorSession {
     this.displayImePolicy = String(displayImePolicy || 'local');
     this.screenOff = this.newDisplay ? false : Boolean(screenOff);
     this.audioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
+    this.brand = String(brand || '').trim().toLowerCase();
+    this.sdkVer = Number.isFinite(Number(sdkVer)) && Number(sdkVer) > 0 ? Number(sdkVer) : null;
+    this._notifiedCodes = new Set();
     this._screenOffMode = this.screenOff ? 'scrcpy-power-off' : '';
     this._savedDisplayState = null;
     this._captureDisplayPromise = null;
@@ -434,6 +603,7 @@ class ScrcpyMirrorSession {
     this.onAudioFrame = onAudioFrame;
     this.onMeta = onMeta;
     this.onLog = onLog;
+    this.onNotice = typeof onNotice === 'function' ? onNotice : () => {};
     this.onExit = onExit;
     this.onRequestScreenOn = typeof onRequestScreenOn === 'function' ? onRequestScreenOn : null;
 
@@ -447,14 +617,62 @@ class ScrcpyMirrorSession {
     this._parser = null;
     this._audioParser = null;
     this._reconfiguring = false;
+    this._prevDisplayIds = new Set();
+    this._virtualDisplayId = null;
+    this._vdWatchTimer = null;
+    this._initKfTimer = null;
+    this._framesSinceLaunch = 0;
+    this._clipSeq = 1n;
   }
 
-  _connectVideoWithRetry(port, maxAttempts = 50) {
+  _connectVideoWithRetry(port, maxAttempts = 50, proc = null) {
     return new Promise((resolve, reject) => {
       let attempt = 0;
+      let procExited = false;
+      let procExitCode = null;
+      let procFinished = false;
+      let done = false;
+
+      const onProcClose = (code) => {
+        procExited = true;
+        procExitCode = code;
+      };
+      const cleanupProc = () => {
+        if (proc && !procFinished && typeof proc.removeListener === 'function') {
+          procFinished = true;
+          proc.removeListener('close', onProcClose);
+        }
+      };
+      if (proc && typeof proc.once === 'function') {
+        if (proc.exitCode !== null || proc.signalCode !== null) {
+          procExited = true;
+          procExitCode = proc.exitCode;
+        } else {
+          proc.once('close', onProcClose);
+        }
+      }
+
+      const failFastIfProcExited = () => {
+        if (procExited || (proc && (proc.exitCode !== null || proc.signalCode !== null))) {
+          const code = procExitCode !== null ? procExitCode : (proc ? proc.exitCode : null);
+          return new Error(`scrcpy-server 已提前退出 (code=${code})`);
+        }
+        return null;
+      };
+
       const tryOnce = () => {
+        if (done) return;
         if (!this.running) {
+          done = true;
+          cleanupProc();
           reject(new Error('scrcpy 会话已取消'));
+          return;
+        }
+        const exitErr = failFastIfProcExited();
+        if (exitErr) {
+          done = true;
+          cleanupProc();
+          reject(exitErr);
           return;
         }
         attempt += 1;
@@ -463,10 +681,19 @@ class ScrcpyMirrorSession {
         let settled = false;
 
         const retryOrFail = (err) => {
-          if (settled) return;
+          if (settled || done) return;
           settled = true;
           sock.destroy();
+          const earlyErr = failFastIfProcExited();
+          if (earlyErr) {
+            done = true;
+            cleanupProc();
+            reject(earlyErr);
+            return;
+          }
           if (attempt >= maxAttempts || !this.running) {
+            done = true;
+            cleanupProc();
             reject(err || new Error('连接 scrcpy-server 视频通道超时'));
             return;
           }
@@ -477,8 +704,11 @@ class ScrcpyMirrorSession {
 
         sock.once('data', (firstChunk) => {
           clearTimeout(timer);
+          sock.pause();
           gotDummy = true;
           settled = true;
+          done = true;
+          cleanupProc();
           resolve({ sock, firstChunk });
         });
         sock.once('error', (err) => {
@@ -520,6 +750,10 @@ class ScrcpyMirrorSession {
     if (!this.serverPath || !fs.existsSync(this.serverPath)) {
       throw new Error('未找到 scrcpy-server.jar');
     }
+    if (this.newDisplay && this.adbManager && this.serial) {
+      const dispOut = await this._safeShellGet(['dumpsys', 'display']);
+      this._prevDisplayIds = new Set(parseScrcpyVirtualDisplayIdsAll(dispOut));
+    }
     await this.adbManager.runAdb(['-s', this.serial, 'push', this.serverPath, SCRCPY_DEVICE_JAR_PATH], 15000);
 
     const scidNum = crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff;
@@ -530,7 +764,12 @@ class ScrcpyMirrorSession {
       5000
     );
 
-    const forwardAudioToPc = this.audioOutput === 'pc';
+    let forwardAudioToPc = this.audioOutput === 'pc';
+    this._audioDisabledDuringStart = false;
+    if (forwardAudioToPc && this.sdkVer && this.sdkVer < 30) {
+      forwardAudioToPc = false;
+      this.onLog('warn', `Android ${this.sdkVer <= 29 ? '10 及以下' : '低版本'} (SDK ${this.sdkVer}) 不支持 ADB 音频转发，已自动切换为设备端播放`);
+    }
     const serverArgs = [
       '-s',
       this.serial,
@@ -578,7 +817,27 @@ class ScrcpyMirrorSession {
     });
     this._proc = proc;
 
-    proc.stderr.on('data', (c) => stderrChunks.push(c));
+    const inspectDiag = (chunk) => {
+      const text = chunk ? chunk.toString('utf8') : '';
+      if (this.newDisplay && text) {
+        const parsedDispId = parseScrcpyNewDisplayIdFromLog(text);
+        if (parsedDispId && parsedDispId !== this._virtualDisplayId) {
+          this._virtualDisplayId = parsedDispId;
+          this.onLog('info', `已绑定应用子窗口虚拟屏 (${this.slot}): display=${parsedDispId}`);
+        }
+      }
+      const diag = classifyScrcpyError(text, this.brand);
+      if (diag && !this._notifiedCodes.has(diag.code)) {
+        this._notifiedCodes.add(diag.code);
+        this.onLog('warn', diag.message);
+        this.onNotice(diag);
+      }
+    };
+    if (proc.stdout) proc.stdout.on('data', inspectDiag);
+    proc.stderr.on('data', (c) => {
+      stderrChunks.push(c);
+      inspectDiag(c);
+    });
     proc.on('close', (code) => {
       if (this._proc !== proc || this._reconfiguring) return;
       this._proc = null;
@@ -597,11 +856,24 @@ class ScrcpyMirrorSession {
       }
     });
 
-    const { sock: videoSocket, firstChunk } = await this._connectVideoWithRetry(this._localPort);
+    this._framesSinceLaunch = 0;
+    if (this._initKfTimer) {
+      clearTimeout(this._initKfTimer);
+      this._initKfTimer = null;
+    }
+    const { sock: videoSocket, firstChunk } = await this._connectVideoWithRetry(this._localPort, 50, proc).catch((err) => {
+      const stderrTail = Buffer.concat(stderrChunks).toString('utf8').trim().slice(-400);
+      throw new Error(stderrTail ? `${err.message} (${stderrTail})` : err.message);
+    });
+    if (typeof videoSocket.setNoDelay === 'function') videoSocket.setNoDelay(true);
     this._videoSocket = videoSocket;
     let audioSocket = null;
     if (forwardAudioToPc) {
-      audioSocket = await this._connectSocket(this._localPort, '音频通道');
+      audioSocket = await this._connectSocket(this._localPort, '音频通道').catch((err) => {
+        const stderrTail = Buffer.concat(stderrChunks).toString('utf8').trim().slice(-400);
+        throw new Error(stderrTail ? `${err.message} (${stderrTail})` : err.message);
+      });
+      if (typeof audioSocket.setNoDelay === 'function') audioSocket.setNoDelay(true);
       this._audioSocket = audioSocket;
       const audioParser = new ScrcpyAudioParser({
         expectDummyByte: false,
@@ -610,6 +882,7 @@ class ScrcpyMirrorSession {
           this.onAudioFrame(pcmBuf);
         },
         onDisabled: (code) => {
+          this._audioDisabledDuringStart = true;
           this.onLog('warn', `设备不支持 ADB 音频转发或已禁用 (code=${code})，继续仅视频投屏`);
         },
         onError: (err) => {
@@ -630,6 +903,7 @@ class ScrcpyMirrorSession {
       });
     }
     const controlSocket = await this._connectControlSocket(this._localPort);
+    if (typeof controlSocket.setNoDelay === 'function') controlSocket.setNoDelay(true);
     this._controlSocket = controlSocket;
     controlSocket.on('data', () => {});
     controlSocket.on('error', () => {});
@@ -649,6 +923,7 @@ class ScrcpyMirrorSession {
       },
       onFrame: (frame) => {
         if (!this.running) return;
+        this._framesSinceLaunch += 1;
         this.onFrame(frame);
       },
       onError: (err) => {
@@ -664,6 +939,7 @@ class ScrcpyMirrorSession {
       if (!this.running || this._videoSocket !== videoSocket) return;
       parser.push(chunk);
     });
+    if (typeof videoSocket.resume === 'function') videoSocket.resume();
     videoSocket.on('close', () => {
       if (this._videoSocket !== videoSocket || this._reconfiguring) return;
       if (this.running) {
@@ -683,6 +959,7 @@ class ScrcpyMirrorSession {
       if (this.startAppPackage) {
         this.startApp(this.startAppPackage);
       }
+      this._startVirtualDisplayWatch();
       this.onLog('info', `已启动虚拟屏应用窗口 (${this.slot}): ${this.startAppPackage || '空白虚拟屏'}`);
     } else if (this.screenOff) {
       if (!this._savedDisplayState) {
@@ -696,12 +973,22 @@ class ScrcpyMirrorSession {
       this._captureDisplayState().catch(() => {});
       this._prepareTouchGuardMeta().catch(() => {});
     }
+
+    if (!this.newDisplay) {
+      this._initKfTimer = setTimeout(() => {
+        this._initKfTimer = null;
+        if (this.running && !this._reconfiguring && this._framesSinceLaunch === 0) {
+          this.requestKeyFrame();
+        }
+      }, 2500);
+      if (typeof this._initKfTimer.unref === 'function') this._initKfTimer.unref();
+    }
   }
 
-  async _safeShellGet(args) {
+  async _safeShellGet(args, timeoutMs = 3000) {
     if (!this.adbManager || !this.serial) return '';
     try {
-      const res = await this.adbManager.runAdb(['-s', this.serial, 'shell', ...args], 2500);
+      const res = await this.adbManager.runAdb(['-s', this.serial, 'shell', ...args], timeoutMs);
       return String(res?.stdout || '').trim();
     } catch (_) {
       return '';
@@ -1000,6 +1287,29 @@ class ScrcpyMirrorSession {
     this._writeControl(Buffer.from([17])); // TYPE_RESET_VIDEO
   }
 
+  requestKeyFrame() {
+    if (!this.running) return false;
+    return this._writeControl(Buffer.from([17])); // TYPE_RESET_VIDEO
+  }
+
+  async _teardownTransportAndWait({ waitExitMs = 600, settleMs = 260 } = {}) {
+    const proc = this._proc;
+    this._teardownTransport();
+    if (proc && typeof proc.once === 'function' && proc.exitCode === null && proc.signalCode === null) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, waitExitMs);
+        if (typeof timer.unref === 'function') timer.unref();
+        proc.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    if (settleMs > 0) {
+      await new Promise((r) => setTimeout(r, settleMs));
+    }
+  }
+
   async reconfigure({ adbMaxSize, adbBitRate, fps, audioOutput } = {}) {
     if (adbMaxSize) this.adbMaxSize = Number(adbMaxSize);
     if (adbBitRate) this.adbBitRate = Number(adbBitRate);
@@ -1007,9 +1317,25 @@ class ScrcpyMirrorSession {
     if (audioOutput !== undefined) this.audioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
     if (!this.running) return;
     this._reconfiguring = true;
-    this._teardownTransport();
+    await this._teardownTransportAndWait({ waitExitMs: 600, settleMs: 260 });
+    if (!this.running) {
+      this._reconfiguring = false;
+      return;
+    }
     try {
       await this._launchServerAndConnect();
+      if (
+        this.running &&
+        this.audioOutput === 'pc' &&
+        (!this.sdkVer || this.sdkVer >= 30) &&
+        this._audioDisabledDuringStart
+      ) {
+        this.onLog('info', `检测到切换参数后音频通道被旧进程占用，正在重试恢复电脑音频 (${this.slot})...`);
+        await this._teardownTransportAndWait({ waitExitMs: 600, settleMs: 450 });
+        if (this.running) {
+          await this._launchServerAndConnect();
+        }
+      }
     } finally {
       this._reconfiguring = false;
     }
@@ -1074,7 +1400,15 @@ class ScrcpyMirrorSession {
 
     if (cmd.type === 'text') {
       if (!cmd.text) return false;
-      return this._writeControl(encodeScrcpyText(cmd.text));
+      const textStr = String(cmd.text);
+      // scrcpy TYPE_INJECT_TEXT only handles single ASCII characters reliably;
+      // use TYPE_SET_CLIPBOARD + paste for non-ASCII (Chinese/punctuation/emoji) and multi-char IME/paste strings.
+      if (/[^\x00-\x7f]/.test(textStr) || textStr.length > 1) {
+        const { encodeScrcpySetClipboard } = require('./adb-clipboard');
+        this._clipSeq += 1n;
+        return this._writeControl(encodeScrcpySetClipboard(textStr, { sequence: this._clipSeq, paste: true }));
+      }
+      return this._writeControl(encodeScrcpyText(textStr));
     }
 
     return false;
@@ -1095,7 +1429,87 @@ class ScrcpyMirrorSession {
     return { ok: true };
   }
 
+  _stopVirtualDisplayWatch() {
+    if (this._vdWatchTimer) {
+      clearTimeout(this._vdWatchTimer);
+      clearInterval(this._vdWatchTimer);
+      this._vdWatchTimer = null;
+    }
+  }
+
+  _startVirtualDisplayWatch() {
+    this._stopVirtualDisplayWatch();
+    if (!this.newDisplay || !this.adbManager || !this.serial) return;
+    let seenActivity = false;
+    let loggedResolvedId = false;
+    let emptyCount = 0;
+    let checking = false;
+
+    const poll = async () => {
+      if (!this.running || checking) return;
+      checking = true;
+      try {
+        if (!this._virtualDisplayId) {
+          const dispOut = await this._safeShellGet(['dumpsys', 'display'], 4000);
+          this._virtualDisplayId = parseScrcpyVirtualDisplayId(dispOut, this._prevDisplayIds);
+          if (!this._virtualDisplayId) {
+            const winOut = await this._safeShellGet(['dumpsys', 'window', 'displays'], 4000);
+            const winIds = parseScrcpyVirtualDisplayIdsAll(winOut);
+            for (let i = winIds.length - 1; i >= 0; i -= 1) {
+              if (!this._prevDisplayIds.has(winIds[i])) {
+                this._virtualDisplayId = winIds[i];
+                break;
+              }
+            }
+          }
+          if (!this._virtualDisplayId) return;
+        }
+        if (!loggedResolvedId) {
+          loggedResolvedId = true;
+          this.onLog('info', `正在监听应用虚拟屏状态 (${this.slot}): display=${this._virtualDisplayId}`);
+        }
+        const actOut = await this._safeShellGet(['dumpsys', 'activity', 'activities'], 4000);
+        if (!actOut) return;
+        const hasAct = hasActiveTaskOnDisplay(actOut, this._virtualDisplayId);
+        const hasVisWin = hasVisibleWindowOnDisplay(actOut, this._virtualDisplayId);
+        const active = hasAct && hasVisWin !== false;
+        if (active) {
+          if (!seenActivity) {
+            seenActivity = true;
+            this.onLog('info', `已确认应用子窗口前台活跃 (${this.slot}, display=${this._virtualDisplayId})`);
+          }
+          emptyCount = 0;
+        } else if (seenActivity) {
+          emptyCount += 1;
+          if (emptyCount >= 2 && this.running) {
+            this.onLog('info', `检测到应用子窗口已退出 (${this.slot}, display=${this._virtualDisplayId})，自动关闭窗口`);
+            this.stop();
+            this.onExit('app-closed');
+          }
+        }
+      } catch (_) {
+        // ignore transient adb polling error
+      } finally {
+        checking = false;
+      }
+    };
+
+    const initialTimer = setTimeout(() => {
+      if (!this.running) return;
+      poll();
+      this._vdWatchTimer = setInterval(poll, 1000);
+      if (typeof this._vdWatchTimer.unref === 'function') this._vdWatchTimer.unref();
+    }, 1200);
+    if (typeof initialTimer.unref === 'function') initialTimer.unref();
+    this._vdWatchTimer = initialTimer;
+  }
+
   _teardownTransport() {
+    if (this._initKfTimer) {
+      clearTimeout(this._initKfTimer);
+      this._initKfTimer = null;
+    }
+    this._stopVirtualDisplayWatch();
     this._stopTouchGuard({ waitMs: 250 }).catch(() => {});
     if (this.screenOff && !this._reconfiguring) {
       if (this._controlSocket && !this._controlSocket.destroyed && this._controlSocket.writable) {
@@ -1154,6 +1568,7 @@ class ScrcpyMirrorSession {
 module.exports = {
   SCRCPY_VERSION,
   resolveScrcpyServerPath,
+  classifyScrcpyError,
   encodeScrcpyKeycode,
   encodeScrcpyText,
   encodeScrcpyTouch,
@@ -1162,6 +1577,10 @@ module.exports = {
   encodeScrcpyStartApp,
   parseScrcpyAppList,
   parseAdbForegroundPackage,
+  parseScrcpyNewDisplayIdFromLog,
+  parseScrcpyVirtualDisplayId,
+  hasActiveTaskOnDisplay,
+  hasVisibleWindowOnDisplay,
   listScrcpyApps,
   getAdbForegroundApp,
   ScrcpyVideoParser,

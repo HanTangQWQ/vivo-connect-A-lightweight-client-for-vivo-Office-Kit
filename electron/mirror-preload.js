@@ -16,6 +16,24 @@ contextBridge.exposeInMainWorld('vivoMirrorWin', {
   adaptOrientation: (opts) => ipcRenderer.invoke('mirror-adapt-orientation', opts || {}),
   syncAspectRatio: (opts) => ipcRenderer.invoke('mirror-sync-aspect', opts || {}),
   setAutoHideWatch: (opts) => ipcRenderer.send('mirror-set-auto-hide-watch', opts || {}),
+  setAutoHideExpand: (opts) => ipcRenderer.invoke('mirror-set-auto-hide-expand', opts || {}),
+  syncTopbarState: (state) => ipcRenderer.send('mirror-topbar-sync', state || {}),
+  setCanvasDragging: (dragging) => ipcRenderer.send('mirror-canvas-dragging', Boolean(dragging)),
+  onWindowInteracting: (cb) => {
+    if (typeof cb === 'function') {
+      ipcRenderer.on('mirror-window-interacting', (_e, val) => cb(val || {}));
+    }
+  },
+  onWindowMaximized: (cb) => {
+    if (typeof cb === 'function') {
+      ipcRenderer.on('mirror-window-maximized', (_e, val) => cb(Boolean(val)));
+    }
+  },
+  onTopbarAction: (cb) => {
+    if (typeof cb === 'function') {
+      ipcRenderer.on('mirror-topbar-action', (_e, action) => cb(String(action || '')));
+    }
+  },
   onHoverZone: (cb) => {
     if (typeof cb === 'function') {
       ipcRenderer.on('mirror-hover-zone', (_e, val) => cb(val || {}));

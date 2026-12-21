@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
 const { NoteMaodunCipher } = require('./vivo-notes');
+const { parseContentQueryOutput, AdbManager } = require('./adb-manager');
 
 function md5Hex(str) {
   return crypto.createHash('md5').update(String(str || ''), 'utf8').digest('hex');
@@ -81,7 +82,39 @@ const CALENDAR_LABEL_MAP = {
   'vivo days matter': '倒数日',
   assistant: 'Jovi 助手',
   bbknotes: '笔记',
+  calendar_displayname_xiaomi: '小米日历',
+  calendar_displayname_local: '本地日历',
+  calendar_displayname_holiday: '节假日',
+  local: '本地日历',
 };
+
+function parseIsoDurationMs(durStr) {
+  const s = String(durStr || '').trim().toUpperCase();
+  if (!s) return 0;
+  const m = s.match(/^P(?:(\d+)W)?(?:(\d+)D)?(?:T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+  if (!m) return 0;
+  const weeks = Number(m[1] || 0);
+  const days = Number(m[2] || 0);
+  const hours = Number(m[3] || 0);
+  const mins = Number(m[4] || 0);
+  const secs = Number(m[5] || 0);
+  const totalSec = weeks * 604800 + days * 86400 + hours * 3600 + mins * 60 + secs;
+  return totalSec > 0 ? totalSec * 1000 : 0;
+}
+
+function androidColorIntToHex(colorInt) {
+  if (typeof colorInt === 'string') {
+    const t = colorInt.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(t)) return t.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(t)) {
+      return `#${t[1]}${t[1]}${t[2]}${t[2]}${t[3]}${t[3]}`.toLowerCase();
+    }
+    if (!t) return '#4f8cff';
+  }
+  const num = Number(colorInt);
+  if (!Number.isFinite(num)) return '#4f8cff';
+  return `#${((num | 0) >>> 0).toString(16).padStart(8, '0').slice(2)}`;
+}
 
 const CALENDAR_ORDER = [
   'local account',
@@ -164,7 +197,159 @@ class VivoCalendarManager {
     this.rawItems = [];
     this.calendars = [];
     this.events = [];
+    this.activeSources = [];
     this.lastSyncAt = null;
+  }
+
+  _hasVivoAuth() {
+    const auth = this.accountManager && this.accountManager.getRawAccount();
+    return Boolean(auth && auth.openId && auth.token);
+  }
+
+  _resolveAdbTargets(adbCtx = null) {
+    if (!adbCtx || !adbCtx.registry || !adbCtx.adbManager) return [];
+    const { registry, adbBindings } = adbCtx;
+    const targets = [];
+    for (const [slot, conn] of registry.entries()) {
+      if (!conn || conn.status !== 'connected' || conn.mode !== 'adb') continue;
+      const serial = (adbBindings && adbBindings.get(slot)?.serial) || conn.serial || '';
+      if (!serial) continue;
+      const info = conn.deviceInfo || {};
+      targets.push({
+        slot,
+        serial,
+        deviceName: info.mobileDeviceName || slot,
+        brandLabel: info.brandLabel || info.mobileBrand || '',
+      });
+    }
+    return targets;
+  }
+
+  async _adbShell(adbManager, serial, cmd, timeoutMs = 15000) {
+    const res = await adbManager.runAdb(['-s', serial, 'shell', cmd], timeoutMs);
+    const out = `${(res && res.stdout) || ''}`;
+    const err = `${(res && res.stderr) || ''}`;
+    if (/SecurityException/i.test(out) || /SecurityException/i.test(err)) {
+      const e = new Error('设备系统限制了日历权限（SecurityException），请在开发者选项中开启「USB 调试（安全设置）」后重试');
+      e.isPermissionError = true;
+      throw e;
+    }
+    return out;
+  }
+
+  async syncFromAdb(adbCtx = null) {
+    const targets = this._resolveAdbTargets(adbCtx);
+    if (!targets.length) return { calendars: [], events: [], errors: [] };
+    const { adbManager } = adbCtx;
+    const calKeys = ['_id', 'account_name', 'account_type', 'calendar_displayName', 'calendar_color', 'visible', 'calendar_access_level'];
+    const evKeys = ['_id', 'calendar_id', 'title', 'dtstart', 'dtend', 'duration', 'allDay', 'eventLocation', 'description', 'rrule', 'eventTimezone', 'deleted'];
+
+    const calendars = [];
+    const events = [];
+    const errors = [];
+
+    for (const t of targets) {
+      try {
+        const calCmd = `content query --uri content://com.android.calendar/calendars --projection ${calKeys.join(':')}`;
+        const evCmd = `content query --uri content://com.android.calendar/events --projection ${evKeys.join(':')}`;
+        const [calOut, evOut] = await Promise.all([
+          this._adbShell(adbManager, t.serial, calCmd, 12000),
+          this._adbShell(adbManager, t.serial, evCmd, 15000),
+        ]);
+        const calRows = parseContentQueryOutput(calOut, calKeys);
+        const evRows = parseContentQueryOutput(evOut, evKeys);
+
+        const calById = new Map();
+        for (const r of calRows) {
+          const cid = String(r._id || '').trim();
+          if (!cid) continue;
+          const calGuid = `adbcal:${t.slot}:${cid}`;
+          const displayName = formatCalendarDisplayName(r.account_name, r.calendar_displayName);
+          const color = androidColorIntToHex(r.calendar_color);
+          const accessLevel = r.calendar_access_level !== null && r.calendar_access_level !== undefined
+            ? Number(r.calendar_access_level)
+            : 700;
+          const calObj = {
+            guid: calGuid,
+            calendarId: calGuid,
+            id: calGuid,
+            adbCalendarId: cid,
+            displayName,
+            rawDisplayName: r.calendar_displayName || '',
+            accountName: r.account_name || '',
+            accountType: r.account_type || '',
+            color,
+            colorHex: color,
+            visible: String(r.visible) !== '0',
+            writable: !Number.isFinite(accessLevel) || accessLevel >= 500,
+            source: 'adb',
+            slot: t.slot,
+            serial: t.serial,
+            deviceName: t.deviceName,
+            brandLabel: t.brandLabel,
+          };
+          calendars.push(calObj);
+          calById.set(cid, calObj);
+        }
+
+        for (const r of evRows) {
+          if (String(r.deleted) === '1') continue;
+          const eid = String(r._id || '').trim();
+          const dtStart = Number(r.dtstart);
+          if (!eid || !Number.isFinite(dtStart) || dtStart <= 0) continue;
+          const rawCid = String(r.calendar_id || '1').trim();
+          const cal = calById.get(rawCid);
+          const allDay = String(r.allDay) === '1';
+          const rawEnd = Number(r.dtend);
+          const durMs = parseIsoDurationMs(r.duration);
+          const dtEnd = Number.isFinite(rawEnd) && rawEnd > dtStart
+            ? rawEnd
+            : durMs > 0
+              ? dtStart + durMs
+              : allDay
+                ? dtStart + 86400000 - 1
+                : dtStart + 3600000;
+          const calGuid = cal ? cal.guid : `adbcal:${t.slot}:${rawCid}`;
+          const color = cal ? cal.color : '#4f8cff';
+          events.push({
+            guid: `adb:${t.slot}:${eid}`,
+            adbEventId: eid,
+            adbCalendarId: rawCid,
+            calendarId: calGuid,
+            calendarGuid: calGuid,
+            calendarName: cal ? cal.displayName : '设备日历',
+            displayName: cal ? cal.displayName : '设备日历',
+            accountName: cal ? cal.accountName : '',
+            accountType: cal ? cal.accountType : '',
+            title: String(r.title || '').trim() || '无标题日程',
+            location: String(r.eventLocation || '').trim(),
+            description: String(r.description || '').trim(),
+            color,
+            colorHex: color,
+            allDay,
+            dtStart,
+            dtEnd,
+            rrule: String(r.rrule || '').trim(),
+            rule: String(r.rrule || '').trim(),
+            duration: String(r.duration || '').trim(),
+            timezone: String(r.eventTimezone || 'Asia/Shanghai').trim() || 'Asia/Shanghai',
+            lunarEvent: false,
+            hasAlarm: false,
+            reminderList: [],
+            source: 'adb',
+            slot: t.slot,
+            serial: t.serial,
+            deviceName: t.deviceName,
+            brandLabel: t.brandLabel,
+          });
+        }
+      } catch (err) {
+        errors.push({ slot: t.slot, error: err && err.message ? err.message : String(err) });
+      }
+    }
+
+    events.sort((a, b) => (a.dtStart || 0) - (b.dtStart || 0));
+    return { calendars, events, errors };
   }
 
   _requireAuth() {
@@ -357,7 +542,7 @@ class VivoCalendarManager {
     return { calendars, events };
   }
 
-  async syncAll() {
+  async _syncVivoCloud() {
     const mapResp = await this._post('/vcalendar/suite/web/calendar/pullmapping', {
       cloudMaxVersion: 0,
     });
@@ -395,15 +580,61 @@ class VivoCalendarManager {
     }
 
     this.rawItems = collected;
-    const parsed = this._parseRawItems(collected);
-    this.calendars = parsed.calendars;
-    this.events = parsed.events;
+    return this._parseRawItems(collected);
+  }
+
+  async syncAll(adbCtx = null) {
+    const hasCloud = this._hasVivoAuth();
+    const adbTargets = this._resolveAdbTargets(adbCtx);
+    if (!hasCloud && !adbTargets.length) {
+      throw new Error('请先连接小米/Android 设备（ADB）或登录 vivo 账号后使用日历同步');
+    }
+
+    const activeSources = [];
+    let cloudParsed = { calendars: [], events: [] };
+    let cloudError = '';
+    if (hasCloud) {
+      try {
+        cloudParsed = await this._syncVivoCloud();
+        activeSources.push('cloud');
+      } catch (err) {
+        cloudError = err && err.message ? err.message : String(err);
+        if (!adbTargets.length) throw err;
+      }
+    } else {
+      this.rawItems = [];
+    }
+
+    let adbParsed = { calendars: [], events: [], errors: [] };
+    if (adbTargets.length) {
+      adbParsed = await this.syncFromAdb(adbCtx);
+      if (adbParsed.errors.length && adbParsed.calendars.length === 0 && !activeSources.length) {
+        throw new Error(adbParsed.errors[0].error || '读取设备日历失败');
+      }
+      activeSources.push('adb');
+    }
+
+    const mergedCalendars = [
+      ...cloudParsed.calendars.map((c) => ({ ...c, source: c.source || 'cloud' })),
+      ...adbParsed.calendars,
+    ];
+    const mergedEvents = [
+      ...cloudParsed.events.map((e) => ({ ...e, source: e.source || 'cloud' })),
+      ...adbParsed.events,
+    ].sort((a, b) => (a.dtStart || 0) - (b.dtStart || 0));
+
+    this.calendars = mergedCalendars;
+    this.events = mergedEvents;
+    this.activeSources = activeSources;
     this.lastSyncAt = new Date().toISOString();
 
     return {
       calendars: this.calendars,
       events: this.events,
+      sources: activeSources,
       cloudMaxVersion: this.cloudMaxVersion,
+      cloudError,
+      adbErrors: adbParsed.errors,
       lastSyncAt: this.lastSyncAt,
     };
   }
@@ -436,8 +667,113 @@ class VivoCalendarManager {
     );
   }
 
-  async saveEvent(input = {}) {
+  async _saveAdbEvent(input = {}, adbCtx = null) {
+    const targets = this._resolveAdbTargets(adbCtx);
+    if (!targets.length) throw new Error('未检测到已连接的 ADB 设备');
     const targetGuid = input.guid !== undefined && input.guid !== null ? String(input.guid).trim() : '';
+    const isUpdate = targetGuid.startsWith('adb:');
+    let slot = '';
+    let eventId = '';
+    let calId = '';
+
+    if (isUpdate) {
+      const parts = targetGuid.split(':');
+      slot = parts[1] || '';
+      eventId = parts.slice(2).join(':');
+    }
+
+    const reqCalId = String(input.calendarId || input.calendarGuid || '').trim();
+    if (reqCalId.startsWith('adbcal:')) {
+      const parts = reqCalId.split(':');
+      if (!slot) slot = parts[1] || '';
+      calId = parts.slice(2).join(':');
+    }
+
+    if (!slot) {
+      const existing = isUpdate ? this.events.find((e) => String(e.guid) === targetGuid) : null;
+      slot = (existing && existing.slot) || targets[0].slot;
+    }
+    const target = targets.find((t) => t.slot === slot) || targets[0];
+    if (!calId) {
+      const existing = isUpdate ? this.events.find((e) => String(e.guid) === targetGuid) : null;
+      if (existing && existing.adbCalendarId) {
+        calId = String(existing.adbCalendarId);
+      } else {
+        const writableCal =
+          this.calendars.find((c) => c.source === 'adb' && c.slot === target.slot && c.writable !== false) ||
+          this.calendars.find((c) => c.source === 'adb' && c.slot === target.slot);
+        calId = writableCal ? String(writableCal.adbCalendarId) : '1';
+      }
+    }
+
+    const now = Date.now();
+    const dtStartRaw = Number(input.dtStart) || now;
+    const dtStart = Math.floor(dtStartRaw / 1000) * 1000;
+    const allDay = Boolean(input.allDay);
+    const dtEndRaw = Number(input.dtEnd);
+    const dtEnd = Number.isFinite(dtEndRaw) && dtEndRaw > dtStart
+      ? Math.floor(dtEndRaw / 1000) * 1000
+      : allDay
+        ? dtStart + 86400000 - 1
+        : dtStart + 3600000;
+    const ruleStr = String(input.rule !== undefined ? input.rule : input.rrule || '').trim();
+    const title = String(input.title || '').trim() || '新建日程';
+    const location = String(input.location || '').trim();
+    const description = String(input.description || '').trim();
+    const timezone = String(input.timezone || 'Asia/Shanghai').trim() || 'Asia/Shanghai';
+
+    const bindings = [
+      `calendar_id:i:${Number(calId) || 1}`,
+      `title:s:${title}`,
+      `dtstart:l:${dtStart}`,
+      `allDay:i:${allDay ? 1 : 0}`,
+      `eventTimezone:s:${timezone}`,
+      `eventLocation:s:${location}`,
+      `description:s:${description}`,
+    ];
+    if (ruleStr) {
+      const durStr = buildDurationString(dtStart, dtEnd, allDay);
+      bindings.push(`duration:s:${durStr}`);
+      bindings.push(`rrule:s:${ruleStr}`);
+    } else {
+      bindings.push(`dtend:l:${dtEnd}`);
+      bindings.push('rrule:s:');
+    }
+
+    const bindArgs = bindings.map((b) => `--bind ${AdbManager._quoteShSingle(b)}`).join(' ');
+    const cmd = isUpdate
+      ? `content update --uri content://com.android.calendar/events/${encodeURIComponent(eventId)} ${bindArgs}`
+      : `content insert --uri content://com.android.calendar/events ${bindArgs}`;
+    const out = await this._adbShell(adbCtx.adbManager, target.serial, cmd, 15000);
+    await this.syncAll(adbCtx).catch(() => {});
+    return { source: 'adb', slot: target.slot, guid: isUpdate ? targetGuid : '', output: out.trim() };
+  }
+
+  async _deleteAdbEvent(targetGuid, adbCtx = null) {
+    const targets = this._resolveAdbTargets(adbCtx);
+    if (!targets.length) throw new Error('未检测到已连接的 ADB 设备');
+    const parts = targetGuid.split(':');
+    const slot = parts[1] || '';
+    const eventId = parts.slice(2).join(':');
+    if (!eventId) throw new Error('无效的 ADB 日程 ID');
+    const target = targets.find((t) => t.slot === slot) || targets[0];
+    const cmd = `content delete --uri content://com.android.calendar/events/${encodeURIComponent(eventId)}`;
+    const out = await this._adbShell(adbCtx.adbManager, target.serial, cmd, 15000);
+    this.events = this.events.filter((e) => String(e.guid) !== targetGuid);
+    return { source: 'adb', slot: target.slot, guid: targetGuid, output: out.trim() };
+  }
+
+  async saveEvent(input = {}, adbCtx = null) {
+    const targetGuid = input.guid !== undefined && input.guid !== null ? String(input.guid).trim() : '';
+    const calRef = String(input.calendarId || input.calendarGuid || '').trim();
+    const adbTargets = this._resolveAdbTargets(adbCtx);
+    if (
+      targetGuid.startsWith('adb:') ||
+      calRef.startsWith('adbcal:') ||
+      (!this._hasVivoAuth() && adbTargets.length > 0)
+    ) {
+      return this._saveAdbEvent(input, adbCtx);
+    }
     const isUpdate = Boolean(targetGuid && targetGuid !== '0');
 
     if (
@@ -559,9 +895,12 @@ class VivoCalendarManager {
     return { ...(resp && typeof resp === 'object' ? resp : {}), guid: savedGuid };
   }
 
-  async deleteEvent(guid) {
+  async deleteEvent(guid, adbCtx = null) {
     const targetGuid = guid !== undefined && guid !== null ? String(guid).trim() : '';
     if (!targetGuid) throw new Error('缺少日程 guid');
+    if (targetGuid.startsWith('adb:')) {
+      return this._deleteAdbEvent(targetGuid, adbCtx);
+    }
     if (!this.rawItems.some((x) => String(x.guid) === targetGuid)) {
       await this.syncAll().catch(() => {});
     }
@@ -648,7 +987,8 @@ class VivoCalendarManager {
 
   getStatus() {
     return {
-      loggedIn: Boolean(this.accountManager && this.accountManager.getRawAccount()),
+      loggedIn: this._hasVivoAuth(),
+      sources: this.activeSources,
       calendarCount: this.calendars.length,
       eventCount: this.events.length,
       cloudMaxVersion: this.cloudMaxVersion,
@@ -662,4 +1002,6 @@ module.exports = {
   buildCalendarContentHash,
   resolveCalendarColorHex,
   formatCalendarDisplayName,
+  parseIsoDurationMs,
+  androidColorIntToHex,
 };

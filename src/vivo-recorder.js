@@ -4,6 +4,25 @@ const http = require('http');
 const https = require('https');
 const path = require('path');
 
+const ADB_RECORD_DIRS = [
+  '/storage/emulated/0/MIUI/sound_recorder',
+  '/storage/emulated/0/MIUI/sound_recorder/call_rec',
+  '/storage/emulated/0/MIUI/sound_recorder/app_rec',
+  '/storage/emulated/0/MIUI/sound_recorder/fm_rec',
+  '/storage/emulated/0/Recordings',
+  '/storage/emulated/0/Recordings/Standard Recordings',
+  '/storage/emulated/0/Recordings/Call',
+  '/storage/emulated/0/Recordings/Record',
+  '/storage/emulated/0/Recordings/Record/Call',
+  '/storage/emulated/0/Recordings/Record/App',
+  '/storage/emulated/0/Music/Recordings',
+  '/storage/emulated/0/Record',
+  '/storage/emulated/0/Record/Call',
+  '/storage/emulated/0/Record/App',
+  '/storage/emulated/0/Sounds',
+  '/storage/emulated/0/Sounds/CallRecord',
+];
+
 function classifyRecordCategory(filePath = '', explicitCategory = null) {
   if (explicitCategory !== null && explicitCategory !== undefined) {
     const n = Number(explicitCategory);
@@ -11,9 +30,23 @@ function classifyRecordCategory(filePath = '', explicitCategory = null) {
     if (n === 3) return 'call';
     if (n === 4) return 'app';
   }
-  const p = String(filePath || '');
-  if (p.includes('/Recordings/Record/Call') || p.includes('/Recordings/Record/SmartAnswer')) return 'call';
-  if (p.includes('/Recordings/Record/App')) return 'app';
+  const p = String(filePath || '').toLowerCase().replace(/\\/g, '/');
+  if (
+    p.includes('/call_rec/') ||
+    p.includes('/callrecord/') ||
+    p.includes('/record/call/') ||
+    p.includes('/recordings/call/') ||
+    p.includes('/record/smartanswer/')
+  ) {
+    return 'call';
+  }
+  if (
+    p.includes('/app_rec/') ||
+    p.includes('/record/app/') ||
+    p.includes('/recordings/app/')
+  ) {
+    return 'app';
+  }
   return 'record';
 }
 
@@ -278,7 +311,7 @@ class VivoRecorderManager {
     return results.sort((a, b) => (b.modifiedAt || 0) - (a.modifiedAt || 0));
   }
 
-  async syncAll({ registry = null } = {}) {
+  async syncAll({ registry = null, adbManager = null, adbBindings = null } = {}) {
     let cloudError = '';
     const auth = await this._resolveAuthWithUid();
     if (auth) {
@@ -296,6 +329,67 @@ class VivoRecorderManager {
       for (const [slot, conn] of registry.entries()) {
         if (!conn || conn.status !== 'connected') continue;
         const devName = (conn.deviceInfo && conn.deviceInfo.mobileDeviceName) || slot;
+        if (conn.mode === 'adb') {
+          const serial = (adbBindings && adbBindings.get(slot)?.serial) || conn.serial || '';
+          const brandLabel = (conn.deviceInfo && (conn.deviceInfo.brandLabel || conn.deviceInfo.mobileBrand)) || '';
+          if (adbManager && serial) {
+            let entries = [];
+            if (typeof adbManager.listRecordingFiles === 'function') {
+              try {
+                entries = await adbManager.listRecordingFiles(serial, ADB_RECORD_DIRS);
+              } catch (_) {
+                entries = [];
+              }
+            } else if (typeof adbManager.listDirectory === 'function') {
+              const seenPaths = new Set();
+              for (const dir of ADB_RECORD_DIRS) {
+                try {
+                  const found = await adbManager.listDirectory(serial, dir);
+                  for (const item of found) {
+                    if (!item || item.isDirectory || !item.savePath || seenPaths.has(item.savePath)) continue;
+                    if (!/\.(m4a|mp3|wav|aac|ogg|opus|flac|amr|3gp|awb)$/i.test(item.fileName || '')) continue;
+                    seenPaths.add(item.savePath);
+                    entries.push(item);
+                  }
+                } catch (_) {}
+              }
+            }
+            const audioMeta = typeof adbManager.queryAudioMediaMeta === 'function'
+              ? await adbManager.queryAudioMediaMeta(serial).catch(() => new Map())
+              : new Map();
+            const seenDev = new Set();
+            for (const f of entries) {
+              if (!f || f.isDirectory || !f.savePath || seenDev.has(f.savePath)) continue;
+              const fileName = f.fileName || path.basename(f.savePath);
+              if (!fileName || fileName.startsWith('.')) continue;
+              seenDev.add(f.savePath);
+              const meta = audioMeta.get(f.savePath) || {};
+              const sz = Number(f.fileSize || f.size || meta.size || 0);
+              const modifiedAt = Number(f.date || meta.date || 0);
+              const streamUrl = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(f.savePath)}&inline=1`;
+              const downloadUrl = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(f.savePath)}`;
+              devList.push({
+                id: `dev_${slot}_${f.savePath}`,
+                source: 'device',
+                slot,
+                deviceName: devName,
+                brandLabel,
+                transport: 'adb',
+                title: fileName.replace(/\.[^.]+$/, ''),
+                fileName,
+                filePath: f.savePath,
+                category: classifyRecordCategory(f.savePath),
+                size: sz,
+                fileSize: sz,
+                durationMs: Number(meta.durationMs || f.duration || 0),
+                modifiedAt,
+                streamUrl,
+                downloadUrl,
+              });
+            }
+          }
+          continue;
+        }
         const items = await this.scanDevice(conn, slot, devName);
         devList.push(...items);
       }
@@ -336,4 +430,4 @@ class VivoRecorderManager {
   }
 }
 
-module.exports = { VivoRecorderManager, classifyRecordCategory };
+module.exports = { VivoRecorderManager, classifyRecordCategory, ADB_RECORD_DIRS };

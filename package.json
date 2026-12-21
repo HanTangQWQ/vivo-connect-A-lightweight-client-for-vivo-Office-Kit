@@ -22,6 +22,7 @@
     "serve": "node src/server.js --open",
     "test": "node test/protocol.test.js",
     "pack": "node scripts/build-exe.js",
+    "pack:nobin": "node scripts/build-exe.js --nobin",
     "pack:release": "node scripts/pack-release.js",
     "pack:release:full": "node scripts/pack-release.js --full",
     "pack:installer": "node scripts/pack-installer.js",

@@ -20,3 +20,7 @@ contextBridge.exposeInMainWorld('vivoFiles', {
     }
   },
 });
+
+contextBridge.exposeInMainWorld('vivoExt', {
+  getCaptureSources: () => ipcRenderer.invoke('ext-get-capture-sources'),
+});

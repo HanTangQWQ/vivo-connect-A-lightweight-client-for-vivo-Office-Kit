@@ -167,7 +167,9 @@
     body.topbar-detached.auto-hide-topbar.reveal-topbar .topbar,
     body.topbar-detached.auto-hide-topbar.collapsing-topbar .topbar {
       height: 0;
+      width: 0;
       padding: 0;
+      border: 0;
       border-bottom: 0;
       overflow: visible;
       opacity: 1;
@@ -175,6 +177,12 @@
       pointer-events: none;
       animation: none;
       transition: none;
+    }
+    body.auto-hide-topbar:not(.reveal-topbar) .topbar .topbar-drag-zone,
+    body.topbar-detached.auto-hide-topbar .topbar .topbar-drag-zone {
+      display: none !important;
+      -webkit-app-region: no-drag !important;
+      pointer-events: none !important;
     }
     body.topbar-detached.auto-hide-topbar .topbar .title-wrap,
     body.topbar-detached.auto-hide-topbar .topbar #btnNewAppWindow,
@@ -673,6 +681,11 @@
       animation: none;
       transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1), transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
     }
+    body.navbar-detached.auto-hide-navbar .navbar,
+    body.navbar-detached.auto-hide-navbar.reveal-navbar .navbar,
+    body.navbar-detached.auto-hide-navbar.collapsing-navbar .navbar {
+      display: none !important;
+    }
     .navbar button {
       min-width: 52px;
       padding: 5px 8px;
@@ -1093,26 +1106,32 @@
       return Boolean(window.vivoMirrorWin && typeof window.vivoMirrorWin.syncTopbarState === 'function');
     }
 
+    function hasDetachedNavbarBridge() {
+      return Boolean(window.vivoMirrorWin && typeof window.vivoMirrorWin.onNavbarAction === 'function');
+    }
+
     function syncOutwardExpandToMain(nextTop, nextBottom) {
       if (!window.vivoMirrorWin || typeof window.vivoMirrorWin.setAutoHideExpand !== 'function') {
         if (document.body && document.body.classList) {
           document.body.classList.add('outward-overlay-fallback');
-          document.body.classList.remove('topbar-detached');
+          document.body.classList.remove('topbar-detached', 'navbar-detached');
         }
-        return Promise.resolve({ overlayFallback: true, detachedTopbar: false });
+        return Promise.resolve({ overlayFallback: true, detachedTopbar: false, detachedNavbar: false });
       }
       const seq = ++outwardExpandSeq;
       return window.vivoMirrorWin.setAutoHideExpand({ top: Boolean(nextTop), bottom: Boolean(nextBottom) })
         .then((res) => {
           const fallback = Boolean(res && res.overlayFallback);
           const detached = Boolean(res && res.detachedTopbar);
+          const detachedNav = Boolean(res && res.detachedNavbar);
           if (seq === outwardExpandSeq && document.body && document.body.classList) {
             document.body.classList.toggle('outward-overlay-fallback', fallback);
             document.body.classList.toggle('topbar-detached', autoHideTopbar && !fallback && (detached || hasDetachedTopbarBridge()));
+            document.body.classList.toggle('navbar-detached', autoHideNavbar && !fallback && (detachedNav || hasDetachedNavbarBridge()));
           }
-          return { overlayFallback: fallback, detachedTopbar: detached };
+          return { overlayFallback: fallback, detachedTopbar: detached, detachedNavbar: detachedNav };
         })
-        .catch(() => ({ overlayFallback: false, detachedTopbar: false }));
+        .catch(() => ({ overlayFallback: false, detachedTopbar: false, detachedNavbar: false }));
     }
 
     function unlockOutwardLayout(anchorCls) {
@@ -1144,21 +1163,22 @@
         else navbarCollapseTimer = t;
       };
       const isDetachedTop = isTop && document.body.classList.contains('topbar-detached');
+      const isDetachedBottom = !isTop && document.body.classList.contains('navbar-detached');
       const useOutwardMode =
         Boolean(window.vivoMirrorWin && typeof window.vivoMirrorWin.setAutoHideExpand === 'function') &&
         !document.body.classList.contains('outward-overlay-fallback');
 
-      // Detached companion topbar: mirrorWin NEVER moves/resizes or changes layout -> 0px video jitter!
-      if (isDetachedTop) {
+      // Detached companion topbar/navbar: mirrorWin NEVER moves/resizes or changes layout -> 0px video jitter!
+      if (isDetachedTop || isDetachedBottom) {
         if (getCollapseTimer()) {
           clearTimeout(getCollapseTimer());
           setCollapseTimer(null);
         }
         document.body.classList.remove(revealCls, collapseCls);
-        const changed = barRevealState.top !== Boolean(revealed);
-        barRevealState.top = Boolean(revealed);
+        const changed = barRevealState[which] !== Boolean(revealed);
+        barRevealState[which] = Boolean(revealed);
         if (changed) {
-          syncDetachedTopbarState();
+          if (isDetachedTop) syncDetachedTopbarState();
           syncOutwardExpandToMain(barRevealState.top, barRevealState.bottom);
         }
         return;
@@ -1224,7 +1244,9 @@
       document.body.classList.toggle('auto-hide-topbar', autoHideTopbar);
       document.body.classList.toggle('auto-hide-navbar', autoHideNavbar);
       const detached = autoHideTopbar && hasDetachedTopbarBridge() && !document.body.classList.contains('outward-overlay-fallback');
+      const detachedNav = autoHideNavbar && hasDetachedNavbarBridge() && !document.body.classList.contains('outward-overlay-fallback');
       document.body.classList.toggle('topbar-detached', detached);
+      document.body.classList.toggle('navbar-detached', detachedNav);
       if (!autoHideTopbar) {
         document.body.classList.remove('reveal-topbar', 'collapsing-topbar');
         barRevealState.top = false;
@@ -1416,14 +1438,17 @@
             isWindowMaximized = Boolean(maxed);
             if (document.body && document.body.classList) {
               if (isWindowMaximized) {
-                document.body.classList.remove('topbar-detached');
-                if (autoHideTopbar) {
+                document.body.classList.remove('topbar-detached', 'navbar-detached');
+                if (autoHideTopbar || autoHideNavbar) {
                   document.body.classList.add('outward-overlay-fallback');
                 }
               } else {
                 document.body.classList.remove('outward-overlay-fallback');
                 if (autoHideTopbar && hasDetachedTopbarBridge()) {
                   document.body.classList.add('topbar-detached');
+                }
+                if (autoHideNavbar && hasDetachedNavbarBridge()) {
+                  document.body.classList.add('navbar-detached');
                 }
               }
             }
@@ -1446,6 +1471,11 @@
             if (action === 'toggle-more') toggleMoreMenu();
             else if (action === 'toggle-app-win') onNewAppWindowClick();
             else if (action === 'power') tapKey(26);
+          });
+        }
+        if (typeof window.vivoMirrorWin.onNavbarAction === 'function') {
+          window.vivoMirrorWin.onNavbarAction((kc) => {
+            if (kc > 0) tapKey(kc);
           });
         }
         syncDetachedTopbarState();

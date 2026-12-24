@@ -12,13 +12,13 @@
 
 ## v1.2.0 更新亮点
 
-- **云端跨网远程互联（`wss://x-trans.vivo.com`）**：登录同一 vivo 账号后，手机与电脑无需处于同一局域网即可远程建立连接；内置零依赖 Protobuf 3 编解码、Windows 系统代理 `HTTP CONNECT` 隧道与直连容错回退、VPush 冷唤醒 `/version` 多轮重试，以及跨网文件列表与 `https://x-trans.vivo.com/forward` 文件流式下载。
+- **云端跨网远程互联（`wss://x-trans.vivo.com`）**：登录同一 vivo 账号后，手机与电脑无需处于同一局域网即可远程建立连接；内置零依赖 Protobuf 3 编解码、Windows 系统代理 `HTTP CONNECT` 隧道与直连容错回退、VPush 冷唤醒 `/version` 多轮重试、局域网/BLE 短 ID 与云端长 ID 自动去重清理，以及跨网文件列表与 `https://x-trans.vivo.com/forward` 文件流式下载。
 - **虚拟磁盘双引擎（VDFS Dokan2 + WebDAV `V:\` 可浏览盘符）**：首页设备卡片「电脑模式」旁新增「虚拟磁盘」一键开关；支持官方 `vdfs.exe` / `vdfsServer.exe`（Dokan2）虚拟路径按需直开，同时内置纯 Node.js RFC 4918 WebDAV 本地服务并通过 Windows `WebClient` 挂载为真实可浏览盘符（`V:\` 等），覆盖近场 vivo、通用 Android ADB 与云端跨网设备。文件管理与相册实现三层本机应用直开（`VDFS` → `WebDAV V:\` → 临时缓存）。
-- **多品牌 / 通用 Android ADB 生态与投屏交互增强**（融合并重构社区 PR #1）：连接中心将历史常用设备整合进近场发现列表、自动清理并断开离线无线 ADB、去重同机 vivo 与 ADB 通道；支持通用 Android 设备有线/无线 ADB 投屏、剪贴板、任务接力与 Web 扩展屏；修复投屏自动隐藏顶底栏时的贴边唤醒区域及窗口缩放/画布拖拽冲突。
+- **多品牌 / 通用 Android ADB 生态与投屏交互增强**（融合并重构社区 PR #1）：连接中心将历史常用设备整合进近场发现列表、自动清理并断开离线无线 ADB、去重同机 vivo 与 ADB 通道；支持通用 Android 设备有线/无线 ADB 投屏、剪贴板、任务接力与 Web 扩展屏；自动隐藏顶栏与底部虚拟导航栏统一采用独立伴随窗口（`mirror-topbar.html` / `mirror-navbar.html`）与一致的滑入/滑出淡入淡出动画（零抖动），修复隐藏顶栏时拖拽区拦截画面顶部触控及反向迟滞闪烁问题。
 - **独立「相册」视图与原生跨应用拖出**：新增相册分类卡片入口、按需懒加载缩略图与视频封面、灯箱预览与一致动效（打开具体相册时不显示其他相册标签）；文件管理与相册均支持直接拖出文件到 Windows 资源管理器、聊天框或文档中。
 - **无限大小文件传输**：取消电脑与手机间文件传输大小上限；超过 5 GB 时弹出确认提醒，可在设置中开关该提醒。
 - **vivo TWS 5 Hi-Fi 识别与「至臻大师音效」**：逆向分析 `vivo TWS_9.2.41.10.apk` 补充 GAIA `0x021D` 能力查询位、`EARBUD_FEATURE_ID.HIFI` 识别与音效码 `0x0B`（至臻大师，上音大师联合调音）及 `0x04`（电竞声效）。
-- **全新外观、自定义壁纸、系统托盘与服务自启**：支持自定义背景壁纸（模糊度 / 亮度 / 不透明度调节与 Canvas 画面主色提取）、磨砂玻璃悬浮长椭圆侧边栏与左下角独立设置按钮、半透明细滚动条、统一侧边栏悬停提示与全局错误 Toast 提示；关闭主面板可选最小化到系统托盘；启动时自动检测/拉起 `vivoesService`（支持 UAC 一键提权设为自启，失败时在首页友好提示）。
+- **全新外观、自定义壁纸、系统托盘与服务自启**：支持自定义背景壁纸（模糊度 / 亮度 / 不透明度调节与 Canvas 画面主色提取）、全页面统一的浅/暗双色磨砂玻璃质感（消除实心内嵌块与嵌套双框、优化暗色模式原子笔记悬停态与壁纸设置行对齐）、悬浮长椭圆侧边栏与左下角独立设置按钮、半透明细滚动条、统一侧边栏悬停提示与全局错误 Toast 提示；关闭主面板可选最小化到系统托盘；启动时自动检测/拉起 `vivoesService`（支持 UAC 一键提权设为自启，失败时在首页友好提示）。
 - **版本升级**：应用版本号由 `v1.1.5` 升级至 `v1.2.0`。
 
 ---
@@ -54,7 +54,7 @@
 ```text
 Electron 主进程 (electron/main.js)
   ├─ 主窗口     ──► http://127.0.0.1:18380          首页 / 相册 / 连接中心 / 文件 / 笔记 / 日历 / 录音 / 共享摄像头 / 耳机专区 / 设置 / 日志
-  ├─ 投屏窗口   ──► http://127.0.0.1:18380/mirror.html?slot=... (+ mirror-topbar.html 贴边悬浮条)
+  ├─ 投屏窗口   ──► http://127.0.0.1:18380/mirror.html?slot=... (+ mirror-topbar.html / mirror-navbar.html 独立悬浮顶底栏)
   ├─ 接力弹窗   ──► http://127.0.0.1:18380/relay-popup.html
   ├─ Web 扩展屏 ──► http://127.0.0.1:18380/ext-client.html
   ├─ 独立笔记窗 ──► 独立原子笔记编辑窗口
@@ -100,12 +100,14 @@ vivo-connect-v1/
 │  ├─ main-preload.js          主窗口 preload（窗口控制、托盘/退出、外链打开、文件拖拽）
 │  ├─ mirror-preload.js        投屏窗口 preload（置顶、等比锁窗、自动隐藏光标检测、多应用子窗 IPC）
 │  ├─ mirror-topbar-preload.js 投屏贴边悬浮顶栏窗口 preload
+│  ├─ mirror-navbar-preload.js 投屏贴边悬浮虚拟导航栏窗口 preload
 │  ├─ relay-preload.js         任务接力悬浮弹窗 preload
 │  └─ login-preload.js         登录窗口 preload（提取登录态）
 ├─ public/
 │  ├─ index.html               主界面（含独立相册、悬浮长椭圆侧边栏、自定义壁纸与磨砂玻璃 UI、全部业务页）
 │  ├─ mirror.html              投屏窗口（WebCodecs / ADB 视频流与触控）
 │  ├─ mirror-topbar.html       投屏独立贴边悬浮顶栏
+│  ├─ mirror-navbar.html       投屏独立贴边悬浮虚拟导航栏（与顶栏统一动画）
 │  ├─ ext-client.html          通用 Android Web 扩展屏客户端页面
 │  └─ relay-popup.html         任务接力悬浮通知 / 来电语音弹窗
 ├─ src/

@@ -8506,6 +8506,29 @@ async function testDetachedTopbarZeroJitterAndExactSubWindowDisplayWatch() {
   assert.ok(mirrorHtml.includes('onTopbarAction'));
   // Ensure mirrorWin never moves its y for topbar in detached mode
   assert.ok(mainJs.includes('const nextTopPx = 0;'));
+
+  // 4. Detached companion navbar, drag-zone touch fix, mouse-through hide & positive hover hysteresis
+  const navbarHtmlPath = path.join(rootDir, 'public', 'mirror-navbar.html');
+  const navbarPreloadPath = path.join(rootDir, 'electron', 'mirror-navbar-preload.js');
+  assert.ok(fs.existsSync(navbarHtmlPath), 'public/mirror-navbar.html must exist');
+  assert.ok(fs.existsSync(navbarPreloadPath), 'electron/mirror-navbar-preload.js must exist');
+  const navbarHtml = fs.readFileSync(navbarHtmlPath, 'utf8');
+  const navbarPreload = fs.readFileSync(navbarPreloadPath, 'utf8');
+  assert.ok(navbarHtml.includes('160ms cubic-bezier(0.16, 1, 0.3, 1)'));
+  assert.ok(navbarHtml.includes('120ms ease'));
+  assert.ok(navbarHtml.includes('vivoMirrorNavbar.action'));
+  assert.ok(navbarPreload.includes('mirror-navbar-action'));
+  assert.ok(mirrorPreload.includes('onNavbarAction:'));
+  assert.ok(serverJs.includes("pathname === '/mirror-navbar.html'"));
+  assert.ok(mainJs.includes('function ensureMirrorNavbarWindow('));
+  assert.ok(mainJs.includes('function setMirrorNavbarVisible('));
+  assert.ok(mainJs.includes("ipcMain.on('mirror-navbar-action'"));
+  assert.ok(mainJs.includes('setIgnoreMouseEvents(true)'));
+  assert.ok(mainJs.includes('topKeepDepth'));
+  assert.ok(mainJs.includes('botKeepDepth'));
+  assert.ok(mirrorHtml.includes('body.topbar-detached.auto-hide-topbar .topbar .topbar-drag-zone'));
+  assert.ok(mirrorHtml.includes('-webkit-app-region: no-drag !important;'));
+  assert.ok(mirrorHtml.includes('body.navbar-detached.auto-hide-navbar .navbar'));
 }
 
 async function run() {
@@ -10182,6 +10205,31 @@ async function testCloudProtoAndCloudConnectEndToEnd() {
     assert.strictEqual(dcWs.statusCode, 200);
     assert.strictEqual(dcWs.data.cloud.wsConnected, false);
 
+    // Verify LAN/BLE short IDs (6-char hex / short numeric) are rejected and legacy duplicates are auto-pruned on load
+    const realCid = '5e1769a0784cae14610eba793562911d9901f2c3563015bcfb65f70cea342194';
+    assert.strictEqual(cloud.rememberDevice({ cloudDeviceId: '1cb13e', deviceName: 'vivo X300 Pro', deviceType: 'phone' }), null);
+    assert.strictEqual(cloud.rememberDevice({ cloudDeviceId: 'f8f744', deviceName: 'iQOO Pad5 Pro', deviceType: 'pad' }), null);
+    assert.strictEqual(cloud.rememberDevice({ cloudDeviceId: '31636231', deviceName: 'vivo X300 Pro', deviceType: 'phone' }), null);
+    const dedupStore = path.join(os.tmpdir(), `vivo-cloud-dedup-${Date.now()}.json`);
+    try {
+      fs.writeFileSync(dedupStore, JSON.stringify([
+        { cloudDeviceId: '1cb13e', deviceName: 'vivo X300 Pro', deviceType: 'phone' },
+        { cloudDeviceId: 'f8f744', deviceName: 'iQOO Pad5 Pro', deviceType: 'pad' },
+        { cloudDeviceId: '31636231', deviceName: 'vivo X300 Pro', deviceType: 'phone' },
+        { cloudDeviceId: realCid, deviceName: 'vivo X300 Pro', deviceType: 'phone' },
+      ]), 'utf8');
+      const dedupCloud = new CloudConnectManager({ accountManager: mockAcct, storePath: dedupStore });
+      assert.strictEqual(dedupCloud.knownDevices.has('1cb13e'), false);
+      assert.strictEqual(dedupCloud.knownDevices.has('f8f744'), false);
+      assert.strictEqual(dedupCloud.knownDevices.has('31636231'), false);
+      assert.strictEqual(dedupCloud.knownDevices.has(realCid), true);
+      const persisted = JSON.parse(fs.readFileSync(dedupStore, 'utf8'));
+      assert.strictEqual(persisted.length, 1);
+      assert.strictEqual(persisted[0].cloudDeviceId, realCid);
+    } finally {
+      try { fs.unlinkSync(dedupStore); } catch (_) {}
+    }
+
     // Also verify useLegacyRegister: true still completes REGISTER_REQUEST -> REGISTER_RESPONSE
     const legacyCloud = new CloudConnectManager({
       accountManager: mockAcct,
@@ -10381,6 +10429,16 @@ async function testCustomWallpaperAndWallpaperAccentExtraction() {
       'id="wallpaperOpacityRange"',
       '--wp-card-alpha',
       ':root[data-has-wallpaper="1"] .info-cell',
+      ':root[data-has-wallpaper="1"] .feature-row',
+      ':root[data-has-wallpaper="1"] .relay-cfg-card',
+      ':root[data-has-wallpaper="1"] .relay-dev-pill',
+      ':root[data-has-wallpaper="1"] .tws-dev-row',
+      ':root[data-has-wallpaper="1"] .tws-mc-row',
+      ':root[data-has-wallpaper="1"] .tws-hero-card',
+      ':root[data-has-wallpaper="1"] .notes-col',
+      ':root[data-has-wallpaper="1"] .note-card',
+      '.relay-cfg-card .switch-row',
+      ':root:not([data-theme="light"])[data-has-wallpaper="1"] .note-book-btn:not(.active):hover',
       'id="wpExtractedPaletteRow"',
       'function extractWallpaperPalette(',
       'function useWallpaperAccent(',

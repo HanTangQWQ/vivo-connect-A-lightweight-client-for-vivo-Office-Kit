@@ -146,6 +146,7 @@
 | `vivo-connect-v1/electron/main-preload.js` | 主窗口预加载脚本：桥接无边框窗口控制（含最小化/最大化/关闭/退出/外链打开 `vivoWin`）与 Electron 文件路径及原生拖出（`vivoFiles`） |
 | `vivo-connect-v1/electron/mirror-preload.js` | 投屏窗口预加载脚本：向 `mirror.html` 暴露最前端置顶、等比锁窗、自动隐藏光标检测及多应用子窗 IPC（`vivoMirrorWin`） |
 | `vivo-connect-v1/electron/mirror-topbar-preload.js` | 投屏独立贴边悬浮顶栏窗口预加载脚本 |
+| `vivo-connect-v1/electron/mirror-navbar-preload.js` | 投屏独立贴边悬浮虚拟导航栏窗口预加载脚本 |
 | `vivo-connect-v1/electron/relay-preload.js` | 任务接力独立悬浮弹窗预加载脚本：接收主进程转发的来电/验证码/通知/拍照接力卡片并回传操作事件 |
 | `vivo-connect-v1/electron/login-preload.js` | 登录窗口预加载脚本：自动捕获并提取 vivo 账号登录态（`openId` / `token` / `userId`） |
 | `vivo-connect-v1/src/device-registry.js` | 多设备动态槽位注册表（支持同时接入多台手机/平板/通用 Android ADB 设备，动态分配 `phone-2`/`pad-2` 等通道并去重） |
@@ -193,7 +194,8 @@
 | `vivo-connect-v1/public/index.html` | Material You 主控制面板 UI（磨砂玻璃悬浮长椭圆侧边栏与独立设置按钮、自定义壁纸与取色、独立相册、首页虚拟磁盘开关、云端与常用设备集成、四视图日历、`v1.2.0` 关于与检测更新） |
 | `vivo-connect-v1/public/relay-popup.html` | 任务接力独立悬浮通知/来电弹窗页（含 WebCodecs AAC-ADTS 通话语音播放） |
 | `vivo-connect-v1/public/mirror.html` | 独立投屏播放器窗口（WebCodecs / ADB 解码、等比锁窗、自动隐藏顶底栏、方向切换与双模式截屏） |
-| `vivo-connect-v1/public/mirror-topbar.html` | 投屏独立贴边悬浮顶栏页 |
+| `vivo-connect-v1/public/mirror-topbar.html` | 投屏独立贴边悬浮顶栏页（滑入/滑出淡入淡出） |
+| `vivo-connect-v1/public/mirror-navbar.html` | 投屏独立贴边悬浮虚拟导航栏页（与顶栏对称动画、零抖动） |
 | `vivo-connect-v1/public/ext-client.html` | 通用 Android Web 扩展屏客户端页 |
 | `vivo-connect-v1/scripts/build-exe.js` | Electron 打包脚本（集成 `vivoesService`、`vivorelay`、`adb`、`scrcpy-server.jar`、`vivoScreen`/`PCMode`、`VivoExtScreen`、`vivoCamera`、`Filters.dll`、可选 `vdfs` 与 `vivo-bt-helper.exe`） |
 | `vivo-connect-v1/test/protocol.test.js` | 全套协议与模块回归测试集（80 项测试，覆盖连接握手、v7.2.1 鉴权、云端跨网与代理回退、VDFS/WebDAV、投屏/多应用子窗、ADB 熄屏与多品牌适配、相册与无限传输、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、笔记/日历/录音、壁纸偏好与 `v1.2.0` 更新检测、安装脚本生成等） |
@@ -235,7 +237,8 @@
 | VDFS 已挂载但打开 `VDFS` 文件夹显示为空 | 官方 Dokan2 `VDFS` 根目录设计为按需直开路径（不枚举全量文件） | 保留官方 `VDFS` 直开通道，同时内置 RFC 4918 WebDAV 服务（`127.0.0.1:0`）挂载真实可浏览盘符 `V:\`，支持资源管理器浏览近场/ADB/云端设备并实现三层本机直开 |
 | 普通权限启动时 `spawn vivoesService_x64.exe EACCES` | 系统服务默认为 `DEMAND_START` 且 exe 内嵌 `requireAdministrator` 清单 | 启动失败时在首页给出友好提示并提供合规 UAC 一键提权（`sc config vivoesService start= auto & sc start vivoesService`） |
 | 通用 Android ADB 与已连接 vivo 设备槽位重复，且无线 ADB 掉线仍残留 | 无线 ADB 与 vivo 主通道按不同设备键注册，且未自动清理 `offline` 无线连接 | 在设备注册表与连接中心完成同机身份去重，自动断开并移除 `offline` 无线 ADB 记录，精简已连接 ADB 卡片按钮 |
-| 投屏自动隐藏顶底栏后鼠标移回原位置误唤醒，窗口缩放/拖拽冲突 | 检测热区过宽且未贴边隔离 | 收紧主进程 OS 光标唤醒热区至窗口贴边区域，使用独立 `mirror-topbar.html` 悬浮条并隔离画布拖拽与窗口缩放 |
+| 投屏自动隐藏顶底栏后鼠标移到手机顶部状态栏无法触控、下移时顶栏反复闪烁且底栏动画不一致 | `.topbar-drag-zone` 的 `-webkit-app-region: drag` 溢出拦截顶部触控；`startMirrorHoverWatch` 存在反向迟滞（收起 `36px` > 展开 `24px`）；底栏未分离为独立窗口 | 自动隐藏/分离时强制禁用 `.topbar-drag-zone`（`no-drag` + `pointer-events: none`）；隐藏伴随窗口时立即 `setIgnoreMouseEvents(true)`；收紧边缘触发深度并保证正向迟滞（`topKeepDepth`/`botKeepDepth > innerDepth`）；新增 `mirror-navbar.html` 与 `mirror-navbar-preload.js` 统一为对称独立悬浮窗动画 |
+| 局域网连接手机后云端跨网设备列表出现重复项（如 6 位 `1cb13e` / `f8f744` 与 64 位长 ID 并存） | 局域网建链与 `es-devices` / `scan-preconnect` 把 `phoneBleId` / `deviceId` 短 ID 误作 `cloudDeviceId` 写入 `cloud-devices.json` | 仅使用真实 `cloudDeviceId` 注册；在 `CloudConnectManager` 中拒绝 6 位十六进制及 6–10 位纯数字短 ID，启动加载时自动清理历史短 ID 重复项并回写持久化文件 |
 
 ---
 

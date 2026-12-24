@@ -668,7 +668,7 @@
     .seg button.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
     .fm-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
     .fm-tab.chip, .fm-tabs button {
-      background: transparent; border: 1px solid var(--md-outline); color: var(--md-on-surface-variant);
+      background: transparent; border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent); color: var(--md-on-surface-variant);
       height: 32px; border-radius: 8px; padding: 0 14px; box-shadow: none !important; filter: none !important;
     }
     .fm-tabs button.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); border-color: transparent; }
@@ -868,7 +868,8 @@
       height: 36px; border-radius: 12px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
       flex-shrink: 0; box-shadow: none !important; filter: none !important;
     }
-    .note-book-btn:hover { background: var(--md-surface-high); }
+    .note-book-btn:not(.active):hover { background: color-mix(in srgb, var(--md-on-surface) 9%, transparent); color: var(--md-on-surface); }
+    :root[data-theme="light"] .note-book-btn:not(.active):hover { background: var(--md-surface-high); }
     .note-book-btn.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
     .note-book-count { font-size: 11px; color: var(--md-outline); flex-shrink: 0; }
     .note-book-btn.active .note-book-count { color: var(--md-on-secondary-container); opacity: 0.8; }
@@ -1676,11 +1677,14 @@
     @media (max-width: 900px) { .relay-cfg-grid { grid-template-columns: 1fr; } }
     .relay-cfg-card {
       background: var(--md-surface-low); border-radius: 18px; padding: 14px 16px;
-      border: 1px solid var(--md-outline); display: flex; flex-direction: column; gap: 8px;
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 58%, transparent); display: flex; flex-direction: column; gap: 8px;
+    }
+    .relay-cfg-card .switch-row {
+      background: transparent !important; border: none !important; border-radius: 0;
     }
     .relay-hist-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
     .relay-hist-item {
-      background: var(--md-surface-low); border: 1px solid var(--md-outline); border-radius: 16px;
+      background: var(--md-surface-low); border: 1px solid color-mix(in srgb, var(--md-outline-variant) 58%, transparent); border-radius: 16px;
       padding: 12px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
     }
     .relay-hist-thumb {
@@ -1693,7 +1697,7 @@
     .relay-hist-icon img { width: 100%; height: 100%; object-fit: cover; }
     .relay-call-banner {
       background: linear-gradient(135deg, rgba(46, 204, 113, .16), rgba(78, 124, 246, .16));
-      border: 1px solid var(--md-outline); border-radius: 18px; padding: 14px 16px;
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 58%, transparent); border-radius: 18px; padding: 14px 16px;
       display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
       margin-bottom: 14px;
     }
@@ -1724,7 +1728,7 @@
     }
     .relay-dev-grid { display: flex; flex-wrap: wrap; gap: 10px; }
     .relay-dev-pill {
-      background: var(--md-surface-low); border: 1px solid var(--md-outline); border-radius: 14px;
+      background: var(--md-surface-low); border: 1px solid color-mix(in srgb, var(--md-outline-variant) 58%, transparent); border-radius: 14px;
       padding: 8px 12px; display: flex; align-items: center; gap: 10px; min-width: 210px;
     }
     button.km-active { background: var(--md-ok-container); color: var(--md-ok); }
@@ -1798,7 +1802,7 @@
     .cam-seg { display: flex; flex-wrap: wrap; gap: 6px; }
     .cam-seg button {
       height: 32px; padding: 0 12px; border-radius: 16px; font-size: 12px; font-weight: 500;
-      background: var(--md-surface-high); color: var(--md-on-surface); border: 1px solid var(--md-outline);
+      background: var(--md-surface-high); color: var(--md-on-surface); border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
     }
     .cam-seg button.active {
       background: var(--md-primary-container); color: var(--md-on-primary-container);
@@ -1837,7 +1841,7 @@
     .tws-bat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; }
     @media (max-width: 640px) { .tws-bat-grid { grid-template-columns: 1fr; } }
     .tws-bat-card {
-      background: var(--md-surface-low); border: 1px solid var(--md-outline-variant);
+      background: var(--md-surface-low); border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
       border-radius: 18px; padding: 12px 14px; transition: opacity .2s var(--ease), border-color .2s var(--ease);
     }
     .tws-bat-card.stale { opacity: 0.56; }
@@ -1850,7 +1854,7 @@
     .tws-seg {
       display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
       padding: 4px; border-radius: 999px; background: var(--md-surface-high);
-      border: 1px solid var(--md-outline-variant);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
     }
     .tws-seg button {
       border: none; outline: none; border-radius: 999px; height: 38px; padding: 0 12px;
@@ -1865,7 +1869,7 @@
     .tws-chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .tws-chip {
       height: 34px; padding: 0 14px; border-radius: 999px;
-      border: 1px solid var(--md-outline-variant); background: var(--md-surface-low);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent); background: var(--md-surface-low);
       color: var(--md-on-surface); font-size: 12px; font-weight: 500;
       display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
       transition: background .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease);
@@ -1878,7 +1882,7 @@
     }
     .tws-sublevel-box {
       margin-top: 10px; padding: 10px 12px; border-radius: 16px;
-      background: var(--md-surface-low); border: 1px solid var(--md-outline-variant);
+      background: var(--md-surface-low); border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
     }
     .tws-sublevel-title { font-size: 12px; color: var(--md-on-surface-variant); margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; }
     .tws-exp-badge {
@@ -1889,7 +1893,7 @@
     .tws-dev-row, .tws-mc-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
       padding: 12px 14px; border-radius: 16px; background: var(--md-surface-low);
-      border: 1px solid var(--md-outline-variant);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
     }
 
     /* ===== Settings Page (Right Pane) ===== */
@@ -2150,7 +2154,8 @@
       border-color: color-mix(in srgb, var(--md-primary) 50%, rgba(255,255,255,.18));
     }
     :root[data-has-wallpaper="1"] .card,
-    :root[data-has-wallpaper="1"] .hero {
+    :root[data-has-wallpaper="1"] .hero,
+    :root[data-has-wallpaper="1"] .notes-col {
       background-color: color-mix(in srgb, var(--md-surface-container) var(--wp-card-alpha, 50%), transparent);
       backdrop-filter: blur(22px) saturate(1.35);
       border: 1px solid color-mix(in srgb, #ffffff 13%, var(--md-outline-variant) 34%);
@@ -2159,18 +2164,117 @@
     :root[data-has-wallpaper="1"] .hero {
       background-image: radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--md-primary-container) 28%, transparent), transparent 62%);
     }
+    :root[data-has-wallpaper="1"] .tws-hero-card {
+      background-color: color-mix(in srgb, var(--md-surface-container) var(--wp-card-alpha, 50%), transparent);
+      background-image: linear-gradient(135deg, color-mix(in srgb, var(--md-primary-container) 26%, transparent), transparent 68%);
+      border-color: color-mix(in srgb, var(--md-primary) 26%, color-mix(in srgb, #ffffff 13%, var(--md-outline-variant) 34%));
+    }
+    :root[data-has-wallpaper="1"] .transfer-dock,
+    :root[data-has-wallpaper="1"] .browser-relay-card {
+      background-color: color-mix(in srgb, var(--md-surface-high) 78%, transparent);
+      backdrop-filter: blur(22px) saturate(1.3);
+      border: 1px solid color-mix(in srgb, #ffffff 14%, var(--md-outline-variant) 36%);
+    }
     :root[data-has-wallpaper="1"] .info-cell,
     :root[data-has-wallpaper="1"] .switch-row,
     :root[data-has-wallpaper="1"] .device-item,
+    :root[data-has-wallpaper="1"] .feature-row,
+    :root[data-has-wallpaper="1"] .empty,
+    :root[data-has-wallpaper="1"] .qr-wrap,
+    :root[data-has-wallpaper="1"] .qr-box,
+    :root[data-has-wallpaper="1"] .step,
+    :root[data-has-wallpaper="1"] .km-pos-bar,
+    :root[data-has-wallpaper="1"] .km-pos-chip:not(.is-pc),
+    :root[data-has-wallpaper="1"] .km-stage,
+    :root[data-has-wallpaper="1"] .help-btn,
+    :root[data-has-wallpaper="1"] .relay-cfg-card,
+    :root[data-has-wallpaper="1"] .relay-dev-pill,
+    :root[data-has-wallpaper="1"] .relay-hist-item,
+    :root[data-has-wallpaper="1"] .relay-call-banner,
     :root[data-has-wallpaper="1"] .wallpaper-panel,
+    :root[data-has-wallpaper="1"] .wallpaper-preview,
     :root[data-has-wallpaper="1"] .tws-bat-card,
     :root[data-has-wallpaper="1"] .tws-sublevel-box,
+    :root[data-has-wallpaper="1"] .tws-dev-row,
+    :root[data-has-wallpaper="1"] .tws-mc-row,
+    :root[data-has-wallpaper="1"] .tws-seg,
+    :root[data-has-wallpaper="1"] .tws-chip:not(.active),
+    :root[data-has-wallpaper="1"] .cam-seg button:not(.active),
     :root[data-has-wallpaper="1"] .album-folder-card,
+    :root[data-has-wallpaper="1"] .album-card,
     :root[data-has-wallpaper="1"] .fm-table-wrap,
     :root[data-has-wallpaper="1"] .update-box,
-    :root[data-has-wallpaper="1"] .note-item {
+    :root[data-has-wallpaper="1"] .note-item,
+    :root[data-has-wallpaper="1"] .note-card:not(.active),
+    :root[data-has-wallpaper="1"] .note-fmt-bar,
+    :root[data-has-wallpaper="1"] .note-editor,
+    :root[data-has-wallpaper="1"] .note-md-source,
+    :root[data-has-wallpaper="1"] .note-mode-switch,
+    :root[data-has-wallpaper="1"] .note-hdw-viewer,
+    :root[data-has-wallpaper="1"] .note-hdw-ocr,
+    :root[data-has-wallpaper="1"] .note-md-tabs,
+    :root[data-has-wallpaper="1"] .note-md-modal-preview,
+    :root[data-has-wallpaper="1"] .note-md-modal-source,
+    :root[data-has-wallpaper="1"] .note-editor .vnote-audio-card,
+    :root[data-has-wallpaper="1"] .cal-cell:not(.selected),
+    :root[data-has-wallpaper="1"] .cal-week-wrap,
+    :root[data-has-wallpaper="1"] .cal-week-head,
+    :root[data-has-wallpaper="1"] .cal-week-allday,
+    :root[data-has-wallpaper="1"] .cal-week-hours,
+    :root[data-has-wallpaper="1"] .cal-list-group,
+    :root[data-has-wallpaper="1"] .cal-list-row,
+    :root[data-has-wallpaper="1"] .cal-agenda-card,
+    :root[data-has-wallpaper="1"] .cal-agenda-desc,
+    :root[data-has-wallpaper="1"] .cal-recent-item,
+    :root[data-has-wallpaper="1"] .cal-year-card,
+    :root[data-has-wallpaper="1"] .cal-filter-pill:not(.is-hidden),
+    :root[data-has-wallpaper="1"] .player-bar,
+    :root[data-has-wallpaper="1"] #recTranscriptBox,
+    :root[data-has-wallpaper="1"] .log-box,
+    :root[data-has-wallpaper="1"] .log-details pre,
+    :root[data-has-wallpaper="1"] .transfer-item,
+    :root[data-has-wallpaper="1"] .accent-custom-wrap,
+    :root[data-has-wallpaper="1"] .about-link-btn,
+    :root[data-has-wallpaper="1"] #webExtActivePanel,
+    :root[data-has-wallpaper="1"] #largeFileConfirmList {
       background-color: color-mix(in srgb, var(--md-surface-low) var(--wp-sub-alpha, 32%), transparent);
-      border: 1px solid color-mix(in srgb, #ffffff 8%, var(--md-outline-variant) 28%);
+      border: 1px solid color-mix(in srgb, #ffffff 10%, var(--md-outline-variant) 28%);
+    }
+    :root[data-has-wallpaper="1"] .relay-cfg-card .switch-row {
+      background: transparent;
+      border: none;
+    }
+    :root[data-has-wallpaper="1"] .device-item:hover,
+    :root[data-has-wallpaper="1"] .note-card:not(.active):hover,
+    :root[data-has-wallpaper="1"] .cal-cell:not(.selected):hover,
+    :root[data-has-wallpaper="1"] .cal-agenda-card:hover,
+    :root[data-has-wallpaper="1"] .cal-recent-item:hover,
+    :root[data-has-wallpaper="1"] .cal-list-row:hover,
+    :root[data-has-wallpaper="1"] .tws-chip:hover:not(:disabled):not(.active),
+    :root[data-has-wallpaper="1"] .about-link-btn:hover {
+      background-color: color-mix(in srgb, var(--md-surface-high) calc(var(--wp-sub-alpha, 32%) + 18%), transparent);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .note-book-btn:not(.active):hover,
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .note-fmt-bar .fmt-btn:hover {
+      background-color: color-mix(in srgb, var(--md-on-surface) 11%, transparent);
+      color: var(--md-on-surface);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .note-book-btn.active:hover {
+      background-color: color-mix(in srgb, var(--md-secondary-container) 82%, var(--md-on-surface) 12%);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .note-card:not(.active):hover {
+      background-color: color-mix(in srgb, var(--md-on-surface) 10%, color-mix(in srgb, var(--md-surface-low) var(--wp-sub-alpha, 32%), transparent));
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .note-card.active {
+      background-color: color-mix(in srgb, var(--md-primary-container) 42%, transparent);
+    }
+    :root[data-has-wallpaper="1"] .tag:not(.ok):not(.warn):not(.err) {
+      background-color: color-mix(in srgb, var(--md-surface-highest) 56%, transparent);
+    }
+    :root[data-has-wallpaper="1"] .tws-bat-bar,
+    :root[data-has-wallpaper="1"] .storage-bar,
+    :root[data-has-wallpaper="1"] .transfer-bar {
+      background-color: color-mix(in srgb, var(--md-surface-highest) 52%, transparent);
     }
     :root[data-has-wallpaper="1"] .drop-zone {
       background-color: color-mix(in srgb, var(--md-surface-container) var(--wp-chrome-alpha, 40%), transparent);
@@ -2188,12 +2292,16 @@
     :root[data-has-wallpaper="1"] textarea {
       background-color: color-mix(in srgb, var(--md-surface-low) var(--wp-sub-alpha, 38%), transparent);
     }
-    :root[data-has-wallpaper="1"] .ui-select-menu {
+    :root[data-has-wallpaper="1"] .ui-select-menu,
+    :root[data-has-wallpaper="1"] .help-bubble,
+    :root[data-has-wallpaper="1"] .note-export-menu {
       background-color: color-mix(in srgb, var(--md-surface-high) 86%, transparent);
       backdrop-filter: blur(22px) saturate(1.3);
       border-color: color-mix(in srgb, #ffffff 14%, var(--md-outline-variant) 36%);
     }
-    :root[data-theme="light"][data-has-wallpaper="1"] .ui-select-menu {
+    :root[data-theme="light"][data-has-wallpaper="1"] .ui-select-menu,
+    :root[data-theme="light"][data-has-wallpaper="1"] .help-bubble,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-export-menu {
       background-color: color-mix(in srgb, var(--md-surface-high) 88%, transparent);
       border-color: rgba(255, 255, 255, .6);
     }
@@ -2231,21 +2339,79 @@
       box-shadow: 0 8px 24px rgba(15,23,42,.10);
     }
     :root[data-theme="light"][data-has-wallpaper="1"] .card,
-    :root[data-theme="light"][data-has-wallpaper="1"] .hero {
+    :root[data-theme="light"][data-has-wallpaper="1"] .hero,
+    :root[data-theme="light"][data-has-wallpaper="1"] .notes-col {
       border: 1px solid rgba(255,255,255,.55);
       box-shadow: 0 8px 24px rgba(15,23,42,.10);
+    }
+    :root[data-theme="light"][data-has-wallpaper="1"] .transfer-dock,
+    :root[data-theme="light"][data-has-wallpaper="1"] .browser-relay-card {
+      border-color: rgba(255,255,255,.58);
+      box-shadow: 0 12px 28px rgba(15,23,42,.14);
     }
     :root[data-theme="light"][data-has-wallpaper="1"] .info-cell,
     :root[data-theme="light"][data-has-wallpaper="1"] .switch-row,
     :root[data-theme="light"][data-has-wallpaper="1"] .device-item,
+    :root[data-theme="light"][data-has-wallpaper="1"] .feature-row,
+    :root[data-theme="light"][data-has-wallpaper="1"] .empty,
+    :root[data-theme="light"][data-has-wallpaper="1"] .qr-wrap,
+    :root[data-theme="light"][data-has-wallpaper="1"] .qr-box,
+    :root[data-theme="light"][data-has-wallpaper="1"] .step,
+    :root[data-theme="light"][data-has-wallpaper="1"] .km-pos-bar,
+    :root[data-theme="light"][data-has-wallpaper="1"] .km-pos-chip:not(.is-pc),
+    :root[data-theme="light"][data-has-wallpaper="1"] .km-stage,
+    :root[data-theme="light"][data-has-wallpaper="1"] .help-btn,
+    :root[data-theme="light"][data-has-wallpaper="1"] .relay-cfg-card,
+    :root[data-theme="light"][data-has-wallpaper="1"] .relay-dev-pill,
+    :root[data-theme="light"][data-has-wallpaper="1"] .relay-hist-item,
+    :root[data-theme="light"][data-has-wallpaper="1"] .relay-call-banner,
     :root[data-theme="light"][data-has-wallpaper="1"] .wallpaper-panel,
+    :root[data-theme="light"][data-has-wallpaper="1"] .wallpaper-preview,
     :root[data-theme="light"][data-has-wallpaper="1"] .tws-bat-card,
     :root[data-theme="light"][data-has-wallpaper="1"] .tws-sublevel-box,
+    :root[data-theme="light"][data-has-wallpaper="1"] .tws-dev-row,
+    :root[data-theme="light"][data-has-wallpaper="1"] .tws-mc-row,
+    :root[data-theme="light"][data-has-wallpaper="1"] .tws-seg,
+    :root[data-theme="light"][data-has-wallpaper="1"] .tws-chip:not(.active),
+    :root[data-theme="light"][data-has-wallpaper="1"] .cam-seg button:not(.active),
     :root[data-theme="light"][data-has-wallpaper="1"] .album-folder-card,
+    :root[data-theme="light"][data-has-wallpaper="1"] .album-card,
     :root[data-theme="light"][data-has-wallpaper="1"] .fm-table-wrap,
     :root[data-theme="light"][data-has-wallpaper="1"] .update-box,
-    :root[data-theme="light"][data-has-wallpaper="1"] .note-item {
-      border: 1px solid rgba(255,255,255,.46);
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-item,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-card:not(.active),
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-fmt-bar,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-editor,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-md-source,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-mode-switch,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-hdw-viewer,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-hdw-ocr,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-md-tabs,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-md-modal-preview,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-md-modal-source,
+    :root[data-theme="light"][data-has-wallpaper="1"] .note-editor .vnote-audio-card,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-cell:not(.selected),
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-wrap,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-head,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-allday,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-hours,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-list-group,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-list-row,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-agenda-card,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-agenda-desc,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-recent-item,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-year-card,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-filter-pill:not(.is-hidden),
+    :root[data-theme="light"][data-has-wallpaper="1"] .player-bar,
+    :root[data-theme="light"][data-has-wallpaper="1"] #recTranscriptBox,
+    :root[data-theme="light"][data-has-wallpaper="1"] .log-box,
+    :root[data-theme="light"][data-has-wallpaper="1"] .log-details pre,
+    :root[data-theme="light"][data-has-wallpaper="1"] .transfer-item,
+    :root[data-theme="light"][data-has-wallpaper="1"] .accent-custom-wrap,
+    :root[data-theme="light"][data-has-wallpaper="1"] .about-link-btn,
+    :root[data-theme="light"][data-has-wallpaper="1"] #webExtActivePanel,
+    :root[data-theme="light"][data-has-wallpaper="1"] #largeFileConfirmList {
+      border: 1px solid rgba(255,255,255,.48);
     }
     :root[data-theme="light"][data-has-wallpaper="1"] .topbar {
       border: 1px solid rgba(255,255,255,.55);
@@ -3130,7 +3296,7 @@
           <div id="relayHistoryList" class="relay-hist-list">
             <div class="hint" style="text-align:center; padding:18px;">暂无接力记录，连接手机后收到的来电、验证码、通知与截屏/拍照将显示在此处</div>
           </div>
-          <div class="row" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--md-outline); justify-content:space-between;">
+          <div class="row" style="margin-top:14px; padding-top:12px; border-top:1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent); justify-content:space-between;">
             <span class="hint" style="margin:0;">弹窗预览测试</span>
             <div class="row" style="gap:6px;">
               <button class="sm" onclick="testRelayPopup('call')">模拟来电</button>
@@ -3479,14 +3645,15 @@
                   <div class="settings-item-title">自定义背景壁纸</div>
                   <div class="settings-item-sub">上传本地图片作为全局背景，支持实时调整模糊度与亮度，并可自动提取壁纸主题色</div>
                 </div>
-                <div class="row" style="gap:8px; flex-wrap:wrap;">
+                <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap;">
                   <button type="button" class="primary sm" onclick="triggerWallpaperPicker()">选择壁纸</button>
                   <input id="wallpaperFileInput" type="file" accept="image/*" style="display:none;" onchange="handleWallpaperSelected(this)" />
-                  <label class="lead" style="gap:6px; font-size:12px; color:var(--md-on-surface-variant);">
+                  <button id="btnClearWallpaper" type="button" class="sm danger" onclick="clearWallpaper()" disabled>清除壁纸</button>
+                  <span style="width:1px; height:20px; background:color-mix(in srgb, var(--md-outline-variant) 55%, transparent);"></span>
+                  <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--md-on-surface-variant); cursor:pointer; white-space:nowrap;">
                     <span>开启</span>
                     <span class="switch"><input id="wallpaperEnabledCheck" type="checkbox" onchange="setWallpaperEnabled(this.checked)" /><span class="track"></span></span>
                   </label>
-                  <button id="btnClearWallpaper" type="button" class="sm danger" onclick="clearWallpaper()" disabled>清除壁纸</button>
                 </div>
               </div>
               <div id="wallpaperControlsWrap" class="wallpaper-panel">

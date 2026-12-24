@@ -57,6 +57,7 @@ const APP_VERSION = String((require('../package.json') || {}).version || '1.2.0'
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
 const MIRROR_TOPBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-topbar.html');
+const MIRROR_NAVBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-navbar.html');
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
 const EXT_CLIENT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-client.html');
 
@@ -645,7 +646,7 @@ function createAppServer({
         } catch (_) {}
         if (conn.mode !== 'adb') {
           const dInfo = snapshot.deviceInfo || conn.deviceInfo || {};
-          const cid = String(dInfo.cloudDeviceId || dInfo.phoneBleId || conn.connectedDeviceId || '').trim();
+          const cid = String(dInfo.cloudDeviceId || '').trim();
           if (cid) {
             cloudManager.rememberDevice({
               cloudDeviceId: cid,
@@ -1712,7 +1713,7 @@ function createAppServer({
       const idx = lastEsDevices.findIndex((d) => d.deviceId === id);
       if (idx >= 0) lastEsDevices[idx] = dev;
       else lastEsDevices.push(dev);
-      const cid = String((raw && (raw.cloudDeviceId || raw.deviceId)) || '').trim();
+      const cid = String((raw && raw.cloudDeviceId) || '').trim();
       if (cid) {
         cloudManager.rememberDevice({
           cloudDeviceId: cid,
@@ -1806,6 +1807,16 @@ function createAppServer({
 
       if (req.method === 'GET' && pathname === '/mirror-topbar.html') {
         const html = await fs.promises.readFile(MIRROR_TOPBAR_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/mirror-navbar.html') {
+        const html = await fs.promises.readFile(MIRROR_NAVBAR_HTML_PATH, 'utf8');
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -4129,7 +4140,7 @@ function createAppServer({
         });
         lastEsDevices = devices;
         for (const dev of devices || []) {
-          const cid = String((dev && dev.raw && dev.raw.cloudDeviceId) || (dev && dev.deviceId) || '').trim();
+          const cid = String((dev && dev.raw && dev.raw.cloudDeviceId) || '').trim();
           if (cid) {
             cloudManager.rememberDevice({
               cloudDeviceId: cid,

@@ -34,6 +34,11 @@ contextBridge.exposeInMainWorld('vivoMirrorWin', {
       ipcRenderer.on('mirror-topbar-action', (_e, action) => cb(String(action || '')));
     }
   },
+  onNavbarAction: (cb) => {
+    if (typeof cb === 'function') {
+      ipcRenderer.on('mirror-navbar-action', (_e, kc) => cb(Number(kc) || 0));
+    }
+  },
   onHoverZone: (cb) => {
     if (typeof cb === 'function') {
       ipcRenderer.on('mirror-hover-zone', (_e, val) => cb(val || {}));

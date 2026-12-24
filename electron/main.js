@@ -29,6 +29,7 @@ let currentAppPrefs = { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
 const mirrorWindows = new Map();
 const mirrorWindowStates = new Map();
 const topbarToMirrorWin = new WeakMap();
+const navbarToMirrorWin = new WeakMap();
 const noteWindows = new Map();
 
 function computeMirrorTargetBounds({
@@ -265,6 +266,7 @@ function setMirrorTopbarVisible(win, state, visible, { immediate = false } = {})
     }
     const tbWin = ensureMirrorTopbarWindow(win, state);
     if (!tbWin || tbWin.isDestroyed()) return;
+    if (typeof tbWin.setIgnoreMouseEvents === 'function') tbWin.setIgnoreMouseEvents(false);
     positionMirrorTopbarWindow(win, state);
     state.topbarExpanded = true;
     if (!tbWin.isVisible()) {
@@ -275,6 +277,7 @@ function setMirrorTopbarVisible(win, state, visible, { immediate = false } = {})
   }
   state.topbarExpanded = false;
   if (!state.topbarWin || state.topbarWin.isDestroyed()) return;
+  if (typeof state.topbarWin.setIgnoreMouseEvents === 'function') state.topbarWin.setIgnoreMouseEvents(true);
   if (state.topbarHideTimer) {
     clearTimeout(state.topbarHideTimer);
     state.topbarHideTimer = null;
@@ -292,40 +295,168 @@ function setMirrorTopbarVisible(win, state, visible, { immediate = false } = {})
   }, 130);
 }
 
+function positionMirrorNavbarWindow(win, state) {
+  if (!win || win.isDestroyed() || !state || !state.navbarWin || state.navbarWin.isDestroyed()) return;
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const nbY = Math.min(wa.y + wa.height - MIRROR_NAVBAR_HEIGHT, b.y + b.height);
+  state.navbarWin.setBounds({
+    x: b.x,
+    y: nbY,
+    width: b.width,
+    height: MIRROR_NAVBAR_HEIGHT,
+  }, false);
+  const pinned = win.isAlwaysOnTop();
+  if (state.navbarWin.isAlwaysOnTop() !== pinned) {
+    state.navbarWin.setAlwaysOnTop(pinned, pinned ? 'floating' : 'normal');
+  }
+}
+
+function ensureMirrorNavbarWindow(win, state) {
+  if (!win || win.isDestroyed() || !state) return null;
+  if (state.navbarWin && !state.navbarWin.isDestroyed()) return state.navbarWin;
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const nbY = Math.min(wa.y + wa.height - MIRROR_NAVBAR_HEIGHT, b.y + b.height);
+  const pinned = win.isAlwaysOnTop();
+  const nbWin = new BrowserWindow({
+    width: b.width,
+    height: MIRROR_NAVBAR_HEIGHT,
+    x: b.x,
+    y: nbY,
+    parent: win,
+    frame: false,
+    transparent: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    hasShadow: false,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'mirror-navbar-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  if (pinned) nbWin.setAlwaysOnTop(true, 'floating');
+  if (typeof nbWin.setIgnoreMouseEvents === 'function') nbWin.setIgnoreMouseEvents(true);
+  nbWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  state.navbarWin = nbWin;
+  navbarToMirrorWin.set(nbWin, win);
+  nbWin.webContents.on('did-finish-load', () => {
+    if (nbWin.isDestroyed()) return;
+    nbWin.webContents.send('mirror-navbar-visible', Boolean(state.navbarExpanded));
+  });
+  nbWin.on('closed', () => {
+    if (state.navbarWin === nbWin) state.navbarWin = null;
+  });
+  nbWin.loadURL(`http://127.0.0.1:${serverPort}/mirror-navbar.html`);
+  return nbWin;
+}
+
+function destroyMirrorNavbarWindow(state) {
+  if (!state) return;
+  if (state.navbarHideTimer) {
+    clearTimeout(state.navbarHideTimer);
+    state.navbarHideTimer = null;
+  }
+  const nbWin = state.navbarWin;
+  state.navbarWin = null;
+  state.navbarExpanded = false;
+  if (nbWin && !nbWin.isDestroyed()) {
+    try { nbWin.destroy(); } catch (_) {}
+  }
+}
+
+function setMirrorNavbarVisible(win, state, visible, { immediate = false } = {}) {
+  if (!win || win.isDestroyed() || !state) return;
+  if (visible && (win.isMaximized() || win.isFullScreen() || win.isMinimized())) return;
+  if (visible) {
+    if (state.navbarHideTimer) {
+      clearTimeout(state.navbarHideTimer);
+      state.navbarHideTimer = null;
+    }
+    const nbWin = ensureMirrorNavbarWindow(win, state);
+    if (!nbWin || nbWin.isDestroyed()) return;
+    if (typeof nbWin.setIgnoreMouseEvents === 'function') nbWin.setIgnoreMouseEvents(false);
+    positionMirrorNavbarWindow(win, state);
+    state.navbarExpanded = true;
+    if (!nbWin.isVisible()) {
+      nbWin.showInactive();
+    }
+    nbWin.webContents.send('mirror-navbar-visible', true);
+    return;
+  }
+  state.navbarExpanded = false;
+  if (!state.navbarWin || state.navbarWin.isDestroyed()) return;
+  if (typeof state.navbarWin.setIgnoreMouseEvents === 'function') state.navbarWin.setIgnoreMouseEvents(true);
+  if (state.navbarHideTimer) {
+    clearTimeout(state.navbarHideTimer);
+    state.navbarHideTimer = null;
+  }
+  state.navbarWin.webContents.send('mirror-navbar-visible', false);
+  if (immediate) {
+    if (state.navbarWin.isVisible()) state.navbarWin.hide();
+    return;
+  }
+  state.navbarHideTimer = setTimeout(() => {
+    state.navbarHideTimer = null;
+    if (!state.navbarExpanded && state.navbarWin && !state.navbarWin.isDestroyed() && state.navbarWin.isVisible()) {
+      state.navbarWin.hide();
+    }
+  }, 130);
+}
+
 function applyMirrorOutwardExpand(win, state, { top = false, bottom = false } = {}) {
   if (!win || win.isDestroyed() || !state) {
-    return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false };
+    return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false, detachedNavbar: false };
   }
   if (win.isMaximized() || win.isFullScreen()) {
     setMirrorTopbarVisible(win, state, false, { immediate: true });
+    setMirrorNavbarVisible(win, state, false, { immediate: true });
     state.expandedTopPx = 0;
     state.expandedBottomPx = 0;
     state.topClampShiftPx = 0;
     state.bottomClampShiftPx = 0;
     state.savedStageH = 0;
-    return { topPx: 0, bottomPx: 0, overlayFallback: true, detachedTopbar: false };
+    return { topPx: 0, bottomPx: 0, overlayFallback: true, detachedTopbar: false, detachedNavbar: false };
   }
 
   if (state.isResizing || state.isMoving || state.isTopbarDragging) {
     return {
       topPx: 0,
-      bottomPx: state.expandedBottomPx || 0,
+      bottomPx: 0,
       overlayFallback: false,
       detachedTopbar: Boolean(state.watchTopbar),
+      detachedNavbar: Boolean(state.watchNavbar),
     };
   }
 
-  // Topbar uses detached companion BrowserWindow — mirrorWin NEVER moves or resizes for topbar (physically 0px jitter!)
+  // Topbar and navbar use detached companion BrowserWindows — mirrorWin NEVER moves or resizes (physically 0px jitter!)
   if (state.watchTopbar) {
     setMirrorTopbarVisible(win, state, Boolean(top));
   } else if (state.topbarExpanded || (state.topbarWin && !state.topbarWin.isDestroyed() && state.topbarWin.isVisible())) {
     setMirrorTopbarVisible(win, state, false);
   }
 
+  if (state.watchNavbar) {
+    setMirrorNavbarVisible(win, state, Boolean(bottom));
+  } else if (state.navbarExpanded || (state.navbarWin && !state.navbarWin.isDestroyed() && state.navbarWin.isVisible())) {
+    setMirrorNavbarVisible(win, state, false);
+  }
+
   const nextTopPx = 0;
-  const nextBottomPx = state.watchNavbar && Boolean(bottom) ? MIRROR_NAVBAR_HEIGHT : 0;
+  const nextBottomPx = 0;
   if (nextTopPx === (state.expandedTopPx || 0) && nextBottomPx === (state.expandedBottomPx || 0)) {
-    return { topPx: 0, bottomPx: nextBottomPx, overlayFallback: false, detachedTopbar: Boolean(state.watchTopbar) };
+    return {
+      topPx: 0,
+      bottomPx: 0,
+      overlayFallback: false,
+      detachedTopbar: Boolean(state.watchTopbar),
+      detachedNavbar: Boolean(state.watchNavbar),
+    };
   }
 
   const b = win.getBounds();
@@ -363,7 +494,13 @@ function applyMirrorOutwardExpand(win, state, { top = false, bottom = false } = 
       state.syncingBounds = false;
     }, 80);
   }
-  return { topPx: 0, bottomPx: nextBottomPx, overlayFallback: false, detachedTopbar: Boolean(state.watchTopbar) };
+  return {
+    topPx: 0,
+    bottomPx: nextBottomPx,
+    overlayFallback: false,
+    detachedTopbar: Boolean(state.watchTopbar),
+    detachedNavbar: Boolean(state.watchNavbar),
+  };
 }
 
 function applyMirrorAspectBounds(win, state, { resizeWindow = true, preferredLongSide = 0 } = {}) {
@@ -394,6 +531,7 @@ function applyMirrorAspectBounds(win, state, { resizeWindow = true, preferredLon
       win.setBounds(next, false);
     }
     positionMirrorTopbarWindow(win, state);
+    positionMirrorNavbarWindow(win, state);
     const finalBounds = resizeWindow ? next : win.getBounds();
     if (typeof win.setAspectRatio === 'function') {
       win.setAspectRatio(finalBounds.width / Math.max(1, finalBounds.height));
@@ -459,24 +597,32 @@ function startMirrorHoverWatch(win, state) {
         const tb = state.topbarWin.getBounds();
         inTopbarWin = pt.x >= tb.x && pt.x <= tb.x + tb.width && pt.y >= tb.y && pt.y <= tb.y + tb.height;
       }
-      // Match the original hidden bar bands (detached topbar above / outward navbar below) AND a comfortable inner strip
+      let inNavbarWin = false;
+      if (state.navbarExpanded && state.navbarWin && !state.navbarWin.isDestroyed() && state.navbarWin.isVisible()) {
+        const nb = state.navbarWin.getBounds();
+        inNavbarWin = pt.x >= nb.x && pt.x <= nb.x + nb.width && pt.y >= nb.y && pt.y <= nb.y + nb.height;
+      }
+      // Match outer bar bands AND a tight inner rim with strict positive hysteresis (keepDepth > innerDepth) to eliminate flicker
       const outerTopMinY = Math.max(wa.y, stageTop - MIRROR_TOPBAR_HEIGHT);
       const inOuterTopBarZone = !isMaxOrFull && stageTop > wa.y + 4 && inX && pt.y >= outerTopMinY && pt.y < stageTop;
       const outerBotMaxY = Math.min(wa.y + wa.height, stageBottom + MIRROR_NAVBAR_HEIGHT);
       const inOuterBottomBarZone = !isMaxOrFull && stageBottom < wa.y + wa.height - 4 && inX && pt.y > stageBottom && pt.y <= outerBotMaxY;
-      const topInnerDepth = (isMaxOrFull || stageTop <= wa.y + 8) ? MIRROR_TOPBAR_HEIGHT : 36;
-      const botInnerDepth = (isMaxOrFull || stageBottom >= wa.y + wa.height - 8) ? MIRROR_NAVBAR_HEIGHT : 38;
+      const topInnerDepth = (isMaxOrFull || stageTop <= wa.y + 8) ? 14 : 10;
+      const botInnerDepth = (isMaxOrFull || stageBottom >= wa.y + wa.height - 8) ? 14 : 10;
+      const topKeepDepth = Math.max(topInnerDepth + 8, 18);
+      const botKeepDepth = Math.max(botInnerDepth + 8, 18);
       const inMirrorTopEdge = (state.topbarExpanded || (state.expandedTopPx || 0) > 0)
-        ? (inX && pt.y >= b.y && pt.y <= stageTop + 24)
+        ? (inX && pt.y >= b.y && pt.y <= stageTop + topKeepDepth)
         : (inInnerX && pt.y >= stageTop + TOP_RESIZE_INSET_PX && pt.y <= stageTop + topInnerDepth);
-      const inMirrorBottomEdge = (state.expandedBottomPx || 0) > 0
-        ? (inX && pt.y >= stageBottom - 24 && pt.y <= b.y + b.height)
+      const inMirrorBottomEdge = (state.navbarExpanded || (state.expandedBottomPx || 0) > 0)
+        ? (inX && pt.y >= stageBottom - botKeepDepth && pt.y <= b.y + b.height)
         : (inInnerX && pt.y >= stageBottom - botInnerDepth && pt.y <= stageBottom - TOP_RESIZE_INSET_PX);
       inTop = state.watchTopbar && (inTopbarWin || inOuterTopBarZone || inMirrorTopEdge);
-      inBottom = state.watchNavbar && (inOuterBottomBarZone || inMirrorBottomEdge);
+      inBottom = state.watchNavbar && (inNavbarWin || inOuterBottomBarZone || inMirrorBottomEdge);
       inside =
         (inX && pt.y >= b.y && pt.y <= b.y + b.height) ||
         inTopbarWin ||
+        inNavbarWin ||
         (state.watchTopbar && inOuterTopBarZone) ||
         (state.watchNavbar && inOuterBottomBarZone);
     }
@@ -704,6 +850,9 @@ function openMirrorWindow({
     topbarWin: null,
     topbarExpanded: false,
     topbarHideTimer: null,
+    navbarWin: null,
+    navbarExpanded: false,
+    navbarHideTimer: null,
     lastTopbarState: null,
     isResizing: false,
     resizeEndTimer: null,
@@ -726,6 +875,7 @@ function openMirrorWindow({
     if (mState.syncingBounds || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
     mState.isResizing = true;
     setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    setMirrorNavbarVisible(win, mState, false, { immediate: true });
     notifyMirrorInteracting(win, mState, 'resize');
     if (mState.resizeEndTimer) clearTimeout(mState.resizeEndTimer);
     mState.resizeEndTimer = setTimeout(() => {
@@ -739,6 +889,7 @@ function openMirrorWindow({
     if (mState.syncingBounds || mState.isTopbarDragging || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
     mState.isMoving = true;
     setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    setMirrorNavbarVisible(win, mState, false, { immediate: true });
     notifyMirrorInteracting(win, mState, 'move');
     if (mState.moveEndTimer) clearTimeout(mState.moveEndTimer);
     mState.moveEndTimer = setTimeout(() => {
@@ -772,17 +923,28 @@ function openMirrorWindow({
       if (mState.topbarWin && !mState.topbarWin.isDestroyed() && mState.topbarWin.isVisible()) {
         positionMirrorTopbarWindow(win, mState);
       }
+      if (mState.navbarWin && !mState.navbarWin.isDestroyed() && mState.navbarWin.isVisible()) {
+        positionMirrorNavbarWindow(win, mState);
+      }
     }
   });
-  win.on('minimize', () => setMirrorTopbarVisible(win, mState, false, { immediate: true }));
-  win.on('hide', () => setMirrorTopbarVisible(win, mState, false, { immediate: true }));
+  win.on('minimize', () => {
+    setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    setMirrorNavbarVisible(win, mState, false, { immediate: true });
+  });
+  win.on('hide', () => {
+    setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    setMirrorNavbarVisible(win, mState, false, { immediate: true });
+  });
   win.on('maximize', () => {
     setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    setMirrorNavbarVisible(win, mState, false, { immediate: true });
     notifyMaximized();
   });
   win.on('unmaximize', notifyMaximized);
   win.on('enter-full-screen', () => {
     setMirrorTopbarVisible(win, mState, false, { immediate: true });
+    setMirrorNavbarVisible(win, mState, false, { immediate: true });
     notifyMaximized();
   });
   win.on('leave-full-screen', notifyMaximized);
@@ -790,6 +952,9 @@ function openMirrorWindow({
   win.on('resized', () => {
     if (mState.topbarWin && !mState.topbarWin.isDestroyed() && mState.topbarWin.isVisible()) {
       positionMirrorTopbarWindow(win, mState);
+    }
+    if (mState.navbarWin && !mState.navbarWin.isDestroyed() && mState.navbarWin.isVisible()) {
+      positionMirrorNavbarWindow(win, mState);
     }
     if (mState.syncingBounds || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
     mState.savedStageH = 0;
@@ -846,6 +1011,7 @@ function openMirrorWindow({
       mState.moveEndTimer = null;
     }
     destroyMirrorTopbarWindow(mState);
+    destroyMirrorNavbarWindow(mState);
     stopMirrorHoverWatch(mState);
     if (mState.resizeSnapTimer) {
       clearTimeout(mState.resizeSnapTimer);
@@ -1029,6 +1195,9 @@ ipcMain.handle('mirror-set-always-on-top', (event, enabled) => {
   if (state && state.topbarWin && !state.topbarWin.isDestroyed()) {
     state.topbarWin.setAlwaysOnTop(flag, flag ? 'floating' : 'normal');
   }
+  if (state && state.navbarWin && !state.navbarWin.isDestroyed()) {
+    state.navbarWin.setAlwaysOnTop(flag, flag ? 'floating' : 'normal');
+  }
   win.webContents.send('mirror-always-on-top', flag);
   return flag;
 });
@@ -1102,12 +1271,16 @@ ipcMain.on('mirror-set-auto-hide-watch', (event, { topbar = false, navbar = fals
     }
   }
 
-  if (prevWatchBottom && !state.watchNavbar && (state.expandedBottomPx || 0) > 0) {
+  if (prevWatchBottom && !state.watchNavbar) {
+    setMirrorNavbarVisible(win, state, false);
     state.expandedBottomPx = 0;
     state.bottomClampShiftPx = 0;
     state.savedStageH = 0;
-  } else if (!prevWatchBottom && state.watchNavbar && keepBottomExpanded) {
-    state.expandedBottomPx = MIRROR_NAVBAR_HEIGHT;
+  } else if (state.watchNavbar && !win.isMaximized() && !win.isFullScreen()) {
+    ensureMirrorNavbarWindow(win, state);
+    if (keepBottomExpanded) {
+      setMirrorNavbarVisible(win, state, true);
+    }
   }
 
   startMirrorHoverWatch(win, state);
@@ -1115,9 +1288,9 @@ ipcMain.on('mirror-set-auto-hide-watch', (event, { topbar = false, navbar = fals
 
 ipcMain.handle('mirror-set-auto-hide-expand', (event, { top = false, bottom = false } = {}) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false };
+  if (!win || win.isDestroyed()) return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false, detachedNavbar: false };
   const state = mirrorWindowStates.get(win);
-  if (!state) return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false };
+  if (!state) return { topPx: 0, bottomPx: 0, overlayFallback: false, detachedTopbar: false, detachedNavbar: false };
   return applyMirrorOutwardExpand(win, state, { top, bottom });
 });
 
@@ -1154,6 +1327,17 @@ ipcMain.on('mirror-topbar-action', (event, action) => {
     win.focus();
   }
   win.webContents.send('mirror-topbar-action', act);
+});
+
+ipcMain.on('mirror-navbar-action', (event, keycode) => {
+  const nbWin = BrowserWindow.fromWebContents(event.sender);
+  if (!nbWin || nbWin.isDestroyed()) return;
+  const win = navbarToMirrorWin.get(nbWin);
+  if (!win || win.isDestroyed()) return;
+  const kc = Number(keycode) || 0;
+  if (kc > 0) {
+    win.webContents.send('mirror-navbar-action', kc);
+  }
 });
 
 ipcMain.on('mirror-canvas-dragging', (event, dragging) => {
@@ -1198,6 +1382,7 @@ ipcMain.on('mirror-topbar-drag-start', (event) => {
       state.topClampShiftPx = 0;
       state.bottomClampShiftPx = 0;
       positionMirrorTopbarWindow(win, state);
+      positionMirrorNavbarWindow(win, state);
     } catch (_) {
       stopDetachedTopbarDrag(win, state);
     }
@@ -1234,6 +1419,7 @@ ipcMain.on('mirror-topbar-drag', (event, { dx = 0, dy = 0 } = {}) => {
       state.topClampShiftPx = 0;
       state.bottomClampShiftPx = 0;
       positionMirrorTopbarWindow(win, state);
+      positionMirrorNavbarWindow(win, state);
     }
   } finally {
     if (state) {

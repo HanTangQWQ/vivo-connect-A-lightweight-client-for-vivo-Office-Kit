@@ -268,7 +268,12 @@ class CloudConnectManager extends EventEmitter {
     this.traffic = null; // { module, used, total, fileTotal, updatedAt }
     this.peers = new Map(); // cloudDeviceId -> peer state
     this.busyModules = new Map(); // moduleName -> boolean
+    this._prunedOnLoad = false;
     this.knownDevices = this._loadKnownDevices();
+    if (this._prunedOnLoad) {
+      this._prunedOnLoad = false;
+      this._saveKnownDevices();
+    }
   }
 
   static defaultStorePath() {
@@ -284,17 +289,54 @@ class CloudConnectManager extends EventEmitter {
     this.emit('status', this.getStatus());
   }
 
+  _isInvalidShortCloudDeviceId(id) {
+    const s = String(id || '').trim();
+    if (!s) return true;
+    // Reject 6-char hex LAN/BLE short IDs (e.g. 1cb13e, f8f744) and short numeric PreConnect IDs (e.g. 31636231)
+    if (/^[0-9a-f]{6}$/i.test(s)) return true;
+    if (/^\d{6,10}$/.test(s)) return true;
+    return false;
+  }
+
+  _normalizeDevKey(deviceName, deviceType) {
+    const t = String(deviceType || 'phone').toLowerCase() === 'pad' ? 'pad' : 'phone';
+    const n = String(deviceName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return n ? `${t}:${n}` : '';
+  }
+
   _loadKnownDevices() {
     try {
       if (!this.storePath || !fs.existsSync(this.storePath)) return new Map();
       const raw = JSON.parse(fs.readFileSync(this.storePath, 'utf8'));
       const map = new Map();
+      const longKeys = new Set();
+      let pruned = false;
       if (Array.isArray(raw)) {
         for (const item of raw) {
           const id = String((item && item.cloudDeviceId) || '').trim();
-          if (id) map.set(id, item);
+          if (!id || this._isInvalidShortCloudDeviceId(id)) {
+            pruned = true;
+            continue;
+          }
+          map.set(id, item);
+          if (id.length >= 32) {
+            const dk = this._normalizeDevKey(item.deviceName, item.deviceType);
+            if (dk) longKeys.add(dk);
+          }
+        }
+        if (longKeys.size > 0) {
+          for (const [id, item] of Array.from(map.entries())) {
+            if (id.length < 16) {
+              const dk = this._normalizeDevKey(item.deviceName, item.deviceType);
+              if (dk && longKeys.has(dk)) {
+                map.delete(id);
+                pruned = true;
+              }
+            }
+          }
         }
       }
+      if (pruned) this._prunedOnLoad = true;
       return map;
     } catch (_) {
       return new Map();
@@ -325,7 +367,7 @@ class CloudConnectManager extends EventEmitter {
 
   rememberDevice({ cloudDeviceId = '', mobileDeviceId = '', deviceName = '', deviceType = 'phone' } = {}) {
     const cid = String(cloudDeviceId || '').trim();
-    if (!cid) return null;
+    if (!cid || this._isInvalidShortCloudDeviceId(cid)) return null;
     const existing = this.knownDevices.get(cid) || {};
     const next = {
       cloudDeviceId: cid,
@@ -334,12 +376,23 @@ class CloudConnectManager extends EventEmitter {
       deviceType: String(deviceType || existing.deviceType || 'phone').toLowerCase() === 'pad' ? 'pad' : 'phone',
       lastConnectedAt: existing.lastConnectedAt || Date.now(),
     };
-    const changed =
+    let changed =
       existing.mobileDeviceId !== next.mobileDeviceId ||
       existing.deviceName !== next.deviceName ||
       existing.deviceType !== next.deviceType ||
       !this.knownDevices.has(cid);
     this.knownDevices.set(cid, next);
+    if (cid.length >= 32) {
+      const dk = this._normalizeDevKey(next.deviceName, next.deviceType);
+      if (dk) {
+        for (const [id, item] of Array.from(this.knownDevices.entries())) {
+          if (id !== cid && id.length < 16 && this._normalizeDevKey(item.deviceName, item.deviceType) === dk) {
+            this.knownDevices.delete(id);
+            changed = true;
+          }
+        }
+      }
+    }
     if (changed) {
       this._saveKnownDevices();
       this._emitStatus();

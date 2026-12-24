@@ -7,6 +7,7 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const { SimpleWebSocket } = require('./ws-client');
+const { inferAdbDeviceType, isPadModelHint } = require('./adb-manager');
 
 const ERROR_CODE_MAP = {
   '0000': '成功',
@@ -152,6 +153,9 @@ class VivoConnector extends EventEmitter {
     this.deviceInfo = null;
     this.deviceType = '';
     this.connectedDeviceId = '';
+    this.hardwareId = '';
+    this.isAdbOnly = false;
+    this.capabilities = null;
     this.steps = this._createInitialSteps();
     this.ws = null;
     this._heartbeatTimer = null;
@@ -207,6 +211,9 @@ class VivoConnector extends EventEmitter {
       token: this.token,
       connectionId: this.connectionId,
       connectedDeviceId: this.connectedDeviceId,
+      hardwareId: this.hardwareId,
+      isAdbOnly: this.isAdbOnly,
+      capabilities: this.capabilities,
       pcDeviceId: this.pcDeviceId,
       connectedAt: this.connectedAt,
       connectDurationMs: this.connectDurationMs,
@@ -325,6 +332,8 @@ class VivoConnector extends EventEmitter {
     pcLoginAccount = '',
     eventId = '',
     adbManager = null,
+    deviceHint = null,
+    preQueriedDeviceInfo = null,
     vivoesBridge = null,
     preferredScheme = 'auto',
   }) {
@@ -344,6 +353,9 @@ class VivoConnector extends EventEmitter {
     this.token = effectiveToken;
     this.connectionId = connectionId;
     this.connectedDeviceId = deviceId || '';
+    this.hardwareId = (deviceHint && deviceHint.hardwareId) || '';
+    this.isAdbOnly = mode === 'adb';
+    this.capabilities = null;
     this.lastError = '';
     this.steps = this._createInitialSteps();
     this._adbManager = adbManager || null;
@@ -358,6 +370,79 @@ class VivoConnector extends EventEmitter {
     };
 
     try {
+      if (mode === 'adb') {
+        if (!adbManager || !serial) throw new Error('通用 ADB 连接缺少设备序列号');
+        this._setStep('prepare', 'running', `读取通用 ADB 设备信息 (${serial})`);
+        const info = preQueriedDeviceInfo && typeof preQueriedDeviceInfo === 'object'
+          ? preQueriedDeviceInfo
+          : typeof adbManager.queryDeviceInfo === 'function'
+            ? await adbManager.queryDeviceInfo(serial, deviceHint)
+            : {
+              mobileDeviceName: (deviceHint && deviceHint.model) || serial,
+              mobileBrand: (deviceHint && deviceHint.brandLabel) || (deviceHint && deviceHint.brand) || 'Android',
+              brand: (deviceHint && deviceHint.brand) || '',
+              brandLabel: (deviceHint && deviceHint.brandLabel) || '',
+              product: (deviceHint && deviceHint.rawModel) || (deviceHint && deviceHint.model) || '',
+              androidVersion: (deviceHint && deviceHint.androidVersion) || '',
+              sdkVer: (deviceHint && deviceHint.sdkVer) || null,
+              deviceType: (deviceHint && deviceHint.deviceType) || deviceType || 'phone',
+              widthPixels: 0,
+              heightPixels: 0,
+              totalByte: 0,
+              availableByte: 0,
+              innerRoot: '/storage/emulated/0',
+              mobileDeviceId: (deviceHint && deviceHint.hardwareId) || serial,
+              serial,
+              hardwareId: (deviceHint && deviceHint.hardwareId) || '',
+              wlanIp: '',
+              isGenericAdb: true,
+              isVivoBrand: false,
+            };
+        ensureActive();
+
+        this.isAdbOnly = true;
+        this.scheme = 'adb';
+        this.wsScheme = 'adb';
+        this.port = 0;
+        this.ip = info.wlanIp || '';
+        this.hardwareId = info.hardwareId || '';
+        this.connectedDeviceId = info.hardwareId || serial;
+        this.deviceInfo = info;
+        const resolvedType = String(info.deviceType || deviceType || '').toLowerCase();
+        this.deviceType = resolvedType === 'pad' || resolvedType === 'tablet' ? 'pad' : 'phone';
+        this.capabilities = {
+          protocol: 'adb',
+          adb: true,
+          mirrorAdb: true,
+          mirror10381: false,
+          extScreen: false,
+          pcMode: false,
+          keyMouse: false,
+          cameraShare: false,
+          fileManager10380: false,
+          clipboard10380: false,
+          taskRelay: false,
+        };
+
+        this._setStep('prepare', 'ok', `ADB 通道就绪 (${serial})`);
+        this._setStep('version', 'ok', '通用 ADB 模式 (跳过 10380 握手)');
+        this._setStep(
+          'baseinfo',
+          'ok',
+          `${info.mobileDeviceName || serial} (${info.mobileBrand || 'Android'} / Android ${info.androidVersion || '?'})`
+        );
+        this._setStep('websocket', 'ok', '无需 10380 长连接');
+        this._setStep('heartbeat', 'ok', '由 ADB 设备状态轮询保活');
+
+        this.connectedAt = Date.now();
+        this.connectDurationMs = this.connectedAt - startedAt;
+        this.status = 'connected';
+        this._log('info', 'ADB', `通用 ADB 设备已连接: ${info.mobileDeviceName} (${info.mobileBrand || 'Android'}, ${serial})`);
+        this._emitState();
+        this.emit('connected', this.getSnapshot());
+        return this.getSnapshot();
+      }
+
       // Step 1: Prepare transport channel
       const stepLabel = mode === 'usb'
         ? `准备 ADB 通道 (${serial})`
@@ -584,6 +669,7 @@ class VivoConnector extends EventEmitter {
       // Step 5: Start 5s heartbeat loop
       this.connectedAt = Date.now();
       this.connectDurationMs = this.connectedAt - startedAt;
+      this.isAdbOnly = false;
       this.status = 'connected';
       this._setStep('websocket', 'ok', `${this.wsScheme.toUpperCase()} 已握手 (${this.ws.protocol || 'v1.hc.vivo.com.cn'})`);
       this._startHeartbeatLoop(seq);
@@ -594,7 +680,18 @@ class VivoConnector extends EventEmitter {
       }
       const resolvedDeviceType = String(deviceType || (this.deviceInfo && this.deviceInfo.deviceType) || '').toLowerCase();
       const productCode = String((this.deviceInfo && this.deviceInfo.product) || '');
-      const isPadDevice = resolvedDeviceType === 'pad' || /^(DPD|IPA)/i.test(productCode);
+      const isPadDevice =
+        resolvedDeviceType === 'pad' ||
+        resolvedDeviceType === 'tablet' ||
+        (resolvedDeviceType !== 'phone' &&
+          (isPadModelHint(productCode) ||
+            inferAdbDeviceType({
+              marketName: (this.deviceInfo && this.deviceInfo.mobileDeviceName) || '',
+              model: productCode,
+              product: productCode,
+              widthPixels: (this.deviceInfo && this.deviceInfo.widthPixels) || 0,
+              heightPixels: (this.deviceInfo && this.deviceInfo.heightPixels) || 0,
+            }) === 'pad'));
       this.deviceType = isPadDevice ? 'pad' : 'phone';
       if (this.ws && this.ws.readyState === 1 && !isPadDevice) {
         try {
@@ -815,6 +912,8 @@ class VivoConnector extends EventEmitter {
 
     if (prevMode === 'usb' && prevAdb && prevSerial) {
       await prevAdb.removeForwards(prevSerial, prevPort);
+    } else if (prevMode === 'adb') {
+      // generic ADB mode does not hold 10380 forward ports
     } else if (prevEs && (prevMode === 'es-preconnect' || prevMode === 'es-ble' || prevMode === 'es-ssdp')) {
       if (prevStatus === 'connecting') {
         if (prevMode === 'es-preconnect') await prevEs.cancelPreconnect();
@@ -827,6 +926,8 @@ class VivoConnector extends EventEmitter {
     }
 
     const wasActive = this.status === 'connected' || this.status === 'connecting';
+    this.capabilities = null;
+    this.isAdbOnly = false;
     this.resetState();
     if (!silent && wasActive) {
       this._log('info', 'CONN', '连接已断开');

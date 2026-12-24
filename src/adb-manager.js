@@ -1,17 +1,372 @@
 'use strict';
 
+const EventEmitter = require('events');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
+
+const BRAND_DISPLAY_NAMES = Object.freeze({
+  vivo: 'vivo',
+  iqoo: 'iQOO',
+  xiaomi: '小米',
+  redmi: 'Redmi',
+  poco: 'POCO',
+  oppo: 'OPPO',
+  oneplus: '一加',
+  realme: 'realme',
+  huawei: '华为',
+  honor: '荣耀',
+  samsung: '三星',
+  google: 'Google',
+  meizu: '魅族',
+  nubia: '努比亚',
+  lenovo: '联想',
+  motorola: '摩托罗拉',
+  sony: 'Sony',
+  asus: '华硕',
+  nothing: 'Nothing',
+  zte: '中兴',
+  blackshark: '黑鲨',
+  redmagic: '红魔',
+});
+
+function formatBrandLabel(brand = '', manufacturer = '') {
+  const raw = String(brand || manufacturer || '').trim();
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  if (BRAND_DISPLAY_NAMES[lower]) return BRAND_DISPLAY_NAMES[lower];
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+function isVivoFamilyBrand(brand = '') {
+  const lower = String(brand || '').trim().toLowerCase();
+  return lower === 'vivo' || lower === 'iqoo';
+}
+
+const PLACEHOLDER_PROP_VALUES = new Set(['null', 'unknown', 'undefined', 'android', 'generic', 'device', 'localhost']);
+
+function _cleanPropValue(val, { allowGeneric = false } = {}) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  if (allowGeneric) {
+    if (lower === 'null' || lower === 'unknown' || lower === 'undefined') return '';
+    return s;
+  }
+  if (PLACEHOLDER_PROP_VALUES.has(lower)) return '';
+  return s;
+}
+
+function resolveMarketName({
+  vivoMarket = '',
+  productMarket = '',
+  odmMarket = '',
+  vendorMarket = '',
+  systemMarket = '',
+  oplusMarket = '',
+  oplusMarket2 = '',
+  huaweiMarket = '',
+  persistDeviceName = '',
+  deviceName = '',
+  bluetoothName = '',
+  modelProp = '',
+  metaModel = '',
+  serial = '',
+} = {}) {
+  const candidates = [
+    vivoMarket,
+    productMarket,
+    odmMarket,
+    vendorMarket,
+    systemMarket,
+    oplusMarket,
+    oplusMarket2,
+    huaweiMarket,
+    persistDeviceName,
+    deviceName,
+    bluetoothName,
+    modelProp,
+    metaModel,
+  ];
+  for (const c of candidates) {
+    const clean = _cleanPropValue(c);
+    if (clean) return clean;
+  }
+  return _cleanPropValue(serial, { allowGeneric: true });
+}
+
+function isPadModelHint(text = '') {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  if (/平板/.test(raw)) return true;
+  if (/(?:^|[^a-z])(?:i?pad|matepad|mipad|redmipad|xiaoxin|tablet)(?:$|[^a-z])/i.test(raw)) {
+    return true;
+  }
+  if (/(?:^|[^a-z])tab(?:\s*[a-z]?\d+|\b)/i.test(raw)) {
+    return true;
+  }
+  if (/\b(?:DPD|IPA|OPD|PA2[2-9]\d{2})\w*/i.test(raw)) return true;
+  if (/\bSM-[XTP]\d{3}\w*/i.test(raw)) return true;
+  if (/\b(?:TB-?[A-Z]?\d{3}|YT-[A-Z]?\d{3})\w*/i.test(raw)) return true;
+  if (/\b\d{5}RP[A-Z0-9]{2,4}\b/i.test(raw)) return true;
+  if (/\b(?:pipa|liuqin|yudi|nabu|elish|enuma|dagu|yunluo|xun|sheng|ruan|dizi|uke|muyu)\b/i.test(raw)) return true;
+  if (/\b(?:HEY|ELN|DBR|BKY|WGR|GOT|TGR|BAH\d|KOB\d|PCE|MRX|SCM|AGS\d)-W\d{2}\b/i.test(raw)) return true;
+  return false;
+}
+
+function inferAdbDeviceType({
+  vivoDeviceType = '',
+  characteristics = '',
+  marketName = '',
+  model = '',
+  product = '',
+  device = '',
+  miuiTablet = '',
+  oplusTablet = '',
+  widthPixels = 0,
+  heightPixels = 0,
+  density = 0,
+} = {}) {
+  const vt = String(vivoDeviceType || '').trim().toLowerCase();
+  if (vt === 'tablet' || vt === 'pad') return 'pad';
+  if (vt === 'phone' || vt === 'foldable') return 'phone';
+  const miTab = String(miuiTablet || '').trim().toLowerCase();
+  if (miTab === '1' || miTab === 'true') return 'pad';
+  const opTab = String(oplusTablet || '').trim().toLowerCase();
+  if (opTab === '1' || opTab === 'true') return 'pad';
+  if (/\btablet\b/i.test(String(characteristics || ''))) return 'pad';
+
+  const combined = [marketName, model, product, device].filter(Boolean).join(' ');
+  if (isPadModelHint(combined)) return 'pad';
+  if (/\b(?:fold|flip|mix\s*fold|mate\s*x|magic\s*v|find\s*n|x\s*fold|z\s*fold|z\s*flip|phone|handset)\b|折叠/i.test(combined)) {
+    return 'phone';
+  }
+
+  const w = Number(widthPixels) || 0;
+  const h = Number(heightPixels) || 0;
+  const dpi = Number(density) || 0;
+  if (w > 0 && h > 0) {
+    const minSide = Math.min(w, h);
+    const maxSide = Math.max(w, h);
+    const aspect = maxSide / minSide;
+    if (dpi > 0) {
+      const swDp = (minSide * 160) / dpi;
+      if (swDp >= 600 && aspect >= 1.22 && aspect <= 1.88) return 'pad';
+    } else if (minSide >= 1400 && aspect >= 1.25 && aspect <= 1.75) {
+      return 'pad';
+    }
+  }
+  return 'phone';
+}
+
+function parseWmDensityOutput(stdout = '') {
+  const text = String(stdout || '');
+  const overrideMatch = text.match(/Override density:\s*(\d+)/i);
+  const physicalMatch = text.match(/Physical density:\s*(\d+)/i);
+  const plainMatch = text.match(/^\s*(\d{2,4})\s*$/m);
+  const m = overrideMatch || physicalMatch || plainMatch;
+  const val = m ? Number(m[1]) || 0 : 0;
+  return val >= 80 && val <= 1200 ? val : 0;
+}
+
+function parseWmSizeOutput(stdout = '') {
+  const text = String(stdout || '');
+  const overrideMatch = text.match(/Override size:\s*(\d+)x(\d+)/i);
+  const physicalMatch = text.match(/Physical size:\s*(\d+)x(\d+)/i);
+  const m = overrideMatch || physicalMatch;
+  if (!m) return { widthPixels: 0, heightPixels: 0 };
+  return {
+    widthPixels: Number(m[1]) || 0,
+    heightPixels: Number(m[2]) || 0,
+  };
+}
+
+function parseDfStorageOutput(stdout = '') {
+  const lines = String(stdout || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const m = lines[i].match(/\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+%/);
+    if (m) {
+      const totalKb = Number(m[1]) || 0;
+      const availKb = Number(m[3]) || 0;
+      return {
+        totalByte: totalKb * 1024,
+        availableByte: availKb * 1024,
+      };
+    }
+  }
+  return { totalByte: 0, availableByte: 0 };
+}
+
+function parseWlanIpOutput(stdout = '') {
+  const text = String(stdout || '');
+  const srcMatch = text.match(/\bsrc\s+(\d{1,3}(?:\.\d{1,3}){3})\b/);
+  if (srcMatch && !srcMatch[1].startsWith('127.')) return srcMatch[1];
+  const inetMatch = text.match(/\binet\s+(\d{1,3}(?:\.\d{1,3}){3})\/\d+/);
+  if (inetMatch && !inetMatch[1].startsWith('127.')) return inetMatch[1];
+  return '';
+}
+
+function parseAdbMdnsServices(stdout = '') {
+  const results = [];
+  const seen = new Set();
+  for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || /list of discovered/i.test(line)) continue;
+    if (!/_adb-tls-connect\._tcp/i.test(line)) continue;
+    const m = line.match(/^(\S+)\s+(_adb-tls-connect\._tcp\.?)\s+(\d{1,3}(?:\.\d{1,3}){3}):(\d+)\b/i);
+    if (!m) continue;
+    const ip = m[3];
+    const port = Number(m[4]) || 0;
+    if (!ip || port <= 0 || port > 65535) continue;
+    const serial = `${ip}:${port}`;
+    if (seen.has(serial)) continue;
+    seen.add(serial);
+    results.push({
+      name: m[1],
+      serviceType: m[2].replace(/\.$/, ''),
+      ip,
+      port,
+      serial,
+    });
+  }
+  return results;
+}
+
+function parseBatteryOutput(stdout = '') {
+  const text = String(stdout || '');
+  const lvlMatch = text.match(/\blevel:\s*(\d+)/i);
+  const scaleMatch = text.match(/\bscale:\s*(\d+)/i);
+  const acMatch = text.match(/\bAC powered:\s*(true|false)/i);
+  const usbMatch = text.match(/\bUSB powered:\s*(true|false)/i);
+  const wlMatch = text.match(/\bWireless powered:\s*(true|false)/i);
+  const statusMatch = text.match(/\bstatus:\s*(\d+)/i);
+  let batteryLevel = null;
+  if (lvlMatch) {
+    const lvl = Number(lvlMatch[1]);
+    const scale = scaleMatch ? Math.max(1, Number(scaleMatch[1])) : 100;
+    batteryLevel = Math.max(0, Math.min(100, Math.round((lvl / scale) * 100)));
+  }
+  const batteryCharging =
+    (acMatch && acMatch[1] === 'true') ||
+    (usbMatch && usbMatch[1] === 'true') ||
+    (wlMatch && wlMatch[1] === 'true') ||
+    (statusMatch && Number(statusMatch[1]) === 2) ||
+    false;
+  return { batteryLevel, batteryCharging };
+}
+
+function _assertSafeStoragePath(physicalPath) {
+  const p = String(physicalPath || '').trim();
+  if (!p || !p.startsWith('/') || /[\0\r\n]/.test(p)) {
+    throw new Error(`非法设备路径: ${physicalPath}`);
+  }
+  const norm = path.posix.normalize(p);
+  const allowed =
+    norm === '/storage/emulated/0' ||
+    norm.startsWith('/storage/emulated/0/') ||
+    norm.startsWith('/storage/') ||
+    norm === '/sdcard' ||
+    norm.startsWith('/sdcard/') ||
+    norm.startsWith('/mnt/sdcard/');
+  if (!allowed || norm === '/storage' || norm === '/storage/emulated') {
+    throw new Error(`出于安全保护，仅允许操作用户存储目录: ${norm}`);
+  }
+  return norm;
+}
+
+/**
+ * Parse `adb shell content query --uri ... --projection k1:k2:...` output.
+ * Preserves commas, `=`, and multiline continuations inside field values by using ordered projection keys.
+ * @param {string} stdout
+ * @param {Array<string>} keys
+ * @returns {Array<Record<string, string|null>>}
+ */
+function parseContentQueryOutput(stdout, keys) {
+  const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
+  const raw = String(stdout || '');
+  if (!raw.trim() || /^No result found\.?$/im.test(raw.trim())) return [];
+
+  const rowBlocks = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const m = line.match(/^Row:\s+\d+\s+(.*)$/);
+    if (m) {
+      rowBlocks.push(m[1]);
+    } else if (rowBlocks.length > 0 && line.trim() !== '') {
+      rowBlocks[rowBlocks.length - 1] += `\n${line}`;
+    } else if (rowBlocks.length > 0 && line === '') {
+      rowBlocks[rowBlocks.length - 1] += '\n';
+    }
+  }
+
+  const rows = [];
+  for (const block of rowBlocks) {
+    const obj = {};
+    if (!keyList.length) {
+      for (const pair of block.split(/,\s*/)) {
+        const eq = pair.indexOf('=');
+        if (eq > 0) {
+          const k = pair.slice(0, eq).trim();
+          const v = pair.slice(eq + 1);
+          obj[k] = v === 'NULL' ? null : v;
+        }
+      }
+      rows.push(obj);
+      continue;
+    }
+
+    const positions = [];
+    let searchFrom = 0;
+    for (let i = 0; i < keyList.length; i += 1) {
+      const k = keyList[i];
+      const needle = i === 0 ? `${k}=` : `, ${k}=`;
+      const idx = block.indexOf(needle, searchFrom);
+      if (idx === -1) {
+        positions.push(null);
+      } else {
+        const valStart = idx + needle.length;
+        positions.push({ key: k, keyStart: idx, valStart });
+        searchFrom = valStart;
+      }
+    }
+
+    for (let i = 0; i < keyList.length; i += 1) {
+      const cur = positions[i];
+      if (!cur) {
+        obj[keyList[i]] = null;
+        continue;
+      }
+      let valEnd = block.length;
+      for (let j = i + 1; j < keyList.length; j += 1) {
+        if (positions[j]) {
+          valEnd = positions[j].keyStart;
+          break;
+        }
+      }
+      const val = block.slice(cur.valStart, valEnd);
+      obj[cur.key] = val === 'NULL' ? null : val;
+    }
+    rows.push(obj);
+  }
+  return rows;
+}
 
 /**
  * Manages USB Android device discovery, port forwarding, and AdbPortalService startup via bundled adb.exe.
  */
-class AdbManager {
+class AdbManager extends EventEmitter {
   constructor(adbPath) {
+    super();
     this.adbPath = adbPath || AdbManager.resolveAdbPath();
     // serial -> hardware identity (ro.serialno), used to correlate USB and wireless transports
     this._identityCache = new Map();
+    // serial -> enriched device metadata, preserved across quick listDevices() polls
+    this._deviceMetaCache = new Map();
+    // serials currently being disconnected after going offline over wireless ADB
+    this._cleaningOffline = new Set();
   }
 
   /**
@@ -107,10 +462,69 @@ class AdbManager {
     }
   }
 
+  async _queryBatchedDeviceProps(serial, { includeRuntime = false } = {}) {
+    const scriptLines = [
+      'echo __VC_BATCH_OK__',
+      'echo vivoMarket=$(getprop ro.vivo.market.name 2>/dev/null)',
+      'echo productMarket=$(getprop ro.product.marketname 2>/dev/null)',
+      'echo odmMarket=$(getprop ro.product.odm.marketname 2>/dev/null)',
+      'echo vendorMarket=$(getprop ro.product.vendor.marketname 2>/dev/null)',
+      'echo systemMarket=$(getprop ro.product.system.marketname 2>/dev/null)',
+      'echo oplusMarket=$(getprop ro.vendor.oplus.market.name 2>/dev/null)',
+      'echo oplusMarket2=$(getprop ro.oplus.market.name 2>/dev/null)',
+      'echo huaweiMarket=$(getprop ro.config.marketing_name 2>/dev/null)',
+      'echo persistDeviceName=$(getprop persist.sys.device_name 2>/dev/null)',
+      'echo deviceName=$(settings get global device_name 2>/dev/null)',
+      'echo bluetoothName=$(settings get secure bluetooth_name 2>/dev/null)',
+      'echo modelProp=$(getprop ro.product.model 2>/dev/null)',
+      'echo brandProp=$(getprop ro.product.brand 2>/dev/null)',
+      'echo manufacturerProp=$(getprop ro.product.manufacturer 2>/dev/null)',
+      'echo deviceProp=$(getprop ro.product.device 2>/dev/null)',
+      'echo devTypeProp=$(getprop ro.vivo.device.type 2>/dev/null)',
+      'echo characteristicsProp=$(getprop ro.build.characteristics 2>/dev/null)',
+      'echo miuiTablet=$(getprop persist.sys.miui_tablet 2>/dev/null)',
+      'echo oplusTablet=$(getprop ro.oplus.tablet 2>/dev/null)',
+      'echo sdkProp=$(getprop ro.build.version.sdk 2>/dev/null)',
+      'echo releaseProp=$(getprop ro.build.version.release 2>/dev/null)',
+      'echo suiteProp=$(getprop sys.usb.office.suite 2>/dev/null)',
+      'echo connbaseRaw=$(settings get secure connbase_id 2>/dev/null)',
+      'echo pmPath=$(pm path com.vivo.pcsuite 2>/dev/null)',
+      'echo serialno=$(getprop ro.serialno 2>/dev/null)',
+      'echo bootSerialno=$(getprop ro.boot.serialno 2>/dev/null)',
+      'echo sfDensity=$(getprop ro.sf.lcd_density 2>/dev/null)',
+      'echo wmSize=$(wm size 2>/dev/null | tr "\\n" "|")',
+      'echo wmDensity=$(wm density 2>/dev/null | tr "\\n" "|")',
+      'echo keyguardLine=$(dumpsys window policy 2>/dev/null | grep -m 1 "mIsShowing=" || true)',
+    ];
+    if (includeRuntime) {
+      scriptLines.push(
+        'echo dfStorage=$(df -k /storage/emulated/0 2>/dev/null | tail -n 1)',
+        'echo dfData=$(df -k /data 2>/dev/null | tail -n 1)',
+        'echo ipRoute=$(ip route 2>/dev/null | grep -m 1 "src " || true)',
+        'echo batteryBlock=$(dumpsys battery 2>/dev/null | tr "\\n" "|")'
+      );
+    }
+    const out = await this._safeShell(serial, [scriptLines.join('; ')]);
+    if (!out || !out.includes('__VC_BATCH_OK__')) {
+      return null;
+    }
+    const map = {};
+    for (const rawLine of out.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line === '__VC_BATCH_OK__') continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const k = line.slice(0, eqIdx).trim();
+      const v = line.slice(eqIdx + 1).trim();
+      map[k] = v;
+    }
+    return map;
+  }
+
   /**
    * List connected ADB devices with transport (`usb` / `wireless`), model, type, connbase_id,
    * lock state and pcsuite package check. `quick` skips the shell enrichment and only uses
-   * the cached hardware identity, which keeps polling cheap.
+   * cached enriched metadata / hardware identity, which keeps polling cheap.
    * @param {{ quick?: boolean }} [opts]
    * @returns {Promise<Array<object>>}
    */
@@ -133,80 +547,475 @@ class AdbManager {
       rawDevices.push({ serial, state, meta });
     }
 
+    const offlineWireless = [];
+    const activeRaw = [];
+    for (const d of rawDevices) {
+      if (AdbManager.classifyTransport(d.serial) === 'wireless' && d.state === 'offline') {
+        offlineWireless.push(d);
+      } else {
+        activeRaw.push(d);
+      }
+    }
+
+    if (offlineWireless.length > 0) {
+      const cleanTasks = [];
+      for (const d of offlineWireless) {
+        this._deviceMetaCache.delete(d.serial);
+        if (this._cleaningOffline.has(d.serial)) continue;
+        this._cleaningOffline.add(d.serial);
+        const task = Promise.resolve()
+          .then(() => this.runAdb(['disconnect', d.serial], 3000))
+          .catch(() => {})
+          .finally(() => {
+            this._cleaningOffline.delete(d.serial);
+            this.emit('offline-wireless-cleaned', d.serial);
+          });
+        cleanTasks.push(task);
+      }
+      if (cleanTasks.length > 0) {
+        await Promise.race([
+          Promise.allSettled(cleanTasks),
+          new Promise((resolve) => {
+            const t = setTimeout(resolve, 3000);
+            if (typeof t.unref === 'function') t.unref();
+          }),
+        ]);
+      }
+    }
+
     const baseDevice = ({ serial, state, meta }) => {
       const modelName = meta.model || serial;
-      return {
+      const cached = state === 'device' ? this._deviceMetaCache.get(serial) : null;
+      const base = {
         serial,
         state,
         transport: AdbManager.classifyTransport(serial),
         hardwareId: this.getIdentity(serial),
         model: modelName,
+        rawModel: modelName,
         brand: '',
-        deviceType: /\bpad\b|^IPA|^DPD/i.test(modelName) ? 'pad' : 'phone',
+        manufacturer: '',
+        brandLabel: '',
+        isVivoBrand: null,
+        deviceType: inferAdbDeviceType({ model: modelName, product: meta.product || '', device: meta.device || '' }),
         sdkVer: null,
         androidVersion: '',
         connbaseId: '',
         pcsuiteInstalled: null,
         screenLocked: null,
         usbOfficeSuite: '',
+        widthPixels: 0,
+        heightPixels: 0,
+        density: 0,
+        _enriched: false,
       };
+      if (cached) {
+        return {
+          ...base,
+          ...cached,
+          serial,
+          state,
+          transport: base.transport,
+          hardwareId: cached.hardwareId || base.hardwareId,
+          _enriched: true,
+        };
+      }
+      return base;
     };
 
     if (quick) {
-      return rawDevices.map(baseDevice);
+      return activeRaw.map(baseDevice);
+    }
+
+    const onlineSerials = new Set(activeRaw.filter((d) => d.state === 'device').map((d) => d.serial));
+    for (const key of Array.from(this._deviceMetaCache.keys())) {
+      if (!onlineSerials.has(key)) this._deviceMetaCache.delete(key);
     }
 
     const enriched = await Promise.all(
-      rawDevices.map(async ({ serial, state, meta }) => {
+      activeRaw.map(async ({ serial, state, meta }) => {
         const base = baseDevice({ serial, state, meta });
         if (state !== 'device') return base;
 
-        const [
-          marketName,
-          modelProp,
-          brandProp,
-          devTypeProp,
-          sdkProp,
-          releaseProp,
-          suiteProp,
-          connbaseRaw,
-          pmPath,
-          policyOut,
-          hardwareId,
-        ] = await Promise.all([
-          this._safeShell(serial, ['getprop', 'ro.vivo.market.name']),
-          this._safeShell(serial, ['getprop', 'ro.product.model']),
-          this._safeShell(serial, ['getprop', 'ro.product.brand']),
-          this._safeShell(serial, ['getprop', 'ro.vivo.device.type']),
-          this._safeShell(serial, ['getprop', 'ro.build.version.sdk']),
-          this._safeShell(serial, ['getprop', 'ro.build.version.release']),
-          this._safeShell(serial, ['getprop', 'sys.usb.office.suite']),
-          this._safeShell(serial, ['settings', 'get', 'secure', 'connbase_id']),
-          this._safeShell(serial, ['pm', 'path', 'com.vivo.pcsuite']),
-          this._safeShell(serial, ['dumpsys', 'window', 'policy']),
-          this.resolveIdentity(serial),
-        ]);
+        const batched = await this._queryBatchedDeviceProps(serial, { includeRuntime: false });
+        let vivoMarket, productMarket, odmMarket, vendorMarket, systemMarket;
+        let oplusMarket, oplusMarket2, huaweiMarket, persistDeviceName, deviceNameProp, bluetoothName;
+        let modelProp, brandProp, manufacturerProp, deviceProp;
+        let devTypeProp, characteristicsProp, miuiTablet, oplusTablet;
+        let sdkProp, releaseProp, suiteProp, connbaseRaw, pmPath, policyOut, hardwareId;
+        let wmOut = '', wmDensityOut = '', sfDensity = '';
+
+        if (batched) {
+          ({
+            vivoMarket = '',
+            productMarket = '',
+            odmMarket = '',
+            vendorMarket = '',
+            systemMarket = '',
+            oplusMarket = '',
+            oplusMarket2 = '',
+            huaweiMarket = '',
+            persistDeviceName = '',
+            deviceName: deviceNameProp = '',
+            bluetoothName = '',
+            modelProp = '',
+            brandProp = '',
+            manufacturerProp = '',
+            deviceProp = '',
+            devTypeProp = '',
+            characteristicsProp = '',
+            miuiTablet = '',
+            oplusTablet = '',
+            sdkProp = '',
+            releaseProp = '',
+            suiteProp = '',
+            connbaseRaw = '',
+            pmPath = '',
+            keyguardLine: policyOut = '',
+            wmSize: wmOut = '',
+            wmDensity: wmDensityOut = '',
+            sfDensity = '',
+          } = batched);
+          wmOut = wmOut.replace(/\|/g, '\n');
+          wmDensityOut = wmDensityOut.replace(/\|/g, '\n');
+          hardwareId = _cleanPropValue(batched.serialno, { allowGeneric: true }) || _cleanPropValue(batched.bootSerialno, { allowGeneric: true });
+          if (hardwareId) this._identityCache.set(serial, hardwareId);
+        } else {
+          [
+            vivoMarket,
+            productMarket,
+            oplusMarket,
+            huaweiMarket,
+            deviceNameProp,
+            modelProp,
+            brandProp,
+            manufacturerProp,
+            devTypeProp,
+            characteristicsProp,
+            sdkProp,
+            releaseProp,
+            suiteProp,
+            connbaseRaw,
+            pmPath,
+            policyOut,
+            hardwareId,
+            wmOut,
+            wmDensityOut,
+          ] = await Promise.all([
+            this._safeShell(serial, ['getprop', 'ro.vivo.market.name']),
+            this._safeShell(serial, ['getprop', 'ro.product.marketname']),
+            this._safeShell(serial, ['getprop', 'ro.vendor.oplus.market.name']),
+            this._safeShell(serial, ['getprop', 'ro.config.marketing_name']),
+            this._safeShell(serial, ['settings', 'get', 'global', 'device_name']),
+            this._safeShell(serial, ['getprop', 'ro.product.model']),
+            this._safeShell(serial, ['getprop', 'ro.product.brand']),
+            this._safeShell(serial, ['getprop', 'ro.product.manufacturer']),
+            this._safeShell(serial, ['getprop', 'ro.vivo.device.type']),
+            this._safeShell(serial, ['getprop', 'ro.build.characteristics']),
+            this._safeShell(serial, ['getprop', 'ro.build.version.sdk']),
+            this._safeShell(serial, ['getprop', 'ro.build.version.release']),
+            this._safeShell(serial, ['getprop', 'sys.usb.office.suite']),
+            this._safeShell(serial, ['settings', 'get', 'secure', 'connbase_id']),
+            this._safeShell(serial, ['pm', 'path', 'com.vivo.pcsuite']),
+            this._safeShell(serial, ['dumpsys', 'window', 'policy']),
+            this.resolveIdentity(serial),
+            this._safeShell(serial, ['wm', 'size']),
+            this._safeShell(serial, ['wm', 'density']),
+          ]);
+        }
 
         const connbaseVal = connbaseRaw && connbaseRaw !== 'null' ? connbaseRaw : '';
-        return {
+        const brand = _cleanPropValue(brandProp, { allowGeneric: true }).toLowerCase();
+        const manufacturer = _cleanPropValue(manufacturerProp, { allowGeneric: true }).toLowerCase();
+        const brandLabel = formatBrandLabel(brand, manufacturer);
+        const resolvedModel = resolveMarketName({
+          vivoMarket,
+          productMarket,
+          odmMarket,
+          vendorMarket,
+          systemMarket,
+          oplusMarket,
+          oplusMarket2,
+          huaweiMarket,
+          persistDeviceName,
+          deviceName: deviceNameProp,
+          bluetoothName,
+          modelProp,
+          metaModel: meta.model,
+          serial,
+        });
+        const pcsuiteInstalled = String(pmPath || '').includes('package:');
+        const { widthPixels, heightPixels } = parseWmSizeOutput(wmOut);
+        const density = parseWmDensityOutput(wmDensityOut) || parseWmDensityOutput(sfDensity);
+        const item = {
           ...base,
-          model: marketName || modelProp || meta.model || serial,
-          brand: (brandProp || '').toLowerCase(),
-          deviceType:
-            devTypeProp === 'tablet' || /\bpad\b|^IPA|^DPD/i.test(`${marketName} ${modelProp}`) ? 'pad' : 'phone',
+          model: resolvedModel || serial,
+          rawModel: _cleanPropValue(modelProp, { allowGeneric: true }) || meta.model || serial,
+          brand,
+          manufacturer,
+          brandLabel,
+          isVivoBrand: isVivoFamilyBrand(brand) || pcsuiteInstalled,
+          deviceType: inferAdbDeviceType({
+            vivoDeviceType: devTypeProp,
+            characteristics: characteristicsProp,
+            marketName: resolvedModel,
+            model: modelProp || meta.model,
+            product: meta.product || '',
+            device: deviceProp || meta.device || '',
+            miuiTablet,
+            oplusTablet,
+            widthPixels,
+            heightPixels,
+            density,
+          }),
           sdkVer: sdkProp ? parseInt(sdkProp, 10) : null,
-          androidVersion: releaseProp || '',
+          androidVersion: _cleanPropValue(releaseProp, { allowGeneric: true }),
           connbaseId: connbaseVal,
-          pcsuiteInstalled: pmPath.includes('package:'),
+          pcsuiteInstalled,
           screenLocked: policyOut ? policyOut.includes('mIsShowing=true') : null,
-          usbOfficeSuite: suiteProp || '',
+          usbOfficeSuite: _cleanPropValue(suiteProp, { allowGeneric: true }),
+          widthPixels,
+          heightPixels,
+          density,
           // hardware identity shared by USB and wireless transports of the same device
           hardwareId: hardwareId || base.hardwareId || connbaseVal,
+          _enriched: true,
         };
+        this._deviceMetaCache.set(serial, {
+          model: item.model,
+          rawModel: item.rawModel,
+          brand: item.brand,
+          manufacturer: item.manufacturer,
+          brandLabel: item.brandLabel,
+          isVivoBrand: item.isVivoBrand,
+          deviceType: item.deviceType,
+          sdkVer: item.sdkVer,
+          androidVersion: item.androidVersion,
+          connbaseId: item.connbaseId,
+          pcsuiteInstalled: item.pcsuiteInstalled,
+          screenLocked: item.screenLocked,
+          usbOfficeSuite: item.usbOfficeSuite,
+          widthPixels: item.widthPixels,
+          heightPixels: item.heightPixels,
+          density: item.density,
+          hardwareId: item.hardwareId,
+        });
+        return item;
       })
     );
 
     return enriched;
+  }
+
+  /**
+   * Query rich device metadata via ADB for generic (multi-brand) ADB-only interconnection.
+   * @param {string} serial
+   * @param {object|null} [deviceHint]
+   * @returns {Promise<object>}
+   */
+  async queryDeviceInfo(serial, deviceHint = null) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+
+    let stateOut = '';
+    try {
+      const stateRes = await this.runAdb(['-s', targetSerial, 'get-state'], 4000);
+      stateOut = String((stateRes && stateRes.stdout) || '').trim();
+    } catch (err) {
+      const raw = `${(err && err.stderr) || ''} ${(err && err.message) || ''}`;
+      if (/unauthorized/i.test(raw)) {
+        throw new Error('设备未授权 USB 调试，请在手机上点击「允许 USB 调试」后重试');
+      }
+      throw new Error(`ADB 设备不在线 (${targetSerial}): ${(err && err.message) || 'offline'}`);
+    }
+    if (stateOut !== 'device') {
+      if (stateOut === 'unauthorized') {
+        throw new Error('设备未授权 USB 调试，请在手机上点击「允许 USB 调试」后重试');
+      }
+      throw new Error(`ADB 设备状态异常 (${stateOut || 'unknown'})`);
+    }
+
+    const batched = await this._queryBatchedDeviceProps(targetSerial, { includeRuntime: true });
+    let vivoMarket, productMarket, odmMarket, vendorMarket, systemMarket;
+    let oplusMarket, oplusMarket2, huaweiMarket, persistDeviceName, deviceNameProp, bluetoothName;
+    let modelProp, brandProp, manufacturerProp, deviceProp;
+    let devTypeProp, characteristicsProp, miuiTablet, oplusTablet;
+    let sdkProp, releaseProp, hardwareIdRaw, wmOut, wmDensityOut = '', sfDensity = '', dfOut, dfDataOut = '', ipRouteOut, batteryOut;
+
+    if (batched) {
+      ({
+        vivoMarket = '',
+        productMarket = '',
+        odmMarket = '',
+        vendorMarket = '',
+        systemMarket = '',
+        oplusMarket = '',
+        oplusMarket2 = '',
+        huaweiMarket = '',
+        persistDeviceName = '',
+        deviceName: deviceNameProp = '',
+        bluetoothName = '',
+        modelProp = '',
+        brandProp = '',
+        manufacturerProp = '',
+        deviceProp = '',
+        devTypeProp = '',
+        characteristicsProp = '',
+        miuiTablet = '',
+        oplusTablet = '',
+        sdkProp = '',
+        releaseProp = '',
+        wmSize: wmOut = '',
+        wmDensity: wmDensityOut = '',
+        sfDensity = '',
+        dfStorage: dfOut = '',
+        dfData: dfDataOut = '',
+        ipRoute: ipRouteOut = '',
+        batteryBlock: batteryOut = '',
+      } = batched);
+      wmOut = wmOut.replace(/\|/g, '\n');
+      wmDensityOut = wmDensityOut.replace(/\|/g, '\n');
+      batteryOut = batteryOut.replace(/\|/g, '\n');
+      hardwareIdRaw = _cleanPropValue(batched.serialno, { allowGeneric: true }) || _cleanPropValue(batched.bootSerialno, { allowGeneric: true });
+      if (hardwareIdRaw) this._identityCache.set(targetSerial, hardwareIdRaw);
+    } else {
+      [
+        vivoMarket,
+        productMarket,
+        oplusMarket,
+        huaweiMarket,
+        deviceNameProp,
+        modelProp,
+        brandProp,
+        manufacturerProp,
+        devTypeProp,
+        characteristicsProp,
+        sdkProp,
+        releaseProp,
+        hardwareIdRaw,
+        wmOut,
+        dfOut,
+        ipRouteOut,
+        batteryOut,
+      ] = await Promise.all([
+        this._safeShell(targetSerial, ['getprop', 'ro.vivo.market.name']),
+        this._safeShell(targetSerial, ['getprop', 'ro.product.marketname']),
+        this._safeShell(targetSerial, ['getprop', 'ro.vendor.oplus.market.name']),
+        this._safeShell(targetSerial, ['getprop', 'ro.config.marketing_name']),
+        this._safeShell(targetSerial, ['settings', 'get', 'global', 'device_name']),
+        this._safeShell(targetSerial, ['getprop', 'ro.product.model']),
+        this._safeShell(targetSerial, ['getprop', 'ro.product.brand']),
+        this._safeShell(targetSerial, ['getprop', 'ro.product.manufacturer']),
+        this._safeShell(targetSerial, ['getprop', 'ro.vivo.device.type']),
+        this._safeShell(targetSerial, ['getprop', 'ro.build.characteristics']),
+        this._safeShell(targetSerial, ['getprop', 'ro.build.version.sdk']),
+        this._safeShell(targetSerial, ['getprop', 'ro.build.version.release']),
+        this.resolveIdentity(targetSerial),
+        this._safeShell(targetSerial, ['wm', 'size']),
+        this._safeShell(targetSerial, ['df', '-k', '/storage/emulated/0']),
+        this._safeShell(targetSerial, ['ip', 'route']),
+        this._safeShell(targetSerial, ['dumpsys', 'battery']),
+      ]);
+    }
+
+    const hint = deviceHint && typeof deviceHint === 'object' ? deviceHint : {};
+    const brand = _cleanPropValue(brandProp, { allowGeneric: true }).toLowerCase() || String(hint.brand || '').toLowerCase();
+    const manufacturer = _cleanPropValue(manufacturerProp, { allowGeneric: true }).toLowerCase() || String(hint.manufacturer || '').toLowerCase();
+    const brandLabel = formatBrandLabel(brand, manufacturer) || hint.brandLabel || '';
+    const mobileDeviceName =
+      resolveMarketName({
+        vivoMarket,
+        productMarket,
+        odmMarket,
+        vendorMarket,
+        systemMarket,
+        oplusMarket,
+        oplusMarket2,
+        huaweiMarket,
+        persistDeviceName,
+        deviceName: deviceNameProp,
+        bluetoothName,
+        modelProp,
+        metaModel: hint.model,
+        serial: targetSerial,
+      }) || targetSerial;
+    const product = _cleanPropValue(modelProp, { allowGeneric: true }) || hint.rawModel || '';
+    const { widthPixels, heightPixels } = parseWmSizeOutput(wmOut);
+    const density = parseWmDensityOutput(wmDensityOut) || parseWmDensityOutput(sfDensity) || Number(hint.density) || 0;
+    const deviceType = inferAdbDeviceType({
+      vivoDeviceType: devTypeProp,
+      characteristics: characteristicsProp,
+      marketName: mobileDeviceName,
+      model: product || hint.model || '',
+      product,
+      device: deviceProp || '',
+      miuiTablet,
+      oplusTablet,
+      widthPixels: widthPixels || hint.widthPixels || 0,
+      heightPixels: heightPixels || hint.heightPixels || 0,
+      density,
+    }) || hint.deviceType || 'phone';
+    const sdkVer = sdkProp ? parseInt(sdkProp, 10) : (hint.sdkVer || null);
+    const androidVersion = _cleanPropValue(releaseProp, { allowGeneric: true }) || hint.androidVersion || '';
+    const hardwareId = hardwareIdRaw || hint.hardwareId || '';
+    let { totalByte, availableByte } = parseDfStorageOutput(dfOut);
+    if (!totalByte && dfDataOut) {
+      ({ totalByte, availableByte } = parseDfStorageOutput(dfDataOut));
+    }
+    if (!totalByte && !batched) {
+      const dfData = await this._safeShell(targetSerial, ['df', '-k', '/data']);
+      ({ totalByte, availableByte } = parseDfStorageOutput(dfData));
+    }
+    let wlanIp = parseWlanIpOutput(ipRouteOut);
+    if (!wlanIp && AdbManager.classifyTransport(targetSerial) === 'wireless') {
+      wlanIp = targetSerial.split(':')[0];
+    }
+    const { batteryLevel, batteryCharging } = parseBatteryOutput(batteryOut);
+
+    const resultInfo = {
+      mobileDeviceName,
+      mobileBrand: brandLabel || brand || manufacturer || 'Android',
+      brand,
+      brandLabel,
+      manufacturer,
+      product,
+      androidVersion,
+      sdkVer,
+      deviceType,
+      widthPixels,
+      heightPixels,
+      density,
+      totalByte,
+      availableByte,
+      batteryLevel,
+      batteryCharging,
+      innerRoot: '/storage/emulated/0',
+      mobileDeviceId: hardwareId || targetSerial,
+      serial: targetSerial,
+      hardwareId,
+      wlanIp,
+      isGenericAdb: true,
+      isVivoBrand: isVivoFamilyBrand(brand) || Boolean(hint.pcsuiteInstalled),
+      pcsuiteInstalled: hint.pcsuiteInstalled !== undefined ? hint.pcsuiteInstalled : null,
+    };
+    this._deviceMetaCache.set(targetSerial, {
+      ...(this._deviceMetaCache.get(targetSerial) || {}),
+      model: resultInfo.mobileDeviceName,
+      rawModel: resultInfo.product || resultInfo.mobileDeviceName,
+      brand: resultInfo.brand,
+      manufacturer: resultInfo.manufacturer,
+      brandLabel: resultInfo.brandLabel,
+      isVivoBrand: resultInfo.isVivoBrand,
+      deviceType: resultInfo.deviceType,
+      sdkVer: resultInfo.sdkVer,
+      androidVersion: resultInfo.androidVersion,
+      pcsuiteInstalled: resultInfo.pcsuiteInstalled,
+      widthPixels: resultInfo.widthPixels,
+      heightPixels: resultInfo.heightPixels,
+      density: resultInfo.density,
+      hardwareId: resultInfo.hardwareId,
+    });
+    return resultInfo;
   }
 
   /**
@@ -483,10 +1292,7 @@ class AdbManager {
   async listDirectory(serial, physicalDir, { timeoutMs = 10000, showHidden = false } = {}) {
     const targetSerial = String(serial || '').trim();
     if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
-    const cleanDir = String(physicalDir || '').trim();
-    if (!cleanDir.startsWith('/') || /[\0\r\n]/.test(cleanDir)) {
-      throw new Error(`非法目录路径: ${physicalDir}`);
-    }
+    const cleanDir = _assertSafeStoragePath(physicalDir);
     const esc = AdbManager._quoteShSingle(cleanDir);
     const cmd = showHidden
       ? `cd ${esc} 2>/dev/null || exit 2; set -- .[!.]* ..?* *; stat -L -c '%F\t%s\t%Y\t%n' -- "$@" 2>/dev/null || true`
@@ -516,6 +1322,233 @@ class AdbManager {
       return { ok: true, stdout: stdout.trim() };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  }
+
+  static parseStatFindOutput(stdout) {
+    const items = [];
+    for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+      if (!rawLine) continue;
+      const parts = rawLine.split('\t');
+      if (parts.length < 4) continue;
+      const fileType = parts[0].trim().toLowerCase();
+      const sizeStr = parts[1];
+      const mtimeSecStr = parts[2];
+      const fullPath = parts.slice(3).join('\t').trim();
+      if (!fullPath || !fullPath.startsWith('/')) continue;
+      const fileName = path.posix.basename(fullPath);
+      if (!fileName || fileName.startsWith('.')) continue;
+      const isDirectory = fileType === 'directory';
+      items.push({
+        fileName,
+        savePath: fullPath,
+        fileSize: isDirectory ? 0 : Math.max(0, Number(sizeStr) || 0),
+        date: Math.max(0, Number(mtimeSecStr) || 0) * 1000,
+        isDirectory,
+        isLivePhoto: false,
+        source: 'adb',
+      });
+    }
+    return items;
+  }
+
+  async statPath(serial, physicalPath, { timeoutMs = 5000 } = {}) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const clean = _assertSafeStoragePath(physicalPath);
+    try {
+      const { stdout } = await this.runAdb(
+        ['-s', targetSerial, 'shell', `stat -L -c '%F\t%s\t%Y\t%n' -- ${AdbManager._quoteShSingle(clean)}`],
+        timeoutMs
+      );
+      const line = String(stdout || '').split(/\r?\n/).find((l) => l.includes('\t')) || '';
+      const parts = line.split('\t');
+      if (parts.length < 4) return { exists: false, isDirectory: false, size: 0, mtimeMs: 0 };
+      const isDirectory = parts[0].trim().toLowerCase() === 'directory';
+      return {
+        exists: true,
+        isDirectory,
+        size: isDirectory ? 0 : Math.max(0, Number(parts[1]) || 0),
+        mtimeMs: Math.max(0, Number(parts[2]) || 0) * 1000,
+      };
+    } catch (_) {
+      return { exists: false, isDirectory: false, size: 0, mtimeMs: 0 };
+    }
+  }
+
+  async listCategoryFiles(serial, type, innerRoot = '/storage/emulated/0', limit = 300) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const root = _assertSafeStoragePath(innerRoot || '/storage/emulated/0');
+    const safeLimit = Math.max(10, Math.min(800, Number(limit) || 500));
+
+    if (type === 'REQUEST_POSTS_IMAGELIST' || type === 'REQUEST_POSTS_VIDEOLIST') {
+      const isVideo = type === 'REQUEST_POSTS_VIDEOLIST';
+      const uri = isVideo ? 'content://media/external/video/media' : 'content://media/external/images/media';
+      const keys = isVideo
+        ? ['_id', '_display_name', 'bucket_display_name', '_data', '_size', 'date_modified', 'width', 'height', 'duration', 'mime_type']
+        : ['_id', '_display_name', 'bucket_display_name', '_data', '_size', 'date_modified', 'width', 'height', 'mime_type'];
+      const cmd = `content query --uri ${uri} --projection ${keys.join(':')} --sort 'date_modified DESC' | head -n ${safeLimit + 20}`;
+      try {
+        const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 15000);
+        const rows = parseContentQueryOutput(stdout, keys);
+        const items = [];
+        for (const r of rows) {
+          const dataPath = String(r._data || '').trim();
+          if (!dataPath || (!dataPath.startsWith('/storage/') && !dataPath.startsWith('/sdcard/'))) continue;
+          const fileName = String(r._display_name || path.posix.basename(dataPath)).trim();
+          if (!fileName || fileName.startsWith('.') || fileName.startsWith('.trashed-')) continue;
+          if (/\/\.[^/]+/.test(dataPath)) continue;
+          const mtimeSec = Number(r.date_modified) || 0;
+          items.push({
+            fileName,
+            savePath: dataPath,
+            fileSize: Math.max(0, Number(r._size) || 0),
+            date: mtimeSec > 1e12 ? mtimeSec : mtimeSec * 1000,
+            isDirectory: false,
+            isLivePhoto: false,
+            bucketName: String(r.bucket_display_name || path.posix.basename(path.posix.dirname(dataPath)) || '').trim(),
+            width: Math.max(0, Number(r.width) || 0),
+            height: Math.max(0, Number(r.height) || 0),
+            duration: isVideo ? Math.max(0, Number(r.duration) || 0) : 0,
+            mimeType: String(r.mime_type || '').trim(),
+            mediaId: String(r._id || '').trim(),
+            mediaType: isVideo ? 'video' : 'image',
+            source: 'adb-mediastore',
+          });
+          if (items.length >= safeLimit) break;
+        }
+        if (items.length > 0) return items;
+      } catch (_) {
+        // Fallback to filesystem find below
+      }
+    }
+
+    const extGroups = {
+      REQUEST_POSTS_IMAGELIST: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp', 'dng'],
+      REQUEST_POSTS_VIDEOLIST: ['mp4', 'mkv', 'mov', 'avi', 'webm', '3gp', 'flv', 'ts'],
+      REQUEST_POSTS_AUDIOLIST: ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'opus', 'flac', 'amr'],
+      REQUEST_POSTS_DOCSLIST: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'vcf', 'zip', 'rar', 'apk'],
+    };
+    const escRoot = AdbManager._quoteShSingle(root);
+    let findExpr = '';
+    if (type === 'REQUEST_POSTS_ONE_MOTH_LIST') {
+      findExpr = `find ${escRoot} -maxdepth 5 -type f ! -path '*/Android/*' ! -name '.*' -mtime -30`;
+    } else {
+      const exts = extGroups[type] || extGroups.REQUEST_POSTS_IMAGELIST;
+      const nameCond = exts.map((e) => `-iname '*.${e}'`).join(' -o ');
+      findExpr = `find ${escRoot} -maxdepth 6 -type f ! -path '*/Android/*' ! -name '.*' \\( ${nameCond} \\)`;
+    }
+    const cmd = `${findExpr} 2>/dev/null | head -n ${Math.max(10, Math.min(500, Number(limit) || 300))} | while IFS= read -r f; do stat -L -c '%F\t%s\t%Y\t%n' -- "$f" 2>/dev/null; done`;
+    const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 20000);
+    return AdbManager.parseStatFindOutput(stdout);
+  }
+
+  async searchFiles(serial, keyword, innerRoot = '/storage/emulated/0', limit = 150) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const kw = String(keyword || '').trim().replace(/[*?\[\]\\'"]/g, '');
+    if (!kw) return [];
+    const root = _assertSafeStoragePath(innerRoot || '/storage/emulated/0');
+    const escRoot = AdbManager._quoteShSingle(root);
+    const escPat = AdbManager._quoteShSingle(`*${kw}*`);
+    const cmd = `find ${escRoot} -maxdepth 6 ! -path '*/Android/data/*' ! -name '.*' -iname ${escPat} 2>/dev/null | head -n ${Math.max(10, Math.min(300, Number(limit) || 150))} | while IFS= read -r f; do stat -L -c '%F\t%s\t%Y\t%n' -- "$f" 2>/dev/null; done`;
+    const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 20000);
+    return AdbManager.parseStatFindOutput(stdout);
+  }
+
+  async mkdir(serial, physicalPath) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const safe = _assertSafeStoragePath(physicalPath);
+    await this.runAdb(['-s', targetSerial, 'shell', `mkdir -p -- ${AdbManager._quoteShSingle(safe)}`], 8000);
+    return { ok: true, path: safe };
+  }
+
+  async renamePath(serial, oldPath, newPath) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const safeOld = _assertSafeStoragePath(oldPath);
+    const safeNew = _assertSafeStoragePath(newPath);
+    await this.runAdb(
+      ['-s', targetSerial, 'shell', `mv -- ${AdbManager._quoteShSingle(safeOld)} ${AdbManager._quoteShSingle(safeNew)}`],
+      10000
+    );
+    return { ok: true, oldPath: safeOld, newPath: safeNew };
+  }
+
+  async deletePaths(serial, paths) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const list = (Array.isArray(paths) ? paths : [paths]).filter(Boolean).map(_assertSafeStoragePath);
+    if (!list.length) throw new Error('缺少要删除的路径');
+    for (const p of list) {
+      const clean = p.replace(/\/+$/, '');
+      if (
+        clean === '/storage/emulated/0' ||
+        clean === '/sdcard' ||
+        clean === '/storage/self/primary' ||
+        clean === '/mnt/sdcard' ||
+        /^\/storage\/[^/]+$/.test(clean)
+      ) {
+        throw new Error(`出于安全保护，禁止删除存储根目录: ${clean}`);
+      }
+    }
+    const quoted = list.map((p) => AdbManager._quoteShSingle(p)).join(' ');
+    await this.runAdb(['-s', targetSerial, 'shell', `rm -rf -- ${quoted}`], 15000);
+    return { ok: true, deleted: list };
+  }
+
+  async pushFile(serial, localPath, remotePath, timeoutMs = 0) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const safeRemote = _assertSafeStoragePath(remotePath);
+    await this.runAdb(['-s', targetSerial, 'push', localPath, safeRemote], timeoutMs);
+    return { ok: true, remotePath: safeRemote };
+  }
+
+  async pullPath(serial, remotePath, localPath, timeoutMs = 0) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const safeRemote = _assertSafeStoragePath(remotePath);
+    await this.runAdb(['-s', targetSerial, 'pull', safeRemote, localPath], timeoutMs);
+    return { ok: true, remotePath: safeRemote, localPath };
+  }
+
+  spawnFileReadStream(serial, remotePath) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const safeRemote = _assertSafeStoragePath(remotePath);
+    return spawn(this.adbPath, ['-s', targetSerial, 'exec-out', `cat ${AdbManager._quoteShSingle(safeRemote)}`], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  }
+
+  spawnFileRangeStream(serial, remotePath, startByte, lengthBytes) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
+    const safeRemote = _assertSafeStoragePath(remotePath);
+    const start = Math.max(0, Math.floor(Number(startByte) || 0));
+    const len = Math.max(1, Math.floor(Number(lengthBytes) || 1));
+    const bs = 4096;
+    const skipBlocks = Math.floor(start / bs);
+    const offsetInFirst = start - skipBlocks * bs;
+    const countBlocks = Math.max(1, Math.ceil((offsetInFirst + len) / bs));
+    const cmd = `dd if=${AdbManager._quoteShSingle(safeRemote)} bs=${bs} skip=${skipBlocks} count=${countBlocks} 2>/dev/null`;
+    const child = spawn(this.adbPath, ['-s', targetSerial, 'exec-out', cmd], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { child, offsetInFirst, lengthBytes: len };
+  }
+
+  async listMdnsConnectServices() {
+    try {
+      const { stdout } = await this.runAdb(['mdns', 'services'], 3000);
+      return parseAdbMdnsServices(stdout);
+    } catch (_) {
+      return [];
     }
   }
 
@@ -562,4 +1595,19 @@ class AdbManager {
   }
 }
 
-module.exports = { AdbManager };
+module.exports = {
+  AdbManager,
+  BRAND_DISPLAY_NAMES,
+  formatBrandLabel,
+  isVivoFamilyBrand,
+  resolveMarketName,
+  isPadModelHint,
+  inferAdbDeviceType,
+  parseWmSizeOutput,
+  parseWmDensityOutput,
+  parseDfStorageOutput,
+  parseWlanIpOutput,
+  parseBatteryOutput,
+  parseAdbMdnsServices,
+  parseContentQueryOutput,
+};

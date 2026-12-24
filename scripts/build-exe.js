@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const asar = require('@electron/asar');
 const { packager } = require('@electron/packager');
 const { compileBtHelper } = require('./build-bt-helper');
@@ -16,6 +17,7 @@ const SRC_VIVOSCREEN = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoScreen');
 const SRC_EXTSCREEN = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoExtScreen');
 const SRC_VIVORELAY = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivorelay');
 const SRC_VIVOCAMERA = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoCamera');
+const SRC_VDFS = path.join(WORKSPACE_ROOT, 'pcsuite', 'vdfs');
 const SRC_CAM_FILTER_X64 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'x64', 'camera', 'Filters.dll');
 const SRC_CAM_FILTER_X86 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'win32', 'camera', 'Filters.dll');
 const LOCAL_ELECTRON_DIST = path.join(PROJECT_ROOT, 'node_modules', 'electron', 'dist');
@@ -109,9 +111,38 @@ function copyProdDependencies(stageDir) {
   }
 }
 
+async function cleanDirWithRetry(targetDir) {
+  try {
+    fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+    return;
+  } catch (err) {
+    if (!err || (err.code !== 'EPERM' && err.code !== 'EBUSY')) {
+      throw err;
+    }
+    const bundledAdb = path.join(targetDir, 'resources', 'adb', 'adb.exe');
+    if (fs.existsSync(bundledAdb)) {
+      console.log('[build-exe] Detected locked output dir; stopping bundled adb server...');
+      try {
+        execFileSync(bundledAdb, ['kill-server'], { timeout: 4000, windowsHide: true, stdio: 'ignore' });
+      } catch (_) {}
+    }
+    await new Promise((r) => setTimeout(r, 350));
+    try {
+      fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
+    } catch (retryErr) {
+      if (retryErr && (retryErr.code === 'EPERM' || retryErr.code === 'EBUSY')) {
+        throw new Error(
+          `清理旧打包目录失败（文件被占用，请先完全退出托盘中的 vivo-connect.exe 或占用 ${targetDir} 的进程后重试）: ${retryErr.message}`
+        );
+      }
+      throw retryErr;
+    }
+  }
+}
+
 async function packageOfflineFromLocalElectron() {
   const outDir = path.join(DIST_DIR, 'vivo-connect-win32-x64');
-  fs.rmSync(outDir, { recursive: true, force: true });
+  await cleanDirWithRetry(outDir);
   fs.mkdirSync(DIST_DIR, { recursive: true });
 
   console.log('[build-exe] Copying local Electron runtime from node_modules/electron/dist...');
@@ -214,6 +245,14 @@ async function build() {
   console.log('[build-exe] Copying vivoCamera...');
   copyDirSync(SRC_VIVOCAMERA, destVivoCamera);
 
+  const destVdfs = path.join(resDir, 'vdfs');
+  let hasVdfs = false;
+  if (fs.existsSync(SRC_VDFS)) {
+    console.log('[build-exe] Copying vdfs...');
+    copyDirSync(SRC_VDFS, destVdfs);
+    hasVdfs = true;
+  }
+
   if (fs.existsSync(SRC_CAM_FILTER_X64)) {
     const x64Dir = path.join(destCamDrivers, 'x64');
     fs.mkdirSync(x64Dir, { recursive: true });
@@ -242,7 +281,12 @@ async function build() {
   const scrcpyJarPath = path.join(destAdb, 'scrcpy-server.jar');
   const btHelperExePath = path.join(destBtHelperDir, 'vivo-bt-helper.exe');
 
-  for (const p of [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path, btHelperExePath]) {
+  const expectedArtifacts = [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path, btHelperExePath];
+  if (hasVdfs) {
+    expectedArtifacts.push(path.join(destVdfs, 'vdfs.exe'), path.join(destVdfs, 'vdfsServer.exe'));
+  }
+
+  for (const p of expectedArtifacts) {
     if (!fs.existsSync(p)) {
       throw new Error(`Missing expected build artifact: ${p}`);
     }

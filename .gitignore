@@ -15,6 +15,7 @@ resources/
 *.apk
 *.zip
 *.7z
+*.sha256
 
 # 日志、缓存与临时文件
 *.log
@@ -35,6 +36,26 @@ coverage/
 *account*.json
 !package.json
 !package-lock.json
+
+# 运行时本地数据与用户偏好（含历史设备、壁纸、缓存等隐私数据）
+data/
+saved-devices.json
+cloud-devices.json
+app-prefs.json
+wallpaper*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# 官方参考目录与本地工具缓存
+pcsuite/
+vendor/vdfs/
+!vendor/adb/scrcpy-server.jar
+.codegraph/
+.claude/
+.cursor/
 
 # 本地截图与备份
 screenshots/

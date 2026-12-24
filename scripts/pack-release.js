@@ -17,6 +17,7 @@ const PROPRIETARY_RESOURCE_DIRS = [
   'vivoExtScreen',
   'vivorelay',
   'vivoCamera',
+  'vdfs',
   'drivers',
 ];
 
@@ -66,7 +67,7 @@ function stopOccupyingProcesses(distDir) {
   const resolvedDist = path.resolve(distDir);
   const escapedDist = resolvedDist.replace(/'/g, "''");
   const psScript = [
-    "$names = @('vivo-connect','vivo-bt-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay')",
+    "$names = @('vivo-connect','vivo-bt-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer')",
     'foreach ($n in $names) { Stop-Process -Name $n -Force -ErrorAction SilentlyContinue }',
     `$distPrefix = '${escapedDist}'`,
     "Get-Process -Name 'vivoesService_x64' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($distPrefix, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue",
@@ -199,6 +200,7 @@ function buildSetupComponentsScript() {
     'Copy-ComponentDir "vivoExtScreen" "vivoExtScreen" "VivoExtScreen"',
     'Copy-ComponentDir "vivorelay" "vivorelay" "vivorelay"',
     'Copy-ComponentDir "vivoCamera" "vivoCamera" "vCamera"',
+    'Copy-ComponentDir "vdfs" "vdfs" "vdfs"',
     '',
     'foreach ($arch in @("x64", "win32")) {',
     '    $srcFilter = Join-Path $PcsuiteDir "drivers\\plugins\\$arch\\camera\\Filters.dll"',
@@ -229,6 +231,7 @@ function buildReleaseReadmeText(tag) {
     '  - VivoExtScreen.exe',
     '  - vivorelay.exe',
     '  - vCamera.exe / Filters.dll',
+    '  - vdfs.exe / vdfsServer.exe / dokan2.dll（可选，无此组件时仍可使用内置 WebDAV 虚拟盘符）',
     '',
     '首次使用请按以下步骤补齐组件：',
     '1. 在本机安装官方「vivo 办公套件」，或准备已解压的 pcsuite 目录。',
@@ -244,6 +247,7 @@ function buildReleaseReadmeText(tag) {
     '  - pcsuite\\vivoExtScreen\\*                   -> resources\\vivoExtScreen\\',
     '  - pcsuite\\vivorelay\\*                       -> resources\\vivorelay\\',
     '  - pcsuite\\vivoCamera\\*                      -> resources\\vivoCamera\\',
+    '  - pcsuite\\vdfs\\*（可选）                       -> resources\\vdfs\\',
     '  - pcsuite\\drivers\\plugins\\x64\\camera\\Filters.dll   -> resources\\drivers\\camera\\x64\\Filters.dll',
     '  - pcsuite\\drivers\\plugins\\win32\\camera\\Filters.dll -> resources\\drivers\\camera\\win32\\Filters.dll',
   ].join('\r\n') + '\r\n';

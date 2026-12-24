@@ -267,6 +267,11 @@ class VivoTwsManager extends EventEmitter {
     this._wear = null;
     this._finding = false;
     this._firmware = '';
+    this._hwModel = '';
+    this._hwProject = '';
+    this._hwPlatform = '';
+    this._audioEffectMask = null;
+    this._isHiFiHardware = false;
     this._mcRawDevices = [];
     this._multipoint = [];
     this._lastError = '';
@@ -445,6 +450,11 @@ class VivoTwsManager extends EventEmitter {
   _initBrandState(brand, name) {
     this._brand = brand;
     this._confirmedCaps = new Set();
+    this._hwModel = '';
+    this._hwProject = '';
+    this._hwPlatform = '';
+    this._audioEffectMask = null;
+    this._isHiFiHardware = false;
     this._oppoSpatialSeen = false;
     this._oppoSpatialV2 = true;
     this._oppoWantSpatial = false;
@@ -574,6 +584,11 @@ class VivoTwsManager extends EventEmitter {
     this._wear = null;
     this._finding = false;
     this._firmware = '';
+    this._hwModel = '';
+    this._hwProject = '';
+    this._hwPlatform = '';
+    this._audioEffectMask = null;
+    this._isHiFiHardware = false;
     this._mcRawDevices = [];
     this._multipoint = [];
     this._lastError = '';
@@ -670,13 +685,13 @@ class VivoTwsManager extends EventEmitter {
   _displayName(name) {
     if (this._brand === 'oppo') return oppoProto.displayOppoModelName(name);
     if (this._brand === 'huawei') return huaweiProto.displayHuaweiModelName(name);
-    return vivoProto.displayModelName(name);
+    return vivoProto.displayModelName(this._hwModel || name);
   }
 
   _canonicalModel(name) {
     if (this._brand === 'oppo') return oppoProto.findOppoModel(name) || '';
     if (this._brand === 'huawei') return huaweiProto.findHuaweiModel(name) || '';
-    return vivoProto.findModel(name) || '';
+    return this._hwModel || vivoProto.findModel(name) || '';
   }
 
   _runInitialQueries() {
@@ -870,6 +885,37 @@ class VivoTwsManager extends EventEmitter {
       const fw = vivoProto.parseFirmware(fr);
       if (fw) {
         this._firmware = fw;
+        this._emitState();
+        return;
+      }
+      const plat = vivoProto.parsePlatformInfo(fr);
+      if (plat) {
+        this._hwPlatform = plat.platform || '';
+        this._hwProject = plat.project || '';
+        if (plat.canonicalModel) {
+          this._hwModel = plat.canonicalModel;
+          this._features = vivoProto.resolveFeatures(plat.canonicalModel);
+          if (this._noiseLevels.length === 0) {
+            this._noiseLevels = vivoProto.presetNoiseLevels(plat.canonicalModel);
+          }
+          if (plat.canonicalModel.includes('Hi-Fi')) {
+            this._isHiFiHardware = true;
+          }
+          this._statusText = `已连接 · ${plat.canonicalModel}`;
+          this._log('info', `[vivo] 硬件识别: project=${plat.project} -> ${plat.canonicalModel}`);
+        }
+        this._emitState();
+        return;
+      }
+      const sf2 = vivoProto.parseSupportFeaturesV2(fr);
+      if (sf2) {
+        if (sf2.audioEffectMask !== null) {
+          this._audioEffectMask = sf2.audioEffectMask;
+        }
+        if (sf2.hifi) {
+          this._isHiFiHardware = true;
+        }
+        this._log('info', `[vivo] 硬件能力表 (0x821D): audioEffectMask=${sf2.audioEffectMask}, hifi=${sf2.hifi}`);
         this._emitState();
         return;
       }
@@ -1329,8 +1375,15 @@ class VivoTwsManager extends EventEmitter {
     } else {
       noiseLevelLabel = this._noiseLevel !== null ? vivoProto.noiseLevelLabel(this._noiseLevel) : '';
       noiseLevelChoices = vivoProto.buildNoiseLevelChoices(this._noiseLevels);
-      eqOptions = vivoProto.EQ_OPTIONS;
+      eqOptions = vivoProto.buildVivoEqOptions(this._hwModel || devName, {
+        audioEffectMask: this._audioEffectMask,
+        currentEq: this._eqMode,
+      });
     }
+    const resolvedModelName = this._hwModel || devName;
+    const isHiFi = Boolean(
+      this._isHiFiHardware || /hi-?fi/i.test(resolvedModelName)
+    );
 
     return {
       platformSupported: process.platform === 'win32' || Boolean(this._helperRunner),
@@ -1341,6 +1394,9 @@ class VivoTwsManager extends EventEmitter {
       brandLabel: BRAND_LABELS[this._brand] || '',
       statusText: this._statusText,
       lastError: this._lastError,
+      isHiFi,
+      hardwareProject: this._hwProject,
+      audioEffectMask: this._audioEffectMask,
       device: this._device
         ? {
             ...this._device,
@@ -1348,6 +1404,7 @@ class VivoTwsManager extends EventEmitter {
             brandLabel: BRAND_LABELS[this._brand] || '',
             displayName: this._displayName(this._device.name),
             canonicalModel: this._canonicalModel(this._device.name),
+            hardwareProject: this._hwProject,
             isHeadphones: this._brand === 'huawei' ? huaweiProto.isHuaweiHeadphones(this._device.name) : this._brand === 'vivo' ? vivoProto.isHeadphones(this._device.name) : false,
           }
         : null,

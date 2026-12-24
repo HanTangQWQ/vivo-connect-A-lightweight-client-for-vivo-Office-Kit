@@ -19,4 +19,9 @@ contextBridge.exposeInMainWorld('vivoFiles', {
       return '';
     }
   },
+  startDragOut: (opts) => ipcRenderer.invoke('fm-start-drag-out', opts || {}),
+});
+
+contextBridge.exposeInMainWorld('vivoExt', {
+  getCaptureSources: () => ipcRenderer.invoke('ext-get-capture-sources'),
 });

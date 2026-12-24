@@ -117,6 +117,20 @@
        - **华为 / HONOR SPP（`Guid.Empty` + 固定 RFCOMM channel `1`）**：参考 `melianmiko/OpenFreebuds`（GPL-3.0），使用 `0x5A` 起始头 + TLV 参数 + CRC16-XMODEM 帧格式，覆盖 21 款型号，支持按型号映射 EQ 预设 ID、FreeClip 2 专属佩戴命令 `0x2B25`、低延迟 `0x2B6C` 与双设备连接枚举/切换 `0x2B31`/`0x2B33`/`0x2B36`。
      - **vivo 账号昵称与头像拉取鉴权实证**：
        - `POST https://psuite.vivo.com.cn/vbusiness/account/getUserInfo` 仅携带部分浏览器 Cookie 时会返回 HTTP `401`（`无效的登录凭证`），必须在请求头中同时附带 `openId` 与 `token` 才能返回 `{ nickName, smallAvatar, phone, userId }`；另可由设备 `10380` `/base-info` 回传同名账号 `nickName` 回填。
+     - **云端跨网远程互联（`wss://x-trans.vivo.com/trans/v2/ws` + `https://x-trans.vivo.com/forward`）**：
+       - `/trans/v2/ws` 在 WebSocket Upgrade URL 查询参数（`token`、`openId`、`deviceId`、`app`、`version` 等）中完成鉴权与上线，连接建立后无需再等待额外 `REGISTER_REQUEST` 回包；消息体采用 Protobuf 3 编码的 `MessageBase` 与 `ForwardMessage` 透传业务信令。
+       - 部分代理 / TLS 环境下直接连接 `x-trans.vivo.com` 会触发 `Client network socket disconnected before secure TLS connection was established`，客户端需自动检测 Windows WinINet / `HTTPS_PROXY` 代理配置，支持 `HTTP CONNECT` 隧道与 `ALPNProtocols: ['http/1.1']`，并按 `system-proxy` → `direct` → `direct-retry` 顺序容错回退。
+       - 实机验证确认精确 `CLOUD_MODULES` 路由名：`HandShake_Request` 目标必须为 `com.vivo.vdfs`，而 `/version`、`/base-info`、`/pc_file_manager/channel` 等业务请求目标必须为 `com.vivo.pcsuite`（PC 侧文件模块标识为 `com.vivo.pcsuite.fileManager`）；发错模块名会导致手机端静默丢弃并超时。
+       - 手机端 `pcsuite` 处于后台休眠时，云端握手携带 `isLaunchByPush: 1` 经 VPush 冷唤醒，需对 `/version` 执行多轮重试（最多 6 × 2.5s）待进程就绪后再发送 `/base-info`（可从 `totalStorage` GB 文本推算 `totalByte`）及 `/pc_file_manager/channel`（传 `category: ''`、`fileCount: 0`、`pageIndex: 0`、`data: normalizeListPath(...)`）；大文件跨网下载走 `https://x-trans.vivo.com/forward` 流式转发。
+     - **VDFS 分布式虚拟磁盘（`vdfs.exe` / `vdfsServer.exe` + Dokan2）与 WebDAV 虚拟盘符**：
+       - `vdfs.exe`（`--des %APPDATA%\pcsuite\VDFS --port 5678 --appID vdfsClient`）与 `vdfsServer.exe`（`--appID vdfsServer`）通过 `:9199` WS IPC（`/vdfsClient?hashId=vdfsClient`）与宿主通信；宿主必须按官方时序下发 `msg:on_startup_paraments`（含 6 字符 `pcDeviceId`、32 字节 `key`、16 字节 `iv`、`farway`），否则 `vdfs.exe` 约 3 秒后主动断开（`ECONNRESET`）。
+       - 连接状态通过 `msg:notifyConnectionState` 下发，`connectFlag` 须为字符串 `'USB'` / `'WLAN'` / `'CLOUD'`；云端仅连场景不发送近场 `on_mobile_device_connected`；宿主对 `command:` 的 `receipt:` 须包裹官方信封 `{ error: '', errCode: 0, data }`（否则 `vdfs.exe` 报 `[E] responseData excluding data.`）；云端转发报文事件名为 `msg:recvCloudForward`。
+       - 命名空间注册走 `globalSearch$-$globalSearch` 的 `on_pc_vdfs_module_function_registration`（注意 `resp.data` 为 JSON 字符串，解析后得到 `com.vivo.pcsuite.globalSearch_drag`）。官方 Dokan2 虚拟目录设计为**按需直开路径**（`VDFS\<regName>\<mobileDeviceId>\<filePath>`），根目录本身为空、不支持枚举全部文件。
+       - 为在 Windows 资源管理器中提供真实可浏览盘符，客户端内置纯 Node.js RFC 4918 WebDAV 服务（`127.0.0.1:0`，实现 `OPTIONS` / `PROPFIND` / `PROPPATCH` / `LOCK` / `UNLOCK` / `HEAD` / `GET` / `PUT` / `MKCOL` / `DELETE` / `MOVE`，对 `Desktop.ini` 等 Windows Shell 探测文件短路返回 `404` 并对同目录并发 `PROPFIND` 去重），通过 `net use <盘符> http://127.0.0.1:<port>/<slot>` 挂载为 `V:\` 等盘符（依赖系统 `WebClient` / `MRxDAV` 服务，支持 UAC 一键启动）。
+     - **vivo TWS 5 Hi-Fi 与「至臻大师音效」**：
+       - 逆向 `vivo TWS_9.2.41.10.apk` 确认新增 GAIA 能力查询命令 `0x021D` / `0x821D`（`EARBUD_FEATURE_ID.HIFI = 15` 等）、按型号配置的 `AUDIO_EFFECT_BIT` 掩码（`MASTER_SOUND = 16`）、音效码 `0x0B`（至臻大师，上音大师联合调音）与 `0x04`（电竞声效）。
+     - **`vivoesService` Windows 服务启动权限边界**：
+       - 官方安装的 `vivoesService` Windows 服务默认启动类型为 `DEMAND_START`，且可执行文件嵌入 `requireAdministrator` 清单，非管理员权限直接 `spawn` 会返回 `EACCES`；客户端检测失败后通过合规 UAC 提权执行 `sc config vivoesService start= auto & sc start vivoesService`。
 
 ---
 
@@ -128,68 +142,74 @@
 
 | 模块文件 | 职责 |
 | :--- | :--- |
-| `vivo-connect-v1/electron/main.js` | Electron 主进程：启动本地服务、创建自适应默认尺寸主窗口（处理最小化到任务栏/退出策略）、独立设备投屏窗口（含最前端置顶控制）、任务接力悬浮弹窗、独立笔记编辑窗口及 vivo 账号登录窗口，退出时清理各子进程 |
-| `vivo-connect-v1/electron/main-preload.js` | 主窗口预加载脚本：桥接无边框窗口控制（含最小化/最大化/关闭/立即退出及外部链接打开 `vivoWin`）与 Electron `webUtils.getPathForFile`（`vivoFiles`） |
-| `vivo-connect-v1/electron/mirror-preload.js` | 投屏窗口预加载脚本：向 `mirror.html` 暴露最前端置顶开关与状态同步 IPC（`vivoMirrorWin`） |
+| `vivo-connect-v1/electron/main.js` | Electron 主进程：启动本地服务、创建自适应默认尺寸主窗口（支持最小化到系统托盘/退出策略）、独立设备投屏窗口（含置顶、等比锁窗与多应用子窗）、任务接力悬浮弹窗、独立笔记编辑窗口、vivo 账号登录窗口及原生文件拖出 IPC |
+| `vivo-connect-v1/electron/main-preload.js` | 主窗口预加载脚本：桥接无边框窗口控制（含最小化/最大化/关闭/退出/外链打开 `vivoWin`）与 Electron 文件路径及原生拖出（`vivoFiles`） |
+| `vivo-connect-v1/electron/mirror-preload.js` | 投屏窗口预加载脚本：向 `mirror.html` 暴露最前端置顶、等比锁窗、自动隐藏光标检测及多应用子窗 IPC（`vivoMirrorWin`） |
+| `vivo-connect-v1/electron/mirror-topbar-preload.js` | 投屏独立贴边悬浮顶栏窗口预加载脚本 |
 | `vivo-connect-v1/electron/relay-preload.js` | 任务接力独立悬浮弹窗预加载脚本：接收主进程转发的来电/验证码/通知/拍照接力卡片并回传操作事件 |
 | `vivo-connect-v1/electron/login-preload.js` | 登录窗口预加载脚本：自动捕获并提取 vivo 账号登录态（`openId` / `token` / `userId`） |
-| `vivo-connect-v1/src/device-registry.js` | 多设备动态槽位注册表（支持同时接入多台手机与多台平板，动态分配 `phone-2`/`pad-2` 等通道并保持主槽兼容） |
+| `vivo-connect-v1/src/device-registry.js` | 多设备动态槽位注册表（支持同时接入多台手机/平板/通用 Android ADB 设备，动态分配 `phone-2`/`pad-2` 等通道并去重） |
+| `vivo-connect-v1/src/device-history.js` | 常用设备历史持久化存储（整合至连接中心近场发现列表） |
+| `vivo-connect-v1/src/cloud-proto.js` | 零依赖 Protobuf 3 编解码器（`MessageBase`、`ForwardMessage` 等跨网信令） |
+| `vivo-connect-v1/src/cloud-connect.js` | 云端跨网远程互联管理器（`wss://x-trans.vivo.com/trans/v2/ws`、代理探测与回退、VPush 冷唤醒 `/version` 重试、精确 `CLOUD_MODULES` 路由与 `/forward` 文件下载） |
+| `vivo-connect-v1/src/vdfs-manager.js` | 官方 VDFS（`vdfs.exe` / `vdfsServer.exe` + Dokan2）管理器（`on_startup_paraments`、`notifyConnectionState`、`{ error, errCode, data }` 回执与按需路径直开） |
+| `vivo-connect-v1/src/webdav-drive.js` | 内置 RFC 4918 WebDAV 服务与 Windows `net use` 真实盘符挂载管理器（`V:\` 等，支持近场/ADB/云端设备、`Desktop.ini` 404 短路与 `WebClient` 提权） |
 | `vivo-connect-v1/src/vivo-notes.js` | 原子笔记同步与连续互通（`5224` `NoteMaodunCipher`、`/sync/getSyncState` 冲突消解、文件夹列表与统计、云盘 STS 资源代理 + 魔数识别 + `206 Range`、`.hdw` ZIP 手写页解包、WS `NOTE_VIEW_DETAIL` 与整数 `requestCode` `takePhoto`/`takeDoc`/`takeGraffiti`/`takeAlbum`/取消） |
+| `vivo-connect-v1/src/note-export.js` | 原子笔记 Markdown 双向转换与纯 JS 多格式导出（`.txt` / `.md` / `.zip` / `.docx`） |
 | `vivo-connect-v1/src/vivo-calendar.js` | vivo 日历云端双向同步（`/vcalendar/suite/web/calendar/*`、Snowflake 字符串 ID 保真、`buildCalendarContentHash` MD5、`moduleData` 合并、16 色调色板与中文化日历映射、`.ics` 导出） |
 | `vivo-connect-v1/src/vivo-recorder.js` | 录音机双源同步（vivo 云端 `/recorder-api/suite/web/record/*` 含转写/纪要 + 10380 设备 `/Recordings/Record{,/Call,/App}` 直读与在线试听） |
 | `vivo-connect-v1/src/task-relay.js` | 任务接力引擎（`10380` WS `TELECOM_EVENT`/验证码/通知图标缓存与跨设备去重聚合/相机拍照与截图延迟拉取、分设备开关与历史增删） |
+| `vivo-connect-v1/src/adb-task-relay.js` | 通用 Android ADB 通知/任务接力桥接适配 |
 | `vivo-connect-v1/src/keymouse-manager.js` | 键鼠协同控制器（驱动 `vivorelay.exe`、处理 `SHADOW_LIKE:startup/ready` 与 `bizAction`、屏幕相对位置同步、协同剪贴板互斥及 `anywhere_control` 能力探测） |
-| `vivo-connect-v1/src/camera-share.js` | 共享摄像头管理器（驱动 `vCamera.exe`、DirectShow `Filters.dll` 注册检测与提权安装、`10380` 相机信令、`:9199` `/shareCamera` IPC、参数配置与暂停恢复） |
+| `vivo-connect-v1/src/camera-share.js` | 共享摄像头管理器（驱动 `vCamera.exe`、DirectShow `Filters.dll` 注册检测与提权安装/卸载、`10380` 相机信令、`:9199` `/shareCamera` IPC、参数配置与暂停恢复） |
 | `vivo-connect-v1/src/pc-mode.js` | 手机端电脑模式管理器（仅限手机端，`pc_mode_authrity` 授权握手、冲突码映射、驱动 `PCMode.exe`、`:9199` `/PCMode` IPC、声音输出与文件打开方式配置持久化） |
-| `vivo-connect-v1/src/vivo-tws-protocol.js` | vivo / iQOO 蓝牙耳机 GAIA 帧编解码、41 款型号能力矩阵、7 档降噪文案映射与 `DemoTwsTransport` 演示回环 |
+| `vivo-connect-v1/src/vivo-tws-protocol.js` | vivo / iQOO 蓝牙耳机 GAIA 帧编解码、41 款型号能力矩阵（含 TWS 5 Hi-Fi 至臻大师音效 `0x021D` / `0x0B`）、7 档降噪文案映射与 `DemoTwsTransport` 演示回环 |
 | `vivo-connect-v1/src/oppo-tws-protocol.js` | OPPO / 一加 / realme OPO v1（`0xAA` varint）编解码、60 款型号能力表与 `DemoOppoTransport` 演示回环 |
 | `vivo-connect-v1/src/huawei-tws-protocol.js` | 华为 / HONOR SPP（`0x5A` CRC16-XMODEM）编解码、21 款型号能力矩阵与 `DemoHuaweiTransport` 演示回环 |
 | `vivo-connect-v1/src/vivo-tws-manager.js` | 多品牌耳机专区统一会话与 Windows 蓝牙管理（品牌自动识别、驱动 `vivo-bt-helper.exe` RFCOMM/SPP 建链与状态同步） |
-| `vivo-connect-v1/src/server.js` | 本地控制 API 与静态资源 HTTP/WS/SSE 服务（调度多设备连接、投屏、电脑模式、扩展屏、共享摄像头、任务接力、键鼠协同、剪贴板、文件管理与云端资源代理） |
+| `vivo-connect-v1/src/server.js` | 本地控制 API 与静态资源 HTTP/WS/SSE 服务（调度多设备连接、云端跨网、VDFS/WebDAV、投屏、电脑模式、扩展屏、共享摄像头、任务接力、键鼠协同、剪贴板、文件管理与独立相册） |
 | `vivo-connect-v1/src/vivo-connector.js` | `10380` 端口核心会话状态机（`/version` → `/base-info` → `wss/ws /ws/heart-beat` 心跳与信令分发，含 `UPDATE_STORAGE:` / `NOTIFY_SCREEN_SHOT_SYNC:` 转发） |
 | `vivo-connect-v1/src/vivoes-auth.js` | `9197` 本地认证服务与命名管道（实现 `127.0.0.1:9200` `/health`、`/token/create` 与 `\\.\pipe\vivo_auth_server`，生成 HMAC-SHA256 Bearer 凭证适配 v7.2.1+ `vivoesService`） |
 | `vivo-connect-v1/src/vivoes-bridge.js` | `127.0.0.1:9197` `<len>#<json>` RPC 客户端（SSDP/BLE 扫描、PreConnect 建链、`startVivoRelay`/`stopVivoRelay`、账号同步、自动签名鉴权与 `401` 触发 `updateAuthStatus` 刷新重试） |
-| `vivo-connect-v1/src/service-manager.js` | 精简内置 `vivoesService_x64.exe` 生命周期管理（检测外部服务在线——含 v7.2.1 `401` 鉴权态——时直接复用不误杀，不重复抢占 `9197`） |
-| `vivo-connect-v1/src/callback-server.js` | `127.0.0.1:9199` 本地 HTTP + 全双工 RFC 6455 `CallbackWsPeer` Hub（承接 `vivoesService` 回调、`Filters.dll` 摄像头唤醒回调、`vivorelay`/`vCamera`/`PCMode`/`vivoScreen`/`VivoExtScreen` WS 通信，带 `ECONNRESET` 安全防护） |
+| `vivo-connect-v1/src/service-manager.js` | `vivoesService_x64.exe` 生命周期管理（复用外部服务、启动时自动检测拉起及 UAC 一键提权设为自启） |
+| `vivo-connect-v1/src/callback-server.js` | `127.0.0.1:9199` 本地 HTTP + 全双工 RFC 6455 `CallbackWsPeer` Hub（承接 `vivoesService` 回调、`Filters.dll` 摄像头唤醒回调、`vivorelay`/`vCamera`/`PCMode`/`vivoScreen`/`VivoExtScreen`/`vdfsClient` WS 通信，带 `ECONNRESET` 安全防护） |
 | `vivo-connect-v1/src/vivo-account.js` | 本地账号凭证持久化管理、`openId`+`token` 头拉取 `getUserInfo` 昵称/头像、设备 `base-info` 回填与向 `vivoesService` 同步 |
 | `vivo-connect-v1/src/qr-connect.js` | 扫码建链会话管理（支持登录态与免登录游客模式，支持 `/scan/sid` 与 `/scan/getPhone` 轮询） |
 | `vivo-connect-v1/src/ssdp-scanner.js` | 原生 UDP `239.255.255.250:2200` 多网卡 `vivo_connect` SSDP 广播扫描 |
-| `vivo-connect-v1/src/adb-manager.js` | USB ADB 与无线 ADB 管理（设备枚举、端口转发、无线连接/配对、`AdbPortalService` 拉起） |
-| `vivo-connect-v1/src/web-mirror.js` | 网页/Electron 内嵌低延迟投屏调度器（统一协调 `10381` 与 `scrcpy-server` 引擎、画质/FPS、H.264 WS 推流、触控/按键注入） |
-| `vivo-connect-v1/src/scrcpy-mirror.js` | `scrcpy-server` v5.0.1 会话驱动（Annex-B H.264 解析、触控/按键/文本输入、OLED/LCD 兼容硬件熄屏与背光恢复） |
+| `vivo-connect-v1/src/adb-manager.js` | USB ADB 与无线 ADB 管理（设备枚举、端口转发、无线连接/配对、离线无线设备自动清理、`AdbPortalService` 拉起） |
+| `vivo-connect-v1/src/adb-evdev-grab.js` | 纯 JS 生成 DEX `EvdevGrab` 工具（ADB 硬件熄屏期间屏蔽物理触控防误触与实体电源键唤醒） |
+| `vivo-connect-v1/src/web-mirror.js` | 网页/Electron 内嵌低延迟投屏调度器（统一协调 `10381` 与 `scrcpy-server` 引擎、画质/FPS、H.264 WS 推流、触控/按键注入、多应用子窗） |
+| `vivo-connect-v1/src/scrcpy-mirror.js` | `scrcpy-server` v5.0.1 会话驱动（Annex-B H.264 解析、触控/按键/文本输入、OLED/LCD 兼容硬件熄屏与背光恢复、多应用 `new_display`） |
 | `vivo-connect-v1/src/adb-mirror.js` | ADB `screenrecord` 备选投屏流切分与唤醒恢复逻辑 |
 | `vivo-connect-v1/src/screen-mirror.js` | 原生 `vivoScreen.exe` 投屏封装与独立进程控制 |
-| `vivo-connect-v1/src/ext-screen.js` | 原生 `VivoExtScreen.exe` 扩展屏封装（支持平板及突破限制的手机扩展屏） |
+| `vivo-connect-v1/src/ext-screen.js` | 原生 `VivoExtScreen.exe` 扩展屏封装（支持平板及手机扩展屏） |
+| `vivo-connect-v1/src/web-ext-screen.js` | 通用 Android Web 扩展屏推流与触控管理 |
 | `vivo-connect-v1/src/clipboard-sync.js` | 双设备独立开关的双向剪贴板同步（PC ↔ 手机 / PC ↔ 平板，含防回环去重及与键鼠协同 `:8904` 的暂停互斥） |
-| `vivo-connect-v1/src/file-manager.js` | `/pc_file_manager/*` 全功能客户端（路径规范化、`totalCount: 0` 分页兼容、目录列表/分类/全局搜索、上传后延迟刷新、`UPDATE_STORAGE:` 实时联动、TAR 进度流式上传、Range 音频流与电脑接收目录） |
-| `vivo-connect-v1/src/app-prefs.js` | 桌面偏好配置持久化存储（`closeBehavior` 退出或最小化到任务栏、`mirrorAlwaysOnTop` 投屏默认置顶） |
+| `vivo-connect-v1/src/adb-clipboard.js` | 通用 Android ADB 常驻双向剪贴板同步 |
+| `vivo-connect-v1/src/file-manager.js` | `/pc_file_manager/*` 全功能客户端（路径规范化、`totalCount: 0` 分页兼容、缩略图、无限大小传输、上传后延迟刷新、`UPDATE_STORAGE:` 实时联动、TAR 进度流式上传、Range 音频流与电脑接收目录） |
+| `vivo-connect-v1/src/app-prefs.js` | 桌面偏好配置持久化存储（托盘/退出、自定义壁纸与参数、取色来源、>5 GB 大文件提醒、投屏默认置顶） |
 | `vivo-connect-v1/src/app-updater.js` | Semver 语义版本比较与 GitHub Releases/Tags 更新检测器（对应仓库 `HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit`） |
-| `vivo-connect-v1/src/ws-client.js` | 轻量原生 WebSocket 客户端实现（支持 `Sec-WebSocket-Protocol` 子协议、自签 TLS 与 `error` 监听器计数防护） |
-| `vivo-connect-v1/public/index.html` | Material You 主控制面板 UI（可滚动侧边栏与悬停全名提示、右侧独立设置页与自由主题色配色、默认隐藏日志开关、启动与页面切换逐卡片弹簧飞入过冲动效、自动预连接 3 次重试引导、年/月/周/列表四视图日历与农历节气、v1.1.0 关于与检测更新、多设备动态槽位及工具专区） |
+| `vivo-connect-v1/src/ws-client.js` | 轻量原生 WebSocket 客户端实现（支持子协议、HTTP `CONNECT` 代理隧道、`ALPNProtocols: ['http/1.1']`、自签 TLS 与 `error` 监听器计数防护） |
+| `vivo-connect-v1/public/index.html` | Material You 主控制面板 UI（磨砂玻璃悬浮长椭圆侧边栏与独立设置按钮、自定义壁纸与取色、独立相册、首页虚拟磁盘开关、云端与常用设备集成、四视图日历、`v1.2.0` 关于与检测更新） |
 | `vivo-connect-v1/public/relay-popup.html` | 任务接力独立悬浮通知/来电弹窗页（含 WebCodecs AAC-ADTS 通话语音播放） |
-| `vivo-connect-v1/public/mirror.html` | 独立投屏播放器窗口（WebCodecs 解码、📌 最前端置顶按钮、音量/电源快捷控制、更多菜单画质/帧率/音频切换、导航按键与截屏） |
-| `vivo-connect-v1/scripts/build-exe.js` | Electron 打包脚本（集成 `vivoesService`、`vivorelay`、`adb`、`scrcpy-server.jar`、`vivoScreen`/`PCMode`、`VivoExtScreen`、`vivoCamera`、`Filters.dll` 与 `vivo-bt-helper.exe`） |
-| `vivo-connect-v1/test/protocol.test.js` | 全套协议与模块回归测试集（47 项测试，覆盖连接握手、v7.2.1 `9197` 鉴权、投屏置顶/扩展屏/电脑模式、任务接力、键鼠协同、共享摄像头、三品牌耳机、文件传输、笔记/日历年视图/录音、v1.1.0 偏好与更新检测） |
+| `vivo-connect-v1/public/mirror.html` | 独立投屏播放器窗口（WebCodecs / ADB 解码、等比锁窗、自动隐藏顶底栏、方向切换与双模式截屏） |
+| `vivo-connect-v1/public/mirror-topbar.html` | 投屏独立贴边悬浮顶栏页 |
+| `vivo-connect-v1/public/ext-client.html` | 通用 Android Web 扩展屏客户端页 |
+| `vivo-connect-v1/scripts/build-exe.js` | Electron 打包脚本（集成 `vivoesService`、`vivorelay`、`adb`、`scrcpy-server.jar`、`vivoScreen`/`PCMode`、`VivoExtScreen`、`vivoCamera`、`Filters.dll`、可选 `vdfs` 与 `vivo-bt-helper.exe`） |
+| `vivo-connect-v1/test/protocol.test.js` | 全套协议与模块回归测试集（80 项测试，覆盖连接握手、v7.2.1 鉴权、云端跨网与代理回退、VDFS/WebDAV、投屏/多应用子窗、ADB 熄屏与多品牌适配、相册与无限传输、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、笔记/日历/录音、壁纸偏好与 `v1.2.0` 更新检测、安装脚本生成等） |
 
-### 2. 核心功能亮点
+### 2. 核心功能亮点（v1.2.0）
 
-- **多设备动态并发互联、v7.2.1 服务兼容与开机自动预连接**：通过 `DeviceRegistry` 支持同时接入多台 vivo 手机与多台平板（`phone`、`phone-2`、`pad`、`pad-2`），内置 `VivoEsAuthServer` 自动兼容官方 v7.2.1 `vivoesService_x64.exe` 签名鉴权，软件启动后自动扫描同账号在线预连接设备并为每台设备最多自动重试 3 次 `preconnect_connect`（全部失败后弹窗引导前往连接中心）。
-- **任意文件拖拽直发、实时目录刷新与手机回传接收**：
-  - 支持从电脑拖拽单个或多个文件发送到 `/Download/vivo办公套件`，拖拽到「文件管理」列表则上传至当前目录；修复 `totalCount: 0` 分页截断与上传后延迟索引刷新，联动 `10380` WS `UPDATE_STORAGE:` / `NOTIFY_SCREEN_SHOT_SYNC:` 实时同步目录与文件排序（文件夹置顶）；
-  - 监听手机端推送的 `FILE_TRANS_TAG:` / `SHARE_TRANS_FILE:`，自动拉取并解包 TAR 流落盘，并回传 `TRANS_FILE_SUCCESS:` 防止手机端卡在 99%。
-- **任务接力与键鼠协同**：
-  - **任务接力**：支持来电接力（WebCodecs AAC-ADTS 语音流）、短信验证码识别自动复制、应用通知图标延迟缓存与同账号多端去重聚合、截图/相机拍照延迟图传，提供独立 Electron 悬浮弹窗（`relay-popup.html`）、分设备开关与单条/批量清空记录。
-  - **键鼠协同**：封装 `vivorelay.exe` 与 `:9199` 全双工 WS Hub，完整复现 `SHADOW_LIKE` 启动协商、USB 端口重映射、`on_position_info_changed` 屏位同步及与 `10380` 剪贴板的 `RELAY_CONNECT_STATUS` 互斥防重；按设备能力自动仅对支持的平板显示入口。
-- **共享摄像头（`vCamera` + 虚拟摄像头驱动）**：
-  - 封装 `vivoCamera/vCamera.exe` 与 DirectShow 虚拟摄像头驱动 `Filters.dll`（`vivo办公套件摄像头`，内置驱动状态检测与管理员提权安装）；支持前后置及多镜头切换、`1080P` / `720P`（及 4K 自适应）、`60` / `30` FPS、低/中/高三档码率、画面水平镜像、暂停/恢复、手机端授权管理以及应用内 `getUserMedia` 实时预览。
-- **手机端电脑模式**：
-  - 封装 `vivoScreen/PCMode.exe`，支持仅手机端的 `pc_mode_authrity` 授权与桌面模式投屏，冲突显示会话自动互斥释放，并在设置中支持「声音输出设备（电脑/手机）」与「文件打开方式（每次询问/优先电脑应用/优先手机打开）」实时切换。
-- **原子笔记连续互通、日历三视图同步、录音机同步**：
-  - **原子笔记**：支持 `5224` `MaodunCipher`、文件夹分类统计、云盘 STS 附件代理与 `fLaC` 等音频 `206 Range` 试听、`.hdw` 手写分层预览、OriginOS 富文本无损编辑与独立窗口编辑、编辑器图片下方光标精确定位修复，以及 `10380` WS 连续互通（拍照插入 / 文档扫描 / 手机涂鸦保存 / 设备相册）。
-  - **日历同步**：提供**月视图 / 周视图时间轴 / 日程列表**三视图切换、中国农历/传统节日/二十四节气标注、侧边详情抽屉、16 色官方色板与中文化日历筛选、双向云端增删改及 `.ics` 导出。
-  - **录音机同步**：整合 vivo 云端转写/纪要与设备 `/Recordings/Record` 直读扫描，支持 HTTP `206 Range` 在线试听与删除。
-- **双引擎低延迟投屏（手机 + 平板同时投屏）与屏幕扩展**：
-  - 支持 **ADB / 无线 ADB (`scrcpy-server` v5.0.1)** 与 **官方 `10381` 通道**，支持画质/FPS 实时调节、硬件熄屏与 LCD 背光唤醒恢复；封装 `VivoExtScreen.exe` 支持平板与手机屏幕扩展。
+- **云端跨网远程互联与双引擎虚拟磁盘（VDFS + WebDAV `V:\`）**：
+  - **云端跨网**：通过 `wss://x-trans.vivo.com/trans/v2/ws` + Protobuf 3 + VPush 冷唤醒跨网连接手机，支持代理自动探测回退与 `/forward` 文件下载。
+  - **虚拟磁盘**：首页卡片一键挂载，结合官方 `vdfs.exe`（Dokan2 按需直开）与内置 RFC 4918 WebDAV 服务（Windows `V:\` 可浏览真实盘符），同时覆盖近场 vivo、通用 Android ADB 与云端跨网设备；文件管理与相册实现 `VDFS` → `WebDAV` → 临时缓存三层本机应用直开。
+- **多品牌 / 通用 Android ADB 与投屏交互增强**（融合并重构 PR #1）：常用设备整合至近场发现列表、离线无线 ADB 自动清理、同机 vivo/ADB 去重；支持通用 Android 投屏、双向剪贴板、任务接力与 Web 扩展屏；修复投屏自动隐藏顶底栏的贴边唤醒区域及窗口交互冲突。
+- **独立「相册」、原生拖出与无限大小传输**：相册分类卡片入口、按需懒加载缩略图与视频封面、灯箱预览与过渡动效；文件管理与相册均支持拖出到 Windows 资源管理器/聊天框；取消文件传输大小上限（>5 GB 弹窗确认，设置可关）。
+- **多设备动态并发互联、v7.2.1 服务兼容与 `vivoesService` 自启**：支持同时接入多台 vivo 手机与平板（`phone`、`phone-2`、`pad`、`pad-2`），内置 `VivoEsAuthServer` 自动兼容官方 v7.2.1 `vivoesService_x64.exe` 签名鉴权，启动自动检测并支持 UAC 一键提权拉起服务。
+- **自定义壁纸、磨砂玻璃悬浮侧边栏与系统托盘**：支持自定义背景壁纸（模糊/亮度/不透明度调节与 Canvas 主色提取）、悬浮长椭圆侧边栏与左下角独立设置按钮、半透明细滚动条、统一悬停提示、全局错误 Toast 与关闭最小化到系统托盘。
+- **任务接力、键鼠协同、共享摄像头与手机端电脑模式**：完整保留并增强来电/验证码/通知聚合/图片接力、`vivorelay.exe` 平板键鼠协同、`vCamera.exe` + `Filters.dll` 共享摄像头（支持安装/卸载驱动）、仅手机端 `PCMode.exe` 电脑模式。
+- **三品牌蓝牙耳机（含 vivo TWS 5 Hi-Fi 至臻大师音效）**：覆盖 vivo/iQOO（41 款，新增 `0x021D` Hi-Fi 能力位与 `0x0B` 至臻大师音效）、OPPO/一加/realme（60 款）、华为/HONOR（21 款）。
+- **原子笔记 Markdown/多格式导出、日历四视图与录音机同步**：保持与官方云端双向同步及连续互通。
 
 ---
 
@@ -209,6 +229,13 @@
 | 原子笔记「调用设备」拍照/涂鸦/相册无反应或中途失败；编辑器图片下方点不到光标 | 发送了时间戳 `requestCode` 而非整数枚举 `0..3`；将纯 JSON `CALL_SUCCESS(4)` / `LOCK_SCREEN(3)` 当成错误或终态提前结束；前端页面存在重复 `#noteContSlotSelect` ID 导致设备列表为空；编辑器图片样式与尾部不可编辑块阻碍落点 | `requestCode` 改为 `NOTE_ACTION_CODE` 整数，保留 `3`/`4` 中间态继续等待直至 `0`/`1`，支持 `takeGraffiti.savePath` 与 `takeAlbum.srctype`；移除重复 DOM ID；将编辑器图片设为 `inline-block` + 尾部无损哨兵段落与点击/方向键辅助定位 |
 | 日历保存或删除报 `HTTP 404: 云端找不到对应数据` | `guid`/`cloudVersion`/`cloudMaxVersion` 为 18–19 位 Snowflake 整数，使用 `Number()` 解析丢失低位精度且 `dtStart` 未整秒对齐 | 全链路保留 Snowflake 字符串 ID，对齐 `dtStart` 整秒计算 MD5，更新保留原 `moduleData` 并按 `(displayName, color)` 映射 `calendarId` |
 | 尝试向平板发起手机端电脑模式总是 10 秒超时 | 平板端固件未实现 `10380` WS `pc_mode_authrity:` 处理及 `:10381` 电脑模式服务（实机测试无任何回包） | 明确将电脑模式限定为仅手机可用，对平板端请求直接拦截提示并隐藏平板 UI 入口 |
+| 云端跨网连接报 `Client network socket disconnected before secure TLS connection was established` | 直连 `x-trans.vivo.com` 受本地代理/TLS ALPN 策略影响断开 | 在 `ws-client.js` 新增 `HTTP CONNECT` 代理隧道与 `ALPNProtocols: ['http/1.1']`；在 `cloud-connect.js` 自动读取 WinINet/`HTTPS_PROXY` 并按 `system-proxy` → `direct` → `direct-retry` 容错回退 |
+| 云端跨网 `/pc_file_manager/channel` 始终超时 | `CLOUD_MODULES` 目标模块名错误及手机后台休眠需要 VPush 冷唤醒 | 修正 `HANDSHAKE_MOBILE: 'com.vivo.vdfs'`、`CONNECT_MOBILE: 'com.vivo.pcsuite'`、`FM_PC: 'com.vivo.pcsuite.fileManager'`；增加 `/version` 6×2.5s 唤醒重试轮询，修正云端 `category: ''`/`fileCount: 0`/`pageIndex: 0` 参数并短路 Windows `Desktop.ini` 探测 |
+| `vdfs.exe` 启动约 3 秒后报错 `read ECONNRESET`，回执报 `[E] responseData excluding data.`，命名空间为空 | 未按时序发送 `msg:on_startup_paraments`、使用了数字 `connectFlag`、回执未包 `{ error, errCode, data }` 且 `resp.data` 为 JSON 字符串 | 对齐 `--appID vdfsClient`/`vdfsServer`、补齐 `on_startup_paraments`（含 `pcDeviceId`/`key`/`iv`/`farway`）、`connectFlag` 改用 `'USB'|'WLAN'|'CLOUD'`、回执包裹官方信封、事件名改为 `recvCloudForward` 并解析字符串化 `resp.data` |
+| VDFS 已挂载但打开 `VDFS` 文件夹显示为空 | 官方 Dokan2 `VDFS` 根目录设计为按需直开路径（不枚举全量文件） | 保留官方 `VDFS` 直开通道，同时内置 RFC 4918 WebDAV 服务（`127.0.0.1:0`）挂载真实可浏览盘符 `V:\`，支持资源管理器浏览近场/ADB/云端设备并实现三层本机直开 |
+| 普通权限启动时 `spawn vivoesService_x64.exe EACCES` | 系统服务默认为 `DEMAND_START` 且 exe 内嵌 `requireAdministrator` 清单 | 启动失败时在首页给出友好提示并提供合规 UAC 一键提权（`sc config vivoesService start= auto & sc start vivoesService`） |
+| 通用 Android ADB 与已连接 vivo 设备槽位重复，且无线 ADB 掉线仍残留 | 无线 ADB 与 vivo 主通道按不同设备键注册，且未自动清理 `offline` 无线连接 | 在设备注册表与连接中心完成同机身份去重，自动断开并移除 `offline` 无线 ADB 记录，精简已连接 ADB 卡片按钮 |
+| 投屏自动隐藏顶底栏后鼠标移回原位置误唤醒，窗口缩放/拖拽冲突 | 检测热区过宽且未贴边隔离 | 收紧主进程 OS 光标唤醒热区至窗口贴边区域，使用独立 `mirror-topbar.html` 悬浮条并隔离画布拖拽与窗口缩放 |
 
 ---
 
@@ -222,7 +249,7 @@ Set-Location "vivo-connect-v1"
 # 1. 安装依赖（首次）
 npm install
 
-# 2. 运行全部单元测试（47 项）
+# 2. 运行全部单元测试（80 项）
 npm test
 
 # 3. 启动 Electron 桌面端开发模式
@@ -232,7 +259,7 @@ npm start
 npm run serve
 
 # 5. 打包生成独立 Windows 可执行程序
-foreach ($p in @('vivo-connect','vivo-bt-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay')) { Stop-Process -Name $p -Force -ErrorAction SilentlyContinue }
+foreach ($p in @('vivo-connect','vivo-bt-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer')) { Stop-Process -Name $p -Force -ErrorAction SilentlyContinue }
 npm run pack
 ```
 
@@ -248,12 +275,11 @@ npm run pack
 
 ### 当前验证范围
 - **静态逆向已验证**：官方 `app.asar`（含 `app-connection.js`、`app-modules.js`、`app-modules-note.js` 等）业务编排、`9197/9199/9200/10380/10381/2200` 与 `\\.\pipe\vivo_auth_server` 协议栈、`NoteMaodunCipher` 加解密头部格式、日历与录音云端接口、共享摄像头/电脑模式/键鼠协同/任务接力 IPC 与文件传输协议均已核实。
-- **自动化测试已验证**：`npm test` 全部 **47/47** 项协议与模块回归测试通过（`test/protocol.test.js`，包含多设备槽位/剪贴板接力、任务接力与去重聚合、键鼠协同端到端状态机与 `:9199` 容错、v7.2.1 `9197` HMAC 鉴权与 `\\.\pipe\vivo_auth_server` 握手、文件管理上传下载/`totalCount: 0` 分页/接收回执/ADB 实时文件系统直读、原子笔记 `MaodunCipher`/STS 资源/手写 `.hdw` 与连续互通整数 `requestCode` 协议、共享摄像头状态/回调/配置、耳机专区三品牌（vivo GAIA / OPPO OPO v1 / 华为 SPP）协议编解码/122 型号能力表与演示模式闭环、账号 `openId`+`token` 昵称拉取、v1.1.0 应用偏好持久化/GitHub Releases 更新检测/日历年视图与设置页/弹簧飞入动效与 3 次预连接重试/置顶与窗口尺寸 UI 守卫及内联脚本沙箱执行校验等，均为本地 Mock 服务/Mock 网关验证），并通过打包产物验证。
+- **自动化测试已验证**：`npm test` 全部 **80/80** 项协议与模块回归测试通过（`test/protocol.test.js`，新增覆盖云端 Protobuf 3 编解码与 `HTTP CONNECT` 代理回退、`CLOUD_MODULES` 与 VPush 唤醒、VDFS IPC 时序与回执信封、RFC 4918 WebDAV 服务与 `Desktop.ini` 短路、多品牌 ADB 适配与离线清理、独立相册与无限传输、vivo TWS 5 Hi-Fi 至臻大师音效、壁纸偏好与 `v1.2.0` 更新检测、Inno Setup 安装脚本生成等，均为本地 Mock 验证）。
 - **实机联调状态**：
-  - 已在 vivo 旗舰手机与平板及真实账号接口、真实 `v7.2.1` 系统服务 `vivoesService_x64.exe` 上完成联调验证：v7.2.1 管道鉴权与扫描恢复、自动预连接与双设备并发连接、投屏（含平板比例修正、画质/FPS 调节、LCD 熄屏/恢复亮屏）、屏幕扩展（退出无 `ECONNRESET` 异常）、手机端电脑模式（及平板端实测确认不支持并拦截）、任务接力（来电/验证码/通知聚合/拍照及截图接力、分设备开关与悬浮弹窗）、键鼠协同（平板跨屏与剪贴板互斥）、共享摄像头（驱动注册、前后置/分辨率/帧率/码率/镜像及预览）、剪贴板同步、文件管理读写/实时刷新/排序、原子笔记云端读写/分类/手写与音频预览/独立窗与编辑光标/连续互通调用设备、日历三视图/农历节气/双向云端同步、云端及设备录音同步播放。
+  - 已在 vivo X300 Pro、iQOO Pad5 Pro 等真机、真实账号接口及真实 `v7.2.1` 系统服务 `vivoesService_x64.exe` 上完成联调验证：v7.2.1 管道鉴权与 UAC 自启、**云端跨网远程互联（实机读取 35 个目录返回 `HTTP 207`）**、**VDFS 实机挂载（0 `[E]` 错误）与 WebDAV `V:\` 真实盘符浏览**、**vivo TWS 5 Hi-Fi 识别与至臻大师音效**、多品牌 ADB 适配与投屏贴边唤醒、独立相册缩略图/视频封面与原生拖出、无限大小文件传输、自定义壁纸与悬浮侧边栏、系统托盘最小化，以及原有投屏/扩展屏/电脑模式/任务接力/键鼠协同/共享摄像头/剪贴板/文件管理/笔记/日历/录音全部功能。
 
 ### 尚未覆盖 / 后续可演进方向
-1. **双设备同时屏幕扩展**：受限于官方 `VivoExtScreen.exe` 与 Windows 虚拟显示驱动单实例机制，当前一次仅可对单台设备开启扩展屏。
-2. **相册独立同步页**：尚未移植官方桌面相册独立浏览视图（当前可通过「文件管理」及任务接力查看与收发图片）。
-3. **VDFS 虚拟磁盘与云端跨网远程互联**：VDFS（`5678`/`5679` + Dokan2）与跨网互联（`wss://x-trans.vivo.com`）已定位协议边界，待后续按需集成。
-4. **原生组件完全自研替换**：`vivoesService_x64.exe`、`vivoScreen.exe`、`PCMode.exe`、`VivoExtScreen.exe`、`vivorelay.exe`、`vCamera.exe`、`Filters.dll` 与 `adb.exe` 当前仍以精简封装方式复用，尚未以纯自研代码替代。
+1. **双设备同时屏幕扩展**：受限于官方 `VivoExtScreen.exe` 与 Windows 虚拟显示驱动单实例机制，当前一次仅可对单台原生扩展屏设备生效（通用 Android 可另用 Web 扩展屏）。
+2. **云端跨网 WebDAV 写入（`PUT`）**：当前云端跨网盘符支持浏览与读取/播放，暂未开放经云端通道写入上传。
+3. **原生组件完全自研替换**：`vivoesService_x64.exe`、`vivoScreen.exe`、`PCMode.exe`、`VivoExtScreen.exe`、`vivorelay.exe`、`vCamera.exe`、`Filters.dll`、`adb.exe` 与可选 `vdfs.exe`/`vdfsServer.exe` 当前仍以精简封装方式复用，尚未以纯自研代码替代。

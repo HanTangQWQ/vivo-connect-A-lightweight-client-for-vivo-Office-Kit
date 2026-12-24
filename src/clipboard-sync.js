@@ -32,6 +32,7 @@ function parseIncomingClipboardPayload(rawMsg) {
 class ClipboardSyncManager {
   constructor({
     connectors,
+    adbClipboard = null,
     readText = () => '',
     writeText = () => false,
     pollIntervalMs = 600,
@@ -39,6 +40,7 @@ class ClipboardSyncManager {
     onStateChange = () => {},
   }) {
     this.connectors = connectors || {};
+    this.adbClipboard = adbClipboard || null;
     this.readText = typeof readText === 'function' ? readText : () => '';
     this.writeText = typeof writeText === 'function' ? writeText : () => false;
     this.pollIntervalMs = Math.max(250, Number(pollIntervalMs) || 600);
@@ -178,6 +180,7 @@ class ClipboardSyncManager {
   _sendRelayReady(slot) {
     const conn = this.connectors[slot];
     if (!conn || conn.status !== 'connected') return false;
+    if (conn.mode === 'adb') return true;
     try {
       conn.sendWsMessage('RELAY_CONNECT_STATUS:0');
       this.onLog('info', `已向${this._slotLabel(slot)}发送剪贴板通道就绪信号 (RELAY_CONNECT_STATUS:0)`);
@@ -191,6 +194,9 @@ class ClipboardSyncManager {
     if (this.isRelayConnected(slot)) return false;
     const conn = this.connectors[slot];
     if (!conn || conn.status !== 'connected') return false;
+    if (conn.mode === 'adb') {
+      return Boolean(this.adbClipboard && this.adbClipboard.pushText(slot, text));
+    }
     try {
       conn.sendWsMessage(`CLIPBOARD_TEXT:${text}`);
       return true;
@@ -216,11 +222,19 @@ class ClipboardSyncManager {
     const { key: target, st } = this._ensureSlotState(slot);
     const next = Boolean(enabled);
     st.enabled = next;
+    const conn = this.connectors && this.connectors[target];
     if (next) {
       this._lastPcText = this._safeReadText();
-      this._sendRelayReady(target);
+      if (conn && conn.status === 'connected' && conn.mode === 'adb' && this.adbClipboard && conn.serial) {
+        this.adbClipboard.ensureStarted(target, conn.serial).catch((err) => {
+          this.onLog('warn', `ADB 剪贴板通道启动失败 (${target}): ${err.message}`);
+        });
+      } else {
+        this._sendRelayReady(target);
+      }
       this.onLog('info', `已开启${this._slotLabel(target)}剪贴板同步`);
     } else {
+      if (this.adbClipboard) this.adbClipboard.stopSlot(target);
       this.onLog('info', `已关闭${this._slotLabel(target)}剪贴板同步`);
     }
     this._ensurePolling();
@@ -230,20 +244,27 @@ class ClipboardSyncManager {
 
   onConnectorConnected(slot) {
     const { key: target, st } = this._ensureSlotState(slot);
+    const conn = this.connectors && this.connectors[target];
     if (st && st.enabled && !this.isRelayConnected(target)) {
-      this._sendRelayReady(target);
+      if (conn && conn.mode === 'adb' && this.adbClipboard && conn.serial) {
+        this.adbClipboard.ensureStarted(target, conn.serial).catch((err) => {
+          this.onLog('warn', `ADB 剪贴板通道启动失败 (${target}): ${err.message}`);
+        });
+      } else {
+        this._sendRelayReady(target);
+      }
     }
     this.onStateChange(this.getStatus());
   }
 
-  handleDeviceMessage(slot, rawMsg) {
-    const text = parseIncomingClipboardPayload(rawMsg);
-    if (!text) return false;
-    const { key: target, st } = this._ensureSlotState(slot);
-    if (!st || !st.enabled) {
+  _applyIncomingDeviceClipboard(target, text) {
+    const { st } = this._ensureSlotState(target);
+    if (!st || !st.enabled || !text) {
       return false;
     }
-
+    if (text === this._lastPcText) {
+      return false;
+    }
     // Update _lastPcText BEFORE writeText to prevent echoing back to devices on the next poll
     this._lastPcText = text;
     this._safeWriteText(text);
@@ -262,6 +283,19 @@ class ClipboardSyncManager {
 
     this.onStateChange(this.getStatus());
     return true;
+  }
+
+  handleAdbClipboardText(slot, text) {
+    const key = String(slot || '').trim();
+    if (!key || !text) return false;
+    return this._applyIncomingDeviceClipboard(key, String(text));
+  }
+
+  handleDeviceMessage(slot, rawMsg) {
+    const text = parseIncomingClipboardPayload(rawMsg);
+    if (!text) return false;
+    const { key: target } = this._ensureSlotState(slot);
+    return this._applyIncomingDeviceClipboard(target, text);
   }
 
   _pollPcClipboard() {
@@ -328,6 +362,9 @@ class ClipboardSyncManager {
     if (this._pollTimer) {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
+    }
+    if (this.adbClipboard) {
+      this.adbClipboard.stopAll();
     }
   }
 }

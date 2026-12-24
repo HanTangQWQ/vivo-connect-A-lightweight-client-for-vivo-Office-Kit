@@ -1,14 +1,16 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { AdbManager } = require('./adb-manager');
+const { AdbManager, isPadModelHint } = require('./adb-manager');
 const { SsdpScanner } = require('./ssdp-scanner');
 const { VivoEsBridge } = require('./vivoes-bridge');
 const { VivoEsAuthServer } = require('./vivoes-auth');
+const { VivoEsServiceManager } = require('./service-manager');
 const { PcsuiteCallbackServer } = require('./callback-server');
 const { VivoConnector, getLocalIpv4s } = require('./vivo-connector');
 const { DeviceRegistry } = require('./device-registry');
@@ -17,7 +19,11 @@ const { QrConnectManager } = require('./qr-connect');
 const { ScreenMirrorManager } = require('./screen-mirror');
 const { WebMirrorManager } = require('./web-mirror');
 const { ExtScreenManager } = require('./ext-screen');
-const { FileManagerClient, resolvePcReceiveDir } = require('./file-manager');
+const { WebExtScreenManager } = require('./web-ext-screen');
+const { AdbClipboardManager } = require('./adb-clipboard');
+const { AdbTaskRelayMonitor } = require('./adb-task-relay');
+const { FileManagerClient, resolvePcReceiveDir, guessInlineMimeType } = require('./file-manager');
+const LARGE_FILE_WARN_BYTES = 5 * 1024 * 1024 * 1024;
 const { ClipboardSyncManager } = require('./clipboard-sync');
 const { VivoNotesManager } = require('./vivo-notes');
 const {
@@ -37,15 +43,50 @@ const { TaskRelayManager } = require('./task-relay');
 const { KeyMouseManager } = require('./keymouse-manager');
 const { CameraShareManager } = require('./camera-share');
 const { PcModeManager } = require('./pc-mode');
+const { VdfsManager } = require('./vdfs-manager');
+const { WebDavDriveManager } = require('./webdav-drive');
+const { CloudConnectManager, CLOUD_MODULES } = require('./cloud-connect');
+const { normalizeFileItems, normalizeListPath } = require('./file-manager');
 const { VivoTwsManager } = require('./vivo-tws-manager');
 const { AppPrefsStore } = require('./app-prefs');
+const { SavedDevicesStore } = require('./device-history');
 const { REPO_URL, AUTHOR_URL, checkForUpdates } = require('./app-updater');
 
-const APP_VERSION = String((require('../package.json') || {}).version || '1.1.5');
+const APP_VERSION = String((require('../package.json') || {}).version || '1.2.0');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
+const MIRROR_TOPBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-topbar.html');
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
+const EXT_CLIENT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-client.html');
+
+function readBinaryBody(req, maxBytes = 30 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error(`壁纸文件过大（最大支持 ${Math.round(maxBytes / 1024 / 1024)} MB）`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+const WALLPAPER_MIME_EXT = Object.freeze({
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/avif': 'avif',
+});
 
 function readJsonBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -236,6 +277,35 @@ function readRawBuffer(req, maxBytes = 200 * 1024 * 1024) {
   });
 }
 
+function streamReqToTempFile(req, fileName = 'upload.bin') {
+  const safeName = path.basename(String(fileName || 'upload.bin')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'upload.bin';
+  const tmpPath = path.join(os.tmpdir(), `vivo-upload-${Date.now()}-${crypto.randomBytes(4).toString('hex')}-${safeName}`);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let size = 0;
+    const ws = fs.createWriteStream(tmpPath);
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      try { ws.destroy(); } catch (_) {}
+      try { fs.rmSync(tmpPath, { force: true }); } catch (_) {}
+      reject(err);
+    };
+    req.on('data', (chunk) => {
+      size += chunk.length;
+    });
+    req.on('error', fail);
+    req.on('aborted', () => fail(new Error('上传连接已中断')));
+    ws.on('error', fail);
+    ws.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      resolve({ filePath: tmpPath, size });
+    });
+    req.pipe(ws);
+  });
+}
+
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
@@ -279,7 +349,15 @@ function createAppServer({
   cameraShareOptions = null,
   pcModeOptions = null,
   twsOptions = null,
+  cloudManager: injectedCloudManager = null,
+  vdfsManager: injectedVdfsManager = null,
+  webdavDrive: injectedWebdavDrive = null,
+  cloudOptions = null,
+  vdfsOptions = null,
+  webdavOptions = null,
   appPrefsPath = '',
+  savedDevicesPath = '',
+  createThumbnailBuffer = null,
   onAppPrefsChanged = null,
   updateApiBaseUrl = 'https://api.github.com',
   getPrimaryScreenSize = null,
@@ -294,7 +372,58 @@ function createAppServer({
   onOpenNoteWindow = null,
 } = {}) {
   const adbManager = new AdbManager();
+  adbManager.on('offline-wireless-cleaned', (serial) => {
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: 'ADB',
+      message: `检测到离线无线 ADB 设备，已自动断开并移除: ${serial}`,
+    });
+  });
   const appPrefs = new AppPrefsStore({ configPath: appPrefsPath });
+  const wallpaperDir = appPrefsPath
+    ? path.join(path.dirname(appPrefsPath), 'wallpapers')
+    : path.join(process.env.APPDATA || os.homedir(), 'vivo-connect', 'wallpapers');
+  const savedDevices = new SavedDevicesStore({ configPath: savedDevicesPath });
+  const manualDisconnectedIds = new Set();
+  const pendingIncomingTransfers = new Map();
+  const dragOutRoot = path.join(os.tmpdir(), 'vivo-connect-dragout');
+  const dragPrepareInFlight = new Map();
+  const thumbCache = new Map(); // key -> { buf, contentType }
+  const thumbInFlight = new Map(); // key -> Promise<{ buf, contentType }>
+  const THUMB_CACHE_MAX = 250;
+  let thumbActive = 0;
+  const thumbQueue = [];
+  const runWithThumbSlot = (fn) => new Promise((resolve, reject) => {
+    const start = () => {
+      thumbActive += 1;
+      Promise.resolve()
+        .then(fn)
+        .then(resolve, reject)
+        .finally(() => {
+          thumbActive -= 1;
+          const next = thumbQueue.shift();
+          if (next) next();
+        });
+    };
+    if (thumbActive < 3) start();
+    else thumbQueue.push(start);
+  });
+  const pruneOldDragStaging = () => {
+    try {
+      if (!fs.existsSync(dragOutRoot)) return;
+      const cutoff = Date.now() - 30 * 60 * 1000;
+      for (const ent of fs.readdirSync(dragOutRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const full = path.join(dragOutRoot, ent.name);
+        try {
+          if (fs.statSync(full).mtimeMs < cutoff) {
+            fs.rmSync(full, { recursive: true, force: true });
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  };
   const ssdpScanner = new SsdpScanner();
   const vivoesAuthServer =
     injectedAuthServer ||
@@ -302,6 +431,7 @@ function createAppServer({
       onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'ES-AUTH', message }),
     });
   const vivoesBridge = injectedBridge || new VivoEsBridge('http://127.0.0.1:9197/', { authServer: vivoesAuthServer });
+  let activeServiceManager = serviceManager || null;
   if (injectedBridge && !injectedBridge.authServer) {
     injectedBridge.setAuthServer(vivoesAuthServer);
   }
@@ -375,36 +505,82 @@ function createAppServer({
 
     const devName = (conn && conn.deviceInfo && conn.deviceInfo.mobileDeviceName) || slot;
     const { saveDir } = resolvePcReceiveDir(customReceiveDir);
-    pushLog({
-      time: new Date().toISOString(),
-      level: 'info',
-      tag: 'FILE-RECV',
-      message: `收到设备推送 (${devName}) ${items.length} 个文件，正在自动下载至: ${saveDir}`,
-    });
+    const totalBytes = items.reduce((sum, x) => sum + (Number(x.fileSize || x.size) || 0), 0);
+    const maxItemBytes = items.reduce((mx, x) => Math.max(mx, Number(x.fileSize || x.size) || 0), 0);
 
-    fileManager
-      .receiveFilesFromPhone(conn, items, {
-        saveDir,
-        sourceType,
-        onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
-      })
-      .then((res) => {
-        const names = (res.savedPaths || []).map((p) => path.basename(p)).join(', ');
-        pushLog({
-          time: new Date().toISOString(),
-          level: 'info',
-          tag: 'FILE-RECV',
-          message: `已接收来自 ${devName} 的文件 -> ${res.saveDir}${names ? ` (${names})` : ''}`,
-        });
-      })
-      .catch((err) => {
-        pushLog({
-          time: new Date().toISOString(),
-          level: 'error',
-          tag: 'FILE-RECV',
-          message: `接收设备文件失败 (${devName}): ${err && err.message ? err.message : String(err)}`,
-        });
+    const startIncomingTransfer = () => {
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'info',
+        tag: 'FILE-RECV',
+        message: `收到设备推送 (${devName}) ${items.length} 个文件，正在自动下载至: ${saveDir}`,
       });
+      fileManager
+        .receiveFilesFromPhone(conn, items, {
+          saveDir,
+          sourceType,
+          onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+        })
+        .then((res) => {
+          const names = (res.savedPaths || []).map((p) => path.basename(p)).join(', ');
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'info',
+            tag: 'FILE-RECV',
+            message: `已接收来自 ${devName} 的文件 -> ${res.saveDir}${names ? ` (${names})` : ''}`,
+          });
+        })
+        .catch((err) => {
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'error',
+            tag: 'FILE-RECV',
+            message: `接收设备文件失败 (${devName}): ${err && err.message ? err.message : String(err)}`,
+          });
+        });
+    };
+
+    const cutoff = now - 10 * 60 * 1000;
+    for (const [k, ent] of pendingIncomingTransfers.entries()) {
+      if (!ent || ent.createdAt < cutoff) pendingIncomingTransfers.delete(k);
+    }
+
+    if (Math.max(totalBytes, maxItemBytes) > LARGE_FILE_WARN_BYTES && appPrefs.get().largeFileWarnEnabled !== false) {
+      const transferId = crypto.randomUUID().replace(/-/g, '');
+      const summaryItems = items.map((x) => ({
+        name: x.fileName || path.basename(x.path || x.filePath || x.savePath || 'file'),
+        size: Number(x.fileSize || x.size) || 0,
+      }));
+      pendingIncomingTransfers.set(transferId, {
+        transferId,
+        slot,
+        conn,
+        items,
+        sourceType,
+        devName,
+        saveDir,
+        totalBytes,
+        createdAt: now,
+        startIncomingTransfer,
+      });
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'warn',
+        tag: 'FILE-RECV',
+        message: `收到来自 ${devName} 的大文件传输请求 (${items.length} 项)，等待用户确认`,
+      });
+      broadcastSse('large-incoming-transfer', {
+        transferId,
+        slot,
+        devName,
+        saveDir,
+        totalBytes,
+        items: summaryItems,
+      });
+      return;
+    }
+
+    startIncomingTransfer();
   }
 
   const clipReadyId = {};
@@ -424,6 +600,9 @@ function createAppServer({
         webMirror.stop(slot);
         screenMirror.stop(slot);
         extScreen.stop(slot);
+        webExtScreen.stop(slot);
+        adbClipboard.stopSlot(slot);
+        adbTaskRelay.stopSlot(slot);
         if (onCloseMirrorWindow) onCloseMirrorWindow(slot);
         broadcastFeatures();
       } else if (snapshot && snapshot.status === 'connected') {
@@ -434,11 +613,47 @@ function createAppServer({
         if (clipReadyId[slot] !== snapshot.connectionId) {
           clipReadyId[slot] = snapshot.connectionId;
           clipboardSync.onConnectorConnected(slot);
-          taskRelay.onConnectorConnected(slot, conn);
+          if (conn.mode === 'adb') {
+            const serial = conn.serial || (adbBindings.get(slot)?.serial) || '';
+            if (serial) adbTaskRelay.startSlot(slot, conn, serial);
+          } else {
+            taskRelay.onConnectorConnected(slot, conn);
+          }
         }
         refreshAdbDevices().catch(() => {});
-        if (activeAccountMgr.updateProfileFromDeviceInfo(snapshot.deviceInfo || conn.deviceInfo)) {
+        if (conn.mode === 'adb') {
+          const hasEnriched = lastUsbDevices.some((d) => d && d.serial === conn.serial && d._enriched && d.hardwareId);
+          if (!hasEnriched) {
+            refreshAdbDevices({ quick: false }).catch(() => {});
+          }
+        } else {
+          refreshAdbDevices().catch(() => {});
+        }
+        if (conn.mode !== 'adb' && activeAccountMgr.updateProfileFromDeviceInfo(snapshot.deviceInfo || conn.deviceInfo)) {
           broadcastSse('account', activeAccountMgr.getPublicAccount());
+        }
+        try {
+          const usbDev = lastUsbDevices.find((d) => d && (d.serial === conn.serial || (conn.hardwareId && d.hardwareId === conn.hardwareId))) || null;
+          const savedRec = savedDevices.recordConnected(snapshot, {
+            adbBinding: adbBindings.get(slot) || null,
+            usbDevice: usbDev,
+          });
+          if (savedRec && savedRec.id) {
+            manualDisconnectedIds.delete(savedRec.id);
+            broadcastSse('saved-devices', savedDevices.list());
+          }
+        } catch (_) {}
+        if (conn.mode !== 'adb') {
+          const dInfo = snapshot.deviceInfo || conn.deviceInfo || {};
+          const cid = String(dInfo.cloudDeviceId || dInfo.phoneBleId || conn.connectedDeviceId || '').trim();
+          if (cid) {
+            cloudManager.rememberDevice({
+              cloudDeviceId: cid,
+              mobileDeviceId: String(dInfo.mobileDeviceId || dInfo.phoneBleId || conn.connectedDeviceId || ''),
+              deviceName: String(dInfo.mobileDeviceName || slot),
+              deviceType: String(dInfo.deviceType || conn.deviceType || (String(slot).startsWith('pad') ? 'pad' : 'phone')),
+            });
+          }
         }
       }
       if (snapshot && snapshot.status === 'disconnected') {
@@ -446,6 +661,8 @@ function createAppServer({
         keyMouse.onConnectorDisconnected(slot);
         cameraShare.onConnectorDisconnected(slot);
         pcMode.onConnectorDisconnected(slot);
+        vdfsManager.onConnectorDisconnected(slot);
+        if (typeof webdavDrive !== 'undefined' && webdavDrive) webdavDrive.onConnectorDisconnected(slot);
       }
       broadcastConnections();
     });
@@ -474,8 +691,14 @@ function createAppServer({
     connector: connectors.phone,
     connectors,
   });
+  const adbClipboard = new AdbClipboardManager({
+    adbManager,
+    onDeviceClipboard: (slot, text) => clipboardSync.handleAdbClipboardText(slot, text),
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'ADB-CLIP', message }),
+  });
   const clipboardSync = new ClipboardSyncManager({
     connectors,
+    adbClipboard,
     readText: clipboardAdapter && clipboardAdapter.readText ? clipboardAdapter.readText : () => '',
     writeText: clipboardAdapter && clipboardAdapter.writeText ? clipboardAdapter.writeText : () => false,
     onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'CLIPBOARD', message }),
@@ -491,6 +714,7 @@ function createAppServer({
 
   const taskRelay = new TaskRelayManager({
     connectors,
+    adbManager,
     clipboardSync,
     writeText: clipboardAdapter && clipboardAdapter.writeText ? clipboardAdapter.writeText : () => false,
     writeImage: clipboardAdapter && clipboardAdapter.writeImage ? clipboardAdapter.writeImage : () => false,
@@ -498,11 +722,26 @@ function createAppServer({
     pictureThumbDelayMs,
     isDeviceMirroringOrExt: (slot) => {
       const m = getCombinedMirrorStatus();
-      const e = extScreen.getStatus();
+      const e = getCombinedExtScreenStatus();
       return Boolean((m && m.slots && m.slots[slot] && m.slots[slot].running) || (e && e.slots && e.slots[slot] && e.slots[slot].running));
     },
     getReceiveDir: () => resolvePcReceiveDir(customReceiveDir).saveDir,
     onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'RELAY', message }),
+  });
+
+  const adbTaskRelay = new AdbTaskRelayMonitor({
+    adbManager,
+    taskRelay,
+    isMirroring: (s) => {
+      const m = getCombinedMirrorStatus();
+      return Boolean(m && m.slots && m.slots[s] && m.slots[s].running);
+    },
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'ADB-RELAY', message }),
+  });
+
+  const webExtScreen = new WebExtScreenManager({
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'WEB-EXT', message }),
+    onStateChange: () => broadcastFeatures(),
   });
 
   taskRelay.on('config', (cfg) => broadcastSse('relay-config', cfg));
@@ -591,6 +830,77 @@ function createAppServer({
     ...(twsOptions || {}),
   });
 
+  const cloudManager =
+    injectedCloudManager ||
+    new CloudConnectManager({
+      accountManager: activeAccountMgr,
+      onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'CLOUD', message }),
+      ...(cloudOptions || {}),
+    });
+
+  const vdfsManager =
+    injectedVdfsManager ||
+    new VdfsManager({
+      connectors,
+      callbackServer,
+      cloudManager,
+      accountManager,
+      onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'VDFS', message }),
+      onStateChange: (st) => {
+        broadcastSse('vdfs-status', st);
+        broadcastFeatures();
+      },
+      ...(vdfsOptions || {}),
+    });
+
+  vdfsManager.attachCallbackServer(callbackServer);
+  vdfsManager.setCloudManager(cloudManager);
+  keyMouse.setVdfsManager(vdfsManager);
+  cloudManager.on('vdfs-forward', ({ role, msgData, raw }) => {
+    vdfsManager.handleCloudForwardRecv(role, raw ? { raw } : msgData);
+  });
+  cloudManager.on('device-connected', (peer) => {
+    vdfsManager.notifyConnectionState(peer && peer.deviceType);
+  });
+  cloudManager.on('device-disconnected', (evt) => {
+    vdfsManager.notifyConnectionState(evt && evt.deviceType);
+    if (typeof webdavDrive !== 'undefined' && webdavDrive) {
+      webdavDrive.onCloudDisconnected(evt && evt.cloudDeviceId);
+    }
+  });
+  cloudManager.on('status', (st) => {
+    broadcastSse('cloud-status', st);
+    broadcastFeatures();
+  });
+  vdfsManager.on('state', (st) => {
+    broadcastSse('vdfs-status', st);
+    broadcastFeatures();
+  });
+  vdfsManager.checkDriver().then(() => broadcastFeatures()).catch(() => {});
+
+  const webdavDrive =
+    injectedWebdavDrive ||
+    new WebDavDriveManager({
+      connectors,
+      fileManager,
+      adbManager,
+      cloudManager,
+      getAdbSerialForSlot: (slot, conn) => {
+        const binding = adbBindings.get(slot);
+        return (binding && binding.serial) || (conn && conn.serial) || '';
+      },
+      onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'DRIVE', message }),
+      onStateChange: (st) => {
+        broadcastSse('drive-status', st);
+        broadcastFeatures();
+      },
+      ...(webdavOptions || {}),
+    });
+  webdavDrive.on('state', (st) => {
+    broadcastSse('drive-status', st);
+    broadcastFeatures();
+  });
+
   notesManager.on('relay', (relay) => {
     pushLog({
       time: new Date().toISOString(),
@@ -626,15 +936,17 @@ function createAppServer({
     broadcastSse('transfer-progress', transferTasks[idx >= 0 ? idx : 0]);
   }
 
-  function resolveSlotAllocation({ slot = '', deviceType = '', deviceId = '', product = '', ip = '', port = 0, serial = '' } = {}) {
+  function resolveSlotAllocation({ slot = '', deviceType = '', deviceId = '', hardwareId = '', product = '', ip = '', port = 0, serial = '' } = {}) {
     let inferredType = deviceType;
-    if (!inferredType && product && /^(DPD|IPA)/i.test(String(product))) inferredType = 'pad';
+    if (!inferredType && product && isPadModelHint(product)) {
+      inferredType = 'pad';
+    }
     if (!inferredType && deviceId) {
       const idStr = String(deviceId);
       const cached =
         lastEsDevices.find((d) => d.deviceId === idStr) ||
         lastLanDevices.find((d) => d.deviceId === idStr) ||
-        lastUsbDevices.find((d) => d.serial === idStr);
+        lastUsbDevices.find((d) => d.serial === idStr || d.hardwareId === idStr);
       if (cached && String(cached.deviceType || '').toLowerCase() === 'pad') inferredType = 'pad';
     }
     if (!inferredType && ip) {
@@ -646,10 +958,91 @@ function createAppServer({
       deviceType: inferredType,
       deviceId,
       serial,
+      hardwareId,
       ip,
       port,
       product,
     });
+  }
+
+  function isVivoSavedEntry(entry) {
+    if (!entry) return false;
+    if (entry.pcsuiteInstalled === true) return true;
+    const b = String(entry.brand || '').trim().toLowerCase();
+    if (b === 'vivo' || b === 'iqoo') return true;
+    const mode = String(entry.lastMode || '').trim().toLowerCase();
+    return (
+      mode === 'es-preconnect' ||
+      mode === 'es-ble' ||
+      mode === 'es-ssdp' ||
+      mode === 'lan' ||
+      mode === 'usb' ||
+      mode === 'passive'
+    );
+  }
+
+  function findConnectedSlotForIdentity({
+    hardwareId = '',
+    deviceId = '',
+    usbSerial = '',
+    wirelessSerial = '',
+    serial = '',
+    ip = '',
+  } = {}) {
+    const hw = String(hardwareId || '').trim();
+    const did = String(deviceId || '').trim();
+    const serialSet = new Set(
+      [usbSerial, wirelessSerial, serial].map((v) => String(v || '').trim()).filter(Boolean)
+    );
+    const extractIp = (v) => {
+      const s = String(v || '').trim();
+      if (!s) return '';
+      if (s.includes(':')) {
+        const host = s.split(':')[0].trim();
+        return host && host !== '127.0.0.1' ? host : '';
+      }
+      return s !== '127.0.0.1' ? s : '';
+    };
+    const targetIp = extractIp(ip) || extractIp(wirelessSerial) || extractIp(serial);
+
+    for (const [s, conn] of registry.entries()) {
+      if (!conn || conn.status !== 'connected') continue;
+      const d = conn.deviceInfo || {};
+      const binding = adbBindings.get(s) || null;
+      const matchHw =
+        hw &&
+        (conn.hardwareId === hw ||
+          d.hardwareId === hw ||
+          (binding && binding.hardwareId === hw));
+      const matchId = did && (conn.connectedDeviceId === did || d.phoneBleId === did);
+      let matchSerial = false;
+      if (serialSet.size > 0) {
+        for (const cand of serialSet) {
+          if (
+            conn.serial === cand ||
+            (binding &&
+              (binding.serial === cand ||
+                binding.usbSerial === cand ||
+                binding.wirelessSerial === cand))
+          ) {
+            matchSerial = true;
+            break;
+          }
+        }
+      }
+      const connIp = conn.ip && conn.ip !== '127.0.0.1' ? String(conn.ip).trim() : '';
+      const matchIp =
+        Boolean(targetIp) &&
+        ((connIp && connIp === targetIp) ||
+          (d.wlanIp && String(d.wlanIp).trim() === targetIp) ||
+          (binding &&
+            binding.wirelessSerial &&
+            String(binding.wirelessSerial).startsWith(`${targetIp}:`)));
+      if (matchHw || matchId || matchSerial || matchIp) {
+        return { slot: s, connector: conn };
+      }
+    }
+    return null;
   }
 
   /**
@@ -710,20 +1103,45 @@ function createAppServer({
     const online = (devices || []).filter((d) => d && d.state === 'device');
     if (!online.length) return null;
 
+    const claimedSerials = new Set();
+    const claimedHwIds = new Set();
+    for (const [otherSlot, otherConn] of registry.entries()) {
+      if (otherSlot === slot || !otherConn || otherConn.status !== 'connected') continue;
+      if (otherConn.serial) claimedSerials.add(otherConn.serial);
+      const oHw = otherConn.hardwareId || (otherConn.deviceInfo && otherConn.deviceInfo.hardwareId);
+      if (oHw) claimedHwIds.add(oHw);
+      const oBind = adbBindings.get(otherSlot);
+      if (oBind && oBind.serial) claimedSerials.add(oBind.serial);
+      if (oBind && oBind.hardwareId) claimedHwIds.add(oBind.hardwareId);
+    }
+
     let anchor = null;
     if (conn.serial) anchor = online.find((d) => d.serial === conn.serial) || null;
+    if (!anchor && conn.hardwareId) {
+      anchor = online.find((d) => d.hardwareId && d.hardwareId === conn.hardwareId) || null;
+    }
     if (!anchor && conn.ip) {
       anchor =
         online.find((d) => d.transport === 'wireless' && String(d.serial || '').startsWith(`${conn.ip}:`)) || null;
     }
     if (!anchor) {
+      const unclaimed = online.filter((d) => {
+        if (claimedSerials.has(d.serial)) return false;
+        if (d.hardwareId && claimedHwIds.has(d.hardwareId)) return false;
+        return true;
+      });
       const dInfo = conn.deviceInfo || {};
       const baseType = registry.inferBaseType({
         slot,
         deviceType: dInfo.deviceType || conn.deviceType,
         product: dInfo.product,
       });
-      const sameType = online.filter((d) => d.deviceType === baseType);
+      const isVivoConn = conn.status === 'connected' && conn.mode !== 'adb';
+      const sameType = unclaimed.filter((d) => {
+        if (d.deviceType !== baseType) return false;
+        if (isVivoConn && d.isVivoBrand === false) return false;
+        return true;
+      });
       const name = String(dInfo.mobileDeviceName || '').toLowerCase();
       if (name) {
         anchor =
@@ -757,22 +1175,54 @@ function createAppServer({
    * move running ADB mirror sessions to the preferred transport of the *same* device only.
    */
   function applyAdbDevices(devices) {
-    const list = Array.isArray(devices) ? devices : [];
+    const rawList = Array.isArray(devices) ? devices : [];
+    const list = rawList.filter(
+      (d) => !(d && (d.transport === 'wireless' || AdbManager.classifyTransport(d.serial) === 'wireless') && d.state === 'offline')
+    );
     lastUsbDevices = list;
 
     const prevUsb = adbUsbPresent;
     adbUsbPresent = new Set(list.filter((d) => d.transport === 'usb' && d.hardwareId).map((d) => d.hardwareId));
 
-    for (const [slot] of registry.entries()) {
+    for (const [slot, conn] of registry.entries()) {
       const group = findAdbGroupForSlot(slot, list);
       if (!group) {
         adbBindings.delete(slot);
+        const prefEntry = adbPrefs.get(slot);
+        if (prefEntry && prefEntry.mode === 'wireless') {
+          adbPrefs.delete(slot);
+        }
+        if (conn && conn.mode === 'adb' && conn.status === 'connected') {
+          const isWirelessDrop = AdbManager.classifyTransport(conn.serial) === 'wireless';
+          const devLabel = (conn.deviceInfo && conn.deviceInfo.mobileDeviceName) || conn.serial || slot;
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'info',
+            tag: 'ADB',
+            message: isWirelessDrop
+              ? `无线 ADB 设备已掉线，自动断开连接 (${slot}): ${devLabel}`
+              : `通用 ADB 设备已离线 (${slot}): ${devLabel}`,
+          });
+          conn.disconnect(true).then(() => {
+            registry.removeExtraSlot(slot);
+            if (!registry.has(activeSlot)) {
+              const nextConnected = registry.entries().find(([, c]) => c && c.status === 'connected');
+              activeSlot = nextConnected ? nextConnected[0] : 'phone';
+            }
+            broadcastConnections();
+          }).catch(() => {});
+        }
         continue;
       }
       const hardwareId = String(group.hardwareId || '');
       let prefEntry = adbPrefs.get(slot);
       // A manual wireless choice only applies to the device it was made for.
       if (prefEntry && prefEntry.hardwareId && hardwareId && prefEntry.hardwareId !== hardwareId) {
+        adbPrefs.delete(slot);
+        prefEntry = null;
+      }
+      // Wireless transport vanished while USB is still available: drop stale wireless preference.
+      if (prefEntry && prefEntry.mode === 'wireless' && !group.wireless && group.usb) {
         adbPrefs.delete(slot);
         prefEntry = null;
       }
@@ -789,6 +1239,9 @@ function createAppServer({
       }
       const preferWireless = Boolean(prefEntry && prefEntry.mode === 'wireless');
       const effective = preferWireless ? group.wireless || group.usb : group.usb || group.wireless;
+      if (conn && conn.mode === 'adb' && effective && effective.serial && conn.serial !== effective.serial) {
+        conn.serial = effective.serial;
+      }
       adbBindings.set(slot, {
         hardwareId,
         serial: effective ? effective.serial : '',
@@ -817,7 +1270,7 @@ function createAppServer({
     }
 
     const sig = JSON.stringify({
-      devices: list.map((d) => `${d.serial}|${d.state}|${d.transport}|${d.hardwareId || ''}`),
+      devices: list.map((d) => `${d.serial}|${d.state}|${d.transport}|${d.hardwareId || ''}|${d.deviceType || ''}|${d.model || ''}|${d.brandLabel || ''}|${d.pcsuiteInstalled}`),
       bindings: Array.from(adbBindings.entries()),
     });
     if (sig !== lastAdbStateSig) {
@@ -841,7 +1294,7 @@ function createAppServer({
       } catch (_) {
         return lastUsbDevices;
       }
-      if (quick && devices.some((d) => d.state === 'device' && !d.hardwareId)) {
+      if (quick && devices.some((d) => d.state === 'device' && (!d.hardwareId || !d._enriched))) {
         try {
           devices = await adbManager.listDevices();
         } catch (_) {
@@ -976,15 +1429,48 @@ function createAppServer({
     }
   }
 
+  function getCombinedExtScreenStatus() {
+    const n = extScreen.getStatus();
+    const w = webExtScreen.getStatus();
+    const keys = Array.from(
+      new Set([
+        'phone',
+        'pad',
+        ...registry.keys(),
+        ...Object.keys((n && n.slots) || {}),
+        ...Object.keys((w && w.slots) || {}),
+      ])
+    );
+    const slots = {};
+    for (const k of keys) {
+      const ns = (n && n.slots && n.slots[k]) || {};
+      const ws = (w && w.slots && w.slots[k]) || {};
+      const running = Boolean(ns.running || ws.running);
+      slots[k] = ws.running
+        ? { ...ws, nativeRunning: Boolean(ns.running) }
+        : { ...ns, mode: ns.running ? 'native' : 'none', running };
+    }
+    return {
+      running: Object.values(slots).some((x) => x.running),
+      available: Boolean(n.available || w.available),
+      nativeAvailable: Boolean(n.available),
+      webAvailable: Boolean(w.available),
+      slots,
+    };
+  }
+
   function broadcastFeatures() {
     broadcastSse('features', {
       screenMirror: getCombinedMirrorStatus(),
-      extScreen: extScreen.getStatus(),
+      extScreen: getCombinedExtScreenStatus(),
       clipboard: clipboardSync.getStatus(),
       keyMouse: keyMouse.getStatus(),
       cameraShare: cameraShare.getStatus(),
       pcMode: pcMode.getStatus(),
       tws: vivoTws.getStatus(),
+      vdfs: vdfsManager.getStatus(),
+      drive: webdavDrive.getStatus(),
+      cloud: cloudManager.getStatus(),
     });
   }
 
@@ -1226,6 +1712,15 @@ function createAppServer({
       const idx = lastEsDevices.findIndex((d) => d.deviceId === id);
       if (idx >= 0) lastEsDevices[idx] = dev;
       else lastEsDevices.push(dev);
+      const cid = String((raw && (raw.cloudDeviceId || raw.deviceId)) || '').trim();
+      if (cid) {
+        cloudManager.rememberDevice({
+          cloudDeviceId: cid,
+          mobileDeviceId: id,
+          deviceName: dev.deviceName,
+          deviceType: dev.deviceType,
+        });
+      }
       changed = true;
     }
     if (changed) {
@@ -1309,8 +1804,28 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/mirror-topbar.html') {
+        const html = await fs.promises.readFile(MIRROR_TOPBAR_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/relay-popup.html') {
         const html = await fs.promises.readFile(RELAY_POPUP_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/ext-client.html') {
+        const html = await fs.promises.readFile(EXT_CLIENT_HTML_PATH, 'utf8');
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -1328,22 +1843,33 @@ function createAppServer({
         sseClients.add(res);
         res.write(`event: connections\ndata: ${JSON.stringify(getConnectionsPayload())}\n\n`);
         res.write(`event: state\ndata: ${JSON.stringify(getActiveConnector().getSnapshot())}\n\n`);
+        res.write(`event: saved-devices\ndata: ${JSON.stringify(savedDevices.list())}\n\n`);
+        if (lastUsbDevices.length > 0) {
+          res.write(`event: adb-devices\ndata: ${JSON.stringify(lastUsbDevices)}\n\n`);
+        }
         res.write(`event: account\ndata: ${JSON.stringify(activeAccountMgr.getPublicAccount())}\n\n`);
         res.write(`event: qr-status\ndata: ${JSON.stringify(qrStatus)}\n\n`);
         res.write(
           `event: features\ndata: ${JSON.stringify({
             screenMirror: getCombinedMirrorStatus(),
-            extScreen: extScreen.getStatus(),
+            extScreen: getCombinedExtScreenStatus(),
             clipboard: clipboardSync.getStatus(),
             keyMouse: keyMouse.getStatus(),
             cameraShare: cameraShare.getStatus(),
             pcMode: pcMode.getStatus(),
+            tws: vivoTws.getStatus(),
+            vdfs: vdfsManager.getStatus(),
+            drive: webdavDrive.getStatus(),
+            cloud: cloudManager.getStatus(),
           })}\n\n`
         );
         res.write(`event: keymouse-status\ndata: ${JSON.stringify(keyMouse.getStatus())}\n\n`);
         res.write(`event: camera-status\ndata: ${JSON.stringify(cameraShare.getStatus())}\n\n`);
         res.write(`event: pcmode-status\ndata: ${JSON.stringify(pcMode.getStatus())}\n\n`);
         res.write(`event: tws-status\ndata: ${JSON.stringify(vivoTws.getStatus())}\n\n`);
+        res.write(`event: vdfs-status\ndata: ${JSON.stringify(vdfsManager.getStatus())}\n\n`);
+        res.write(`event: drive-status\ndata: ${JSON.stringify(webdavDrive.getStatus())}\n\n`);
+        res.write(`event: cloud-status\ndata: ${JSON.stringify(cloudManager.getStatus())}\n\n`);
         if (notesManager.activeRelay) {
           res.write(`event: note-relay\ndata: ${JSON.stringify(notesManager.activeRelay)}\n\n`);
         }
@@ -1378,19 +1904,31 @@ function createAppServer({
           adbPath: adbManager.adbPath,
           localIps: getLocalIpv4s(),
           es: esStatus,
-          service: serviceManager ? serviceManager.getStatus() : { mode: esStatus.available ? 'external' : 'none' },
+          service: activeServiceManager
+            ? activeServiceManager.getStatus()
+            : {
+              mode: esStatus.available ? 'external' : 'none',
+              running: Boolean(esStatus.available),
+              lastError: esStatus.available ? '' : (esStatus.error || ''),
+            },
           account: activeAccountMgr.getPublicAccount(),
           canNativeLogin: Boolean(onOpenLoginWindow),
           qrStatus,
           features: {
             screenMirror: getCombinedMirrorStatus(),
-            extScreen: extScreen.getStatus(),
+            extScreen: getCombinedExtScreenStatus(),
             clipboard: clipboardSync.getStatus(),
             keyMouse: keyMouse.getStatus(),
             cameraShare: cameraShare.getStatus(),
             pcMode: pcMode.getStatus(),
             tws: vivoTws.getStatus(),
+            vdfs: vdfsManager.getStatus(),
+            drive: webdavDrive.getStatus(),
+            cloud: cloudManager.getStatus(),
           },
+          vdfs: vdfsManager.getStatus(),
+          drive: webdavDrive.getStatus(),
+          cloud: cloudManager.getStatus(),
           callbackServer: callbackServer.getStatus(),
           activeSlot,
           connections: getConnectionsPayload(),
@@ -1402,6 +1940,7 @@ function createAppServer({
           usbDevices: lastUsbDevices,
           lanDevices: lastLanDevices,
           esDevices: lastEsDevices,
+          savedDevices: savedDevices.list(),
         });
         return;
       }
@@ -1450,6 +1989,86 @@ function createAppServer({
           }
         }
         sendJson(res, 200, { ok: true, prefs: next });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/app/wallpaper') {
+        const prefs = appPrefs.get();
+        if (!prefs.wallpaperFile) {
+          sendJson(res, 404, { ok: false, error: '未设置自定义壁纸' });
+          return;
+        }
+        const targetPath = path.join(wallpaperDir, path.basename(prefs.wallpaperFile));
+        if (!fs.existsSync(targetPath)) {
+          sendJson(res, 404, { ok: false, error: '壁纸文件不存在' });
+          return;
+        }
+        const buf = await fs.promises.readFile(targetPath);
+        res.writeHead(200, {
+          'Content-Type': prefs.wallpaperMime || 'application/octet-stream',
+          'Content-Length': buf.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buf);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/wallpaper') {
+        const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        let buffer = null;
+        let mime = '';
+        if (contentType === 'application/json') {
+          const body = await readJsonBody(req, 42 * 1024 * 1024);
+          const decoded = decodeDataUrlBuffer(body && body.dataUrl);
+          if (!decoded || !decoded.buffer || !decoded.buffer.length) {
+            sendJson(res, 400, { ok: false, error: '无效的壁纸图片数据' });
+            return;
+          }
+          buffer = decoded.buffer;
+          mime = String(decoded.mimeType || '').toLowerCase();
+        } else {
+          mime = contentType;
+          buffer = await readBinaryBody(req, 30 * 1024 * 1024);
+        }
+        if (mime === 'image/jpg') mime = 'image/jpeg';
+        const ext = WALLPAPER_MIME_EXT[mime];
+        if (!ext || !buffer || !buffer.length) {
+          sendJson(res, 400, { ok: false, error: '仅支持 PNG / JPG / WebP / GIF / BMP / AVIF 图片格式' });
+          return;
+        }
+        fs.mkdirSync(wallpaperDir, { recursive: true });
+        const prevFile = appPrefs.get().wallpaperFile;
+        const fileName = `wallpaper-${Date.now()}.${ext}`;
+        const destPath = path.join(wallpaperDir, fileName);
+        await fs.promises.writeFile(destPath, buffer);
+        if (prevFile && prevFile !== fileName) {
+          const oldPath = path.join(wallpaperDir, path.basename(prevFile));
+          fs.promises.unlink(oldPath).catch(() => {});
+        }
+        const prefs = appPrefs.update({
+          wallpaperEnabled: true,
+          wallpaperFile: fileName,
+          wallpaperMime: mime,
+        });
+        sendJson(res, 200, { ok: true, url: `/api/app/wallpaper?v=${encodeURIComponent(fileName)}`, prefs });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/app/wallpaper') {
+        const prevFile = appPrefs.get().wallpaperFile;
+        if (prevFile) {
+          const oldPath = path.join(wallpaperDir, path.basename(prevFile));
+          await fs.promises.unlink(oldPath).catch(() => {});
+        }
+        const prefs = appPrefs.update({
+          wallpaperEnabled: false,
+          wallpaperFile: '',
+          wallpaperMime: '',
+          wallpaperAccent: '',
+          wallpaperPalette: [],
+          accentSource: 'manual',
+        });
+        sendJson(res, 200, { ok: true, prefs });
         return;
       }
 
@@ -1555,7 +2174,41 @@ function createAppServer({
         const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message });
 
         let effectiveTargets;
-        if (requestedSlot === 'both' || requestedSlot === 'all') {
+        if (!requestedSlot && adbSerial) {
+          const matchedConnEntry = registry.entries().find(([, c]) => {
+            if (!c || c.status !== 'connected') return false;
+            return c.serial === adbSerial;
+          });
+          if (matchedConnEntry) {
+            effectiveTargets = [matchedConnEntry[0]];
+          } else {
+            const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+            const matchedDev = adbManager.findMatchingDevice(devices, { serial: adbSerial });
+            const alloc = resolveSlotAllocation({
+              deviceType: (matchedDev && matchedDev.deviceType) || '',
+              serial: adbSerial,
+              deviceId: (matchedDev && matchedDev.hardwareId) || adbSerial,
+              hardwareId: (matchedDev && matchedDev.hardwareId) || '',
+              product: (matchedDev && matchedDev.model) || '',
+            });
+            const s = alloc.slot;
+            const autoConn = alloc.connector;
+            try {
+              await autoConn.connect({
+                mode: 'adb',
+                serial: adbSerial,
+                deviceType: (matchedDev && matchedDev.deviceType) || registry.inferBaseType({ slot: s }),
+                adbManager,
+                deviceHint: matchedDev || null,
+              });
+              applyAdbDevices(devices);
+            } catch (autoErr) {
+              await releaseFailedSlot(s, autoConn).catch(() => {});
+              onLog('warn', `ADB 自动建槽失败 (${adbSerial}): ${autoErr.message}`);
+            }
+            effectiveTargets = [s];
+          }
+        } else if (requestedSlot === 'both' || requestedSlot === 'all') {
           const allSlots = registry.keys();
           if (preferAdb) {
             const devs = await adbManager.listDevices().catch(() => []);
@@ -1606,10 +2259,20 @@ function createAppServer({
         for (const s of effectiveTargets) {
           pcMode.stop(s, 'switch-display');
           const targetConn = registry.get(s);
-          let usedEngine = engine;
-          if (engine === 'auto') {
+          const isAdbOnlySlot = Boolean(targetConn && targetConn.mode === 'adb');
+          const slotBinding = adbBindings.get(s);
+          const resolvedSerial =
+            (effectiveTargets.length === 1 && adbSerial) ||
+            (slotBinding && slotBinding.serial) ||
+            (targetConn && targetConn.serial) ||
+            '';
+          let usedEngine = isAdbOnlySlot ? 'adb' : engine;
+          if (isAdbOnlySlot) {
+            await startWebMirror(s, targetConn, { preferAdb: true, adbSerial: resolvedSerial });
+            usedEngine = 'adb';
+          } else if (engine === 'auto') {
             try {
-              await startWebMirror(s, targetConn, { preferAdb: true });
+              await startWebMirror(s, targetConn, { preferAdb: true, adbSerial: resolvedSerial });
               usedEngine = 'adb';
             } catch (adbErr) {
               webMirror.stop(s);
@@ -1627,7 +2290,7 @@ function createAppServer({
           } else if (engine === 'native') {
             await screenMirror.start(targetConn, { slot: s, onLog, onStateChange: broadcastFeatures });
           } else {
-            await startWebMirror(s, targetConn, { preferAdb });
+            await startWebMirror(s, targetConn, { preferAdb, adbSerial: resolvedSerial });
           }
 
           engines[s] = usedEngine;
@@ -1636,11 +2299,16 @@ function createAppServer({
             mirrorUrls.push({ slot: s, url });
             if (onOpenMirrorWindow) {
               const dInfo = (targetConn && targetConn.deviceInfo) || {};
+              const wmSess = webMirror.sessions && webMirror.sessions.get(s);
+              const winTitleName =
+                dInfo.mobileDeviceName ||
+                (wmSess && wmSess.deviceName) ||
+                (String(s).startsWith('pad') ? '平板' : '手机');
               onOpenMirrorWindow({
                 slot: s,
                 deviceType: dInfo.deviceType || (targetConn && targetConn.deviceType) || '',
                 url,
-                title: `${dInfo.mobileDeviceName || (String(s).startsWith('pad') ? '平板' : '手机')} · 投屏`,
+                title: `${winTitleName} · 投屏`,
               });
             } else {
               openInBrowser = true;
@@ -1700,6 +2368,10 @@ function createAppServer({
           adbManager,
           onLog,
           onStateChange: broadcastFeatures,
+          onSubWindowClosed: (subSlot) => {
+            if (onCloseMirrorWindow) onCloseMirrorWindow(subSlot);
+            broadcastFeatures();
+          },
         });
         const url = `/mirror.html?slot=${encodeURIComponent(sub.slot)}&sub=1&appName=${encodeURIComponent(sub.appName || '')}`;
         let openInBrowser = false;
@@ -1863,8 +2535,11 @@ function createAppServer({
         const ipcPort = callbackServer.port || 9199;
         const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'EXTSCR', message });
         if (requestedSlot === 'both' || requestedSlot === 'all') {
-          const targets = registry.entries().filter(([, c]) => c && c.status === 'connected').map(([s]) => s);
-          if (!targets.length) throw new Error('请先连接至少一台平板或手机后再开启屏幕扩展');
+          const targets = registry
+            .entries()
+            .filter(([, c]) => c && c.status === 'connected' && c.mode !== 'adb')
+            .map(([s]) => s);
+          if (!targets.length) throw new Error('请先连接至少一台支持扩展屏的 vivo 平板或手机后再开启屏幕扩展');
           for (const s of targets) {
             pcMode.stop(s, 'switch-display');
             await extScreen.start(registry.get(s), {
@@ -1882,10 +2557,13 @@ function createAppServer({
           return;
         }
         const padConn = registry.get('pad');
-        const fallbackSlot = padConn && padConn.status === 'connected' ? 'pad' : activeSlot;
+        const fallbackSlot = padConn && padConn.status === 'connected' && padConn.mode !== 'adb' ? 'pad' : activeSlot;
         const targetSlot = requestedSlot && registry.has(requestedSlot) ? requestedSlot : fallbackSlot;
         pcMode.stop(targetSlot, 'switch-display');
         const targetConn = getTargetConnector(targetSlot);
+        if (targetConn && targetConn.mode === 'adb') {
+          throw new Error('通用 ADB 设备暂不支持扩展屏（需 vivo 办公套件 10380 协议）');
+        }
         const status = await extScreen.start(targetConn, {
           slot: targetSlot,
           direction,
@@ -1902,9 +2580,53 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/extscreen/stop') {
         const body = await readJsonBody(req);
-        extScreen.stop(body.slot || 'all');
+        const stopSlot = body.slot || 'all';
+        extScreen.stop(stopSlot);
+        webExtScreen.stop(stopSlot);
         broadcastFeatures();
-        sendJson(res, 200, { ok: true, extScreen: extScreen.getStatus() });
+        sendJson(res, 200, { ok: true, extScreen: getCombinedExtScreenStatus() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/extscreen/web/status') {
+        sendJson(res, 200, { ok: true, webExtScreen: webExtScreen.getStatus(), extScreen: getCombinedExtScreenStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/extscreen/web/start') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'pad').trim();
+        const targetConn = getTargetConnector(slot);
+        const binding = adbBindings.get(slot);
+        const adbSerial = String((body && body.adbSerial) || (binding && binding.serial) || (targetConn && targetConn.serial) || '').trim();
+        const addr = server.address();
+        const portNum = (addr && typeof addr === 'object' && addr.port) ? addr.port : 18380;
+        pcMode.stop(slot, 'switch-display');
+        await webExtScreen.start(slot, {
+          connector: targetConn,
+          adbManager,
+          adbSerial,
+          serverPort: portNum,
+          localIps: getLocalIpv4s(),
+          sourceId: (body && body.sourceId) || '',
+          sourceName: (body && body.sourceName) || '桌面扩展屏',
+          width: Number((body && body.width) || 1920),
+          height: Number((body && body.height) || 1080),
+          fps: Number((body && body.fps) || 60),
+          bitrate: Number((body && body.bitrate) || 8000000),
+          allowTouch: Boolean(body && body.allowTouch),
+          autoOpenBrowserOnDevice: body && body.autoOpenBrowserOnDevice !== undefined ? Boolean(body.autoOpenBrowserOnDevice) : true,
+        });
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, webExtScreen: webExtScreen.getStatus(), extScreen: getCombinedExtScreenStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/extscreen/web/stop') {
+        const body = await readJsonBody(req);
+        webExtScreen.stop((body && body.slot) || 'all');
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, webExtScreen: webExtScreen.getStatus(), extScreen: getCombinedExtScreenStatus() });
         return;
       }
 
@@ -1916,6 +2638,10 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/keymouse/start') {
         const body = await readJsonBody(req);
         const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const kmTarget = registry.get(slot);
+        if (kmTarget && kmTarget.mode === 'adb') {
+          throw new Error('通用 ADB 设备暂不支持键鼠协同（需 vivo 办公套件 10380 协议）');
+        }
         const result = await keyMouse.start(slot, { ipcPort: callbackServer.port || 9199 });
         broadcastFeatures();
         sendJson(res, 200, {
@@ -1976,6 +2702,10 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/camera/start') {
         const body = await readJsonBody(req);
         const slot = String((body && body.slot) || '').trim();
+        const camTarget = slot ? registry.get(slot) : getTargetConnector(slot);
+        if (camTarget && camTarget.mode === 'adb') {
+          throw new Error('通用 ADB 设备暂不支持共享摄像头（需 vivo 办公套件 10380 协议）');
+        }
         const status = await cameraShare.start(slot, {
           from: (body && body.from) || undefined,
           timeoutMs: Number((body && body.timeoutMs) || 15000),
@@ -2040,6 +2770,9 @@ function createAppServer({
         const body = await readJsonBody(req);
         const slot = String((body && body.slot) || activeSlot || 'phone').trim();
         const targetConn = getTargetConnector(slot);
+        if (targetConn && targetConn.mode === 'adb') {
+          throw new Error('通用 ADB 设备暂不支持手机端电脑模式（需 vivo 办公套件 10380 协议）');
+        }
         const clipSt = clipboardSync.getStatus();
         const clipEnabled =
           clipSt && clipSt.slots && clipSt.slots[slot] ? Boolean(clipSt.slots[slot].enabled) : true;
@@ -2069,6 +2802,176 @@ function createAppServer({
         const status = pcMode.updateSettings(body || {});
         broadcastFeatures();
         sendJson(res, 200, { ok: true, pcMode: status });
+        return;
+      }
+
+      // ===== VDFS 虚拟磁盘 =====
+      if (req.method === 'GET' && pathname === '/api/vdfs/status') {
+        if (urlObj.searchParams.get('refresh') === '1') {
+          await vdfsManager.checkDriver({ force: true });
+        }
+        sendJson(res, 200, { ok: true, vdfs: vdfsManager.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/vdfs/start') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const cloudDeviceId = String((body && body.cloudDeviceId) || '').trim();
+        const targetConn = cloudDeviceId ? null : getTargetConnector(slot);
+        const vdfs = await vdfsManager.start(slot, targetConn, { cloudDeviceId });
+        broadcastSse('vdfs-status', vdfs);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, vdfs });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/vdfs/stop') {
+        const body = await readJsonBody(req);
+        const slot = body && body.all ? 'all' : String((body && body.slot) || 'all').trim();
+        const vdfs = await vdfsManager.stop(slot);
+        broadcastSse('vdfs-status', vdfs);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, vdfs });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/vdfs/open-folder') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const mountPath = vdfsManager.openMountFolder(String((body && body.slot) || activeSlot || '').trim());
+        sendJson(res, 200, { ok: true, path: mountPath });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/vdfs/open-file') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const filePath = String((body && body.path) || '').trim();
+        const cloudDeviceId = String((body && body.cloudDeviceId) || '').trim();
+        if (!filePath) {
+          sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
+          return;
+        }
+        const targetConn = cloudDeviceId ? null : getTargetConnector(slot);
+        const opened = await vdfsManager.openFile(slot, targetConn, filePath, { cloudDeviceId });
+        sendJson(res, 200, opened);
+        return;
+      }
+
+      // ===== 可浏览虚拟盘 (WebDAV) =====
+      if (req.method === 'GET' && pathname === '/api/drive/status') {
+        sendJson(res, 200, { ok: true, drive: webdavDrive.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/drive/mount') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const driveLetter = String((body && body.driveLetter) || '').trim();
+        const cloudDeviceId = String((body && body.cloudDeviceId) || '').trim();
+        const allowElevation = Boolean(body && body.allowElevation);
+        const drive = await webdavDrive.mount(slot, { driveLetter, allowElevation, cloudDeviceId });
+        broadcastSse('drive-status', drive);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, drive });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/drive/unmount') {
+        const body = await readJsonBody(req);
+        const slot = body && body.all ? 'all' : String((body && body.slot) || 'all').trim();
+        const drive = await webdavDrive.unmount(slot);
+        broadcastSse('drive-status', drive);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, drive });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/drive/open') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const mountPath = webdavDrive.openDrive(slot);
+        sendJson(res, 200, { ok: true, path: mountPath });
+        return;
+      }
+
+      // ===== 云端跨网远程互联 (x-trans) =====
+      if (req.method === 'GET' && pathname === '/api/cloud/status') {
+        sendJson(res, 200, { ok: true, cloud: cloudManager.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/connect-ws') {
+        const cloud = await cloudManager.connectWs();
+        broadcastSse('cloud-status', cloud);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, cloud });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/disconnect-ws') {
+        const cloud = cloudManager.disconnectWs();
+        broadcastSse('cloud-status', cloud);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, cloud });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/connect-device') {
+        const body = await readJsonBody(req);
+        const cloudDeviceId = String((body && body.cloudDeviceId) || '').trim();
+        const peer = await cloudManager.connectDevice(cloudDeviceId, {
+          deviceName: String((body && body.deviceName) || '').trim(),
+          deviceType: String((body && body.deviceType) || 'phone').trim(),
+          timeout: Number((body && body.timeout) || 15),
+          skipHandshake: Boolean(body && body.skipHandshake),
+        });
+        const cloud = cloudManager.getStatus();
+        broadcastSse('cloud-status', cloud);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, peer, cloud });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/disconnect-device') {
+        const body = await readJsonBody(req);
+        const cloudDeviceId = String((body && body.cloudDeviceId) || '').trim();
+        const cloud = await cloudManager.disconnectDevice(cloudDeviceId);
+        broadcastSse('cloud-status', cloud);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, cloud });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/cloud/traffic') {
+        const mod = urlObj.searchParams.get('module') || 'vdfs';
+        const traffic = await cloudManager.queryTraffic(mod);
+        sendJson(res, 200, { ok: true, traffic, cloud: cloudManager.getStatus() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/cloud/devices') {
+        const remoteDeviceIds = cloudManager.wsConnected
+          ? await cloudManager.queryConnectedDevices()
+          : cloudManager.remoteDeviceIds;
+        const cloud = cloudManager.getStatus();
+        sendJson(res, 200, {
+          ok: true,
+          remoteDeviceIds,
+          knownDevices: cloud.knownDevices,
+          peers: cloud.peers,
+          cloud,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/probe') {
+        const body = await readJsonBody(req);
+        const cloudDeviceId = String((body && body.cloudDeviceId) || '').trim();
+        const router = String((body && body.router) || '/baseinfo').trim();
+        const params = (body && body.params) || {};
+        const result = await cloudManager.request(cloudDeviceId, router, params);
+        sendJson(res, 200, { ok: true, result });
         return;
       }
 
@@ -2193,6 +3096,49 @@ function createAppServer({
           (registry.entries().find(([, c]) => c === targetConn) || [])[0] ||
           activeSlot ||
           'phone';
+        if (!targetConn || targetConn.status !== 'connected') {
+          const isPad = String(targetSlot).toLowerCase().startsWith('pad');
+          const cPeers = Array.from((cloudManager && cloudManager.peers ? cloudManager.peers.values() : [])).filter(
+            (p) => p && p.status === 'connected'
+          );
+          const cPeer = cPeers.find((p) => (String(p.deviceType || '').toLowerCase() === 'pad') === isPad);
+          if (cPeer) {
+            const reqType = body.type || 'REQUEST_POSTS_FILELIST';
+            const reqData =
+              reqType === 'REQUEST_POSTS_FILELIST'
+                ? normalizeListPath(body.path || body.data || '/', '/storage/emulated/0')
+                : (body.path || body.data || '');
+            const resp = await cloudManager.request(
+              cPeer.cloudDeviceId,
+              '/pc_file_manager/channel',
+              {
+                category: body.category || '',
+                type: reqType,
+                data: reqData,
+                fileCount: Number(body.fileCount) || 0,
+                pageIndex: Number(body.pageIndex) || 0,
+                pageNumber: Number(body.pageNumber) || 100,
+                sortCondition: body.sortCondition !== undefined ? Number(body.sortCondition) : 0,
+                groupBy: body.groupBy !== undefined ? Number(body.groupBy) : 0,
+                firstFlag: Boolean(body.firstFlag),
+              },
+              {
+                sourceModule: CLOUD_MODULES.FM_PC,
+                targetModule: CLOUD_MODULES.CONNECT_MOBILE,
+                timeoutMs: 12000,
+              }
+            );
+            sendJson(res, 200, {
+              ok: true,
+              raw: resp && resp.data,
+              items: normalizeFileItems(resp && resp.data),
+              listSource: 'cloud',
+              innerRoot: '/storage/emulated/0',
+              adbBound: false,
+            });
+            return;
+          }
+        }
         let binding = adbBindings.get(targetSlot);
         if ((!binding || !binding.serial) && body.forceRefresh && body.type === 'REQUEST_POSTS_FILELIST') {
           await refreshAdbDevices({ quick: true }).catch(() => {});
@@ -2217,10 +3163,19 @@ function createAppServer({
         return;
       }
 
+      const resolveSlotAdbSerial = (targetSlot, targetConn) => {
+        const binding = adbBindings.get(targetSlot);
+        return (binding && binding.serial) || (targetConn && targetConn.serial) || '';
+      };
+
       if (req.method === 'GET' && pathname === '/api/fm/search') {
         const key = urlObj.searchParams.get('key') || '';
-        const slot = urlObj.searchParams.get('slot') || '';
-        const searchRes = await fileManager.searchFiles(getTargetConnector(slot), key);
+        const slot = urlObj.searchParams.get('slot') || activeSlot || 'phone';
+        const targetConn = getTargetConnector(slot);
+        const searchRes = await fileManager.searchFiles(targetConn, key, 100, {
+          adbManager,
+          adbSerial: resolveSlotAdbSerial(slot, targetConn),
+        });
         sendJson(res, 200, { ok: true, ...searchRes });
         return;
       }
@@ -2228,7 +3183,11 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/fm/mkdir') {
         const body = await readJsonBody(req);
         const targetSlot = body.slot || activeSlot;
-        const data = await fileManager.createDirectory(getTargetConnector(targetSlot), body.path || '');
+        const targetConn = getTargetConnector(targetSlot);
+        const data = await fileManager.createDirectory(targetConn, body.path || '', {
+          adbManager,
+          adbSerial: resolveSlotAdbSerial(targetSlot, targetConn),
+        });
         broadcastFmChanged(targetSlot, 'mkdir', { targetDir: body.path || '' });
         sendJson(res, 200, { ok: true, data });
         return;
@@ -2237,7 +3196,11 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/fm/rename') {
         const body = await readJsonBody(req);
         const targetSlot = body.slot || activeSlot;
-        const data = await fileManager.renameFile(getTargetConnector(targetSlot), body.oldPath || '', body.newName || '');
+        const targetConn = getTargetConnector(targetSlot);
+        const data = await fileManager.renameFile(targetConn, body.oldPath || '', body.newName || '', {
+          adbManager,
+          adbSerial: resolveSlotAdbSerial(targetSlot, targetConn),
+        });
         broadcastFmChanged(targetSlot, 'rename', { oldPath: body.oldPath || '', newName: body.newName || '' });
         sendJson(res, 200, { ok: true, data });
         return;
@@ -2246,44 +3209,383 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/fm/delete') {
         const body = await readJsonBody(req);
         const targetSlot = body.slot || activeSlot;
+        const targetConn = getTargetConnector(targetSlot);
         const delPaths = Array.isArray(body.paths) ? body.paths : [];
-        const data = await fileManager.deleteFiles(getTargetConnector(targetSlot), delPaths);
+        const data = await fileManager.deleteFiles(targetConn, delPaths, {
+          adbManager,
+          adbSerial: resolveSlotAdbSerial(targetSlot, targetConn),
+        });
         broadcastFmChanged(targetSlot, 'delete', { paths: delPaths });
         sendJson(res, 200, { ok: true, data });
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/fm/open-native') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone').trim();
+        const filePath = String((body && body.path) || '').trim();
+        if (!filePath) {
+          sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
+          return;
+        }
+        const targetConn = getTargetConnector(slot);
+        if (!targetConn || targetConn.status !== 'connected') {
+          sendJson(res, 400, { ok: false, error: '设备未连接' });
+          return;
+        }
+        const isAdb = String(targetConn.mode || '').toLowerCase() === 'adb';
+        const vdfsSt = vdfsManager.getStatus();
+        const vdfsSlotActive = Boolean(vdfsSt.slots && vdfsSt.slots[slot] && vdfsSt.slots[slot].active);
+        const vdfsDriverReady = Boolean(vdfsSt.driver && vdfsSt.driver.running);
+
+        // Tier 1: Official VDFS direct-open (vivo Near + vdfs.exe + Dokan2)
+        if (!isAdb && vdfsSt.available && (vdfsSlotActive || vdfsDriverReady)) {
+          try {
+            const vdfsRes = await vdfsManager.openFile(slot, targetConn, filePath, { autoStart: true });
+            sendJson(res, 200, vdfsRes);
+            return;
+          } catch (err) {
+            pushLog({
+              time: new Date().toISOString(),
+              level: 'warn',
+              tag: 'VDFS',
+              message: `VDFS 直开失败，自动降级: ${err.message}`,
+            });
+          }
+        }
+
+        // Tier 2: Mounted WebDAV virtual drive (all Near devices, supports save-back)
+        const drivePath = webdavDrive.mapRemotePathToDrivePath(slot, filePath);
+        if (drivePath) {
+          const dSt = webdavDrive.getStatus();
+          const dSlot = (dSt.slots && dSt.slots[slot]) || {};
+          webdavDrive.openFile(drivePath);
+          sendJson(res, 200, {
+            ok: true,
+            mode: 'webdav',
+            path: drivePath,
+            driveLetter: dSlot.driveLetter || '',
+            saveBackSupported: true,
+          });
+          return;
+        }
+
+        // Tier 3: Temporary local cache download & open with default app
+        const cacheDir = path.join(os.tmpdir(), 'vivo-connect-open-cache');
+        fs.mkdirSync(cacheDir, { recursive: true });
+        const safeBase = path.basename(filePath).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'file.bin';
+        const hashPrefix = crypto.createHash('md5').update(`${slot}:${filePath}`).digest('hex').slice(0, 8);
+        const tempDest = path.join(cacheDir, `${hashPrefix}_${safeBase}`);
+        await fileManager.streamDownloadToFile(targetConn, filePath, tempDest, {
+          adbManager,
+          adbSerial: resolveSlotAdbSerial(slot, targetConn),
+        });
+        webdavDrive.openFile(tempDest);
+        sendJson(res, 200, {
+          ok: true,
+          mode: 'temp',
+          path: tempDest,
+          saveBackSupported: false,
+        });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/fm/download') {
         const filePath = urlObj.searchParams.get('path') || '';
-        const slot = urlObj.searchParams.get('slot') || '';
+        const slot = urlObj.searchParams.get('slot') || activeSlot || 'phone';
         const inline = urlObj.searchParams.get('inline') === '1';
         if (!filePath) {
           sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
           return;
         }
-        fileManager.streamDownload(getTargetConnector(slot), filePath, res, {
+        const targetConn = getTargetConnector(slot);
+        if (!targetConn || targetConn.status !== 'connected') {
+          const isPad = String(slot).toLowerCase().startsWith('pad');
+          const cPeers = Array.from((cloudManager && cloudManager.peers ? cloudManager.peers.values() : [])).filter(
+            (p) => p && p.status === 'connected'
+          );
+          const cPeer = cPeers.find((p) => (String(p.deviceType || '').toLowerCase() === 'pad') === isPad);
+          if (cPeer) {
+            await cloudManager.streamForwardFile(cPeer.cloudDeviceId, filePath, res, {
+              inline,
+              rangeHeader: req.headers.range || '',
+            });
+            return;
+          }
+        }
+        await fileManager.streamDownload(targetConn, filePath, res, {
           inline,
           rangeHeader: req.headers.range || '',
+          adbManager,
+          adbSerial: resolveSlotAdbSerial(slot, targetConn),
         });
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/fm/thumb') {
+        const filePath = urlObj.searchParams.get('path') || '';
+        const slot = urlObj.searchParams.get('slot') || activeSlot || 'phone';
+        const rawW = Number(urlObj.searchParams.get('w')) || 320;
+        const maxW = Math.max(80, Math.min(640, Math.round(rawW)));
+        if (!filePath) {
+          sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
+          return;
+        }
+        if (/\.(mp4|mkv|mov|avi|webm|3gp|flv|m4v)$/i.test(filePath)) {
+          res.writeHead(204, { 'Cache-Control': 'private, max-age=600' });
+          res.end();
+          return;
+        }
+        const cacheKey = `${slot}|${maxW}|${filePath}`;
+        if (thumbCache.has(cacheKey)) {
+          const hit = thumbCache.get(cacheKey);
+          thumbCache.delete(cacheKey);
+          thumbCache.set(cacheKey, hit);
+          res.writeHead(200, {
+            'Content-Type': hit.contentType,
+            'Content-Length': hit.buf.length,
+            'Cache-Control': 'private, max-age=600',
+          });
+          res.end(hit.buf);
+          return;
+        }
+        let pending = thumbInFlight.get(cacheKey);
+        if (!pending) {
+          const targetConn = getTargetConnector(slot);
+          const adbSerial = resolveSlotAdbSerial(slot, targetConn);
+          pending = runWithThumbSlot(async () => {
+            const rawBuf = await fileManager.fetchImageBuffer(targetConn, filePath, { adbManager, adbSerial });
+            let outBuf = rawBuf;
+            let contentType = guessInlineMimeType(filePath);
+            if (typeof createThumbnailBuffer === 'function') {
+              try {
+                const resized = createThumbnailBuffer(rawBuf, { maxSize: maxW, quality: 72 });
+                if (Buffer.isBuffer(resized) && resized.length > 0) {
+                  outBuf = resized;
+                  contentType = 'image/jpeg';
+                }
+              } catch (_) {}
+            }
+            const entry = { buf: outBuf, contentType };
+            thumbCache.set(cacheKey, entry);
+            while (thumbCache.size > THUMB_CACHE_MAX) {
+              const oldestKey = thumbCache.keys().next().value;
+              thumbCache.delete(oldestKey);
+            }
+            return entry;
+          }).finally(() => {
+            thumbInFlight.delete(cacheKey);
+          });
+          thumbInFlight.set(cacheKey, pending);
+        }
+        try {
+          const entry = await pending;
+          res.writeHead(200, {
+            'Content-Type': entry.contentType,
+            'Content-Length': entry.buf.length,
+            'Cache-Control': 'private, max-age=600',
+          });
+          res.end(entry.buf);
+        } catch (err) {
+          sendJson(res, 404, { ok: false, error: err && err.message ? err.message : '生成缩略图失败' });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/prepare-drag') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone');
+        const rawItems = Array.isArray(body && body.items) ? body.items : [];
+        if (!rawItems.length) {
+          sendJson(res, 400, { ok: false, error: '缺少要拖出的文件列表' });
+          return;
+        }
+        if (rawItems.length > 30) {
+          sendJson(res, 400, { ok: false, error: '单次最多同时拖出 30 项' });
+          return;
+        }
+        const targetConn = getTargetConnector(slot);
+        const adbSerial = resolveSlotAdbSerial(slot, targetConn);
+        pruneOldDragStaging();
+        fs.mkdirSync(dragOutRoot, { recursive: true });
+        const stagedFiles = [];
+        let allCached = true;
+        for (const raw of rawItems) {
+          const itemPath = String((raw && (raw.path || raw.savePath)) || '').trim();
+          if (!itemPath) continue;
+          const isDir = Boolean(raw && raw.isDirectory);
+          const rawName = String((raw && raw.name) || path.posix.basename(itemPath) || 'file.bin');
+          const safeName = rawName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/^\.+/, '').trim() || 'file.bin';
+          const size = Number(raw && raw.size) || 0;
+          const mtime = Number(raw && raw.mtime) || 0;
+          const hashKey = crypto.createHash('sha1').update(`${slot}|${itemPath}|${size}|${mtime}`).digest('hex').slice(0, 16);
+          const subDir = path.join(dragOutRoot, hashKey);
+          const targetName = isDir && targetConn.mode !== 'adb' && !safeName.toLowerCase().endsWith('.zip') ? `${safeName}.zip` : safeName;
+          const destPath = path.join(subDir, targetName);
+          if (fs.existsSync(destPath)) {
+            try {
+              const st = fs.statSync(destPath);
+              if (st.isDirectory() || st.size > 0) {
+                stagedFiles.push(destPath);
+                continue;
+              }
+            } catch (_) {}
+          }
+          allCached = false;
+          let inflight = dragPrepareInFlight.get(destPath);
+          if (!inflight) {
+            inflight = (async () => {
+              fs.mkdirSync(subDir, { recursive: true });
+              if (isDir && targetConn.mode !== 'adb') {
+                const zipBuf = await fileManager.downloadBatchAsZip(targetConn, [itemPath], { adbManager, adbSerial });
+                fs.writeFileSync(destPath, zipBuf);
+              } else {
+                await fileManager.streamDownloadToFile(targetConn, itemPath, destPath, {
+                  adbManager,
+                  adbSerial,
+                  maxBytes: 0,
+                  timeoutMs: 0,
+                });
+              }
+              return destPath;
+            })().finally(() => {
+              dragPrepareInFlight.delete(destPath);
+            });
+            dragPrepareInFlight.set(destPath, inflight);
+          }
+          stagedFiles.push(await inflight);
+        }
+        sendJson(res, 200, { ok: true, files: stagedFiles, cached: allCached });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/download-batch') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone');
+        const pathsList = Array.isArray(body && body.paths) ? body.paths.map(String).filter(Boolean) : [];
+        const targetConn = getTargetConnector(slot);
+        const zipBuf = await fileManager.downloadBatchAsZip(targetConn, pathsList, {
+          adbManager,
+          adbSerial: resolveSlotAdbSerial(slot, targetConn),
+        });
+        const rawZipName = String((body && body.zipName) || `vivo-files-${Date.now()}.zip`).replace(/[<>:"/\\|?*\r\n]/g, '_');
+        const zipName = rawZipName.toLowerCase().endsWith('.zip') ? rawZipName : `${rawZipName}.zip`;
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}`,
+          'Content-Length': zipBuf.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(zipBuf);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/save-to-pc') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'phone');
+        const pathsList = Array.isArray(body && body.paths) ? body.paths.map(String).filter(Boolean) : [];
+        if (!pathsList.length) {
+          sendJson(res, 400, { ok: false, error: '请选择要保存到电脑的文件或文件夹' });
+          return;
+        }
+        const targetConn = getTargetConnector(slot);
+        const serial = resolveSlotAdbSerial(slot, targetConn);
+        const { saveDir } = resolvePcReceiveDir(customReceiveDir);
+        fs.mkdirSync(saveDir, { recursive: true });
+        const savedPaths = [];
+        for (const p of pathsList) {
+          const baseName = path.posix.basename(String(p));
+          const dest = path.join(saveDir, baseName.replace(/[<>:"/\\|?*\r\n]/g, '_') || 'download.bin');
+          await fileManager.streamDownloadToFile(targetConn, p, dest, {
+            adbManager,
+            adbSerial: serial,
+            maxBytes: 0,
+            timeoutMs: 0,
+          });
+          savedPaths.push(dest);
+        }
+        sendJson(res, 200, { ok: true, saveDir, savedPaths });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fm/incoming-decision') {
+        const body = await readJsonBody(req);
+        const transferId = String((body && body.transferId) || '').trim();
+        const accept = Boolean(body && body.accept);
+        const disableFutureWarn = Boolean(body && body.disableFutureWarn);
+        const entry = transferId ? pendingIncomingTransfers.get(transferId) : null;
+        if (!entry) {
+          sendJson(res, 404, { ok: false, error: '未找到待确认的传输请求或已过期' });
+          return;
+        }
+        pendingIncomingTransfers.delete(transferId);
+        let prefs = null;
+        if (disableFutureWarn) {
+          prefs = appPrefs.update({ largeFileWarnEnabled: false });
+          if (typeof onAppPrefsChanged === 'function') onAppPrefsChanged(prefs);
+        }
+        if (accept) {
+          entry.startIncomingTransfer();
+          sendJson(res, 200, { ok: true, accepted: true, ...(prefs ? { prefs } : {}) });
+          return;
+        }
+        if (entry.conn && typeof entry.conn.sendWsMessage === 'function') {
+          try {
+            entry.conn.sendWsMessage(`TRANS_FILE_FAIL:${JSON.stringify({ failCount: entry.items.length, successCount: 0, failCode: 0 })}`);
+          } catch (_) {}
+        }
+        sendJson(res, 200, { ok: true, accepted: false, ...(prefs ? { prefs } : {}) });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/fm/upload') {
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        if (ct.includes('application/json')) {
+          const body = await readJsonBody(req);
+          const slot = String((body && body.slot) || activeSlot || 'phone');
+          const targetDir = String((body && body.targetDir) || '/');
+          const pathsList = Array.isArray(body && body.paths) ? body.paths.map(String).filter(Boolean) : [];
+          if (!pathsList.length) {
+            sendJson(res, 400, { ok: false, error: '缺少本地文件路径列表' });
+            return;
+          }
+          const targetConn = getTargetConnector(slot);
+          const taskId = crypto.randomUUID().replace(/-/g, '');
+          const devName = (targetConn && targetConn.deviceInfo && targetConn.deviceInfo.mobileDeviceName) || slot;
+          const filesPayload = pathsList.map((p) => ({ fileName: path.basename(p), filePath: p }));
+          const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
+            files: filesPayload,
+            targetDir,
+            taskId,
+            adbManager,
+            adbSerial: resolveSlotAdbSerial(slot, targetConn),
+            onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+          });
+          broadcastFmChanged(slot, 'upload', { targetDir: uploadRes.targetDir || targetDir, fileNames: filesPayload.map((f) => f.fileName) });
+          sendJson(res, 200, { ok: true, ...uploadRes });
+          return;
+        }
         const targetDir = urlObj.searchParams.get('targetDir') || '/';
         const fileName = urlObj.searchParams.get('fileName') || 'upload.bin';
         const slot = urlObj.searchParams.get('slot') || activeSlot;
         const targetConn = getTargetConnector(slot);
-        const buf = await readRawBuffer(req);
+        const staged = await streamReqToTempFile(req, fileName);
         const taskId = crypto.randomUUID().replace(/-/g, '');
         const devName = (targetConn && targetConn.deviceInfo && targetConn.deviceInfo.mobileDeviceName) || slot;
-        const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
-          files: [{ fileName, buffer: buf }],
-          targetDir,
-          taskId,
-          onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
-        });
-        broadcastFmChanged(slot, 'upload', { targetDir: uploadRes.targetDir || targetDir, fileNames: [fileName] });
-        sendJson(res, 200, { ok: true, ...uploadRes });
+        try {
+          const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
+            files: [{ fileName, filePath: staged.filePath }],
+            targetDir,
+            taskId,
+            adbManager,
+            adbSerial: resolveSlotAdbSerial(slot, targetConn),
+            onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+          });
+          broadcastFmChanged(slot, 'upload', { targetDir: uploadRes.targetDir || targetDir, fileNames: [fileName] });
+          sendJson(res, 200, { ok: true, ...uploadRes });
+        } finally {
+          try { fs.rmSync(staged.filePath, { force: true }); } catch (_) {}
+        }
         return;
       }
 
@@ -2310,6 +3612,8 @@ function createAppServer({
             files: filesPayload,
             targetDir,
             taskId,
+            adbManager,
+            adbSerial: resolveSlotAdbSerial(slot, targetConn),
             onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
           });
           pushLog({
@@ -2331,21 +3635,27 @@ function createAppServer({
         const fileName = urlObj.searchParams.get('fileName') || 'upload.bin';
         const targetConn = getTargetConnector(slot);
         const devName = (targetConn && targetConn.deviceInfo && targetConn.deviceInfo.mobileDeviceName) || slot;
-        const buf = await readRawBuffer(req, 512 * 1024 * 1024);
-        const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
-          files: [{ fileName, buffer: buf }],
-          targetDir,
-          taskId,
-          onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
-        });
-        pushLog({
-          time: new Date().toISOString(),
-          level: 'info',
-          tag: 'DROP-SEND',
-          message: `已发送 ${fileName} 至 ${devName} (${uploadRes.targetDir})`,
-        });
-        broadcastFmChanged(slot, 'drop-send', { targetDir: uploadRes.targetDir || targetDir, fileNames: [fileName] });
-        sendJson(res, 200, { ok: true, taskId, ...uploadRes });
+        const staged = await streamReqToTempFile(req, fileName);
+        try {
+          const uploadRes = await fileManager.uploadFilesWithProgress(targetConn, {
+            files: [{ fileName, filePath: staged.filePath }],
+            targetDir,
+            taskId,
+            adbManager,
+            adbSerial: resolveSlotAdbSerial(slot, targetConn),
+            onProgress: (p) => upsertTransferProgress({ ...p, slot, deviceName: devName }),
+          });
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'info',
+            tag: 'DROP-SEND',
+            message: `已发送 ${fileName} 至 ${devName} (${uploadRes.targetDir})`,
+          });
+          broadcastFmChanged(slot, 'drop-send', { targetDir: uploadRes.targetDir || targetDir, fileNames: [fileName] });
+          sendJson(res, 200, { ok: true, taskId, ...uploadRes });
+        } finally {
+          try { fs.rmSync(staged.filePath, { force: true }); } catch (_) {}
+        }
         return;
       }
 
@@ -2764,10 +4074,11 @@ function createAppServer({
           sendJson(res, 200, { ok: true, result });
           return;
         }
-        const targetConn = getTargetConnector(body.slot);
+        const slot = String(body.slot || activeSlot || 'phone');
+        const targetConn = getTargetConnector(slot);
         const result = await fileManager.deleteFiles(targetConn, [body.filePath]);
         recorderManager.deviceRecords = recorderManager.deviceRecords.filter(
-          (r) => !(r.slot === body.slot && r.filePath === body.filePath)
+          (r) => !(r.slot === slot && r.filePath === body.filePath)
         );
         sendJson(res, 200, { ok: true, result });
         return;
@@ -2775,7 +4086,40 @@ function createAppServer({
 
       if (req.method === 'GET' && pathname === '/api/es/status') {
         const esStatus = await vivoesBridge.queryAdapter();
-        sendJson(res, 200, { ok: true, es: esStatus });
+        sendJson(res, 200, {
+          ok: true,
+          es: esStatus,
+          service: activeServiceManager
+            ? activeServiceManager.getStatus()
+            : {
+              mode: esStatus.available ? 'external' : 'none',
+              running: Boolean(esStatus.available),
+              lastError: esStatus.available ? '' : (esStatus.error || ''),
+            },
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/es/start-service') {
+        const body = await readJsonBody(req);
+        if (!activeServiceManager) {
+          activeServiceManager = new VivoEsServiceManager();
+        }
+        const allowElevation = body && body.allowElevation !== undefined ? Boolean(body.allowElevation) : true;
+        const setAutoStart = body && body.setAutoStart !== undefined ? Boolean(body.setAutoStart) : true;
+        const result = await activeServiceManager.ensureRunning(vivoesBridge, {
+          account: activeAccountMgr.getRawAccount(),
+          allowElevation,
+          setAutoStart,
+          onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'ES-SVC', message }),
+        });
+        const esStatus = await vivoesBridge.queryAdapter();
+        sendJson(res, 200, {
+          ok: true,
+          result,
+          es: esStatus,
+          service: activeServiceManager.getStatus(),
+        });
         return;
       }
 
@@ -2784,6 +4128,17 @@ function createAppServer({
           pushLog({ time: new Date().toISOString(), level, tag: 'ES-PRE', message });
         });
         lastEsDevices = devices;
+        for (const dev of devices || []) {
+          const cid = String((dev && dev.raw && dev.raw.cloudDeviceId) || (dev && dev.deviceId) || '').trim();
+          if (cid) {
+            cloudManager.rememberDevice({
+              cloudDeviceId: cid,
+              mobileDeviceId: String((dev && dev.deviceId) || ''),
+              deviceName: String((dev && dev.deviceName) || 'vivo 设备'),
+              deviceType: String((dev && dev.deviceType) || 'phone'),
+            });
+          }
+        }
         broadcastSse('es-devices', lastEsDevices);
         sendJson(res, 200, { ok: true, devices });
         return;
@@ -2867,37 +4222,165 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/adb/connect') {
+        const body = await readJsonBody(req);
+        let serial = String(body.serial || '').trim();
+        if (!serial && body.ip) {
+          const wlRes = await adbManager.connectWireless(body.ip, body.port || 5555);
+          serial = wlRes.serial;
+        }
+        if (!serial) {
+          sendJson(res, 400, { ok: false, error: '缺少参数 serial 或 ip' });
+          return;
+        }
+        let cached = lastUsbDevices.find((d) => d.serial === serial) || null;
+        if (!cached) {
+          const devices = await adbManager.listDevices().catch(() => []);
+          if (devices.length) applyAdbDevices(devices);
+          cached = devices.find((d) => d.serial === serial) || null;
+        }
+        let queriedInfo = null;
+        if (typeof adbManager.queryDeviceInfo === 'function') {
+          queriedInfo = await adbManager.queryDeviceInfo(serial, cached);
+          const idx = lastUsbDevices.findIndex((d) => d.serial === serial);
+          if (idx >= 0) {
+            lastUsbDevices[idx] = {
+              ...lastUsbDevices[idx],
+              model: queriedInfo.mobileDeviceName || lastUsbDevices[idx].model,
+              rawModel: queriedInfo.product || lastUsbDevices[idx].rawModel,
+              brand: queriedInfo.brand || lastUsbDevices[idx].brand,
+              brandLabel: queriedInfo.brandLabel || lastUsbDevices[idx].brandLabel,
+              deviceType: queriedInfo.deviceType || lastUsbDevices[idx].deviceType,
+              hardwareId: queriedInfo.hardwareId || lastUsbDevices[idx].hardwareId,
+              androidVersion: queriedInfo.androidVersion || lastUsbDevices[idx].androidVersion,
+              sdkVer: queriedInfo.sdkVer || lastUsbDevices[idx].sdkVer,
+              _enriched: true,
+            };
+          }
+        }
+        if (!body.slot) {
+          const hw = (queriedInfo && queriedInfo.hardwareId) || (cached && cached.hardwareId) || '';
+          const matched = findConnectedSlotForIdentity({
+            hardwareId: hw,
+            serial,
+            wirelessSerial: /:\d+$/.test(serial) ? serial : '',
+            usbSerial: !/:\d+$/.test(serial) ? serial : '',
+            ip: (queriedInfo && queriedInfo.wlanIp) || '',
+          });
+          if (matched && matched.connector.mode !== 'adb' && queriedInfo && queriedInfo.isVivoBrand) {
+            activeSlot = matched.slot;
+            if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
+            broadcastConnections();
+            sendJson(res, 200, {
+              ok: true,
+              alreadyConnected: true,
+              slot: matched.slot,
+              connection: matched.connector.getSnapshot(),
+              connections: getConnectionsPayload(),
+            });
+            return;
+          }
+        }
+        const { slot, connector: targetConn } = resolveSlotAllocation({
+          slot: body.slot,
+          deviceType: body.deviceType || (queriedInfo && queriedInfo.deviceType) || (cached && cached.deviceType) || '',
+          serial,
+          deviceId: (queriedInfo && queriedInfo.hardwareId) || (cached && cached.hardwareId) || serial,
+          hardwareId: (queriedInfo && queriedInfo.hardwareId) || (cached && cached.hardwareId) || '',
+          product: (queriedInfo && (queriedInfo.product || queriedInfo.mobileDeviceName)) || (cached && cached.model) || '',
+        });
+        activeSlot = slot;
+        let snapshot;
+        try {
+          snapshot = await targetConn.connect({
+            mode: 'adb',
+            serial,
+            deviceType: body.deviceType || (queriedInfo && queriedInfo.deviceType) || (cached && cached.deviceType) || registry.inferBaseType({ slot }),
+            adbManager,
+            deviceHint: cached,
+            preQueriedDeviceInfo: queriedInfo,
+          });
+        } catch (err) {
+          await releaseFailedSlot(slot, targetConn);
+          throw err;
+        }
+        if (lastUsbDevices.length) {
+          applyAdbDevices(lastUsbDevices);
+        }
+        sendJson(res, 200, { ok: true, slot, connection: snapshot, connections: getConnectionsPayload() });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/usb/connect') {
         const body = await readJsonBody(req);
         if (!body.serial) {
           sendJson(res, 400, { ok: false, error: '缺少参数 serial' });
           return;
         }
+        const serialStr = String(body.serial);
+        const cached = lastUsbDevices.find((d) => d.serial === serialStr) || null;
+        const useGenericAdb =
+          body.mode === 'adb' || (cached && cached.pcsuiteInstalled === false && body.mode !== 'usb');
+        let queriedInfo = null;
+        if (useGenericAdb && typeof adbManager.queryDeviceInfo === 'function') {
+          queriedInfo = await adbManager.queryDeviceInfo(serialStr, cached);
+          const idx = lastUsbDevices.findIndex((d) => d.serial === serialStr);
+          if (idx >= 0) {
+            lastUsbDevices[idx] = {
+              ...lastUsbDevices[idx],
+              model: queriedInfo.mobileDeviceName || lastUsbDevices[idx].model,
+              rawModel: queriedInfo.product || lastUsbDevices[idx].rawModel,
+              brand: queriedInfo.brand || lastUsbDevices[idx].brand,
+              brandLabel: queriedInfo.brandLabel || lastUsbDevices[idx].brandLabel,
+              deviceType: queriedInfo.deviceType || lastUsbDevices[idx].deviceType,
+              hardwareId: queriedInfo.hardwareId || lastUsbDevices[idx].hardwareId,
+              androidVersion: queriedInfo.androidVersion || lastUsbDevices[idx].androidVersion,
+              sdkVer: queriedInfo.sdkVer || lastUsbDevices[idx].sdkVer,
+              _enriched: true,
+            };
+          }
+        }
         const { slot, connector: targetConn } = resolveSlotAllocation({
           slot: body.slot,
-          deviceType: body.deviceType,
-          serial: String(body.serial),
-          deviceId: String(body.serial),
+          deviceType: body.deviceType || (queriedInfo && queriedInfo.deviceType) || (cached && cached.deviceType) || '',
+          serial: serialStr,
+          deviceId: (queriedInfo && queriedInfo.hardwareId) || (cached && cached.hardwareId) || serialStr,
+          hardwareId: (queriedInfo && queriedInfo.hardwareId) || (cached && cached.hardwareId) || '',
+          product: (queriedInfo && (queriedInfo.product || queriedInfo.mobileDeviceName)) || (cached && cached.model) || '',
         });
         activeSlot = slot;
         const auth = getActiveAuth();
         let snapshot;
         try {
-          snapshot = await targetConn.connect({
-            mode: 'usb',
-            serial: String(body.serial),
-            deviceType: body.deviceType || registry.inferBaseType({ slot }),
-            openid: auth.openid,
-            pcLoginAccount: auth.pcLoginAccount,
-            adbManager,
-            preferredScheme: body.scheme || 'auto',
-            token: body.token || '',
-          });
+          snapshot = await targetConn.connect(
+            useGenericAdb
+              ? {
+                  mode: 'adb',
+                  serial: serialStr,
+                  deviceType: body.deviceType || (queriedInfo && queriedInfo.deviceType) || (cached && cached.deviceType) || registry.inferBaseType({ slot }),
+                  adbManager,
+                  deviceHint: cached,
+                  preQueriedDeviceInfo: queriedInfo,
+                }
+              : {
+                  mode: 'usb',
+                  serial: serialStr,
+                  deviceType: body.deviceType || registry.inferBaseType({ slot }),
+                  openid: auth.openid,
+                  pcLoginAccount: auth.pcLoginAccount,
+                  adbManager,
+                  preferredScheme: body.scheme || 'auto',
+                  token: body.token || '',
+                }
+          );
         } catch (err) {
           await releaseFailedSlot(slot, targetConn);
           throw err;
         }
-        sendJson(res, 200, { ok: true, slot, connection: snapshot });
+        if (lastUsbDevices.length) {
+          applyAdbDevices(lastUsbDevices);
+        }
+        sendJson(res, 200, { ok: true, slot, connection: snapshot, connections: getConnectionsPayload() });
         return;
       }
 
@@ -2963,7 +4446,21 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/disconnect') {
         const body = await readJsonBody(req);
+        const markManualDisconnect = (connObj) => {
+          if (!connObj) return;
+          const d = connObj.deviceInfo || {};
+          const matched = savedDevices.findMatching({
+            hardwareId: connObj.hardwareId || d.hardwareId || '',
+            deviceId: connObj.connectedDeviceId || d.phoneBleId || '',
+            serial: connObj.serial || '',
+            ip: connObj.ip || d.wlanIp || '',
+          });
+          if (matched && matched.id) manualDisconnectedIds.add(matched.id);
+        };
         if (body.slot === 'all') {
+          for (const c of registry.values()) {
+            if (c && c.status === 'connected') markManualDisconnect(c);
+          }
           await Promise.all(registry.values().map((c) => c.disconnect(false)));
           for (const key of registry.keys()) {
             registry.removeExtraSlot(key);
@@ -2975,6 +4472,7 @@ function createAppServer({
         }
         const targetSlot = body.slot || activeSlot;
         const targetConn = getTargetConnector(targetSlot);
+        if (targetConn && targetConn.status === 'connected') markManualDisconnect(targetConn);
         const snapBefore = targetConn ? targetConn.getSnapshot() : { status: 'disconnected' };
         if (targetConn) {
           await targetConn.disconnect(false);
@@ -2989,6 +4487,331 @@ function createAppServer({
           ok: true,
           connections: getConnectionsPayload(),
           connection: (targetConn ? targetConn.getSnapshot() : snapBefore),
+        });
+        return;
+      }
+
+      const connectSavedViaAdbSerial = async (serialStr, hintDevice = null, preferredType = '') => {
+        const queriedInfo = typeof adbManager.queryDeviceInfo === 'function'
+          ? await adbManager.queryDeviceInfo(serialStr, hintDevice)
+          : null;
+        const existing = findConnectedSlotForIdentity({
+          hardwareId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || '',
+          serial: serialStr,
+          wirelessSerial: /:\d+$/.test(serialStr) ? serialStr : '',
+          usbSerial: !/:\d+$/.test(serialStr) ? serialStr : '',
+          ip: (queriedInfo && queriedInfo.wlanIp) || '',
+        });
+        if (existing) {
+          activeSlot = existing.slot;
+          if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
+          broadcastConnections();
+          return {
+            slot: existing.slot,
+            connection: existing.connector.getSnapshot(),
+            alreadyConnected: true,
+          };
+        }
+        const { slot, connector: targetConn } = resolveSlotAllocation({
+          deviceType: preferredType || (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || '',
+          serial: serialStr,
+          deviceId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || serialStr,
+          hardwareId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || '',
+          product: (queriedInfo && (queriedInfo.product || queriedInfo.mobileDeviceName)) || (hintDevice && hintDevice.model) || '',
+        });
+        activeSlot = slot;
+        try {
+          const snapshot = await targetConn.connect({
+            mode: 'adb',
+            serial: serialStr,
+            deviceType: preferredType || (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || registry.inferBaseType({ slot }),
+            adbManager,
+            deviceHint: hintDevice,
+            preQueriedDeviceInfo: queriedInfo,
+          });
+          if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
+          return { slot, connection: snapshot };
+        } catch (err) {
+          await releaseFailedSlot(slot, targetConn);
+          throw err;
+        }
+      };
+
+      const quickConnectSavedDevice = async (savedId, { fastOnly = false } = {}) => {
+        const entry = savedDevices.get(savedId);
+        if (!entry) throw new Error('未找到该历史设备记录');
+        manualDisconnectedIds.delete(entry.id);
+
+        const matchedConnected = findConnectedSlotForIdentity({
+          hardwareId: entry.hardwareId,
+          deviceId: entry.deviceId,
+          usbSerial: entry.usbSerial,
+          wirelessSerial: entry.wirelessSerial,
+          ip: entry.lanIp || entry.wlanIp,
+        });
+        if (matchedConnected) {
+          activeSlot = matchedConnected.slot;
+          broadcastConnections();
+          return {
+            ok: true,
+            alreadyConnected: true,
+            slot: matchedConnected.slot,
+            connection: matchedConnected.connector.getSnapshot(),
+            strategy: 'already-connected',
+          };
+        }
+        if (fastOnly && isVivoSavedEntry(entry)) {
+          return {
+            ok: false,
+            skipped: true,
+            reason: 'vivo-managed-by-preconnect',
+          };
+        }
+
+        const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+        if (Array.isArray(devices) && devices.length) {
+          applyAdbDevices(devices);
+        }
+        const online = (devices || []).filter((d) => d && d.state === 'device');
+
+        // 1. Live wired USB
+        const usbDev = online.find(
+          (d) => d.transport === 'usb' && ((entry.hardwareId && d.hardwareId === entry.hardwareId) || (entry.usbSerial && d.serial === entry.usbSerial))
+        );
+        if (usbDev) {
+          if (entry.lastMode === 'usb' && entry.pcsuiteInstalled === true) {
+            const { slot, connector: targetConn } = resolveSlotAllocation({
+              deviceType: entry.deviceType || usbDev.deviceType,
+              serial: usbDev.serial,
+              deviceId: usbDev.hardwareId || usbDev.serial,
+              hardwareId: usbDev.hardwareId || '',
+              product: usbDev.model || entry.product || '',
+            });
+            activeSlot = slot;
+            const auth = getActiveAuth();
+            try {
+              const snap = await targetConn.connect({
+                mode: 'usb',
+                serial: usbDev.serial,
+                deviceType: entry.deviceType || usbDev.deviceType || registry.inferBaseType({ slot }),
+                openid: auth.openid,
+                pcLoginAccount: auth.pcLoginAccount,
+                adbManager,
+                preferredScheme: 'auto',
+              });
+              return { ok: true, slot, connection: snap, strategy: 'usb-10380' };
+            } catch (_) {
+              await releaseFailedSlot(slot, targetConn);
+            }
+          }
+          const r = await connectSavedViaAdbSerial(usbDev.serial, usbDev, entry.deviceType);
+          return { ok: true, ...r, strategy: 'adb-usb' };
+        }
+
+        // 2. Live online wireless ADB
+        const wlDev = online.find(
+          (d) => d.transport === 'wireless' && ((entry.hardwareId && d.hardwareId === entry.hardwareId) || (entry.wirelessSerial && d.serial === entry.wirelessSerial))
+        );
+        if (wlDev) {
+          const r = await connectSavedViaAdbSerial(wlDev.serial, wlDev, entry.deviceType);
+          return { ok: true, ...r, strategy: 'adb-wireless-online' };
+        }
+
+        // 3. Android 11+ mDNS wireless debugging auto-discovery (handles dynamic ports)
+        if (typeof adbManager.listMdnsConnectServices === 'function') {
+          const mdnsList = await adbManager.listMdnsConnectServices().catch(() => []);
+          const sortedMdns = mdnsList.slice().sort((a, b) => {
+            const aMatch = entry.wlanIp && a.ip === entry.wlanIp ? 0 : 1;
+            const bMatch = entry.wlanIp && b.ip === entry.wlanIp ? 0 : 1;
+            return aMatch - bMatch;
+          });
+          for (const svc of sortedMdns.slice(0, 4)) {
+            try {
+              await adbManager.connectWireless(svc.ip, svc.port);
+              const qInfo = await adbManager.queryDeviceInfo(svc.serial, { model: entry.name, deviceType: entry.deviceType }).catch(() => null);
+              const matched = qInfo && (
+                (entry.hardwareId && qInfo.hardwareId && qInfo.hardwareId === entry.hardwareId) ||
+                (!entry.hardwareId && entry.wlanIp && svc.ip === entry.wlanIp)
+              );
+              if (matched) {
+                const r = await connectSavedViaAdbSerial(svc.serial, qInfo, entry.deviceType);
+                return { ok: true, ...r, strategy: 'adb-mdns' };
+              }
+              if (qInfo && entry.hardwareId && qInfo.hardwareId && qInfo.hardwareId !== entry.hardwareId) {
+                await adbManager.disconnectWireless(svc.serial).catch(() => {});
+              }
+            } catch (_) {
+              // ignore unreachable mDNS endpoint
+            }
+          }
+        }
+
+        // 4. Saved wireless serial or <wlanIp>:5555
+        const wlCandidates = [];
+        if (entry.wirelessSerial && /:\d+$/.test(entry.wirelessSerial)) wlCandidates.push(entry.wirelessSerial);
+        if (entry.wlanIp) {
+          const p5555 = `${entry.wlanIp}:5555`;
+          if (!wlCandidates.includes(p5555)) wlCandidates.push(p5555);
+        }
+        for (const cand of wlCandidates) {
+          const parts = cand.split(':');
+          const cPort = Number(parts.pop()) || 5555;
+          const cIp = parts.join(':');
+          if (!cIp) continue;
+          try {
+            const wlRes = await adbManager.connectWireless(cIp, cPort);
+            const qInfo = await adbManager.queryDeviceInfo(wlRes.serial, { model: entry.name, deviceType: entry.deviceType }).catch(() => null);
+            if (qInfo && entry.hardwareId && qInfo.hardwareId && qInfo.hardwareId !== entry.hardwareId) {
+              await adbManager.disconnectWireless(wlRes.serial).catch(() => {});
+              continue;
+            }
+            const r = await connectSavedViaAdbSerial(wlRes.serial, qInfo, entry.deviceType);
+            return { ok: true, ...r, strategy: 'adb-wireless' };
+          } catch (_) {
+            // continue to next candidate
+          }
+        }
+
+        // 5. vivo ES PreConnect / Direct LAN 10380
+        if (!fastOnly && entry.deviceId && vivoesBridge) {
+          try {
+            const esSt = await vivoesBridge.queryAdapter();
+            if (esSt && esSt.available) {
+              const { slot, connector: targetConn } = resolveSlotAllocation({
+                deviceType: entry.deviceType,
+                deviceId: entry.deviceId,
+                product: entry.product || entry.name,
+              });
+              activeSlot = slot;
+              const auth = getActiveAuth();
+              try {
+                const snap = await targetConn.connect({
+                  mode: 'es-preconnect',
+                  deviceId: entry.deviceId,
+                  deviceType: entry.deviceType || registry.inferBaseType({ slot }),
+                  openid: auth.openid,
+                  pcLoginAccount: auth.pcLoginAccount,
+                  vivoesBridge,
+                  preferredScheme: 'auto',
+                });
+                return { ok: true, slot, connection: snap, strategy: 'es-preconnect' };
+              } catch (_) {
+                await releaseFailedSlot(slot, targetConn);
+              }
+            }
+          } catch (_) {}
+        }
+
+        if (!fastOnly && entry.lanIp && ['lan', 'passive', 'es-ssdp', 'es-ble'].includes(entry.lastMode)) {
+          const { slot, connector: targetConn } = resolveSlotAllocation({
+            deviceType: entry.deviceType,
+            deviceId: entry.deviceId,
+            ip: entry.lanIp,
+            port: entry.lanPort || 10380,
+          });
+          activeSlot = slot;
+          const auth = getActiveAuth();
+          try {
+            const snap = await targetConn.connect({
+              mode: 'lan',
+              ip: entry.lanIp,
+              port: entry.lanPort || 10380,
+              deviceType: entry.deviceType || registry.inferBaseType({ slot }),
+              openid: auth.openid,
+              pcLoginAccount: auth.pcLoginAccount,
+              preferredScheme: 'auto',
+            });
+            return { ok: true, slot, connection: snap, strategy: 'lan' };
+          } catch (_) {
+            await releaseFailedSlot(slot, targetConn);
+          }
+        }
+
+        throw new Error(
+          `无法快捷连接「${entry.name}」：设备未插 USB 数据线且无线通道未响应。请插入数据线，或在手机「开发者选项 → 无线调试」打开开关（若手机重启过，5555 端口需插线重开一次）。`
+        );
+      };
+
+      if (req.method === 'GET' && pathname === '/api/devices/saved') {
+        sendJson(res, 200, { ok: true, devices: savedDevices.list() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/devices/saved/update') {
+        const body = await readJsonBody(req);
+        const updated = savedDevices.update(body && body.id, body || {});
+        if (!updated) {
+          sendJson(res, 404, { ok: false, error: '未找到该历史设备记录' });
+          return;
+        }
+        const list = savedDevices.list();
+        broadcastSse('saved-devices', list);
+        sendJson(res, 200, { ok: true, device: updated, devices: list });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/devices/saved/delete') {
+        const body = await readJsonBody(req);
+        const removed = savedDevices.remove(body && body.id);
+        const list = savedDevices.list();
+        broadcastSse('saved-devices', list);
+        sendJson(res, 200, { ok: true, deleted: removed, devices: list });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/devices/quick-connect') {
+        const body = await readJsonBody(req);
+        if (body && body.all) {
+          const list = savedDevices.list();
+          const results = [];
+          for (const item of list) {
+            try {
+              const r = await quickConnectSavedDevice(item.id, { fastOnly: false });
+              results.push({ id: item.id, name: item.name, ...r });
+            } catch (err) {
+              results.push({ id: item.id, name: item.name, ok: false, error: err.message });
+            }
+          }
+          sendJson(res, 200, {
+            ok: true,
+            results,
+            connections: getConnectionsPayload(),
+            savedDevices: savedDevices.list(),
+          });
+          return;
+        }
+        const id = String((body && body.id) || '').trim();
+        if (!id) {
+          sendJson(res, 400, { ok: false, error: '缺少设备 id' });
+          return;
+        }
+        const resConn = await quickConnectSavedDevice(id, { fastOnly: false });
+        sendJson(res, 200, {
+          ...resConn,
+          connections: getConnectionsPayload(),
+          savedDevices: savedDevices.list(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/devices/auto-reconnect') {
+        const list = savedDevices
+          .list()
+          .filter((d) => d.autoReconnect !== false && !manualDisconnectedIds.has(d.id) && !isVivoSavedEntry(d));
+        const results = [];
+        for (const item of list) {
+          try {
+            const r = await quickConnectSavedDevice(item.id, { fastOnly: true });
+            results.push({ id: item.id, name: item.name, ...r });
+          } catch (err) {
+            results.push({ id: item.id, name: item.name, ok: false, error: err.message });
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          results,
+          connections: getConnectionsPayload(),
+          savedDevices: savedDevices.list(),
         });
         return;
       }
@@ -3237,6 +5060,16 @@ function createAppServer({
         taskRelay.attachCallAudioClient(slot, req, socket, head);
         return;
       }
+      if (urlObj.pathname === '/api/extscreen/ingest') {
+        const slot = String(urlObj.searchParams.get('slot') || '').trim() || 'pad';
+        webExtScreen.attachIngest(slot, req, socket, head);
+        return;
+      }
+      if (urlObj.pathname === '/api/extscreen/view') {
+        const slot = String(urlObj.searchParams.get('slot') || '').trim() || 'pad';
+        webExtScreen.attachViewer(slot, req, socket, head);
+        return;
+      }
     } catch (_) {
       // ignore invalid URL
     }
@@ -3252,6 +5085,7 @@ function createAppServer({
     registry,
     adbManager,
     adbBindings,
+    savedDevices,
     applyAdbDevices,
     refreshAdbDevices,
     ssdpScanner,
@@ -3260,21 +5094,28 @@ function createAppServer({
     callbackServer,
     accountManager: activeAccountMgr,
     qrConnect: activeQrConnect,
-    serviceManager,
+    serviceManager: activeServiceManager,
     screenMirror,
     webMirror,
     extScreen,
+    webExtScreen,
     fileManager,
     clipboardSync,
+    adbClipboard,
     taskRelay,
+    adbTaskRelay,
     keyMouse,
     cameraShare,
     pcMode,
     vivoTws,
+    vdfsManager,
+    webdavDrive,
+    cloudManager,
     notesManager,
     calendarManager,
     recorderManager,
     appPrefs,
+    dragOutRoot,
   };
 }
 
@@ -3302,10 +5143,17 @@ function listenWithRetry(server, startPort = 18380, maxRetries = 20) {
 }
 
 async function main() {
-  const { server, registry, callbackServer, taskRelay, keyMouse, cameraShare, pcMode, vivoTws, vivoesAuthServer, vivoesBridge } = createAppServer();
-  await vivoesAuthServer.start();
+  const serviceManager = new VivoEsServiceManager();
+  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager } = createAppServer({
+    serviceManager,
+    savedDevicesPath: path.join(__dirname, '..', 'data', 'saved-devices.json'),
+  });
+  await vivoesAuthServer.start().catch(() => {});
   await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
-  await callbackServer.start();
+  await serviceManager.ensureRunning(vivoesBridge, {
+    account: accountManager ? accountManager.getRawAccount() : null,
+  }).catch(() => {});
+  await callbackServer.start().catch(() => {});
   const basePort = Number(process.env.PORT) || 18380;
   const port = await listenWithRetry(server, basePort);
   const url = `http://127.0.0.1:${port}`;
@@ -3319,12 +5167,19 @@ async function main() {
     try {
       if (pcMode) pcMode.stop('all', 'shutdown');
       if (vivoTws) vivoTws.stop();
+      if (vdfsManager) await vdfsManager.stopAll({ unmount: false });
+      if (webdavDrive) await webdavDrive.stopAll();
+      if (cloudManager) cloudManager.disconnectWs();
       if (cameraShare) cameraShare.stop('shutdown');
       if (keyMouse) await keyMouse.stopProcess();
+      if (adbTaskRelay) adbTaskRelay.stopAll();
+      if (adbClipboard) adbClipboard.stopAll();
+      if (webExtScreen) webExtScreen.stop('all');
       if (taskRelay) taskRelay.stop();
       await Promise.all(registry.values().map((c) => c.disconnect(true)));
       await callbackServer.stop();
       if (vivoesAuthServer) await vivoesAuthServer.stop();
+      serviceManager.stop();
     } catch (_) {
       // ignore disconnect errors on exit
     }

@@ -71,6 +71,8 @@ const CMD = Object.freeze({
   REPORT_FIRMWARE: 0x821c,
   QUERY_MODEL: 0x021b,
   REPORT_MODEL: 0x821b,
+  QUERY_SUPPORT_FEATURES_V2: 0x021d,
+  REPORT_SUPPORT_FEATURES_V2: 0x821d,
   QUERY_SERIAL: 0x0215,
   REPORT_SERIAL: 0x8215,
 
@@ -94,12 +96,85 @@ const MC_DISCONNECTED = 0x00;
 const MC_CONNECTED_INACTIVE = 0x01;
 const MC_CONNECTED_ACTIVE = 0x02;
 
+const EARBUD_FEATURE_ID = Object.freeze({
+  JOVI_VOICE: 1,
+  NOISE_REDUCTION: 2,
+  AUDIO_EFFECT: 3,
+  EARPHONE_MONITOR: 4,
+  TOUCH_OPERATION: 5,
+  FIND_EARPHONE: 9,
+  EAR_CUSTOM_EFFECT: 11,
+  SPATIAL_AUDIO_3D: 12,
+  HIFI: 15,
+  DUAL_CONNECTION: 17,
+  LOW_LATENCY_GAMING: 19,
+  LDAC: 20,
+  LHDC: 26,
+});
+
+const AUDIO_EFFECT_BIT = Object.freeze({
+  MONSTER: 1,
+  MOVIE: 2,
+  LISTEN_BOOK: 4,
+  CUSTOMIZED_SOUND: 8,
+  MASTER_SOUND: 16,
+});
+
 const AUDIO_EFFECT_CODES = Object.freeze({
   0x00: '标准',
   0x01: '清澈人声',
   0x02: '超重低音',
   0x03: '清亮高音',
+  0x04: '电竞声效',
   0x05: '悠扬听书',
+  0x0b: '至臻大师',
+});
+
+const AUDIO_EFFECT_DESCRIPTIONS = Object.freeze({
+  0x0b: '上音大师联合调音，经典再现',
+});
+
+const MODEL_AUDIO_EFFECT_MASK = Object.freeze({
+  'vivo TWS 5 Hi-Fi': 28,
+  'vivo TWS 5 Pro': 28,
+  'vivo TWS 5': 12,
+  'vivo TWS 5e': 12,
+  'vivo TWS Air3 Pro': 12,
+  'vivo 耳机': 12,
+  'iQOO TWS 5': 13,
+  'iQOO TWS Air3 Pro': 13,
+  'iQOO 耳机': 13,
+  'iQOO TWS 5e': 5,
+  'iQOO TWS 5i': 5,
+  'iQOO TWS 2': 5,
+  'iQOO TWS 1e': 5,
+  'iQOO TWS 1i': 5,
+  'iQOO TWS Air2': 5,
+  'iQOO TWS Air3': 5,
+  'vivo TWS A2': 6,
+  'vivo TWS A3': 6,
+  'vivo TWS A4': 6,
+  'vivo TWS A5': 6,
+  'vivo TWS 4': 4,
+  'vivo TWS 4 Hi-Fi': 4,
+  'vivo TWS 5i': 4,
+  'vivo TWS 3e': 4,
+  'vivo TWS 3i': 4,
+  'vivo TWS Air2': 4,
+  'vivo TWS Air3': 4,
+  'iQOO TWS 1': 2,
+  'iQOO TWS Air': 2,
+  'iQOO TWS Air Pro': 2,
+  'vivo TWS A1': 3,
+  'vivo TWS A1 Pro': 3,
+  'vivo TWS X1': 3,
+  'vivo TWS 2': 1,
+  'vivo TWS 2e': 1,
+  'vivo TWS 3': 1,
+  'vivo TWS 3 Pro': 1,
+  'vivo TWS Air': 1,
+  'vivo TWS Air Pro': 1,
+  'vivo TWS Neo': 1,
 });
 
 const EQ_OPTIONS = Object.freeze(
@@ -271,6 +346,80 @@ addAliases(
   'iQOO 头戴电竞耳机',
   'iQOO 头戴式电竞耳机'
 );
+addAliases(
+  'vivo TWS 5 Hi-Fi',
+  'vivo TWS 5 HiFi',
+  'vivo TWS 5 Hi-Fi版',
+  'vivo TWS 5 HiFi版',
+  'vivo TWS 5 HIFI版',
+  'vivo TWS 5 Hi-Fi 版',
+  'vivo TWS5 Hi-Fi',
+  'vivo TWS5 HiFi',
+  'DPD2523AB'
+);
+addAliases(
+  'vivo TWS 4 Hi-Fi',
+  'vivo TWS 4 HiFi',
+  'vivo TWS 4 Hi-Fi版',
+  'vivo TWS 4 HiFi版',
+  'DPD2328A'
+);
+addAliases('vivo TWS 5 Pro', 'vivo TWS5 Pro', 'DPD2524A');
+addAliases('vivo TWS 5', 'vivo TWS5', 'DPD2523A');
+
+const PROJECT_TO_MODEL = Object.freeze({
+  DPD2523AB: 'vivo TWS 5 Hi-Fi',
+  DPD2523A: 'vivo TWS 5',
+  DPD2524A: 'vivo TWS 5 Pro',
+  DPD2523B: 'iQOO TWS 5',
+  DPD2543A: 'vivo TWS 5i',
+  DPD2543B: 'iQOO TWS 5i',
+  DPD2546A: 'vivo TWS 5e',
+  DPD2545B: 'iQOO TWS 5e',
+  DPD2328A: 'vivo TWS 4 Hi-Fi',
+  DPD2327A: 'vivo TWS 4',
+  DPD2431A: 'vivo TWS Air3 Pro',
+  DPD2431AC: 'vivo TWS Air3 Pro',
+  DPD2431B: 'iQOO TWS Air3 Pro',
+  DPD2206A: 'vivo TWS 3 Pro',
+});
+
+function findModelByProject(projectName) {
+  const key = String(projectName || '').replace(/\0.*$/, '').trim().toUpperCase();
+  if (!key) return null;
+  return PROJECT_TO_MODEL[key] || null;
+}
+
+function buildVivoEqOptions(deviceName, { audioEffectMask = null, currentEq = null } = {}) {
+  const canonical = findModel(deviceName);
+  let mask = null;
+  if (audioEffectMask !== null && audioEffectMask !== undefined && Number.isFinite(Number(audioEffectMask))) {
+    mask = Number(audioEffectMask);
+  } else if (canonical && Object.prototype.hasOwnProperty.call(MODEL_AUDIO_EFFECT_MASK, canonical)) {
+    mask = MODEL_AUDIO_EFFECT_MASK[canonical];
+  }
+  const opts = [0x00, 0x01, 0x02, 0x03].map((code) => ({
+    code,
+    label: AUDIO_EFFECT_CODES[code],
+  }));
+  if (mask !== null && (mask & AUDIO_EFFECT_BIT.MONSTER)) {
+    opts.push({ code: 0x04, label: '电竞声效' });
+  } else if (mask !== null && (mask & AUDIO_EFFECT_BIT.MOVIE)) {
+    opts.push({ code: 0x04, label: '沉浸影音' });
+  }
+  if (mask === null || (mask & AUDIO_EFFECT_BIT.LISTEN_BOOK)) {
+    opts.push({ code: 0x05, label: AUDIO_EFFECT_CODES[0x05] });
+  }
+  if ((mask !== null && (mask & AUDIO_EFFECT_BIT.MASTER_SOUND)) || Number(currentEq) === 0x0b) {
+    opts.push({
+      code: 0x0b,
+      label: AUDIO_EFFECT_CODES[0x0b],
+      description: AUDIO_EFFECT_DESCRIPTIONS[0x0b],
+      exclusive: true,
+    });
+  }
+  return opts;
+}
 
 const KNOWN_NORMALIZED_MODELS = new Map();
 for (const [canonical, caps] of Object.entries(MODELS)) {
@@ -666,6 +815,10 @@ function encodeQueryModel(profile = FAMILY_DEFAULT_V4) {
   return _cmd(profile.gaiaVersion, CMD.QUERY_MODEL);
 }
 
+function encodeQuerySupportFeaturesV2(profile = FAMILY_DEFAULT_V4) {
+  return _cmd(profile.gaiaVersion, CMD.QUERY_SUPPORT_FEATURES_V2);
+}
+
 function encodeQueryMultiConnect(profile = FAMILY_DEFAULT_V4) {
   return _cmd(profile.gaiaVersion, CMD.QUERY_MULTI_CONNECT);
 }
@@ -710,6 +863,8 @@ function buildInitialCommands(profile = FAMILY_DEFAULT_V4, { spatial = false, ga
     encodeQueryBattery(),
     encodeQueryNoise(profile),
     encodeQueryFirmware(profile),
+    encodeQueryModel(profile),
+    encodeQuerySupportFeaturesV2(profile),
     encodeQueryWear(profile),
     encodeQueryEq(profile)
   );
@@ -820,6 +975,45 @@ function parseFirmware(fr) {
     return `${p[2]}.${p[5]}.${p[6]}`;
   }
   return null;
+}
+
+function parsePlatformInfo(fr) {
+  if (!fr || fr.vendor !== VIVO_VENDOR || fr.command !== CMD.REPORT_MODEL) return null;
+  const p = fr.payload;
+  if (!p || p.length < 4 || p[0] !== 0) return null;
+  const platformLen = p[1] & 0xff;
+  const platStart = 2;
+  const platEnd = platStart + platformLen;
+  if (platEnd >= p.length) return null;
+  const platform = p.subarray(platStart, platEnd).toString('utf8').replace(/\0.*$/, '').trim();
+  const projectLen = p[platEnd] & 0xff;
+  const projStart = platEnd + 1;
+  const projEnd = projStart + projectLen;
+  if (projEnd > p.length) return null;
+  const project = p.subarray(projStart, projEnd).toString('utf8').replace(/\0.*$/, '').trim();
+  return {
+    platform,
+    project,
+    canonicalModel: findModelByProject(project),
+  };
+}
+
+function parseSupportFeaturesV2(fr) {
+  if (!fr || fr.vendor !== VIVO_VENDOR || fr.command !== CMD.REPORT_SUPPORT_FEATURES_V2) return null;
+  const p = fr.payload;
+  if (!p || p.length < 3 || p[0] !== 0) return null;
+  const features = {};
+  for (let i = 1; i + 1 < p.length; i += 2) {
+    features[p[i] & 0xff] = p[i + 1] & 0xff;
+  }
+  const hasAe = Object.prototype.hasOwnProperty.call(features, EARBUD_FEATURE_ID.AUDIO_EFFECT);
+  const hasNr = Object.prototype.hasOwnProperty.call(features, EARBUD_FEATURE_ID.NOISE_REDUCTION);
+  return {
+    features,
+    audioEffectMask: hasAe ? features[EARBUD_FEATURE_ID.AUDIO_EFFECT] : null,
+    hifi: Boolean(features[EARBUD_FEATURE_ID.HIFI] > 0),
+    noiseReductionVersion: hasNr ? features[EARBUD_FEATURE_ID.NOISE_REDUCTION] : null,
+  };
 }
 
 function formatMacBytes(macBuf) {
@@ -1001,6 +1195,42 @@ class DemoTwsTransport extends EventEmitter {
       this._emitLater(buildFrame(v, VIVO_VENDOR, CMD.REPORT_FIRMWARE, Buffer.from([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x09, 0x0c])));
       return;
     }
+    if (fr.command === CMD.QUERY_MODEL) {
+      const canonical = findModel(this.deviceName);
+      const project =
+        canonical === 'vivo TWS 5 Hi-Fi'
+          ? 'DPD2523AB'
+          : canonical === 'vivo TWS 5 Pro'
+            ? 'DPD2524A'
+            : canonical === 'iQOO TWS 5'
+              ? 'DPD2523B'
+              : 'DPD2523A';
+      const platBuf = Buffer.from('BES2700', 'utf8');
+      const projBuf = Buffer.from(project, 'utf8');
+      this._emitLater(
+        buildFrame(
+          v,
+          VIVO_VENDOR,
+          CMD.REPORT_MODEL,
+          Buffer.concat([Buffer.from([0, platBuf.length]), platBuf, Buffer.from([projBuf.length]), projBuf])
+        )
+      );
+      return;
+    }
+    if (fr.command === CMD.QUERY_SUPPORT_FEATURES_V2) {
+      const canonical = findModel(this.deviceName);
+      const mask = (canonical && MODEL_AUDIO_EFFECT_MASK[canonical]) || 12;
+      const isHiFi = Boolean(canonical && canonical.includes('Hi-Fi'));
+      this._emitLater(
+        buildFrame(
+          v,
+          VIVO_VENDOR,
+          CMD.REPORT_SUPPORT_FEATURES_V2,
+          Buffer.from([0, EARBUD_FEATURE_ID.AUDIO_EFFECT, mask, EARBUD_FEATURE_ID.HIFI, isHiFi ? 1 : 0])
+        )
+      );
+      return;
+    }
     if (fr.command === CMD.QUERY_MULTI_CONNECT) {
       this._emitLater(buildFrame(v, VIVO_VENDOR, CMD.REPORT_MULTI_CONNECT, this._mcPayload()));
       return;
@@ -1044,6 +1274,11 @@ module.exports = {
   MC_CONNECTED_INACTIVE,
   MC_CONNECTED_ACTIVE,
   AUDIO_EFFECT_CODES,
+  AUDIO_EFFECT_BIT,
+  AUDIO_EFFECT_DESCRIPTIONS,
+  MODEL_AUDIO_EFFECT_MASK,
+  EARBUD_FEATURE_ID,
+  PROJECT_TO_MODEL,
   EQ_OPTIONS,
   AIR3_PRO_CAPTURED,
   TWS_3E_V3,
@@ -1060,10 +1295,12 @@ module.exports = {
   stripDemoSuffix,
   isFamilyName,
   findModel,
+  findModelByProject,
   selectProfile,
   isHeadphones,
   displayModelName,
   resolveFeatures,
+  buildVivoEqOptions,
   isKnownNoiseLevel,
   noiseLevelLabel,
   presetNoiseLevels,
@@ -1088,6 +1325,7 @@ module.exports = {
   encodeSetWearDetection,
   encodeQueryFirmware,
   encodeQueryModel,
+  encodeQuerySupportFeaturesV2,
   encodeQueryMultiConnect,
   encodeSetMultiConnect,
   encodeHostTime,
@@ -1101,6 +1339,8 @@ module.exports = {
   parseFind,
   parseWear,
   parseFirmware,
+  parsePlatformInfo,
+  parseSupportFeaturesV2,
   parseMultiConnect,
   isPeerTimeRequest,
   DemoTwsTransport,

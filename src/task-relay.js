@@ -204,6 +204,7 @@ function buildSyntheticPngDataUrl(labelText) {
 class TaskRelayManager extends EventEmitter {
   constructor({
     connectors = {},
+    adbManager = null,
     clipboardSync = null,
     writeText = () => false,
     writeImage = () => false,
@@ -215,6 +216,7 @@ class TaskRelayManager extends EventEmitter {
   } = {}) {
     super();
     this.connectors = connectors || {};
+    this.adbManager = adbManager || null;
     this.clipboardSync = clipboardSync || null;
     this.writeText = typeof writeText === 'function' ? writeText : () => false;
     this.writeImage = typeof writeImage === 'function' ? writeImage : () => false;
@@ -397,7 +399,7 @@ class TaskRelayManager extends EventEmitter {
 
   sendPcConfig(slot, conn) {
     const target = conn || this._getConnector(slot);
-    if (!target || target.status !== 'connected') return false;
+    if (!target || target.status !== 'connected' || target.mode === 'adb') return false;
     let clipboardEnabled = true;
     if (this.clipboardSync && typeof this.clipboardSync.getStatus === 'function') {
       const st = this.clipboardSync.getStatus();
@@ -420,6 +422,7 @@ class TaskRelayManager extends EventEmitter {
   }
 
   onConnectorConnected(slot, conn) {
+    if (conn && conn.mode === 'adb') return;
     const prev = this._connectConfigTimers.get(slot);
     if (prev) clearTimeout(prev);
     const connId = conn && conn.connectionId ? conn.connectionId : '';
@@ -832,6 +835,39 @@ class TaskRelayManager extends EventEmitter {
       eventId = HANDOFF_PC_ACTION.CHECK_CALL_STATE;
     } else {
       throw new Error(`不支持的通话操作: ${action}`);
+    }
+
+    if (conn.mode === 'adb') {
+      const serial = conn.serial || '';
+      if (!this.adbManager || !serial) {
+        throw new Error('ADB 设备未就绪，无法执行通话控制');
+      }
+      if (action === 'answer') {
+        await this.adbManager.runAdb(['-s', serial, 'shell', 'input', 'keyevent', '5'], 5000);
+        call.callState = CALL_STATE.ACTIVE;
+        call.statusText = callStateLabel(CALL_STATE.ACTIVE);
+        if (!call.connectedAt) call.connectedAt = Date.now();
+      } else if (action === 'reject' || action === 'hangup') {
+        await this.adbManager.runAdb(['-s', serial, 'shell', 'input', 'keyevent', '6'], 5000);
+        call.callState = CALL_STATE.DISCONNECTED;
+        call.statusText = '已挂断';
+        call.ended = true;
+        this.activeCalls.delete(slot);
+      } else if (action === 'mute') {
+        await this.adbManager.runAdb(['-s', serial, 'shell', 'input', 'keyevent', '91'], 5000);
+        call.muted = Boolean(muted);
+      } else if (action === 'switchToPhone') {
+        call.callState = CALL_STATE.DISCONNECTED;
+        call.statusText = '已切换至手机通话';
+        call.ended = true;
+        this.activeCalls.delete(slot);
+      } else {
+        throw new Error(`ADB 模式暂不支持通话操作: ${action}`);
+      }
+      call.updatedAt = Date.now();
+      this.emit('call', { ...call });
+      this.onLog('info', `ADB 电话接力操作 (${slot}): ${action}`);
+      return { ok: true, call: { ...call } };
     }
 
     const payload = { id: eventId, action: 'pc_send_action_event', text };
@@ -1321,16 +1357,173 @@ class TaskRelayManager extends EventEmitter {
     if (!rec) {
       throw new Error('通知记录不存在或已过期');
     }
-    if (!rec.pendingIntentId) {
-      return { ok: true, slot: rec.slot, skipped: true };
-    }
     const conn = this._getConnector(rec.slot);
     if (!conn || conn.status !== 'connected') {
       throw new Error('设备未连接，无法打开通知');
     }
+    if (conn.mode === 'adb') {
+      const safePkg = String(rec.packageName || '').trim();
+      if (safePkg && /^[a-zA-Z0-9._]+$/.test(safePkg) && this.adbManager && conn.serial) {
+        this.adbManager
+          .runAdb(['-s', conn.serial, 'shell', 'monkey', '-p', safePkg, '-c', 'android.intent.category.LAUNCHER', '1'], 5000)
+          .catch(() => {});
+        this.onLog('info', `已通过 ADB 拉起通知对应应用 (${rec.slot}): ${safePkg}`);
+        return { ok: true, slot: rec.slot, packageName: safePkg };
+      }
+      return { ok: true, slot: rec.slot, skipped: true };
+    }
+    if (!rec.pendingIntentId) {
+      return { ok: true, slot: rec.slot, skipped: true };
+    }
     conn.sendWsMessage(`PC_CLICK_NOTIFICATION:${rec.pendingIntentId}`);
     this.onLog('info', `已点击通知接力 (${rec.slot}): pendingIntentId=${rec.pendingIntentId}`);
     return { ok: true, slot: rec.slot, pendingIntentId: rec.pendingIntentId };
+  }
+
+  ingestAdbVerifyCode(slot, conn, { code, sign = '', content = '' } = {}) {
+    if (!code) return null;
+    this._handleVerifyCode(slot, conn, {
+      code: String(code),
+      sign: String(sign || ''),
+      content: String(content || ''),
+      time: Date.now(),
+    });
+    return true;
+  }
+
+  ingestAdbNotification(slot, conn, { key = '', packageName = '', appName = '', title = '', content = '', postTime = 0 } = {}) {
+    if (!this.config.notify) return null;
+    if (!this.isDeviceEnabled(slot)) return null;
+    const now = Date.now();
+    const id = `adb_notif_${now}_${Math.random().toString(16).slice(2, 6)}`;
+    this._notifications.set(id, {
+      id,
+      slot,
+      pendingIntentId: '',
+      appName: String(appName || packageName || '通知'),
+      packageName: String(packageName || ''),
+      title: String(title || ''),
+      content: String(content || ''),
+    });
+    if (this._notifications.size > 60) {
+      const oldest = this._notifications.keys().next().value;
+      if (oldest) this._notifications.delete(oldest);
+    }
+    const item = {
+      id,
+      type: 'notification',
+      slot,
+      deviceName: this._deviceName(slot, conn),
+      appName: String(appName || packageName || '通知'),
+      packageName: String(packageName || ''),
+      title: String(title || ''),
+      content: String(content || ''),
+      iconUrl: '',
+      pendingIntentId: '',
+      aggregateKey: `${packageName}|${title}|${content}`,
+      time: new Date(postTime || now).toISOString(),
+    };
+    this._addHistory(item);
+    this.onLog('info', `ADB 通知接力 (${item.deviceName}): [${item.appName}] ${item.title || item.content}`);
+    this.emit('notification', item);
+    return item;
+  }
+
+  ingestAdbPicture(slot, conn, { path: remotePath = '', fileName = '', buffer = null, size = 0 } = {}) {
+    if (!this.config.picture) return null;
+    if (!this.isDeviceEnabled(slot)) return null;
+    if (!remotePath || !Buffer.isBuffer(buffer) || !isLikelyImageBuffer(buffer)) return null;
+    const now = Date.now();
+    const dedupeKey = `${slot}:${remotePath}`;
+    const prevTs = this._recentPicKeys.get(dedupeKey) || 0;
+    if (now - prevTs < 15000) return null;
+    this._recentPicKeys.set(dedupeKey, now);
+
+    const { kind, label: kindLabel } = inferPictureKind(remotePath, 0);
+    const name = fileName || path.basename(remotePath) || `adb_${now}.jpg`;
+    const id = `pic_${now}_${Math.random().toString(16).slice(2, 6)}`;
+    if (this._pictures.size >= 25) {
+      const oldest = this._pictures.keys().next().value;
+      if (oldest) this._pictures.delete(oldest);
+    }
+    const record = {
+      id,
+      slot,
+      source: 'adb',
+      deviceName: this._deviceName(slot, conn),
+      path: remotePath,
+      fileName: name,
+      kind,
+      kindLabel,
+      type: 0,
+      size: Number(size) || buffer.length,
+      width: 0,
+      height: 0,
+      isLivePhoto: false,
+      thumbBuffer: buffer,
+      thumbContentType: name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
+      savedPath: '',
+      isTest: false,
+      time: new Date(now).toISOString(),
+    };
+    this._pictures.set(id, record);
+    const publicItem = this._toPublicPicture(record);
+    this._addHistory(publicItem);
+    this.onLog('info', `ADB 图片接力 (${record.deviceName}): [${kindLabel}] ${name}`);
+    this.emit('picture', publicItem);
+    return publicItem;
+  }
+
+  ingestAdbCallState(slot, conn, { callState = 0, number = '' } = {}) {
+    if (!this.config.phoneCall) return null;
+    if (!this.isDeviceEnabled(slot)) return null;
+    const now = Date.now();
+    const prev = this.activeCalls.get(slot);
+    if (callState === 0) {
+      if (prev) {
+        const ended = {
+          ...prev,
+          callState: CALL_STATE.DISCONNECTED,
+          statusText: '通话已结束',
+          ended: true,
+          updatedAt: now,
+        };
+        this.activeCalls.delete(slot);
+        this.emit('call', ended);
+        return ended;
+      }
+      return null;
+    }
+    const mappedState = callState === 1 ? CALL_STATE.RINGING : CALL_STATE.ACTIVE;
+    const callObj = {
+      ...(prev || {}),
+      slot,
+      source: 'adb',
+      deviceName: this._deviceName(slot, conn),
+      phoneNumber: number || (prev && prev.phoneNumber) || '未知号码',
+      contactName: (prev && prev.contactName) || '',
+      callState: mappedState,
+      statusText: callState === 1 ? '手机来电（ADB 仅支持接听/挂断，语音仍在手机端）' : '通话中（手机端音频）',
+      muted: Boolean(prev && prev.muted),
+      ended: false,
+      connectedAt: mappedState === CALL_STATE.ACTIVE ? ((prev && prev.connectedAt) || now) : null,
+      updatedAt: now,
+    };
+    this.activeCalls.set(slot, callObj);
+    if (!prev || prev.callState !== mappedState) {
+      this._addHistory({
+        id: `adb_call_${now}_${Math.random().toString(16).slice(2, 6)}`,
+        type: 'call',
+        slot,
+        deviceName: callObj.deviceName,
+        phoneNumber: callObj.phoneNumber,
+        contactName: callObj.contactName,
+        statusText: callObj.statusText,
+        time: new Date(now).toISOString(),
+      });
+    }
+    this.emit('call', { ...callObj });
+    return callObj;
   }
 
   async _handlePicture(slot, conn, data) {
@@ -1474,10 +1667,10 @@ class TaskRelayManager extends EventEmitter {
     if (!rec) {
       throw new Error('图片记录不存在或已过期');
     }
-    if (rec.isTest) {
+    if (rec.isTest || rec.source === 'adb') {
       return {
         buffer: rec.thumbBuffer,
-        contentType: rec.thumbContentType || 'image/png',
+        contentType: rec.thumbContentType || 'image/jpeg',
         fileName: rec.fileName,
         rec,
       };

@@ -89,6 +89,7 @@ class KeyMouseManager extends EventEmitter {
     vivoesBridge = null,
     clipboardSync = null,
     accountManager = null,
+    vdfsManager = null,
     exePath = '',
     configPath = '',
     getPrimaryScreenSize = null,
@@ -104,6 +105,7 @@ class KeyMouseManager extends EventEmitter {
     this.vivoesBridge = vivoesBridge;
     this.clipboardSync = clipboardSync;
     this.accountManager = accountManager;
+    this.vdfsManager = vdfsManager;
     this._customExePath = Boolean(exePath);
     this.exePath = exePath || KeyMouseManager.resolveExePath();
     this.configPath = configPath || KeyMouseManager.defaultConfigPath();
@@ -149,6 +151,10 @@ class KeyMouseManager extends EventEmitter {
       if (fs.existsSync(candidate)) return candidate;
     }
     return '';
+  }
+
+  setVdfsManager(vdfsManager) {
+    this.vdfsManager = vdfsManager || null;
   }
 
   static defaultConfigPath() {
@@ -898,6 +904,21 @@ class KeyMouseManager extends EventEmitter {
       }
     }
 
+    let vdfsReady = { vdfsClient: false, vdfsServer: false };
+    if (this.vdfsManager && typeof this.vdfsManager.onShadowStartup === 'function') {
+      try {
+        const res = await this.vdfsManager.onShadowStartup(slot, conn, mobileConnectedPayload);
+        if (res && typeof res === 'object') {
+          vdfsReady = {
+            vdfsClient: Boolean(res.vdfsClient),
+            vdfsServer: Boolean(res.vdfsServer),
+          };
+        }
+      } catch (err) {
+        this._log('warn', `VDFS SHADOW_LIKE 同步异常: ${err.message}`);
+      }
+    }
+
     if (conn && conn.status === 'connected') {
       conn.sendWsMessage(
         `SHADOW_LIKE:${JSON.stringify({
@@ -905,8 +926,8 @@ class KeyMouseManager extends EventEmitter {
           data: {
             state: {
               relay: relayReady,
-              vdfsServer: false,
-              vdfsClient: false,
+              vdfsServer: vdfsReady.vdfsServer,
+              vdfsClient: vdfsReady.vdfsClient,
             },
           },
         })}`

@@ -6,8 +6,45 @@ const tls = require('tls');
 const crypto = require('crypto');
 
 /**
+ * Parse an HTTP proxy URL (supports `http://host:port`, `host:port`, optional `user:pass@`).
+ * @param {string} proxyUrl
+ * @returns {{ host: string, port: number, authHeader: string } | null}
+ */
+function parseProxyUrl(proxyUrl) {
+  const raw = String(proxyUrl || '').trim();
+  if (!raw) return null;
+  let normalized = raw;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(normalized)) {
+    normalized = `http://${normalized}`;
+  }
+  let parsed;
+  try {
+    parsed = new URL(normalized);
+  } catch (_) {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+  if (!parsed.hostname) return null;
+  const port = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  let authHeader = '';
+  if (parsed.username || parsed.password) {
+    const user = decodeURIComponent(parsed.username || '');
+    const pass = decodeURIComponent(parsed.password || '');
+    authHeader = `Basic ${Buffer.from(`${user}:${pass}`, 'utf8').toString('base64')}`;
+  }
+  return {
+    host: parsed.hostname.replace(/^\[|\]$/g, ''),
+    port,
+    authHeader,
+  };
+}
+
+/**
  * Minimal RFC 6455 WebSocket client supporting ws:// and wss:// (self-signed TLS allowed by default)
- * with Sec-WebSocket-Protocol subprotocol negotiation.
+ * with Sec-WebSocket-Protocol subprotocol negotiation and optional HTTP CONNECT proxy tunneling.
  */
 class SimpleWebSocket extends EventEmitter {
   /**
@@ -32,6 +69,7 @@ class SimpleWebSocket extends EventEmitter {
     this._fragments = [];
     this._fragmentOpcode = 0;
     this._closeEmitted = false;
+    this._failed = false;
     this._connect();
   }
 
@@ -46,22 +84,23 @@ class SimpleWebSocket extends EventEmitter {
 
     const isSecure = parsed.protocol === 'wss:';
     const host = parsed.hostname;
+    const cleanHost = host.replace(/^\[|\]$/g, '');
     const port = Number(parsed.port) || (isSecure ? 443 : 80);
     const pathWithQuery = (parsed.pathname || '/') + (parsed.search || '');
     const wsKey = crypto.randomBytes(16).toString('base64');
     const timeoutMs = Number(this.options.timeout) || 8000;
+    const rejectUnauthorized =
+      this.options.rejectUnauthorized !== undefined ? this.options.rejectUnauthorized : false;
+    const isIpHost = net.isIP(cleanHost) !== 0;
 
-    const connectOpts = {
-      host,
-      port,
-      rejectUnauthorized: this.options.rejectUnauthorized !== undefined ? this.options.rejectUnauthorized : false,
-    };
-    if (isSecure && net.isIP(host) === 0) {
-      connectOpts.servername = host;
+    let alpnProtocols = null;
+    if (isSecure) {
+      if (Array.isArray(this.options.alpnProtocols) && this.options.alpnProtocols.length > 0) {
+        alpnProtocols = this.options.alpnProtocols;
+      } else if (this.options.alpnProtocols !== false && !isIpHost) {
+        alpnProtocols = ['http/1.1'];
+      }
     }
-
-    const socket = isSecure ? tls.connect(connectOpts) : net.connect(connectOpts);
-    this.socket = socket;
 
     const handshakeTimer = setTimeout(() => {
       if (!this._handshakeDone) {
@@ -71,10 +110,10 @@ class SimpleWebSocket extends EventEmitter {
       }
     }, timeoutMs);
 
-    const onConnect = () => {
+    const buildUpgradeRequest = () => {
       const lines = [
         `GET ${pathWithQuery} HTTP/1.1`,
-        `Host: ${host}:${port}`,
+        `Host: ${parsed.host}`,
         'Upgrade: websocket',
         'Connection: Upgrade',
         `Sec-WebSocket-Key: ${wsKey}`,
@@ -89,66 +128,196 @@ class SimpleWebSocket extends EventEmitter {
         }
       }
       lines.push('', '');
-      socket.write(lines.join('\r\n'));
+      return lines.join('\r\n');
     };
 
-    socket.once(isSecure ? 'secureConnect' : 'connect', onConnect);
+    const attachWsSocket = (socket, sendUpgradeImmediately) => {
+      this.socket = socket;
 
-    socket.on('data', (chunk) => {
-      this._buffer = Buffer.concat([this._buffer, chunk]);
-      if (!this._handshakeDone) {
-        const headerEnd = this._buffer.indexOf('\r\n\r\n');
+      const onConnect = () => {
+        if (this._failed || this.readyState !== 0 || socket.destroyed) return;
+        socket.write(buildUpgradeRequest());
+      };
+
+      if (sendUpgradeImmediately) {
+        onConnect();
+      } else {
+        socket.once(isSecure ? 'secureConnect' : 'connect', onConnect);
+      }
+
+      socket.on('data', (chunk) => {
+        if (this._failed) return;
+        this._buffer = Buffer.concat([this._buffer, chunk]);
+        if (!this._handshakeDone) {
+          const headerEnd = this._buffer.indexOf('\r\n\r\n');
+          if (headerEnd === -1) return;
+
+          clearTimeout(handshakeTimer);
+          const rawHeaders = this._buffer.subarray(0, headerEnd).toString('utf8');
+          this._buffer = this._buffer.subarray(headerEnd + 4);
+
+          const lines = rawHeaders.split('\r\n');
+          const statusLine = lines[0] || '';
+          const statusMatch = statusLine.match(/^HTTP\/\S+\s+(\d+)/i);
+          const statusCode = statusMatch ? Number(statusMatch[1]) : 0;
+
+          if (statusCode !== 101) {
+            this._fail(new Error(`WebSocket upgrade failed: ${statusLine || 'invalid response'}`));
+            return;
+          }
+
+          const headers = {};
+          for (let i = 1; i < lines.length; i++) {
+            const idx = lines[i].indexOf(':');
+            if (idx > 0) {
+              const k = lines[i].slice(0, idx).trim().toLowerCase();
+              const v = lines[i].slice(idx + 1).trim();
+              headers[k] = v;
+            }
+          }
+
+          this._handshakeDone = true;
+          this.readyState = 1;
+          this.protocol = headers['sec-websocket-protocol'] || '';
+          this.emit('open', { protocol: this.protocol, headers });
+
+          if (this._buffer.length > 0) {
+            this._drainFrames();
+          }
+        } else {
+          this._drainFrames();
+        }
+      });
+
+      socket.on('error', (err) => {
+        clearTimeout(handshakeTimer);
+        this._fail(err);
+      });
+
+      socket.on('close', () => {
+        clearTimeout(handshakeTimer);
+        this._emitClose(1006, '');
+      });
+
+      if (!sendUpgradeImmediately && this._buffer.length > 0 && !isSecure) {
+        this._drainFrames();
+      }
+    };
+
+    const proxyUrl = String(this.options.proxyUrl || '').trim();
+    if (proxyUrl) {
+      const proxy = parseProxyUrl(proxyUrl);
+      if (!proxy) {
+        clearTimeout(handshakeTimer);
+        process.nextTick(() => this._fail(new Error(`Invalid proxy URL: ${proxyUrl}`)));
+        return;
+      }
+
+      const connectHost = cleanHost.includes(':') ? `[${cleanHost}]` : cleanHost;
+      const connectTarget = `${connectHost}:${port}`;
+      const rawSocket = net.connect({ host: proxy.host, port: proxy.port });
+      this.socket = rawSocket;
+
+      let proxyBuf = Buffer.alloc(0);
+
+      const detachProxyListeners = () => {
+        rawSocket.removeListener('connect', onProxyConnect);
+        rawSocket.removeListener('data', onProxyData);
+        rawSocket.removeListener('error', onProxyError);
+        rawSocket.removeListener('close', onProxyClose);
+      };
+
+      const onProxyConnect = () => {
+        if (this._failed || this.readyState !== 0 || rawSocket.destroyed) return;
+        const lines = [
+          `CONNECT ${connectTarget} HTTP/1.1`,
+          `Host: ${connectTarget}`,
+          'Proxy-Connection: Keep-Alive',
+        ];
+        if (proxy.authHeader) {
+          lines.push(`Proxy-Authorization: ${proxy.authHeader}`);
+        }
+        lines.push('', '');
+        rawSocket.write(lines.join('\r\n'));
+      };
+
+      const onProxyData = (chunk) => {
+        if (this._failed) return;
+        proxyBuf = Buffer.concat([proxyBuf, chunk]);
+        const headerEnd = proxyBuf.indexOf('\r\n\r\n');
         if (headerEnd === -1) return;
 
-        clearTimeout(handshakeTimer);
-        const rawHeaders = this._buffer.subarray(0, headerEnd).toString('utf8');
-        this._buffer = this._buffer.subarray(headerEnd + 4);
-
-        const lines = rawHeaders.split('\r\n');
-        const statusLine = lines[0] || '';
+        const rawHeaders = proxyBuf.subarray(0, headerEnd).toString('utf8');
+        const remainder = proxyBuf.subarray(headerEnd + 4);
+        const statusLine = rawHeaders.split('\r\n')[0] || '';
         const statusMatch = statusLine.match(/^HTTP\/\S+\s+(\d+)/i);
         const statusCode = statusMatch ? Number(statusMatch[1]) : 0;
 
-        if (statusCode !== 101) {
-          this._fail(new Error(`WebSocket upgrade failed: ${statusLine || 'invalid response'}`));
+        detachProxyListeners();
+
+        if (statusCode !== 200) {
+          clearTimeout(handshakeTimer);
+          const err = new Error(`Proxy CONNECT failed: ${statusLine || 'invalid response'}`);
+          err.code = 'EPROXYCONNECT';
+          this._fail(err);
           return;
         }
 
-        const headers = {};
-        for (let i = 1; i < lines.length; i++) {
-          const idx = lines[i].indexOf(':');
-          if (idx > 0) {
-            const k = lines[i].slice(0, idx).trim().toLowerCase();
-            const v = lines[i].slice(idx + 1).trim();
-            headers[k] = v;
+        if (isSecure) {
+          const tlsOpts = {
+            socket: rawSocket,
+            rejectUnauthorized,
+          };
+          if (!isIpHost) tlsOpts.servername = cleanHost;
+          if (alpnProtocols) tlsOpts.ALPNProtocols = alpnProtocols;
+          const tlsSocket = tls.connect(tlsOpts);
+          attachWsSocket(tlsSocket, false);
+        } else {
+          if (remainder.length > 0) {
+            this._buffer = Buffer.concat([this._buffer, remainder]);
           }
+          attachWsSocket(rawSocket, true);
         }
+      };
 
-        this._handshakeDone = true;
-        this.readyState = 1;
-        this.protocol = headers['sec-websocket-protocol'] || '';
-        this.emit('open', { protocol: this.protocol, headers });
+      const onProxyError = (err) => {
+        detachProxyListeners();
+        clearTimeout(handshakeTimer);
+        this._fail(err);
+      };
 
-        if (this._buffer.length > 0) {
-          this._drainFrames();
-        }
-      } else {
-        this._drainFrames();
-      }
-    });
+      const onProxyClose = () => {
+        detachProxyListeners();
+        clearTimeout(handshakeTimer);
+        this._emitClose(1006, '');
+      };
 
-    socket.on('error', (err) => {
-      clearTimeout(handshakeTimer);
-      this._fail(err);
-    });
+      rawSocket.once('connect', onProxyConnect);
+      rawSocket.on('data', onProxyData);
+      rawSocket.on('error', onProxyError);
+      rawSocket.on('close', onProxyClose);
+      return;
+    }
 
-    socket.on('close', () => {
-      clearTimeout(handshakeTimer);
-      this._emitClose(1006, '');
-    });
+    const connectOpts = {
+      host: cleanHost,
+      port,
+      rejectUnauthorized,
+    };
+    if (isSecure && !isIpHost) {
+      connectOpts.servername = cleanHost;
+    }
+    if (isSecure && alpnProtocols) {
+      connectOpts.ALPNProtocols = alpnProtocols;
+    }
+
+    const socket = isSecure ? tls.connect(connectOpts) : net.connect(connectOpts);
+    attachWsSocket(socket, false);
   }
 
   _fail(err) {
+    if (this._failed) return;
+    this._failed = true;
     if (this.socket && !this.socket.destroyed) {
       this.socket.destroy();
     }
@@ -327,4 +496,4 @@ class SimpleWebSocket extends EventEmitter {
   }
 }
 
-module.exports = { SimpleWebSocket };
+module.exports = { SimpleWebSocket, parseProxyUrl };

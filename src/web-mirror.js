@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { SimpleWebSocket } = require('./ws-client');
 const { extractH264Nalus, buildAvcCodecString, AdbMirrorSession } = require('./adb-mirror');
+const { isPadModelHint } = require('./adb-manager');
 const {
   ScrcpyMirrorSession,
   resolveScrcpyServerPath,
@@ -205,7 +206,7 @@ class WebMirrorManager {
     const d = snap.deviceInfo || {};
     const isPad =
       (d.deviceType || snap.deviceType || '').toLowerCase() === 'pad' ||
-      /^(DPD|IPA)/i.test(String(d.product || ''));
+      isPadModelHint(d.product || '');
     return isPad ? 'pad' : 'phone';
   }
 
@@ -271,8 +272,12 @@ class WebMirrorManager {
 
   _broadcastBinary(session, buf) {
     const frame = buildWsServerFrame(0x2, buf);
+    const isDelta = Buffer.isBuffer(buf) && buf.length > 0 && buf[0] === 0;
     for (const sock of session.viewers) {
       if (!sock.destroyed && sock.writable) {
+        if (isDelta && sock.writableLength > 2 * 1024 * 1024) {
+          continue;
+        }
         try {
           sock.write(frame);
         } catch (_) {
@@ -372,12 +377,24 @@ class WebMirrorManager {
 
     if (isKey) {
       session.lastKeyFrame = packet;
+      session.gopFrames = [packet];
+      session.gopBytes = packet.length;
+      session.gopComplete = true;
       if (!session._loggedFirstKeyFrame && typeof session._onLog === 'function') {
         session._loggedFirstKeyFrame = true;
         session._onLog(
           'info',
           `收到首个关键帧 (${session.slot}): len=${packet.length}, nalTypes=[${nalus.map((n) => n.type).join(',')}], codec=${session.codec}, viewers=${session.viewers.size}`
         );
+      }
+    } else if (session.gopComplete && Array.isArray(session.gopFrames)) {
+      if (session.gopFrames.length < 90 && (session.gopBytes || 0) + packet.length <= 6 * 1024 * 1024) {
+        session.gopFrames.push(packet);
+        session.gopBytes = (session.gopBytes || 0) + packet.length;
+      } else {
+        session.gopComplete = false;
+        session.gopFrames = [];
+        session.gopBytes = 0;
       }
     }
 
@@ -428,10 +445,18 @@ class WebMirrorManager {
     const snap = connector && connector.status === 'connected' ? connector.getSnapshot() : {};
     const d = snap.deviceInfo || {};
     const normAudioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
+    const isPad = /^pad/i.test(String(effectiveSlot)) || String(d.deviceType || matchedAdb.deviceType || '').toLowerCase() === 'pad';
+    const isAdbOnly = Boolean(connector && connector.mode === 'adb');
+    const brand = String(d.brand || matchedAdb.brand || '').toLowerCase();
+    const brandLabel = String(d.brandLabel || matchedAdb.brandLabel || '');
+    const sdkVer = Number(d.sdkVer || matchedAdb.sdkVer) || null;
     const session = {
       slot: effectiveSlot,
       running: true,
       source: 'adb',
+      isAdbOnly,
+      brand,
+      brandLabel,
       quality,
       targetFps: fps,
       screenOff: Boolean(screenOff),
@@ -440,9 +465,9 @@ class WebMirrorManager {
       connector: connector || null,
       adbManager,
       adbSerial: matchedAdb.serial,
-      deviceName: d.mobileDeviceName || matchedAdb.model || (effectiveSlot === 'pad' ? 'vivo 平板' : 'vivo 手机'),
-      width: Number(d.widthPixels) || (effectiveSlot === 'pad' ? 1600 : 1260),
-      height: Number(d.heightPixels) || (effectiveSlot === 'pad' ? 2560 : 2800),
+      deviceName: d.mobileDeviceName || matchedAdb.model || (isPad ? (isAdbOnly ? 'Android 平板' : 'vivo 平板') : (isAdbOnly ? 'Android 手机' : 'vivo 手机')),
+      width: Number(d.widthPixels) || (isPad ? 1600 : 1260),
+      height: Number(d.heightPixels) || (isPad ? 2560 : 2800),
       codec: 'avc1.42e01f',
       sessionId: 0,
       sps: null,
@@ -475,6 +500,17 @@ class WebMirrorManager {
       initialHeight: session.height,
       screenOff: Boolean(screenOff),
       audioOutput: normAudioOutput,
+      brand,
+      sdkVer,
+      onNotice: (diag) => {
+        if (!session.running || !diag) return;
+        this._broadcastJson(session, {
+          type: 'notice',
+          level: 'warn',
+          code: diag.code || '',
+          message: diag.message || '',
+        });
+      },
       onMeta: (meta) => {
         if (!session.running) return;
         if (meta.width) session.width = Number(meta.width);
@@ -484,6 +520,9 @@ class WebMirrorManager {
           type: 'device_info',
           slot: effectiveSlot,
           source: 'adb',
+          isAdbOnly: session.isAdbOnly,
+          brand: session.brand,
+          brandLabel: session.brandLabel,
           quality: session.quality,
           fps: session.targetFps,
           screenOff: Boolean(session.screenOff),
@@ -576,7 +615,8 @@ class WebMirrorManager {
 
     this._onStateChange = onStateChange;
 
-    if ((preferAdb || !connector || connector.status !== 'connected') && adbManager) {
+    const isAdbOnlyConn = Boolean(connector && connector.mode === 'adb');
+    if ((preferAdb || isAdbOnlyConn || !connector || connector.status !== 'connected') && adbManager) {
       const devices = await adbManager.listDevices().catch(() => []);
       const snap = connector && connector.status === 'connected' ? connector.getSnapshot() : {};
       const matched = adbManager.findMatchingDevice(devices, {
@@ -584,7 +624,7 @@ class WebMirrorManager {
         ip: snap.ip || '',
         model: snap.deviceInfo && snap.deviceInfo.mobileDeviceName,
         product: snap.deviceInfo && snap.deviceInfo.product,
-        serial: adbSerial,
+        serial: adbSerial || snap.serial || '',
       });
       if (matched) {
         onLog('info', `使用 ADB 投屏通道 (${effectiveSlot}): ${matched.serial} [${preset.label}, ${normFps}FPS]`);
@@ -602,7 +642,7 @@ class WebMirrorManager {
           onStateChange,
         });
       }
-      if (preferAdb || !connector || connector.status !== 'connected') {
+      if (preferAdb || isAdbOnlyConn || !connector || connector.status !== 'connected') {
         throw new Error(
           `请先连接 ADB：未检测到${/^pad/i.test(String(effectiveSlot)) ? '平板' : '手机'} ADB 设备，请前往「连接中心 → USB 有线互联 (ADB)」连接有线或无线 ADB 后再试。`
         );
@@ -618,7 +658,7 @@ class WebMirrorManager {
     const isPad =
       /^pad/i.test(String(effectiveSlot)) ||
       (d.deviceType || snap.deviceType || '').toLowerCase() === 'pad' ||
-      /^(DPD|IPA)/i.test(String(d.product || ''));
+      isPadModelHint(d.product || '');
 
     if (!isPad) {
       onLog('info', '正在向手机端请求投屏授权 (req_authrity)...');
@@ -945,112 +985,229 @@ class WebMirrorManager {
     if (!session || !session.running) {
       throw new Error('当前设备未开启投屏');
     }
-    const { quality: nextQuality, fps: nextFps, preset } = normalizeMirrorOptions({
-      quality: quality !== undefined ? quality : session.quality,
-      fps: fps !== undefined ? fps : session.targetFps,
-    });
-    const nextAudioOutput = audioOutput !== undefined
-      ? (audioOutput === 'pc' ? 'pc' : 'phone')
-      : (session.audioOutput || 'phone');
+    const runReconfigure = async () => {
+      const curSession = this.sessions.get(effectiveSlot);
+      if (!curSession || !curSession.running) {
+        throw new Error('当前设备未开启投屏');
+      }
+      const { quality: nextQuality, fps: nextFps, preset } = normalizeMirrorOptions({
+        quality: quality !== undefined ? quality : curSession.quality,
+        fps: fps !== undefined ? fps : curSession.targetFps,
+      });
+      const nextAudioOutput = audioOutput !== undefined
+        ? (audioOutput === 'pc' ? 'pc' : 'phone')
+        : (curSession.audioOutput || 'phone');
 
-    if (session.source === 'adb' && session.adbSession) {
-      session.quality = nextQuality;
-      session.targetFps = nextFps;
-      session.audioOutput = nextAudioOutput;
-      await session.adbSession.reconfigure({
-        adbMaxSize: preset.adbMaxSize,
-        adbBitRate: preset.adbBitRate,
+      if (curSession.source === 'adb' && curSession.adbSession) {
+        const prevQuality = curSession.quality;
+        const prevFps = curSession.targetFps;
+        const prevAudioOutput = curSession.audioOutput || 'phone';
+        const prevPreset = normalizeMirrorOptions({ quality: prevQuality, fps: prevFps }).preset;
+
+        curSession.quality = nextQuality;
+        curSession.targetFps = nextFps;
+        curSession.audioOutput = nextAudioOutput;
+        curSession.sps = null;
+        curSession.pps = null;
+        curSession.lastKeyFrame = null;
+        curSession.gopFrames = [];
+        curSession.gopBytes = 0;
+        curSession.gopComplete = false;
+        this._broadcastJson(curSession, {
+          type: 'stream_reset',
+          slot: effectiveSlot,
+          source: 'adb',
+          quality: curSession.quality,
+          fps: curSession.targetFps,
+          audioOutput: curSession.audioOutput,
+          deviceName: curSession.deviceName,
+          width: curSession.width,
+          height: curSession.height,
+          codec: curSession.codec,
+        });
+        try {
+          await curSession.adbSession.reconfigure({
+            adbMaxSize: preset.adbMaxSize,
+            adbBitRate: preset.adbBitRate,
+            fps: nextFps,
+            audioOutput: nextAudioOutput,
+          });
+        } catch (reconfErr) {
+          if (typeof curSession._onLog === 'function') {
+            curSession._onLog('warn', `切换投屏参数失败 (${reconfErr.message})，自动恢复原画质/帧率...`);
+          }
+          curSession.quality = prevQuality;
+          curSession.targetFps = prevFps;
+          curSession.audioOutput = prevAudioOutput;
+          this._broadcastJson(curSession, {
+            type: 'stream_reset',
+            slot: effectiveSlot,
+            source: 'adb',
+            quality: curSession.quality,
+            fps: curSession.targetFps,
+            audioOutput: curSession.audioOutput,
+            deviceName: curSession.deviceName,
+            width: curSession.width,
+            height: curSession.height,
+            codec: curSession.codec,
+          });
+          let rollbackOk = true;
+          await curSession.adbSession.reconfigure({
+            adbMaxSize: prevPreset.adbMaxSize,
+            adbBitRate: prevPreset.adbBitRate,
+            fps: prevFps,
+            audioOutput: prevAudioOutput,
+          }).catch((rbErr) => {
+            rollbackOk = false;
+            if (typeof curSession._onLog === 'function') {
+              curSession._onLog('error', `恢复原投屏参数失败 (${rbErr && rbErr.message ? rbErr.message : rbErr})，请重新开启投屏`);
+            }
+          });
+          if (!rollbackOk) {
+            this._broadcastJson(curSession, {
+              type: 'notice',
+              level: 'error',
+              message: '投屏重连失败，请重新开启投屏',
+            });
+            curSession.running = false;
+            this.sessions.delete(effectiveSlot);
+            try {
+              if (typeof curSession.adbSession.stop === 'function') curSession.adbSession.stop();
+            } catch (_) {}
+            for (const sock of curSession.viewers) {
+              try {
+                if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+              } catch (_) {}
+            }
+            curSession.viewers.clear();
+            if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
+            throw reconfErr;
+          }
+          this._broadcastJson(curSession, {
+            type: 'notice',
+            level: 'warn',
+            message: '当前设备暂不支持所选画质/帧率，已自动恢复原设置',
+          });
+        }
+        this._broadcastJson(curSession, {
+          type: 'meta',
+          slot: effectiveSlot,
+          source: 'adb',
+          quality: curSession.quality,
+          fps: curSession.targetFps,
+          screenOff: Boolean(curSession.screenOff),
+          screenOffMode: curSession.screenOffMode || '',
+          audioOutput: curSession.audioOutput,
+          deviceName: curSession.deviceName,
+          width: curSession.width,
+          height: curSession.height,
+          codec: curSession.codec,
+        });
+        if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
+        return this.getStatus();
+      }
+
+      if (
+        nextFps === curSession.targetFps &&
+        nextQuality !== 3 &&
+        curSession.quality !== 3 &&
+        curSession.controlWs &&
+        curSession.controlWs.readyState === 1
+      ) {
+        curSession.quality = nextQuality;
+        curSession.controlWs.send(
+          `RESOLUTION_SETTINGS:${JSON.stringify({ pixels: preset.imageQuality, sessionId: curSession.sessionId || 0 })}`
+        );
+        if (typeof curSession._onLog === 'function') {
+          curSession._onLog('info', `已切换投屏画质 (${effectiveSlot}): ${preset.label}`);
+        }
+        this._broadcastJson(curSession, {
+          type: 'stream_reset',
+          slot: effectiveSlot,
+          source: curSession.source,
+          quality: curSession.quality,
+          fps: curSession.targetFps,
+          audioOutput: curSession.audioOutput || 'phone',
+          deviceName: curSession.deviceName,
+          width: curSession.width,
+          height: curSession.height,
+          codec: curSession.codec,
+        });
+        this._broadcastJson(curSession, {
+          type: 'meta',
+          slot: effectiveSlot,
+          source: curSession.source,
+          quality: curSession.quality,
+          fps: curSession.targetFps,
+          deviceName: curSession.deviceName,
+          width: curSession.width,
+          height: curSession.height,
+          codec: curSession.codec,
+        });
+        if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
+        return this.getStatus();
+      }
+
+      const viewersCopy = Array.from(curSession.viewers);
+      this._broadcastJson(curSession, {
+        type: 'stream_reset',
+        slot: effectiveSlot,
+        source: '10381',
+        quality: nextQuality,
         fps: nextFps,
         audioOutput: nextAudioOutput,
+        deviceName: curSession.deviceName,
+        width: curSession.width,
+        height: curSession.height,
+        codec: curSession.codec,
       });
-      this._broadcastJson(session, {
-        type: 'meta',
-        slot: effectiveSlot,
-        source: 'adb',
-        quality: session.quality,
-        fps: session.targetFps,
-        screenOff: Boolean(session.screenOff),
-        screenOffMode: session.screenOffMode || '',
-        audioOutput: session.audioOutput,
-        deviceName: session.deviceName,
-        width: session.width,
-        height: session.height,
-        codec: session.codec,
-      });
-      if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
-      return this.getStatus();
-    }
-
-    if (
-      nextFps === session.targetFps &&
-      nextQuality !== 3 &&
-      session.quality !== 3 &&
-      session.controlWs &&
-      session.controlWs.readyState === 1
-    ) {
-      session.quality = nextQuality;
-      session.controlWs.send(
-        `RESOLUTION_SETTINGS:${JSON.stringify({ pixels: preset.imageQuality, sessionId: session.sessionId || 0 })}`
-      );
-      if (typeof session._onLog === 'function') {
-        session._onLog('info', `已切换投屏画质 (${effectiveSlot}): ${preset.label}`);
+      curSession.viewers.clear();
+      if (!this.pendingViewers.has(effectiveSlot)) {
+        this.pendingViewers.set(effectiveSlot, new Set());
       }
-      this._broadcastJson(session, {
-        type: 'meta',
+      const pendingSet = this.pendingViewers.get(effectiveSlot);
+      for (const sock of viewersCopy) {
+        if (!sock.destroyed) pendingSet.add(sock);
+      }
+
+      const savedConnector = curSession.connector;
+      const savedAdbMgr = curSession.adbManager;
+      const savedAdbSerial = curSession.adbSerial;
+      const savedScreenOff = Boolean(curSession.screenOff);
+      const savedAudioOutput = nextAudioOutput;
+      const savedOnLog = curSession._onLog || (() => {});
+      const savedOnStateChange = this._onStateChange || (() => {});
+
+      curSession.running = false;
+      this.sessions.delete(effectiveSlot);
+      if (curSession.videoWs && curSession.videoWs.readyState < 2) {
+        try {
+          curSession.videoWs.close(1000, 'reconfigure');
+        } catch (_) {}
+      }
+      if (curSession.controlWs && curSession.controlWs.readyState < 2) {
+        try {
+          curSession.controlWs.close(1000, 'reconfigure');
+        } catch (_) {}
+      }
+
+      savedOnLog('info', `正在重配置投屏参数 (${effectiveSlot}): ${preset.label}, ${nextFps}FPS`);
+      return this.start(savedConnector, {
         slot: effectiveSlot,
-        source: session.source,
-        quality: session.quality,
-        fps: session.targetFps,
-        deviceName: session.deviceName,
-        width: session.width,
-        height: session.height,
-        codec: session.codec,
+        quality: nextQuality,
+        fps: nextFps,
+        screenOff: savedScreenOff,
+        audioOutput: savedAudioOutput,
+        adbManager: savedAdbMgr,
+        adbSerial: savedAdbSerial,
+        onLog: savedOnLog,
+        onStateChange: savedOnStateChange,
       });
-      if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
-      return this.getStatus();
-    }
+    };
 
-    const viewersCopy = Array.from(session.viewers);
-    session.viewers.clear();
-    if (!this.pendingViewers.has(effectiveSlot)) {
-      this.pendingViewers.set(effectiveSlot, new Set());
-    }
-    const pendingSet = this.pendingViewers.get(effectiveSlot);
-    for (const sock of viewersCopy) {
-      if (!sock.destroyed) pendingSet.add(sock);
-    }
-
-    const savedConnector = session.connector;
-    const savedAdbMgr = session.adbManager;
-    const savedAdbSerial = session.adbSerial;
-    const savedScreenOff = Boolean(session.screenOff);
-    const savedOnLog = session._onLog || (() => {});
-    const savedOnStateChange = this._onStateChange || (() => {});
-
-    session.running = false;
-    this.sessions.delete(effectiveSlot);
-    if (session.videoWs && session.videoWs.readyState < 2) {
-      try {
-        session.videoWs.close(1000, 'reconfigure');
-      } catch (_) {}
-    }
-    if (session.controlWs && session.controlWs.readyState < 2) {
-      try {
-        session.controlWs.close(1000, 'reconfigure');
-      } catch (_) {}
-    }
-
-    savedOnLog('info', `正在重配置投屏参数 (${effectiveSlot}): ${preset.label}, ${nextFps}FPS`);
-    return this.start(savedConnector, {
-      slot: effectiveSlot,
-      quality: nextQuality,
-      fps: nextFps,
-      screenOff: savedScreenOff,
-      adbManager: savedAdbMgr,
-      adbSerial: savedAdbSerial,
-      onLog: savedOnLog,
-      onStateChange: savedOnStateChange,
-    });
+    const nextChain = (session._reconfChain || Promise.resolve()).catch(() => {}).then(runReconfigure);
+    session._reconfChain = nextChain;
+    return nextChain;
   }
 
   async setScreenOff(slot, enabled) {
@@ -1158,6 +1315,10 @@ class WebMirrorManager {
       .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
       .digest('base64');
 
+    if (typeof socket.setNoDelay === 'function') {
+      socket.setNoDelay(true);
+    }
+
     socket.write(
       [
         'HTTP/1.1 101 Switching Protocols',
@@ -1180,6 +1341,9 @@ class WebMirrorManager {
               type: 'meta',
               slot: effectiveSlot,
               source: session.source || '10381',
+              isAdbOnly: Boolean(session.isAdbOnly),
+              brand: session.brand || '',
+              brandLabel: session.brandLabel || '',
               quality: session.quality,
               fps: session.targetFps,
               screenOff: Boolean(session.screenOff),
@@ -1206,7 +1370,11 @@ class WebMirrorManager {
           )
         );
       }
-      if (session.lastKeyFrame) {
+      if (session.gopComplete && Array.isArray(session.gopFrames) && session.gopFrames.length > 0) {
+        for (const pkt of session.gopFrames) {
+          socket.write(buildWsServerFrame(0x2, pkt));
+        }
+      } else if (session.lastKeyFrame) {
         socket.write(buildWsServerFrame(0x2, session.lastKeyFrame));
       }
     } else {
@@ -1262,6 +1430,19 @@ class WebMirrorManager {
               }
               return;
             }
+            if (cmd && cmd.type === 'request_keyframe') {
+              const s = this.sessions.get(effectiveSlot);
+              if (s && s.running && !(s.adbSession && s.adbSession._reconfiguring)) {
+                const now = Date.now();
+                if (now - (s._lastKeyFrameReqAt || 0) >= 2500) {
+                  s._lastKeyFrameReqAt = now;
+                  if (s.source === 'adb' && s.adbSession && typeof s.adbSession.requestKeyFrame === 'function') {
+                    s.adbSession.requestKeyFrame();
+                  }
+                }
+              }
+              return;
+            }
             if (cmd && cmd.type === 'reconfigure') {
               this.reconfigure(effectiveSlot, {
                 quality: cmd.quality,
@@ -1271,6 +1452,13 @@ class WebMirrorManager {
                 const s = this.sessions.get(effectiveSlot);
                 if (s && typeof s._onLog === 'function') {
                   s._onLog('warn', `切换投屏参数失败 (${effectiveSlot}): ${err.message}`);
+                }
+                if (s) {
+                  this._broadcastJson(s, {
+                    type: 'notice',
+                    level: 'error',
+                    message: `切换投屏参数失败：${err.message}`,
+                  });
                 }
               });
               return;
@@ -1348,32 +1536,51 @@ class WebMirrorManager {
     this._broadcastJson(session, { type: 'bg_cast', ...bgCast });
 
     // Update active child sub-window titles if device reports upperAppName changes
-    if (bgCast.subSessionInfoMap) {
-      for (const [, sub] of this.sessions.entries()) {
-        if (!sub || !sub.running || !sub.isSubWindow || sub.parentSlot !== session.slot) continue;
-        const subMeta = bgCast.subSessionInfoMap[String(sub.sessionId)] || bgCast.subSessionInfoMap[sub.winId];
-        if (subMeta && typeof subMeta === 'object' && subMeta.upperAppName) {
-          const nextName = String(subMeta.upperAppName).trim();
-          if (nextName && nextName !== sub.deviceName) {
-            sub.deviceName = nextName;
-            sub.appName = nextName;
-            if (subMeta.upperAppPackageName) sub.appPackageName = String(subMeta.upperAppPackageName);
-            this._broadcastJson(sub, {
-              type: 'meta',
-              slot: sub.slot,
-              source: sub.source,
-              quality: sub.quality,
-              fps: sub.targetFps,
-              deviceName: sub.deviceName,
-              width: sub.width,
-              height: sub.height,
-              codec: sub.codec,
-              isSubWindow: true,
-              parentSlot: sub.parentSlot,
-              appPackageName: sub.appPackageName,
-              appName: sub.appName,
-            });
-          }
+    // or auto-close child sub-window if its sessionId disappeared from subSessionIds
+    const activeSubIds = new Set((bgCast.subSessionIds || []).map((x) => Number(x)).filter((x) => x > 0));
+    for (const [subSlot, sub] of this.sessions.entries()) {
+      if (!sub || !sub.running || !sub.isSubWindow || sub.parentSlot !== session.slot) continue;
+      if (sub.source === '10381' && sub.sessionId > 0 && bgCast.subSessionIds && !activeSubIds.has(sub.sessionId)) {
+        sub.running = false;
+        this.sessions.delete(subSlot);
+        if (sub.videoWs) {
+          try { sub.videoWs.close(); } catch (_) {}
+        }
+        this._broadcastJson(sub, { type: 'subwindow_closed', slot: subSlot, reason: 'app-closed' });
+        for (const sock of sub.viewers) {
+          try {
+            if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+          } catch (_) {}
+        }
+        sub.viewers.clear();
+        if (typeof sub._onSubWindowClosed === 'function') {
+          try { sub._onSubWindowClosed(subSlot, 'app-closed'); } catch (_) {}
+        }
+        continue;
+      }
+      if (!bgCast.subSessionInfoMap) continue;
+      const subMeta = bgCast.subSessionInfoMap[String(sub.sessionId)] || bgCast.subSessionInfoMap[sub.winId];
+      if (subMeta && typeof subMeta === 'object' && subMeta.upperAppName) {
+        const nextName = String(subMeta.upperAppName).trim();
+        if (nextName && nextName !== sub.deviceName) {
+          sub.deviceName = nextName;
+          sub.appName = nextName;
+          if (subMeta.upperAppPackageName) sub.appPackageName = String(subMeta.upperAppPackageName);
+          this._broadcastJson(sub, {
+            type: 'meta',
+            slot: sub.slot,
+            source: sub.source,
+            quality: sub.quality,
+            fps: sub.targetFps,
+            deviceName: sub.deviceName,
+            width: sub.width,
+            height: sub.height,
+            codec: sub.codec,
+            isSubWindow: true,
+            parentSlot: sub.parentSlot,
+            appPackageName: sub.appPackageName,
+            appName: sub.appName,
+          });
         }
       }
     }
@@ -1586,6 +1793,17 @@ class WebMirrorManager {
       foreground = { packageName: bgCast.appPackageName, name: bgCast.appName || bgCast.appPackageName };
     }
 
+    const openSubWindows = [];
+    for (const s of this.sessions.values()) {
+      if (s && s.running && s.isSubWindow && s.parentSlot === parentSlot && s.appPackageName) {
+        openSubWindows.push({
+          slot: s.slot,
+          packageName: s.appPackageName,
+          appName: s.appName || s.deviceName || s.appPackageName,
+        });
+      }
+    }
+
     return {
       source,
       slot: parentSlot,
@@ -1593,6 +1811,7 @@ class WebMirrorManager {
       foreground,
       bgCast,
       apps,
+      openSubWindows,
     };
   }
 
@@ -1604,6 +1823,7 @@ class WebMirrorManager {
       adbManager = null,
       onLog = () => {},
       onStateChange = () => {},
+      onSubWindowClosed = null,
     } = {}
   ) {
     const cleanParent = String(parentSlot || '').trim() || 'phone';
@@ -1631,6 +1851,20 @@ class WebMirrorManager {
       }
       if (!targetPkg) {
         throw new Error('未检测到当前前台应用，请在下拉列表中选择要打开的应用');
+      }
+      for (const s of this.sessions.values()) {
+        if (s && s.running && s.isSubWindow && s.parentSlot === cleanParent && s.appPackageName === targetPkg) {
+          return {
+            ok: true,
+            reused: true,
+            slot: s.slot,
+            parentSlot: cleanParent,
+            source: s.source || 'adb',
+            packageName: s.appPackageName,
+            appName: s.appName || s.deviceName || targetPkg,
+            winId: s.winId,
+          };
+        }
       }
       let targetName = String(appName || '').trim();
       if (!targetName) {
@@ -1665,11 +1899,15 @@ class WebMirrorManager {
         sps: null,
         pps: null,
         lastKeyFrame: null,
+        gopFrames: [],
+        gopBytes: 0,
+        gopComplete: false,
         frameCount: 0,
         fps: 0,
         _fpsCounter: 0,
         _fpsLastAt: Date.now(),
         _onLog: logFn,
+        _onSubWindowClosed: typeof onSubWindowClosed === 'function' ? onSubWindowClosed : null,
         videoWs: null,
         controlWs: null,
         ownsControlWs: false,
@@ -1721,14 +1959,15 @@ class WebMirrorManager {
         },
         onFrame: (frame) => {
           if (!subSession.running) return;
-          const { annexB, nalus, sps, pps, hasIdr } = frame;
-          this._pushVideoPayload(subSession, annexB, nalus, sps, pps, hasIdr);
+          const { annexB, nalus, sps, pps, isKey } = frame;
+          this._pushVideoPayload(subSession, annexB, nalus, sps, pps, isKey);
         },
         onLog: logFn,
         onExit: (reason) => {
           if (!subSession.running) return;
           subSession.running = false;
           this.sessions.delete(subSlot);
+          this._broadcastJson(subSession, { type: 'subwindow_closed', slot: subSlot, reason });
           for (const sock of subSession.viewers) {
             try {
               if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
@@ -1736,6 +1975,9 @@ class WebMirrorManager {
           }
           subSession.viewers.clear();
           logFn('info', `应用子窗口已关闭 (${subSlot}): ${reason}`);
+          if (typeof subSession._onSubWindowClosed === 'function') {
+            try { subSession._onSubWindowClosed(subSlot, reason); } catch (_) {}
+          }
           stateFn(this.getStatus());
         },
       });
@@ -1750,6 +1992,20 @@ class WebMirrorManager {
     const targetName = String(appName || (parent.bgCast && parent.bgCast.appName) || targetPkg).trim();
     if (!targetPkg) {
       throw new Error('请先在手机主屏打开要分窗的应用，再点击「新建窗口打开」');
+    }
+    for (const s of this.sessions.values()) {
+      if (s && s.running && s.isSubWindow && s.parentSlot === cleanParent && s.appPackageName === targetPkg) {
+        return {
+          ok: true,
+          reused: true,
+          slot: s.slot,
+          parentSlot: cleanParent,
+          source: s.source || '10381',
+          packageName: s.appPackageName,
+          appName: s.appName || s.deviceName || targetPkg,
+          winId: s.winId,
+        };
+      }
     }
     if (!parent.connector || parent.connector.status !== 'connected') {
       throw new Error('设备控制连接已断开，无法新建应用窗口');
@@ -1799,6 +2055,7 @@ class WebMirrorManager {
       _fpsCounter: 0,
       _fpsLastAt: Date.now(),
       _onLog: logFn,
+      _onSubWindowClosed: typeof onSubWindowClosed === 'function' ? onSubWindowClosed : null,
       videoWs: subVideoWs,
       controlWs: parent.controlWs,
       ownsControlWs: false, // Shared with parent — NEVER close parent controlWs on sub-window close
@@ -1851,6 +2108,7 @@ class WebMirrorManager {
       if (!subSession.running) return;
       subSession.running = false;
       this.sessions.delete(subSlot);
+      this._broadcastJson(subSession, { type: 'subwindow_closed', slot: subSlot, reason: reasonText });
       for (const sock of subSession.viewers) {
         try {
           if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
@@ -1858,6 +2116,9 @@ class WebMirrorManager {
       }
       subSession.viewers.clear();
       logFn('info', `10381 应用子窗口已结束 (${subSlot}${reasonText ? `: ${reasonText}` : ''})`);
+      if (typeof subSession._onSubWindowClosed === 'function') {
+        try { subSession._onSubWindowClosed(subSlot, reasonText); } catch (_) {}
+      }
       stateFn(this.getStatus());
     };
     subVideoWs.once('close', ({ code, reason }) => cleanupSub(`code=${code}${reason ? `, ${reason}` : ''}`));
@@ -1949,6 +2210,10 @@ class WebMirrorManager {
       return {
         running: Boolean(sess && sess.running),
         source: sess ? sess.source || '10381' : '10381',
+        isAdbOnly: Boolean(sess && sess.isAdbOnly),
+        brand: sess ? sess.brand || '' : '',
+        brandLabel: sess ? sess.brandLabel || '' : '',
+        adbSerial: sess ? sess.adbSerial || '' : '',
         quality: sess ? sess.quality : 2,
         targetFps: sess ? sess.targetFps : 60,
         screenOff: Boolean(sess && sess.screenOff),

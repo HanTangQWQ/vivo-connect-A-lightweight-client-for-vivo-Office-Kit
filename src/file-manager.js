@@ -6,6 +6,7 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
+const { createZipBuffer } = require('./note-export');
 
 function buildTarHeader(entryName, sizeBytes, mtimeMs = Date.now()) {
   const safeName = String(entryName || 'file.bin').replace(/^\/+/, '');
@@ -25,7 +26,17 @@ function buildTarHeader(entryName, sizeBytes, mtimeMs = Date.now()) {
   writeOctal(100, 8, 0o644);
   writeOctal(108, 8, 0);
   writeOctal(116, 8, 0);
-  writeOctal(124, 12, Math.max(0, Number(sizeBytes) || 0));
+  const sizeNum = Math.max(0, Math.floor(Number(sizeBytes) || 0));
+  if (sizeNum <= 0o77777777777) {
+    writeOctal(124, 12, sizeNum);
+  } else {
+    header[124] = 0x80;
+    let val = BigInt(sizeNum);
+    for (let i = 0; i < 11; i += 1) {
+      header[135 - i] = Number(val & 0xffn);
+      val >>= 8n;
+    }
+  }
   writeOctal(136, 12, Math.floor((Number(mtimeMs) || Date.now()) / 1000));
   header.fill(0x20, 148, 156); // checksum field spaces before computing
   header[156] = 0x30; // '0' regular file
@@ -62,6 +73,33 @@ function createSingleFileTar(fileName, contentBuf) {
 function guessAudioMimeType(filePath) {
   const ext = path.extname(String(filePath || '')).toLowerCase();
   if (ext === '.m4a' || ext === '.mp4') return 'audio/mp4';
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.wav') return 'audio/wav';
+  if (ext === '.aac') return 'audio/aac';
+  if (ext === '.ogg' || ext === '.opus') return 'audio/ogg';
+  if (ext === '.flac') return 'audio/flac';
+  if (ext === '.amr') return 'audio/amr';
+  return 'application/octet-stream';
+}
+
+function guessInlineMimeType(filePath) {
+  const rawPath = String(filePath || '').replace(/\\/g, '/');
+  const ext = path.extname(rawPath).toLowerCase();
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.gif') return 'image/gif';
+  if (ext === '.bmp') return 'image/bmp';
+  if (ext === '.svg') return 'image/svg+xml';
+  if (ext === '.heic' || ext === '.heif') return 'image/heic';
+  if (ext === '.dng') return 'image/x-adobe-dng';
+  if (ext === '.mp4' || ext === '.m4v') return 'video/mp4';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.mkv') return 'video/x-matroska';
+  if (ext === '.mov') return 'video/quicktime';
+  if (ext === '.3gp') return 'video/3gpp';
+  if (ext === '.avi') return 'video/x-msvideo';
+  if (ext === '.m4a') return 'audio/mp4';
   if (ext === '.mp3') return 'audio/mpeg';
   if (ext === '.wav') return 'audio/wav';
   if (ext === '.aac') return 'audio/aac';
@@ -208,21 +246,27 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
   let metaType = '';
   let metaChunks = [];
   let pendingLongName = '';
+  let pendingPaxSize = null;
   let writeStream = null;
   let tempPath = '';
   let finalPath = '';
   let rawBytesWritten = 0;
   const savedFiles = [];
 
-  const parsePaxPath = (text) => {
+  const parsePaxFields = (text) => {
+    const out = { path: '', size: null };
     for (const line of String(text || '').split('\n')) {
       const sp = line.indexOf(' ');
       if (sp > 0) {
         const kv = line.slice(sp + 1);
-        if (kv.startsWith('path=')) return kv.slice(5);
+        if (kv.startsWith('path=')) out.path = kv.slice(5);
+        else if (kv.startsWith('size=')) {
+          const n = Number(kv.slice(5));
+          if (Number.isFinite(n) && n >= 0) out.size = n;
+        }
       }
     }
-    return '';
+    return out;
   };
 
   const closeCurrentStream = async (commit = true) => {
@@ -307,8 +351,21 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
           const typeFlag = String.fromCharCode(hdr[156] || 0x30);
           const rawName = hdr.toString('utf8', 0, 100).replace(/\0.*$/, '');
           const prefix = hdr.toString('utf8', 345, 500).replace(/\0.*$/, '');
-          const sizeOct = hdr.toString('ascii', 124, 136).replace(/\0.*$/, '').trim();
-          const sizeVal = parseInt(sizeOct || '0', 8) || 0;
+          let sizeVal = 0;
+          if ((hdr[124] & 0x80) !== 0) {
+            let v = 0n;
+            for (let i = 125; i < 136; i += 1) {
+              v = (v << 8n) | BigInt(hdr[i]);
+            }
+            sizeVal = Number(v);
+          } else {
+            const sizeOct = hdr.toString('ascii', 124, 136).replace(/\0.*$/, '').trim();
+            sizeVal = parseInt(sizeOct || '0', 8) || 0;
+          }
+          if (pendingPaxSize !== null) {
+            sizeVal = pendingPaxSize;
+            pendingPaxSize = null;
+          }
 
           if (typeFlag === 'L' || typeFlag === 'x' || typeFlag === 'g') {
             metaType = typeFlag;
@@ -347,8 +404,9 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
             const metaText = Buffer.concat(metaChunks).toString('utf8').replace(/\0+$/, '');
             if (metaType === 'L') pendingLongName = metaText;
             else if (metaType === 'x') {
-              const paxPath = parsePaxPath(metaText);
-              if (paxPath) pendingLongName = paxPath;
+              const pax = parsePaxFields(metaText);
+              if (pax.path) pendingLongName = pax.path;
+              if (pax.size !== null) pendingPaxSize = pax.size;
             }
             mode = padRemaining > 0 ? 'tar_pad' : 'tar_header';
           }
@@ -403,17 +461,29 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
 
 function resolvePhysicalDir(dirPath, innerRoot = '/storage/emulated/0') {
   const root = _cleanInnerRoot(innerRoot);
-  const raw = String(dirPath || '').trim();
+  const raw = String(dirPath || '').trim().replace(/\\/g, '/');
   if (!raw || raw === '/') return root;
   const cleaned = raw.replace(/\/+$/, '');
   if (!cleaned) return root;
-  if (cleaned === root || cleaned.startsWith(`${root}/`) || cleaned.startsWith('/storage/')) {
-    return cleaned;
+  let candidate;
+  if (cleaned === root || cleaned.startsWith(`${root}/`) || cleaned.startsWith('/storage/') || cleaned === '/sdcard' || cleaned.startsWith('/sdcard/')) {
+    candidate = cleaned;
+  } else if (cleaned.startsWith('/')) {
+    candidate = `${root}${cleaned}`;
+  } else {
+    candidate = `${root}/${cleaned}`;
   }
-  if (cleaned.startsWith('/')) {
-    return `${root}${cleaned}`;
+  const normalized = path.posix.normalize(candidate).replace(/\/+$/, '') || '/';
+  const inAllowedRoot =
+    normalized === root ||
+    normalized.startsWith(`${root}/`) ||
+    normalized.startsWith('/storage/') ||
+    normalized === '/sdcard' ||
+    normalized.startsWith('/sdcard/');
+  if (!inAllowedRoot || normalized === '/storage' || normalized === '/storage/emulated') {
+    throw new Error(`出于安全保护，仅允许访问用户存储目录: ${dirPath}`);
   }
-  return `${root}/${cleaned}`;
+  return normalized;
 }
 
 /**
@@ -430,8 +500,19 @@ class FileManagerClient {
     }
   }
 
+  _isAdbMode(connector, adbManager, adbSerial) {
+    return Boolean(connector && connector.mode === 'adb' && adbManager && (adbSerial || connector.serial));
+  }
+
+  _resolveAdbSerial(connector, adbSerial = '') {
+    return String(adbSerial || (connector && connector.serial) || '').trim();
+  }
+
   requestPermission(connector) {
     this._ensureConnected(connector);
+    if (connector.mode === 'adb') {
+      return Promise.resolve({ granted: true, source: 'adb' });
+    }
     return new Promise((resolve) => {
       let settled = false;
       const onMsg = (text) => {
@@ -483,6 +564,34 @@ class FileManagerClient {
       : (dirPath !== undefined && dirPath !== '/' && dirPath !== '' ? dirPath : preset.data);
 
     let adbFallbackError = '';
+    if (this._isAdbMode(connector, adbManager, adbSerial)) {
+      const targetSerial = this._resolveAdbSerial(connector, adbSerial);
+      if (isFileList) {
+        const physicalDir = resolvePhysicalDir(resolvedData, innerRoot);
+        if (triggerMediaScan && typeof adbManager.scanMediaPath === 'function') {
+          adbManager.scanMediaPath(targetSerial, physicalDir).catch(() => {});
+        }
+        const adbItems = await adbManager.listDirectory(targetSerial, physicalDir);
+        return {
+          raw: { source: 'adb', physicalDir, totalCount: adbItems.length },
+          items: adbItems,
+          resolvedPath: resolvedData,
+          innerRoot,
+          listSource: 'adb',
+        };
+      }
+      if (typeof adbManager.listCategoryFiles === 'function') {
+        const catItems = await adbManager.listCategoryFiles(targetSerial, type, innerRoot);
+        return {
+          raw: { source: 'adb', type, totalCount: catItems.length },
+          items: catItems,
+          resolvedPath: undefined,
+          innerRoot,
+          listSource: 'adb',
+        };
+      }
+    }
+
     if (isFileList && adbManager && adbSerial && typeof adbManager.listDirectory === 'function') {
       const physicalDir = resolvePhysicalDir(resolvedData, innerRoot);
       if (triggerMediaScan && typeof adbManager.scanMediaPath === 'function') {
@@ -552,8 +661,12 @@ class FileManagerClient {
     return result;
   }
 
-  async searchFiles(connector, keyword, pageNumber = 100) {
+  async searchFiles(connector, keyword, pageNumber = 100, { adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
+    if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.searchFiles === 'function') {
+      const items = await adbManager.searchFiles(this._resolveAdbSerial(connector, adbSerial), keyword, this._getInnerRoot(connector));
+      return { raw: { source: 'adb', totalCount: items.length }, items };
+    }
     const qs = `key=${encodeURIComponent(String(keyword || '').trim())}&type=0&pageNumber=${pageNumber}&pageIndex=0&sortCondition=5`;
     const res = await connector.probeEndpoint(`/pc_file_manager/global_search?${qs}`, 'GET', {}, { timeout: 15000 });
     return {
@@ -562,16 +675,30 @@ class FileManagerClient {
     };
   }
 
-  async createDirectory(connector, dirPath) {
+  async createDirectory(connector, dirPath, { adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
     const targetPath = resolvePhysicalDir(dirPath, this._getInnerRoot(connector));
+    if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.mkdir === 'function') {
+      return adbManager.mkdir(this._resolveAdbSerial(connector, adbSerial), targetPath);
+    }
     const qs = `path=${encodeURIComponent(targetPath)}`;
     const res = await connector.probeEndpoint(`/pc_file_manager/create_directory?${qs}`, 'GET');
     return res.data;
   }
 
-  async renameFile(connector, oldPath, newName) {
+  async renameFile(connector, oldPath, newName, { adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
+    if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.renamePath === 'function') {
+      const safeOld = resolvePhysicalDir(oldPath, this._getInnerRoot(connector));
+      const cleanNewName = path.posix.basename(String(newName || '').trim());
+      if (!cleanNewName) throw new Error('请输入有效的新名称');
+      const newFullPath = path.posix.join(path.posix.dirname(safeOld), cleanNewName);
+      const res = await adbManager.renamePath(this._resolveAdbSerial(connector, adbSerial), safeOld, newFullPath);
+      if (typeof adbManager.scanMediaPath === 'function') {
+        adbManager.scanMediaPath(this._resolveAdbSerial(connector, adbSerial), path.posix.dirname(safeOld)).catch(() => {});
+      }
+      return res;
+    }
     const res = await connector.probeEndpoint('/pc_file_manager/file_rename', 'POST', {
       oldPath,
       newName,
@@ -580,9 +707,18 @@ class FileManagerClient {
     return res.data;
   }
 
-  async deleteFiles(connector, paths) {
+  async deleteFiles(connector, paths, { adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
     const list = Array.isArray(paths) ? paths : [paths];
+    if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.deletePaths === 'function') {
+      const serial = this._resolveAdbSerial(connector, adbSerial);
+      const resolved = list.map((p) => resolvePhysicalDir(p, this._getInnerRoot(connector)));
+      const res = await adbManager.deletePaths(serial, resolved);
+      if (typeof adbManager.scanMediaPath === 'function' && resolved[0]) {
+        adbManager.scanMediaPath(serial, path.posix.dirname(resolved[0])).catch(() => {});
+      }
+      return res;
+    }
     const res = await connector.probeEndpoint('/pc_file_manager/delete_info', 'POST', {
       list,
       bucketId: [],
@@ -590,8 +726,173 @@ class FileManagerClient {
     return res.data;
   }
 
-  streamDownload(connector, filePath, res, { inline = false, rangeHeader = '' } = {}) {
+  async streamDownload(connector, filePath, res, { inline = false, rangeHeader = '', adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
+    if (this._isAdbMode(connector, adbManager, adbSerial)) {
+      const serial = this._resolveAdbSerial(connector, adbSerial);
+      const remotePath = resolvePhysicalDir(filePath, this._getInnerRoot(connector));
+      const fileName = path.basename(String(remotePath || 'download.bin'));
+      const stat = typeof adbManager.statPath === 'function'
+        ? await adbManager.statPath(serial, remotePath)
+        : { exists: true, isDirectory: false, size: 0 };
+      if (!stat.exists || stat.isDirectory) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: '文件不存在或为目录' }));
+        return;
+      }
+      const total = stat.size || 0;
+      const contentType = inline ? guessInlineMimeType(remotePath) : 'application/octet-stream';
+      const disp = `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+      const cacheHdr = inline ? { 'Cache-Control': 'private, max-age=120' } : {};
+
+      if (rangeHeader && rangeHeader.startsWith('bytes=') && total > 0) {
+        const spec = rangeHeader.slice(6).split(',')[0].trim();
+        const parts = spec.split('-');
+        const start = parts[0] === '' ? Math.max(0, total - Number(parts[1] || 0)) : Number(parts[0]);
+        let end = parts[1] === '' ? total - 1 : Number(parts[1]);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+          res.end();
+          return;
+        }
+        end = Math.min(end, total - 1);
+        const wantLen = end - start + 1;
+
+        if (typeof adbManager.spawnFileRangeStream === 'function') {
+          const fastOk = await new Promise((resolveFast) => {
+            let child = null;
+            let skipLeft = 0;
+            let remaining = wantLen;
+            let headerSent = false;
+            let settled = false;
+            const finish = (ok) => {
+              if (settled) return;
+              settled = true;
+              resolveFast(ok);
+            };
+            const killChild = () => {
+              try { if (child) child.kill(); } catch (_) {}
+            };
+            try {
+              const rsInfo = adbManager.spawnFileRangeStream(serial, remotePath, start, wantLen);
+              child = rsInfo.child;
+              skipLeft = rsInfo.offsetInFirst;
+            } catch (_) {
+              finish(false);
+              return;
+            }
+            const onClose = () => {
+              killChild();
+              finish(true);
+            };
+            res.on('close', onClose);
+            child.stdout.on('data', (chunk) => {
+              if (remaining <= 0) {
+                killChild();
+                return;
+              }
+              let buf = chunk;
+              if (skipLeft > 0) {
+                if (buf.length <= skipLeft) {
+                  skipLeft -= buf.length;
+                  return;
+                }
+                buf = buf.subarray(skipLeft);
+                skipLeft = 0;
+              }
+              if (!buf.length) return;
+              if (buf.length > remaining) buf = buf.subarray(0, remaining);
+              if (!headerSent) {
+                headerSent = true;
+                res.writeHead(206, {
+                  'Content-Type': contentType,
+                  'Content-Disposition': disp,
+                  'Accept-Ranges': 'bytes',
+                  'Content-Range': `bytes ${start}-${end}/${total}`,
+                  'Content-Length': wantLen,
+                  ...cacheHdr,
+                });
+              }
+              res.write(buf);
+              remaining -= buf.length;
+              if (remaining <= 0) {
+                res.removeListener('close', onClose);
+                res.end();
+                killChild();
+                finish(true);
+              }
+            });
+            child.on('error', () => {
+              res.removeListener('close', onClose);
+              if (headerSent) {
+                if (!res.writableEnded) res.end();
+                finish(true);
+              } else {
+                finish(false);
+              }
+            });
+            child.on('close', () => {
+              res.removeListener('close', onClose);
+              if (headerSent) {
+                if (!res.writableEnded) res.end();
+                finish(true);
+              } else {
+                finish(false);
+              }
+            });
+          });
+          if (fastOk) return;
+        }
+
+        if (typeof adbManager.pullPath === 'function') {
+          const tmpFile = path.join(os.tmpdir(), `vivo-adb-dl-${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${sanitizeFileName(fileName)}`);
+          try {
+            await adbManager.pullPath(serial, remotePath, tmpFile, 120000);
+            res.writeHead(206, {
+              'Content-Type': contentType,
+              'Content-Disposition': disp,
+              'Accept-Ranges': 'bytes',
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Content-Length': wantLen,
+              ...cacheHdr,
+            });
+            const rs = fs.createReadStream(tmpFile, { start, end });
+            rs.on('close', () => fs.rmSync(tmpFile, { force: true }));
+            rs.on('error', () => fs.rmSync(tmpFile, { force: true }));
+            rs.pipe(res);
+            return;
+          } catch (err) {
+            fs.rmSync(tmpFile, { force: true });
+            if (!res.headersSent) {
+              res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+        }
+      }
+
+      const headers = {
+        'Content-Type': contentType,
+        'Content-Disposition': disp,
+        'Accept-Ranges': 'bytes',
+        ...cacheHdr,
+      };
+      if (total > 0) headers['Content-Length'] = total;
+      res.writeHead(200, headers);
+      const child = adbManager.spawnFileReadStream(serial, remotePath);
+      child.stdout.pipe(res);
+      res.on('close', () => {
+        if (!child.killed) {
+          try { child.kill(); } catch (_) {}
+        }
+      });
+      child.on('error', () => {
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      });
+      return;
+    }
     const lib = connector.scheme === 'https' ? https : http;
     const targetPath = `/download/down_files?path=${encodeURIComponent(filePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
     const headers = {
@@ -619,12 +920,13 @@ class FileManagerClient {
         upstreamCt && upstreamCt !== 'application/octet-stream'
           ? upstreamCt
           : inline
-            ? guessAudioMimeType(filePath)
+            ? guessInlineMimeType(filePath)
             : 'application/octet-stream';
       const respHeaders = {
         'Content-Type': contentType,
         'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
       };
+      if (inline) respHeaders['Cache-Control'] = 'private, max-age=120';
       if (upstreamRes.headers['content-length']) respHeaders['Content-Length'] = upstreamRes.headers['content-length'];
       if (upstreamRes.headers['content-range']) respHeaders['Content-Range'] = upstreamRes.headers['content-range'];
       if (upstreamRes.headers['accept-ranges']) respHeaders['Accept-Ranges'] = upstreamRes.headers['accept-ranges'];
@@ -648,7 +950,7 @@ class FileManagerClient {
    */
   async uploadFilesWithProgress(
     connector,
-    { files = [], targetDir = '/Download/vivo办公套件', taskId = '', onProgress = () => {} } = {}
+    { files = [], targetDir = '/Download/vivo办公套件', taskId = '', onProgress = () => {}, adbManager = null, adbSerial = '' } = {}
   ) {
     this._ensureConnected(connector);
     if (!Array.isArray(files) || files.length === 0) {
@@ -657,6 +959,92 @@ class FileManagerClient {
 
     const id = String(taskId || crypto.randomUUID().replace(/-/g, ''));
     const resolvedTargetDir = resolvePhysicalDir(targetDir, this._getInnerRoot(connector));
+
+    if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.pushFile === 'function') {
+      const serial = this._resolveAdbSerial(connector, adbSerial);
+      if (resolvedTargetDir !== this._getInnerRoot(connector) && typeof adbManager.mkdir === 'function') {
+        await adbManager.mkdir(serial, resolvedTargetDir).catch(() => {});
+      }
+      const startedAt = Date.now();
+      let totalRawBytes = 0;
+      const preparedAdb = [];
+      for (let i = 0; i < files.length; i += 1) {
+        const f = files[i] || {};
+        const safeName = sanitizeFileName(f.fileName || (f.filePath ? path.basename(f.filePath) : `file-${i + 1}.bin`));
+        let size = 0;
+        if (f.filePath) {
+          const st = await fs.promises.stat(f.filePath);
+          if (!st.isFile()) throw new Error(`暂不支持直接发送文件夹: ${safeName}`);
+          size = st.size;
+        } else {
+          const buf = Buffer.isBuffer(f.buffer) ? f.buffer : Buffer.from(f.buffer || '');
+          size = buf.length;
+        }
+        totalRawBytes += size;
+        preparedAdb.push({ index: i, fileName: safeName, filePath: f.filePath || '', buffer: f.buffer, size });
+      }
+      let sentBytes = 0;
+      onProgress({
+        id,
+        phase: 'uploading',
+        status: 'uploading',
+        fileName: preparedAdb[0].fileName,
+        fileCount: preparedAdb.length,
+        currentIndex: 0,
+        sentBytes: 0,
+        totalBytes: totalRawBytes,
+        percent: 0,
+        speedBps: 0,
+        targetDir: resolvedTargetDir,
+      });
+      for (const item of preparedAdb) {
+        const remotePath = path.posix.join(resolvedTargetDir, item.fileName);
+        let tempLocal = '';
+        try {
+          let localToPush = item.filePath;
+          if (!localToPush) {
+            tempLocal = path.join(os.tmpdir(), `vivo-adb-push-${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${item.fileName}`);
+            fs.writeFileSync(tempLocal, Buffer.isBuffer(item.buffer) ? item.buffer : Buffer.from(item.buffer || ''));
+            localToPush = tempLocal;
+          }
+          await adbManager.pushFile(serial, localToPush, remotePath);
+        } finally {
+          if (tempLocal) fs.rmSync(tempLocal, { force: true });
+        }
+        sentBytes += item.size;
+        const pct = totalRawBytes > 0 ? Math.min(99, Math.round((sentBytes / totalRawBytes) * 100)) : 99;
+        onProgress({
+          id,
+          phase: 'uploading',
+          status: 'uploading',
+          fileName: item.fileName,
+          fileCount: preparedAdb.length,
+          currentIndex: item.index,
+          sentBytes,
+          totalBytes: totalRawBytes,
+          percent: pct,
+          speedBps: Math.round((sentBytes * 1000) / Math.max(1, Date.now() - startedAt)),
+          targetDir: resolvedTargetDir,
+        });
+      }
+      if (typeof adbManager.scanMediaPath === 'function') {
+        adbManager.scanMediaPath(serial, resolvedTargetDir).catch(() => {});
+      }
+      onProgress({
+        id,
+        phase: 'done',
+        status: 'completed',
+        fileName: preparedAdb.length === 1 ? preparedAdb[0].fileName : `${preparedAdb[0].fileName} 等 ${preparedAdb.length} 个文件`,
+        fileCount: preparedAdb.length,
+        currentIndex: preparedAdb.length - 1,
+        sentBytes: totalRawBytes,
+        totalBytes: totalRawBytes,
+        percent: 100,
+        speedBps: Math.round((totalRawBytes * 1000) / Math.max(1, Date.now() - startedAt)),
+        targetDir: resolvedTargetDir,
+      });
+      return { statusCode: 200, data: { source: 'adb' }, targetDir: resolvedTargetDir, fileCount: preparedAdb.length, totalBytes: totalRawBytes };
+    }
 
     const prepared = [];
     let totalRawBytes = 0;
@@ -1046,10 +1434,293 @@ class FileManagerClient {
       throw err;
     }
   }
+
+  async _fetchSingleFileBuffer10380(connector, filePath, { maxBytes = 0, timeoutMs = 120000 } = {}) {
+    const lib = connector.scheme === 'https' ? https : http;
+    const targetPath = `/download/down_files?path=${encodeURIComponent(filePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
+    const reqOpts = {
+      hostname: connector.ip,
+      port: connector.port,
+      path: targetPath,
+      method: 'GET',
+      headers: {
+        newToken: connector.token || '',
+        'X-ES-HTTP-VERSION': '1',
+      },
+      ...(timeoutMs > 0 ? { timeout: timeoutMs } : {}),
+    };
+    if (connector.scheme === 'https') reqOpts.rejectUnauthorized = false;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      const req = lib.request(reqOpts, (upstreamRes) => {
+        if (upstreamRes.statusCode >= 400) {
+          upstreamRes.resume();
+          fail(new Error(`下载失败 (HTTP ${upstreamRes.statusCode}): ${filePath}`));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        upstreamRes.on('data', (c) => {
+          total += c.length;
+          if (maxBytes > 0 && total > maxBytes) {
+            req.destroy();
+            fail(new Error(`文件过大，超过上限 (${Math.round(maxBytes / 1024 / 1024)}MB)`));
+            return;
+          }
+          chunks.push(c);
+        });
+        upstreamRes.on('end', () => {
+          if (settled) return;
+          settled = true;
+          resolve(Buffer.concat(chunks));
+        });
+        upstreamRes.on('error', fail);
+      });
+      req.on('timeout', () => {
+        req.destroy();
+        fail(new Error(`下载超时: ${filePath}`));
+      });
+      req.on('error', fail);
+      req.end();
+    });
+  }
+
+  async fetchImageBuffer(connector, filePath, { adbManager = null, adbSerial = '', maxBytes = 25 * 1024 * 1024, timeoutMs = 15000 } = {}) {
+    this._ensureConnected(connector);
+    const remotePath = resolvePhysicalDir(filePath, this._getInnerRoot(connector));
+    if (this._isAdbMode(connector, adbManager, adbSerial)) {
+      const serial = this._resolveAdbSerial(connector, adbSerial);
+      const stat = typeof adbManager.statPath === 'function'
+        ? await adbManager.statPath(serial, remotePath)
+        : { exists: true, isDirectory: false, size: 0 };
+      if (!stat.exists || stat.isDirectory) {
+        throw new Error('图片不存在或为目录');
+      }
+      if (maxBytes > 0 && stat.size > maxBytes) {
+        throw new Error(`图片超过缩略图大小上限 (${Math.round(maxBytes / 1024 / 1024)}MB)`);
+      }
+      return new Promise((resolve, reject) => {
+        const child = adbManager.spawnFileReadStream(serial, remotePath);
+        const chunks = [];
+        let total = 0;
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          try { child.kill(); } catch (_) {}
+          reject(new Error(`读取图片超时: ${remotePath}`));
+        }, timeoutMs);
+        child.stdout.on('data', (c) => {
+          total += c.length;
+          if (maxBytes > 0 && total > maxBytes) {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              try { child.kill(); } catch (_) {}
+              reject(new Error('图片超过缩略图大小上限'));
+            }
+            return;
+          }
+          chunks.push(c);
+        });
+        child.on('error', (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.on('close', (code) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (code !== 0 && total === 0) {
+            reject(new Error(`读取图片失败 (exit ${code})`));
+            return;
+          }
+          resolve(Buffer.concat(chunks));
+        });
+      });
+    }
+    return this._fetchSingleFileBuffer10380(connector, remotePath, { maxBytes, timeoutMs });
+  }
+
+  async streamDownloadToFile(
+    connector,
+    filePath,
+    localDestPath,
+    { adbManager = null, adbSerial = '', maxBytes = 0, timeoutMs = 0 } = {}
+  ) {
+    this._ensureConnected(connector);
+    const remotePath = resolvePhysicalDir(filePath, this._getInnerRoot(connector));
+    fs.mkdirSync(path.dirname(localDestPath), { recursive: true });
+    const tmpPart = `${localDestPath}.${crypto.randomBytes(4).toString('hex')}.part`;
+    if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.pullPath === 'function') {
+      const serial = this._resolveAdbSerial(connector, adbSerial);
+      if (typeof adbManager.statPath === 'function') {
+        const stat = await adbManager.statPath(serial, remotePath);
+        if (!stat.exists) throw new Error(`文件不存在: ${remotePath}`);
+        if (!stat.isDirectory && maxBytes > 0 && stat.size > maxBytes) {
+          throw new Error(`文件超过拖出上限 (${Math.round(maxBytes / 1024 / 1024)}MB)`);
+        }
+      }
+      try {
+        await adbManager.pullPath(serial, remotePath, tmpPart, timeoutMs);
+        fs.renameSync(tmpPart, localDestPath);
+        return localDestPath;
+      } catch (err) {
+        try { fs.rmSync(tmpPart, { recursive: true, force: true }); } catch (_) {}
+        throw err;
+      }
+    }
+
+    const lib = connector.scheme === 'https' ? https : http;
+    const targetPath = `/download/down_files?path=${encodeURIComponent(remotePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
+    const reqOpts = {
+      hostname: connector.ip,
+      port: connector.port,
+      path: targetPath,
+      method: 'GET',
+      headers: {
+        newToken: connector.token || '',
+        'X-ES-HTTP-VERSION': '1',
+      },
+      ...(timeoutMs > 0 ? { timeout: timeoutMs } : {}),
+    };
+    if (connector.scheme === 'https') reqOpts.rejectUnauthorized = false;
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let ws = null;
+      const cleanupFail = (err) => {
+        if (settled) return;
+        settled = true;
+        if (ws) {
+          try { ws.destroy(); } catch (_) {}
+        }
+        try { fs.rmSync(tmpPart, { force: true }); } catch (_) {}
+        reject(err);
+      };
+      const req = lib.request(reqOpts, (upstreamRes) => {
+        if (upstreamRes.statusCode >= 400) {
+          upstreamRes.resume();
+          cleanupFail(new Error(`下载失败 (HTTP ${upstreamRes.statusCode}): ${remotePath}`));
+          return;
+        }
+        ws = fs.createWriteStream(tmpPart);
+        let total = 0;
+        upstreamRes.on('data', (c) => {
+          total += c.length;
+          if (maxBytes > 0 && total > maxBytes) {
+            req.destroy();
+            cleanupFail(new Error(`文件超过拖出上限 (${Math.round(maxBytes / 1024 / 1024)}MB)`));
+          }
+        });
+        upstreamRes.on('error', cleanupFail);
+        ws.on('error', cleanupFail);
+        ws.on('finish', () => {
+          if (settled) return;
+          try {
+            fs.renameSync(tmpPart, localDestPath);
+            settled = true;
+            resolve(localDestPath);
+          } catch (err) {
+            cleanupFail(err);
+          }
+        });
+        upstreamRes.pipe(ws);
+      });
+      req.on('timeout', () => {
+        req.destroy();
+        cleanupFail(new Error(`下载超时: ${remotePath}`));
+      });
+      req.on('error', cleanupFail);
+      req.end();
+    });
+  }
+
+  _collectLocalDirZipEntries(rootDir, zipPrefix, entriesOut) {
+    const list = fs.readdirSync(rootDir, { withFileTypes: true });
+    for (const ent of list) {
+      const full = path.join(rootDir, ent.name);
+      const rel = zipPrefix ? `${zipPrefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        this._collectLocalDirZipEntries(full, rel, entriesOut);
+      } else if (ent.isFile()) {
+        entriesOut.push({ name: rel, data: fs.readFileSync(full) });
+      }
+    }
+  }
+
+  async downloadBatchAsZip(connector, paths = [], { adbManager = null, adbSerial = '' } = {}) {
+    this._ensureConnected(connector);
+    const list = (Array.isArray(paths) ? paths : [paths]).map((p) => String(p || '').trim()).filter(Boolean);
+    if (!list.length) {
+      throw new Error('请选择要下载的文件或文件夹');
+    }
+
+    const zipEntries = [];
+    const usedNames = new Set();
+    const makeUnique = (rawName) => {
+      const clean = String(rawName || 'file.bin').replace(/^\/+/, '');
+      let candidate = clean;
+      let idx = 2;
+      while (usedNames.has(candidate.toLowerCase())) {
+        const ext = path.posix.extname(clean);
+        const stem = ext ? clean.slice(0, -ext.length) : clean;
+        candidate = `${stem} (${idx})${ext}`;
+        idx += 1;
+      }
+      usedNames.add(candidate.toLowerCase());
+      return candidate;
+    };
+
+    if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.pullPath === 'function') {
+      const serial = this._resolveAdbSerial(connector, adbSerial);
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-adb-zip-'));
+      try {
+        for (let i = 0; i < list.length; i += 1) {
+          const rawPath = list[i];
+          const remotePath = resolvePhysicalDir(rawPath, this._getInnerRoot(connector));
+          const baseName = sanitizeFileName(path.posix.basename(remotePath));
+          const itemDir = path.join(tmpRoot, String(i));
+          fs.mkdirSync(itemDir, { recursive: true });
+          const localTarget = path.join(itemDir, baseName);
+          await adbManager.pullPath(serial, remotePath, localTarget);
+          const st = fs.statSync(localTarget);
+          if (st.isDirectory()) {
+            const subEntries = [];
+            this._collectLocalDirZipEntries(localTarget, baseName, subEntries);
+            for (const ent of subEntries) {
+              zipEntries.push({ name: makeUnique(ent.name), data: ent.data });
+            }
+          } else {
+            zipEntries.push({ name: makeUnique(baseName), data: fs.readFileSync(localTarget) });
+          }
+        }
+      } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+      return createZipBuffer(zipEntries);
+    }
+
+    for (const rawPath of list) {
+      const remotePath = resolvePhysicalDir(rawPath, this._getInnerRoot(connector));
+      const baseName = sanitizeFileName(path.posix.basename(remotePath));
+      const buf = await this._fetchSingleFileBuffer10380(connector, remotePath);
+      zipEntries.push({ name: makeUnique(baseName), data: buf });
+    }
+    return createZipBuffer(zipEntries);
+  }
 }
 
 module.exports = {
   FileManagerClient,
+  buildTarHeader,
   createSingleFileTar,
   extractTarResponseStream,
   resolvePcReceiveDir,
@@ -1057,4 +1728,6 @@ module.exports = {
   normalizeFileItems,
   normalizeListPath,
   resolvePhysicalDir,
+  guessAudioMimeType,
+  guessInlineMimeType,
 };

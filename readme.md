@@ -1,3 +1,4 @@
+<img width="1314" height="952" alt="image" src="https://github.com/user-attachments/assets/f813830f-7100-4943-a70d-f0bf6f9b61bb" />
 
 # vivo 轻连（vivo-connect-v1） — v1.2.5
 

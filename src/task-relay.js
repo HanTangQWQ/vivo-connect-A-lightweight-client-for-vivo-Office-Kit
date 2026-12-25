@@ -47,6 +47,8 @@ const CALL_STATE = {
   DISCONNECTING: 10,
 };
 
+const VALID_APP_FILTER_MODES = new Set(['off', 'blacklist', 'whitelist']);
+
 const DEFAULT_RELAY_CONFIG = {
   phoneCall: true,
   verifyCode: true,
@@ -54,8 +56,121 @@ const DEFAULT_RELAY_CONFIG = {
   notify: true,
   picture: true,
   suppressNotifyWhileMirroring: true,
+  appFilterMode: 'blacklist',
+  appFilterList: [],
+  dndEnabled: false,
+  dndScheduleEnabled: false,
+  dndStart: '23:00',
+  dndEnd: '08:00',
+  dndAllowCalls: true,
+  dndAllowVerifyCode: true,
   deviceEnabled: {},
 };
+
+function normalizeTimeHHMM(val, fallback = '23:00') {
+  const s = String(val || '').trim();
+  const m = s.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return fallback;
+  }
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+function normalizeAppFilterList(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const item = String(raw || '').trim();
+    if (!item) continue;
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+function _parseHHMMToMinutes(val) {
+  const norm = normalizeTimeHHMM(val, '');
+  if (!norm) return -1;
+  const [h, m] = norm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+function isWithinDndSchedule(startHHMM, endHHMM, nowDate = new Date()) {
+  const start = _parseHHMMToMinutes(startHHMM);
+  const end = _parseHHMMToMinutes(endHHMM);
+  if (start < 0 || end < 0) return false;
+  if (start === end) return true;
+  const d = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const cur = d.getHours() * 60 + d.getMinutes();
+  if (start < end) {
+    return cur >= start && cur < end;
+  }
+  return cur >= start || cur < end;
+}
+
+function isDndActiveNow(config = {}, nowDate = new Date()) {
+  if (!config || !config.dndEnabled) return false;
+  if (!config.dndScheduleEnabled) return true;
+  return isWithinDndSchedule(config.dndStart || '23:00', config.dndEnd || '08:00', nowDate);
+}
+
+function matchesAppFilterRule(rule, { packageName = '', appName = '' } = {}) {
+  const r = String(rule || '').trim().toLowerCase();
+  if (!r) return false;
+  const pkg = String(packageName || '').trim().toLowerCase();
+  const app = String(appName || '').trim().toLowerCase();
+  if (r.includes('.')) {
+    return Boolean(pkg && (pkg === r || pkg.startsWith(`${r}.`)));
+  }
+  return Boolean((app && (app === r || app.includes(r))) || (pkg && pkg.includes(r)));
+}
+
+function evaluateRelaySuppression(config = {}, { type = '', packageName = '', appName = '', nowDate = new Date() } = {}) {
+  const cfg = { ...DEFAULT_RELAY_CONFIG, ...(config || {}) };
+  if (isDndActiveNow(cfg, nowDate)) {
+    const allowCall = type === 'call' && cfg.dndAllowCalls !== false;
+    const allowVerify = type === 'verify-code' && cfg.dndAllowVerifyCode !== false;
+    if (!allowCall && !allowVerify) {
+      return { suppressed: true, reason: 'dnd', detail: '当前处于勿扰模式，已拦截接力弹窗' };
+    }
+  }
+  if (type === 'notification') {
+    const mode = VALID_APP_FILTER_MODES.has(cfg.appFilterMode) ? cfg.appFilterMode : 'blacklist';
+    const list = normalizeAppFilterList(cfg.appFilterList);
+    if (mode === 'blacklist' && list.length > 0) {
+      if (list.some((rule) => matchesAppFilterRule(rule, { packageName, appName }))) {
+        return {
+          suppressed: true,
+          reason: 'app-filter-blacklist',
+          detail: `应用「${appName || packageName}」在黑名单中，已过滤`,
+        };
+      }
+    } else if (mode === 'whitelist') {
+      if (list.length === 0) {
+        return {
+          suppressed: true,
+          reason: 'app-filter-whitelist',
+          detail: '白名单为空，已拦截非白名单应用通知',
+        };
+      }
+      if (!list.some((rule) => matchesAppFilterRule(rule, { packageName, appName }))) {
+        return {
+          suppressed: true,
+          reason: 'app-filter-whitelist',
+          detail: `应用「${appName || packageName}」不在白名单中，已过滤`,
+        };
+      }
+    }
+  }
+  return { suppressed: false, reason: '', detail: '' };
+}
 
 function callStateLabel(state) {
   switch (Number(state)) {
@@ -238,21 +353,37 @@ class TaskRelayManager extends EventEmitter {
     this._recentPicKeys = new Map(); // `${slot}:${path}` -> ts
     this._recentNotifMerges = new Map(); // mergeKey -> { id, ts }
     this._recentSmsMerges = new Map(); // smsCode -> { id, ts }
+    this._seenApps = new Map(); // key -> { packageName, appName, lastSeenAt }
     this.lastVerifiedCode = '';
     this.lastVerifiedSign = '';
     this.lastVerifiedAt = 0;
   }
 
   _loadConfig() {
-    const base = { ...DEFAULT_RELAY_CONFIG, deviceEnabled: {} };
+    const base = {
+      ...DEFAULT_RELAY_CONFIG,
+      appFilterList: [],
+      deviceEnabled: {},
+    };
     if (!this.configPath) return base;
     try {
       if (fs.existsSync(this.configPath)) {
         const parsed = JSON.parse(fs.readFileSync(this.configPath, 'utf8'));
         if (parsed && typeof parsed === 'object') {
-          for (const k of Object.keys(DEFAULT_RELAY_CONFIG)) {
-            if (k === 'deviceEnabled') continue;
+          for (const k of ['phoneCall', 'verifyCode', 'verifyCodeAutoCopy', 'notify', 'picture', 'suppressNotifyWhileMirroring', 'dndEnabled', 'dndScheduleEnabled', 'dndAllowCalls', 'dndAllowVerifyCode']) {
             if (typeof parsed[k] === 'boolean') base[k] = parsed[k];
+          }
+          if (typeof parsed.appFilterMode === 'string' && VALID_APP_FILTER_MODES.has(parsed.appFilterMode)) {
+            base.appFilterMode = parsed.appFilterMode;
+          }
+          if (Array.isArray(parsed.appFilterList)) {
+            base.appFilterList = normalizeAppFilterList(parsed.appFilterList);
+          }
+          if (parsed.dndStart !== undefined) {
+            base.dndStart = normalizeTimeHHMM(parsed.dndStart, DEFAULT_RELAY_CONFIG.dndStart);
+          }
+          if (parsed.dndEnd !== undefined) {
+            base.dndEnd = normalizeTimeHHMM(parsed.dndEnd, DEFAULT_RELAY_CONFIG.dndEnd);
           }
           if (parsed.deviceEnabled && typeof parsed.deviceEnabled === 'object') {
             for (const [slot, val] of Object.entries(parsed.deviceEnabled)) {
@@ -326,9 +457,38 @@ class TaskRelayManager extends EventEmitter {
     return status;
   }
 
+  _recordSeenApp(packageName = '', appName = '') {
+    const pkg = String(packageName || '').trim();
+    const app = String(appName || '').trim();
+    if (!pkg && !app) return;
+    const key = (pkg || app).toLowerCase();
+    const now = Date.now();
+    const prev = this._seenApps.get(key);
+    this._seenApps.delete(key);
+    this._seenApps.set(key, {
+      packageName: pkg || (prev && prev.packageName) || '',
+      appName: app || (prev && prev.appName) || pkg,
+      lastSeenAt: now,
+    });
+    while (this._seenApps.size > 40) {
+      const oldest = this._seenApps.keys().next().value;
+      if (oldest === undefined) break;
+      this._seenApps.delete(oldest);
+    }
+  }
+
+  getSeenApps() {
+    return Array.from(this._seenApps.values()).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+  }
+
+  isDndActive(nowDate = new Date()) {
+    return isDndActiveNow(this.config, nowDate);
+  }
+
   getConfig() {
     return {
       ...this.config,
+      appFilterList: Array.isArray(this.config.appFilterList) ? [...this.config.appFilterList] : [],
       deviceEnabled: { ...(this.config.deviceEnabled || {}) },
     };
   }
@@ -364,14 +524,48 @@ class TaskRelayManager extends EventEmitter {
 
   updateConfig(patch = {}) {
     let changed = false;
-    for (const k of Object.keys(DEFAULT_RELAY_CONFIG)) {
-      if (k === 'deviceEnabled') continue;
+    let shouldPushDeviceConfig = false;
+    const boolKeys = ['phoneCall', 'verifyCode', 'verifyCodeAutoCopy', 'notify', 'picture', 'suppressNotifyWhileMirroring', 'dndEnabled', 'dndScheduleEnabled', 'dndAllowCalls', 'dndAllowVerifyCode'];
+    const pcConfigBoolKeys = new Set(['phoneCall', 'verifyCode', 'notify', 'picture']);
+
+    for (const k of boolKeys) {
       if (Object.prototype.hasOwnProperty.call(patch, k)) {
         const next = Boolean(patch[k]);
         if (this.config[k] !== next) {
           this.config[k] = next;
           changed = true;
+          if (pcConfigBoolKeys.has(k)) shouldPushDeviceConfig = true;
         }
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'appFilterMode')) {
+      const mode = String(patch.appFilterMode || '').trim();
+      if (VALID_APP_FILTER_MODES.has(mode) && this.config.appFilterMode !== mode) {
+        this.config.appFilterMode = mode;
+        changed = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'appFilterList')) {
+      const nextList = normalizeAppFilterList(patch.appFilterList);
+      const prevSig = JSON.stringify(this.config.appFilterList || []);
+      const nextSig = JSON.stringify(nextList);
+      if (prevSig !== nextSig) {
+        this.config.appFilterList = nextList;
+        changed = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'dndStart')) {
+      const nextStart = normalizeTimeHHMM(patch.dndStart, this.config.dndStart || DEFAULT_RELAY_CONFIG.dndStart);
+      if (this.config.dndStart !== nextStart) {
+        this.config.dndStart = nextStart;
+        changed = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'dndEnd')) {
+      const nextEnd = normalizeTimeHHMM(patch.dndEnd, this.config.dndEnd || DEFAULT_RELAY_CONFIG.dndEnd);
+      if (this.config.dndEnd !== nextEnd) {
+        this.config.dndEnd = nextEnd;
+        changed = true;
       }
     }
     if (patch.deviceEnabled && typeof patch.deviceEnabled === 'object') {
@@ -381,15 +575,18 @@ class TaskRelayManager extends EventEmitter {
         if (this.config.deviceEnabled[slot] !== next) {
           this.config.deviceEnabled[slot] = next;
           changed = true;
+          shouldPushDeviceConfig = true;
           if (!next) this._cleanupCallSession(slot, true);
         }
       }
     }
     if (changed) {
       this._saveConfig();
-      for (const [slot, conn] of Object.entries(this.connectors)) {
-        if (conn && conn.status === 'connected') {
-          this.sendPcConfig(slot, conn);
+      if (shouldPushDeviceConfig) {
+        for (const [slot, conn] of Object.entries(this.connectors)) {
+          if (conn && conn.status === 'connected') {
+            this.sendPcConfig(slot, conn);
+          }
         }
       }
       this.emit('config', this.getConfig());
@@ -535,6 +732,13 @@ class TaskRelayManager extends EventEmitter {
     const sim = simRaw !== undefined && simRaw !== null && simRaw !== '' ? Number(simRaw) : (existing ? existing.sim : 0);
     const now = Date.now();
     const ended = rawState === CALL_STATE.DISCONNECTED;
+    if (!ended) {
+      const check = evaluateRelaySuppression(this.config, { type: 'call' });
+      if (check.suppressed) {
+        this.onLog('info', `已拦截来电接力 (${slot}): ${check.detail}`);
+        return;
+      }
+    }
 
     const callObj = {
       id: existing && !existing.ended ? existing.id : `call_${slot}_${now}`,
@@ -1104,6 +1308,12 @@ class TaskRelayManager extends EventEmitter {
     const smsSign = String(data.smsSign || data.sign || '').trim();
     if (!smsCode) return;
 
+    const check = evaluateRelaySuppression(this.config, { type: 'verify-code' });
+    if (check.suppressed) {
+      this.onLog('info', `已拦截验证码接力 (${slot}): ${check.detail}`);
+      return;
+    }
+
     const now = Date.now();
     this.lastVerifiedCode = smsCode;
     this.lastVerifiedSign = smsSign;
@@ -1227,6 +1437,12 @@ class TaskRelayManager extends EventEmitter {
 
     const packageName = String(data.packageName || '').trim();
     const appName = String(data.appName || packageName || '手机通知').trim();
+    this._recordSeenApp(packageName, appName);
+    const check = evaluateRelaySuppression(this.config, { type: 'notification', packageName, appName });
+    if (check.suppressed) {
+      this.onLog('info', `已过滤通知接力 (${slot}): ${check.detail}`);
+      return;
+    }
     const title = String(data.title || '').trim();
     const content = String(data.content || '').trim();
     const pendingIntentId = String(data.pendingIntentId || '').trim();
@@ -1394,6 +1610,15 @@ class TaskRelayManager extends EventEmitter {
   ingestAdbNotification(slot, conn, { key = '', packageName = '', appName = '', title = '', content = '', postTime = 0 } = {}) {
     if (!this.config.notify) return null;
     if (!this.isDeviceEnabled(slot)) return null;
+    const resolvedPkg = String(packageName || '').trim();
+    const resolvedApp = String(appName || resolvedPkg || '通知').trim();
+    this._recordSeenApp(resolvedPkg, resolvedApp);
+    if (this.config.suppressNotifyWhileMirroring && this.isDeviceMirroringOrExt(slot)) return null;
+    const check = evaluateRelaySuppression(this.config, { type: 'notification', packageName: resolvedPkg, appName: resolvedApp });
+    if (check.suppressed) {
+      this.onLog('info', `已过滤 ADB 通知接力 (${slot}): ${check.detail}`);
+      return null;
+    }
     const now = Date.now();
     const id = `adb_notif_${now}_${Math.random().toString(16).slice(2, 6)}`;
     this._notifications.set(id, {
@@ -1432,6 +1657,11 @@ class TaskRelayManager extends EventEmitter {
   ingestAdbPicture(slot, conn, { path: remotePath = '', fileName = '', buffer = null, size = 0 } = {}) {
     if (!this.config.picture) return null;
     if (!this.isDeviceEnabled(slot)) return null;
+    const check = evaluateRelaySuppression(this.config, { type: 'picture' });
+    if (check.suppressed) {
+      this.onLog('info', `已拦截 ADB 图片接力 (${slot}): ${check.detail}`);
+      return null;
+    }
     if (!remotePath || !Buffer.isBuffer(buffer) || !isLikelyImageBuffer(buffer)) return null;
     const now = Date.now();
     const dedupeKey = `${slot}:${remotePath}`;
@@ -1494,6 +1724,11 @@ class TaskRelayManager extends EventEmitter {
       }
       return null;
     }
+    const check = evaluateRelaySuppression(this.config, { type: 'call' });
+    if (check.suppressed) {
+      this.onLog('info', `已拦截 ADB 来电接力 (${slot}): ${check.detail}`);
+      return null;
+    }
     const mappedState = callState === 1 ? CALL_STATE.RINGING : CALL_STATE.ACTIVE;
     const callObj = {
       ...(prev || {}),
@@ -1531,6 +1766,11 @@ class TaskRelayManager extends EventEmitter {
     if (!data || typeof data !== 'object') return;
     const remotePath = String(data.path || '').trim();
     if (!remotePath) return;
+    const check = evaluateRelaySuppression(this.config, { type: 'picture' });
+    if (check.suppressed) {
+      this.onLog('info', `已拦截图片接力 (${slot}): ${check.detail}`);
+      return;
+    }
 
     const now = Date.now();
     const dedupeKey = `${slot}:${remotePath}`;
@@ -1729,6 +1969,8 @@ class TaskRelayManager extends EventEmitter {
     const slot = Object.keys(this.connectors).find((s) => this.connectors[s] && this.connectors[s].status === 'connected') || 'phone';
     const conn = this.connectors[slot] || null;
     if (t === 'call') {
+      const check = evaluateRelaySuppression(this.config, { type: 'call' });
+      if (check.suppressed) return { ok: true, type: 'call', suppressed: true, reason: check.reason, detail: check.detail };
       this._handleTelecomInfo(slot, conn, {
         number: '13800138000',
         name: '测试来电',
@@ -1741,6 +1983,8 @@ class TaskRelayManager extends EventEmitter {
       return { ok: true, type: 'call' };
     }
     if (t === 'verify-code') {
+      const check = evaluateRelaySuppression(this.config, { type: 'verify-code' });
+      if (check.suppressed) return { ok: true, type: 'verify-code', suppressed: true, reason: check.reason, detail: check.detail };
       this._handleVerifyCode(slot, conn, {
         smsCode: String(Math.floor(100000 + Math.random() * 900000)),
         smsSign: 'vivo账号',
@@ -1749,6 +1993,11 @@ class TaskRelayManager extends EventEmitter {
       return { ok: true, type: 'verify-code' };
     }
     if (t === 'notification') {
+      const check = evaluateRelaySuppression(this.config, { type: 'notification', appName: '微信', packageName: 'com.tencent.mm' });
+      if (check.suppressed) {
+        this._recordSeenApp('com.tencent.mm', '微信');
+        return { ok: true, type: 'notification', suppressed: true, reason: check.reason, detail: check.detail };
+      }
       this._handleNotification(slot, conn, {
         appName: '微信',
         packageName: 'com.tencent.mm',
@@ -1760,6 +2009,8 @@ class TaskRelayManager extends EventEmitter {
       return { ok: true, type: 'notification' };
     }
     if (t === 'picture') {
+      const check = evaluateRelaySuppression(this.config, { type: 'picture' });
+      if (check.suppressed) return { ok: true, type: 'picture', suppressed: true, reason: check.reason, detail: check.detail };
       this._handlePicture(slot, conn, {
         path: `/storage/emulated/0/Pictures/Screenshots/Screenshot_test_${Date.now()}.png`,
         type: 1,
@@ -1783,6 +2034,8 @@ class TaskRelayManager extends EventEmitter {
       config: this.getConfig(),
       activeCalls,
       history: this.history.slice(),
+      seenApps: this.getSeenApps(),
+      dndActive: this.isDndActive(),
     };
   }
 
@@ -1806,6 +2059,13 @@ module.exports = {
   TELECOM_EVENT,
   CALL_STATE,
   DEFAULT_RELAY_CONFIG,
+  VALID_APP_FILTER_MODES,
+  normalizeTimeHHMM,
+  normalizeAppFilterList,
+  isWithinDndSchedule,
+  isDndActiveNow,
+  matchesAppFilterRule,
+  evaluateRelaySuppression,
   buildPcConfigPayload,
   extractAdtsPayload,
   isLikelyImageBuffer,

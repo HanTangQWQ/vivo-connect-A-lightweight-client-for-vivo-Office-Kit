@@ -55,6 +55,50 @@ function parseRegQueryUninstallOutput(stdout) {
   return entries;
 }
 
+function launchDetachedWindowsExe(exePath, spawnFn = spawn) {
+  const target = String(exePath || '').trim();
+  if (!target || /["\r\n]/.test(target)) {
+    return Promise.reject(new Error('远控 PC 可执行文件路径无效'));
+  }
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawnFn('cmd.exe', ['/d', '/c', 'start', '""', `"${target}"`], {
+        cwd: path.dirname(target),
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    if (!child || typeof child.once !== 'function') {
+      if (child && typeof child.unref === 'function') child.unref();
+      resolve({ ok: true, pid: (child && child.pid) || 0 });
+      return;
+    }
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
+    const timer = setTimeout(() => {
+      if (typeof child.unref === 'function') child.unref();
+      done(resolve, { ok: true, pid: child.pid || 0 });
+    }, 1500);
+    child.once('error', (err) => done(reject, err));
+    child.once('spawn', () => {
+      if (typeof child.on === 'function') child.on('error', () => {});
+      if (typeof child.unref === 'function') child.unref();
+      done(resolve, { ok: true, pid: child.pid || 0 });
+    });
+  });
+}
+
 function execRegQuery(args, timeoutMs = 3500) {
   return new Promise((resolve) => {
     execFile(
@@ -258,64 +302,20 @@ class VivoRemotePcDetector {
     }
   }
 
-  async close({ timeoutMs = 800, closeWaitMs = 200 } = {}) {
+  async close() {
     const peer = this._peer;
-    if (!this._isPeerOpen(peer)) {
-      this._clearPendingReceipts();
-      return { ok: true, closed: false, acked: false };
-    }
-    const msgId = crypto.randomUUID().replace(/-/g, '');
-    let acked = false;
-    try {
-      acked = await new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          if (this._pendingReceipts.has(msgId)) {
-            this._pendingReceipts.delete(msgId);
-          }
-          resolve(false);
-        }, timeoutMs);
-        if (typeof timer.unref === 'function') timer.unref();
-        this._pendingReceipts.set(msgId, { resolve, timer });
-        const sent = peer.sendText(`close:${JSON.stringify({ msgId })}`);
-        if (sent === false) {
-          clearTimeout(timer);
-          this._pendingReceipts.delete(msgId);
-          resolve(false);
-        }
-      });
-    } catch (_) {
-      acked = false;
-    }
-
-    const sock = peer.socket || null;
-    const waitSockClose = sock && !sock.destroyed && typeof sock.once === 'function'
-      ? new Promise((resolve) => {
-        let done = false;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          clearTimeout(t);
-          resolve();
-        };
-        const t = setTimeout(finish, closeWaitMs);
-        if (typeof t.unref === 'function') t.unref();
-        sock.once('close', finish);
-      })
-      : null;
-
-    if (this._peer === peer) {
+    if (peer) {
       this._peer = null;
+      try {
+        if (typeof peer.removeAllListeners === 'function') peer.removeAllListeners();
+      } catch (_) {
+        // ignore listener cleanup errors
+      }
     }
-    try {
-      if (typeof peer.close === 'function') peer.close(1000);
-    } catch (_) {
-      // ignore close errors on exit
-    }
-    if (waitSockClose) {
-      await waitSockClose;
-    }
+    // Intentionally do NOT send `close:` shutdown message to vivocontrol.exe:
+    // keeping remote PC decoupled ensures closing vivo-connect never hides or exits it.
     this._clearPendingReceipts();
-    return { ok: true, closed: true, acked };
+    return { ok: true, closed: false, detached: Boolean(peer) };
   }
 
   _buildStandardCandidates(env) {
@@ -465,17 +465,8 @@ class VivoRemotePcDetector {
       throw err;
     }
     const mode = theme === 'light' ? 'light' : 'dark';
-    if (this._isPeerOpen()) {
-      this._sendAppWsMsg(this._peer, 'open-clicked', '');
-      this._sendAppWsMsg(this._peer, 'system:theme-change', { themeColor: mode });
-      return {
-        ok: true,
-        exePath: status.exePath,
-        pid: 0,
-        method: 'ipc-focus',
-        ipcConnected: true,
-      };
-    }
+    // Launch directly (never rely on /remoteControl WS IPC) so vivocontrol's built-in
+    // Electron second-instance handler brings an existing window to the foreground cleanly.
     if (this.openPathFn) {
       const errMsg = await this.openPathFn(status.exePath);
       if (errMsg && typeof errMsg === 'string' && errMsg.trim()) {
@@ -529,4 +520,5 @@ module.exports = {
   VivoRemotePcDetector,
   stripQuotesAndIconIndex,
   parseRegQueryUninstallOutput,
+  launchDetachedWindowsExe,
 };

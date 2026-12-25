@@ -7,6 +7,7 @@
   <style>
     /* ===== Material You (M3) dark tokens, seed #4F8CFF ===== */
     :root {
+      color-scheme: dark;
       interpolate-size: allow-keywords;
       --md-primary: #aac7ff;
       --md-on-primary: #0a305f;
@@ -47,6 +48,7 @@
     }
     * { box-sizing: border-box; }
     :root[data-theme="light"] {
+      color-scheme: light;
       --md-primary: #335ea8;
       --md-on-primary: #ffffff;
       --md-primary-container: #d6e3ff;
@@ -73,22 +75,143 @@
       --md-outline: #74777f;
       --md-outline-variant: #c4c6d0;
     }
-    :root[data-theme="light"] .art-phone { background: linear-gradient(160deg, #c9ccd6, #8b909c); }
-    :root[data-theme="light"] .art-phone.off i { background: #dfe2ea; }
+    :root[data-theme="light"] .art-phone {
+      background: linear-gradient(
+        155deg,
+        #ffffff 0%,
+        color-mix(in srgb, var(--md-primary-container) 52%, #ffffff) 58%,
+        color-mix(in srgb, var(--md-primary) 26%, #e6edf8) 100%
+      );
+      box-shadow:
+        0 20px 44px color-mix(in srgb, var(--md-primary) 20%, rgba(15, 23, 42, 0.14)),
+        0 4px 12px rgba(15, 23, 42, 0.06),
+        inset 0 1px 0 rgba(255, 255, 255, 0.95),
+        inset 0 0 0 1px color-mix(in srgb, var(--md-primary) 16%, rgba(255, 255, 255, 0.72));
+    }
+    :root[data-theme="light"] .art-phone i {
+      background:
+        radial-gradient(circle at 26% 22%, color-mix(in srgb, var(--md-primary) 42%, #ffffff), transparent 58%),
+        radial-gradient(circle at 78% 82%, color-mix(in srgb, var(--md-tertiary) 36%, #ffffff), transparent 58%),
+        radial-gradient(circle at 60% 35%, color-mix(in srgb, var(--md-primary-container) 65%, #ffffff), transparent 64%),
+        #f8faff;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+      opacity: 1;
+    }
+    :root[data-theme="light"] .art-phone.off i {
+      background:
+        radial-gradient(circle at 28% 24%, color-mix(in srgb, var(--md-primary-container) 45%, #ffffff), transparent 62%),
+        linear-gradient(160deg, #fafcff 0%, color-mix(in srgb, var(--md-primary-container) 28%, #eef3fc) 100%);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+      opacity: 1;
+    }
     :root[data-theme="light"] button:hover:not(:disabled) { box-shadow: 0 1px 3px rgba(0,0,0,.2); }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
+    :root {
+      --app-font-family: "Google Sans", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      --app-font-size: 14px;
+      --app-font-scale: 1;
+    }
+    html { background: var(--md-surface); }
     body {
       margin: 0;
       background: var(--md-surface);
       color: var(--md-on-surface);
-      font-family: "Google Sans", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-      font-size: 14px;
+      font-family: var(--app-font-family);
+      font-size: var(--app-font-size);
       line-height: 1.5;
       overflow: hidden;
     }
+    button, input, select, textarea { font-family: var(--app-font-family); }
+    :root[data-font-scaled="1"] .page-title { font-size: calc(24px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .page-sub { font-size: calc(13px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .card-title { font-size: calc(16px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .settings-cat-title { font-size: calc(15px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .settings-item-title { font-size: calc(14px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .settings-item-sub,
+    :root[data-font-scaled="1"] .hint { font-size: calc(12.5px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] button.nav { font-size: calc(14px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .nav-label,
+    :root[data-font-scaled="1"] .drawer-profile-pill .profile-sub { font-size: calc(11.5px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .drawer-profile-pill .profile-name,
+    :root[data-font-scaled="1"] .gs-item-title { font-size: calc(13.5px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] button { font-size: calc(13.5px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] button.sm { font-size: calc(12.5px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] input,
+    :root[data-font-scaled="1"] select,
+    :root[data-font-scaled="1"] textarea { font-size: calc(13.5px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .tag,
+    :root[data-font-scaled="1"] .pill,
+    :root[data-font-scaled="1"] .chip,
+    :root[data-font-scaled="1"] .tip,
+    :root[data-font-scaled="1"] .gs-item-sub { font-size: calc(12px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .feature-label { font-size: calc(14px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .tb-search-box input,
+    :root[data-font-scaled="1"] .hero-sub { font-size: calc(13px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .hero-title { font-size: calc(20px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .device-card-title { font-size: calc(15px * var(--app-font-scale, 1)); }
+    :root[data-font-scaled="1"] .modal-title { font-size: calc(17px * var(--app-font-scale, 1)); }
+
+    .typography-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: var(--md-surface-low);
+      border: 1px solid var(--md-outline-variant);
+    }
+    .typography-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .typography-label {
+      font-size: 13px;
+      color: var(--md-on-surface-variant);
+      width: 72px;
+      flex-shrink: 0;
+    }
+    .typography-slider-row {
+      display: grid;
+      grid-template-columns: 72px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+      font-size: 13px;
+    }
+    .typography-slider-row input[type="range"] {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--md-primary);
+      cursor: pointer;
+    }
+    .typography-slider-val {
+      text-align: right;
+      font-family: Consolas, monospace;
+      font-size: 12.5px;
+      color: var(--md-on-surface-variant);
+      white-space: nowrap;
+      min-width: 84px;
+    }
+    .typography-row select {
+      flex: 1 1 200px;
+      max-width: 300px;
+    }
+    .typography-preview {
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--md-surface-container) 78%, transparent);
+      border: 1px dashed var(--md-outline-variant);
+      font-family: var(--app-font-family);
+      font-size: var(--app-font-size);
+      color: var(--md-on-surface);
+      line-height: 1.5;
+      word-break: break-word;
+    }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-corner { background: transparent; }
     ::-webkit-scrollbar-thumb {
       background: color-mix(in srgb, var(--md-on-surface) 20%, transparent);
       border-radius: 999px;
@@ -153,12 +276,17 @@
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
-      width: min(440px, calc(100vw - 320px));
-      min-width: 180px;
+      width: min(484px, calc(100vw - 320px));
+      min-width: 216px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       -webkit-app-region: no-drag;
       z-index: 2;
     }
     .tb-search-box {
+      flex: 1;
+      min-width: 0;
       box-sizing: border-box;
       height: 28px;
       border-radius: 999px;
@@ -204,6 +332,39 @@
     .tb-search-box input::placeholder {
       color: var(--md-on-surface-variant);
       opacity: .78;
+    }
+    .tb-ai-btn {
+      flex-shrink: 0;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--md-surface-high) 76%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 50%, transparent);
+      color: var(--md-primary);
+      cursor: pointer;
+      box-shadow: none;
+      transition: transform .16s ease, border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
+    }
+    .tb-ai-btn svg {
+      width: 15px;
+      height: 15px;
+      fill: currentColor;
+    }
+    .tb-ai-btn:hover {
+      border-color: color-mix(in srgb, var(--md-primary) 72%, transparent);
+      background: color-mix(in srgb, var(--md-primary) 16%, var(--md-surface-high));
+      transform: translateY(-1px);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 16%, transparent);
+    }
+    .tb-ai-btn:active { transform: scale(.94); }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .tb-ai-btn {
+      background: rgba(18, 22, 32, .42);
+      border-color: rgba(255, 255, 255, .18);
+      color: var(--md-primary);
     }
     .tb-search-kbd {
       font-family: Consolas, ui-monospace, monospace;
@@ -384,6 +545,25 @@
       align-items: center;
       gap: 6px;
     }
+    .gs-cmd-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 8px;
+      font-family: Consolas, ui-monospace, monospace;
+      font-size: 12px;
+      font-weight: 600;
+      background: color-mix(in srgb, var(--md-primary) 16%, transparent);
+      color: var(--md-primary);
+      border: 1px solid color-mix(in srgb, var(--md-primary) 32%, transparent);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .gs-cmd-pill.danger {
+      background: color-mix(in srgb, var(--md-err) 15%, transparent);
+      color: var(--md-err);
+      border-color: color-mix(in srgb, var(--md-err) 35%, transparent);
+    }
     .gs-quick-btn {
       display: inline-flex;
       align-items: center;
@@ -511,10 +691,10 @@
     .hero-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
     .feature-label { flex: 0 1 420px; min-width: 0; max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tip {
-      position: fixed; z-index: 120; max-width: 300px; padding: 6px 12px; border-radius: 10px;
+      position: fixed; z-index: 1500; max-width: 300px; padding: 6px 12px; border-radius: 10px;
       background: var(--md-surface-highest); color: var(--md-on-surface);
       border: 1px solid var(--md-outline-variant);
-      font-size: 12px; font-weight: 500; line-height: 1.4; white-space: normal; word-break: break-word;
+      font-size: 12px; font-weight: 500; line-height: 1.4; white-space: pre-line; word-break: break-word;
       box-shadow: 0 6px 20px rgba(0,0,0,.32); pointer-events: none;
       opacity: 0; visibility: hidden; transform: translateY(2px) scale(0.97);
       transition: opacity .15s var(--ease), transform .15s var(--ease), visibility .15s;
@@ -823,7 +1003,14 @@
     .nav.nav-just-connected { animation: navConnectPulse .72s var(--ease-emphasized); }
     .nav.nav-just-connected .nav-dot.on { animation: navDotPop .58s var(--ease-emphasized); }
 
-    .main { overflow-y: auto; overflow-x: hidden; padding: 16px 28px 36px 14px; }
+    .main {
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-gutter: stable;
+      overflow-anchor: none;
+      contain: layout style;
+      padding: 16px 20px 36px 14px;
+    }
     .page { display: none; max-width: 1080px; margin: 0 auto; }
     .page.active { display: block; }
     @keyframes pagein { from { opacity: 0; } to { opacity: 1; } }
@@ -1111,6 +1298,91 @@
     .badge.connecting .dot { background: var(--md-warn); animation: pulse 1.2s infinite; }
     .badge.error { background: color-mix(in srgb, var(--md-error-container) 70%, transparent); color: var(--md-error); }
     .badge.error .dot { background: var(--md-error); }
+    .badge.warn { background: var(--md-warn-container); color: var(--md-warn); }
+    .badge.warn .dot { background: var(--md-warn); }
+    .bat-q {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 16px;
+      height: 16px;
+      margin-left: 2px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--md-on-surface-variant) 16%, transparent);
+      color: var(--md-on-surface);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: help;
+    }
+    .rec-summary-panel {
+      margin-top: 12px;
+      background: var(--md-surface-low);
+      border: 1px solid var(--md-outline-variant);
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .rec-summary-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .rec-summary-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--md-on-surface);
+      min-width: 0;
+    }
+    .rec-summary-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .rec-summary-block {
+      background: var(--md-surface);
+      border: 1px solid var(--md-outline-variant);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .rec-summary-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--md-primary);
+      margin-bottom: 6px;
+    }
+    .rec-summary-text {
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--md-on-surface);
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+    }
+    .rec-seg-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rec-seg-item {
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--md-on-surface);
+      user-select: text;
+    }
+    .rec-seg-meta {
+      display: inline-block;
+      margin-right: 6px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: var(--md-surface-high);
+      color: var(--md-on-surface-variant);
+      font-size: 11px;
+      font-weight: 600;
+    }
     @keyframes pulse { 50% { opacity: .35; } }
     .tag {
       display: inline-flex; align-items: center; height: 22px; padding: 0 8px; margin-right: 4px;
@@ -1199,6 +1471,8 @@
     .device-item:hover { background: var(--md-surface-high); }
     .device-name { font-weight: 500; font-size: 14px; overflow-wrap: anywhere; word-break: break-word; }
     .device-meta { font-size: 12px; color: var(--md-on-surface-variant); margin-top: 3px; overflow-wrap: anywhere; word-break: break-word; }
+    .usb-dev-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex-shrink: 0; min-width: 92px; }
+    .usb-dev-actions button { width: 100%; justify-content: center; white-space: nowrap; }
     .empty {
       color: var(--md-on-surface-variant); font-size: 12px; text-align: center; padding: 18px 12px;
       background: var(--md-surface-low); border-radius: 18px;
@@ -2173,6 +2447,93 @@
       background: transparent !important; border: none !important; border-radius: 0;
     }
     .relay-hist-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .relay-rule-section {
+      background: var(--md-surface-low);
+      border: 1px solid var(--md-outline-variant);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .relay-rule-section-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--md-on-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .relay-time-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--md-on-surface-variant);
+    }
+    .relay-time-row input[type="time"] {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 10px;
+      border: 1px solid var(--md-outline-variant);
+      background: var(--md-surface);
+      color: var(--md-on-surface);
+      font-family: inherit;
+      font-size: 13px;
+    }
+    .relay-rule-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      min-height: 28px;
+    }
+    .relay-rule-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 6px 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      font-weight: 500;
+    }
+    .relay-rule-chip button {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: inherit;
+      border: 0;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: none;
+    }
+    .relay-rule-chip button:hover { background: color-mix(in srgb, currentColor 16%, transparent); filter: none; }
+    .relay-quick-chip {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--md-surface);
+      color: var(--md-on-surface-variant);
+      border: 1px solid var(--md-outline-variant);
+      box-shadow: none;
+    }
+    .relay-quick-chip.active {
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      border-color: color-mix(in srgb, var(--md-primary) 55%, transparent);
+    }
     .relay-hist-item {
       background: var(--md-surface-low); border: 1px solid color-mix(in srgb, var(--md-outline-variant) 58%, transparent); border-radius: 16px;
       padding: 12px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -2605,6 +2966,7 @@
     .app-bg-layer {
       position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
       opacity: 0; transition: opacity .3s var(--ease);
+      transform: translateZ(0); backface-visibility: hidden;
     }
     :root[data-has-wallpaper="1"] .app-bg-layer { opacity: 1; }
     .app-bg-img {
@@ -2716,6 +3078,7 @@
     :root[data-has-wallpaper="1"] .relay-call-banner,
     :root[data-has-wallpaper="1"] .wallpaper-panel,
     :root[data-has-wallpaper="1"] .wallpaper-preview,
+    :root[data-has-wallpaper="1"] .typography-panel,
     :root[data-has-wallpaper="1"] .tws-bat-card,
     :root[data-has-wallpaper="1"] .tws-sublevel-box,
     :root[data-has-wallpaper="1"] .tws-dev-row,
@@ -2808,7 +3171,12 @@
     :root[data-has-wallpaper="1"] .art-phone.off i {
       background-color: color-mix(in srgb, var(--md-surface) 58%, transparent);
     }
-    :root[data-has-wallpaper="1"] .badge:not(.connected):not(.connecting):not(.error),
+    :root[data-theme="light"][data-has-wallpaper="1"] .art-phone.off i {
+      background:
+        radial-gradient(circle at 28% 24%, color-mix(in srgb, var(--md-primary-container) 42%, rgba(255, 255, 255, 0.78)), transparent 64%),
+        color-mix(in srgb, #f8faff 70%, transparent);
+    }
+    :root[data-has-wallpaper="1"] .badge:not(.connected):not(.connecting):not(.error):not(.warn),
     :root[data-has-wallpaper="1"] .seg,
     :root[data-has-wallpaper="1"] input[type="text"],
     :root[data-has-wallpaper="1"] input[type="number"],
@@ -2899,6 +3267,7 @@
     :root[data-theme="light"][data-has-wallpaper="1"] .relay-call-banner,
     :root[data-theme="light"][data-has-wallpaper="1"] .wallpaper-panel,
     :root[data-theme="light"][data-has-wallpaper="1"] .wallpaper-preview,
+    :root[data-theme="light"][data-has-wallpaper="1"] .typography-panel,
     :root[data-theme="light"][data-has-wallpaper="1"] .tws-bat-card,
     :root[data-theme="light"][data-has-wallpaper="1"] .tws-sublevel-box,
     :root[data-theme="light"][data-has-wallpaper="1"] .tws-dev-row,
@@ -3250,12 +3619,22 @@
     }
     .sidebar-cust-group-head:active { cursor: grabbing; }
     .sidebar-cust-group-head .sidebar-cust-group-title { margin-bottom: 0; display: inline-flex; align-items: center; gap: 6px; }
+    .sidebar-cust-group-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sidebar-cust-group-actions .switch {
+      transform: scale(0.84);
+      transform-origin: right center;
+    }
     .sidebar-cust-drag-badge {
       font-size: 10.5px;
       color: var(--md-on-surface-variant);
       opacity: .72;
     }
-    .sidebar-cust-items { display: flex; flex-direction: column; }
+    .sidebar-cust-items { display: flex; flex-direction: column; transition: opacity .18s var(--ease); }
+    .sidebar-cust-group.is-group-hidden .sidebar-cust-items { opacity: 0.48; }
     .sidebar-cust-row[draggable="true"] { cursor: grab; }
     .sidebar-cust-row[draggable="true"]:active { cursor: grabbing; }
     .drag-grip {
@@ -3319,6 +3698,9 @@
         <kbd class="tb-search-kbd" id="globalSearchKbd">Ctrl K</kbd>
         <button type="button" class="tb-search-clear" id="globalSearchClearBtn" aria-label="清空搜索" onclick="clearGlobalSearch()" style="display:none;">×</button>
       </div>
+      <button type="button" id="btnOpenAiAssistant" class="tb-ai-btn" title="AI 助手（独立窗口）" aria-label="打开 AI 助手" onclick="openAiAssistantWindow()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.1 6.2L20 10.3l-5.9 2.1L12 18.6l-2.1-6.2L4 10.3l5.9-2.1L12 2zm7.2 12.2l1 2.9 2.8 1-2.8 1-1 2.9-1-2.9-2.8-1 2.8-1 1-2.9z"/></svg>
+      </button>
     </div>
     <div class="tb-ctl" id="tbCtl">
       <button title="最小化" onclick="vivoWin.minimize()"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
@@ -3476,7 +3858,7 @@
             <div class="hero-meta">
               <span id="connBadge" class="badge"><span class="dot"></span><span id="connStateText">未连接</span></span>
               <span id="protoBadge" class="badge" style="display:none;"></span>
-              <span id="hbBadge" class="badge" style="display:none;">心跳: 0</span>
+              <span id="hbBadge" class="badge" style="display:none;">电量: ?</span>
               <span id="heroStorage">前往「连接中心」建立连接</span>
             </div>
             <div class="storage-bar" style="margin-top:12px;"><i id="heroStorageBar"></i></div>
@@ -3572,7 +3954,7 @@
             <button id="btnComboPadMirrorPhoneExt" class="sm" onclick="startComboPadMirrorAndPhoneExt()" disabled>平板投屏 + 手机扩展</button>
             <button id="btnStopAllFeatures" class="sm danger" onclick="stopAllFeatures()" style="display:none;">全部关闭</button>
           </div>
-          <div class="hint" style="margin:10px 0 0;">扩展屏受 Windows 虚拟显示驱动单实例限制，同一时间仅支持 1 台设备扩展，切换时会自动接管；任意数量手机/平板均支持同时连接与同时投屏，也可直接拖拽文件到设备行发送到 /Download/vivo办公套件。</div>
+          <div class="hint" style="margin:10px 0 0;">扩展屏受 Windows 虚拟显示驱动单实例限制，同一时间仅支持 1 台设备扩展，切换时会自动接管；任意数量手机/平板均支持同时连接与同时投屏。</div>
         </div>
       </section>
 
@@ -3709,19 +4091,23 @@
             </div>
             <div class="toolbar" style="margin-bottom:8px;">
               <span id="adbTransportHint" class="hint" style="margin:0;">ADB 通道：未检测</span>
-              <button id="btnAdbTransport" class="sm" onclick="toggleAdbTransport()" disabled>切换无线 ADB</button>
+              <div class="row" style="gap:6px;">
+                <button id="btnDiscoverMdnsPorts" class="sm" onclick="discoverWirelessAdbPorts()">发现端口</button>
+                <button id="btnAdbTransport" class="sm" onclick="toggleAdbTransport()" disabled>切换无线 ADB</button>
+              </div>
             </div>
             <div class="toolbar" style="margin-bottom:0;">
               <select id="adbTargetSlotSelect" onchange="onAdbTargetSlotChange()">
                 <option value="pad">平板</option>
                 <option value="phone">手机</option>
               </select>
-              <input id="adbTargetIp" type="text" placeholder="设备 IP" style="width:140px;" />
-              <input id="adbTargetPort" type="text" placeholder="端口" value="5555" style="width:76px;" />
+              <input id="adbTargetIp" type="text" placeholder="设备 IP" style="width:140px;" oninput="this.dataset.userEdited='1'" />
+              <input id="adbTargetPort" type="text" placeholder="动态端口" value="5555" style="width:76px;" oninput="this.dataset.userEdited='1'" />
               <button class="sm" onclick="connectTargetWirelessAdb()">连接</button>
               <button id="btnDisconnectWirelessAdb" class="danger sm" style="display:none;" onclick="disconnectTargetWirelessAdb()">断开</button>
               <button class="sm" onclick="toggleAdbPairRow()">配对码</button>
             </div>
+            <div id="adbMdnsHint" class="hint" style="margin:6px 0 0;">Android 11+ 无线调试使用动态端口（非固定 5555）；点「发现端口」可通过 mDNS 自动获取。</div>
             <div id="adbPairRow" class="toolbar" style="display:none; margin:10px 0 0;">
               <input id="adbPairPort" type="text" placeholder="配对端口" style="width:90px;" />
               <input id="adbPairCode" type="text" placeholder="6 位配对码" style="width:110px;" />
@@ -4254,7 +4640,7 @@
               </table>
             </div>
           </div>
-          <div id="recTranscriptBox" class="hint" style="margin-top:12px; display:none; white-space:pre-wrap; background:var(--md-surface-low); padding:12px; border-radius:14px;"></div>
+          <div id="recTranscriptBox" class="rec-summary-panel" style="display:none;"></div>
         </div>
       </section>
 
@@ -4316,7 +4702,8 @@
             <div class="page-sub">电话接力 · 验证码自动复制 · 应用通知推送 · 手机截屏/拍照图片接力</div>
           </div>
           <div class="chips">
-            <button class="sm" onclick="clearRelayHistory()">清空历史</button>
+            <span id="relayRuleStatusTag" class="tag" style="display:none;"></span>
+            <button id="btnRelayRules" class="sm primary" onclick="openRelayRulesModal()">过滤与勿扰设置</button>
           </div>
         </div>
 
@@ -4325,7 +4712,6 @@
         <div class="card">
           <div class="card-head">
             <h2 class="card-title"><svg class="ic"><use href="#i-relay"/></svg>接力开关</h2>
-            <span class="hint" style="margin:0;">更改后立即通过 PC_CONFIG 下发至已连接设备</span>
           </div>
           <div style="margin-bottom:14px;">
             <div class="hint" style="margin:0 0 8px;">分设备接力总开关（每台设备独立控制是否接收其接力推送）</div>
@@ -4768,10 +5154,68 @@
                 </div>
               </div>
             </div>
+            <div class="settings-item-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                <div>
+                  <div class="settings-item-title">字体与字号</div>
+                  <div class="settings-item-sub">自定义全局字体与字号大小，支持导入本地字体文件（TTF / OTF / WOFF / WOFF2）并随时恢复默认</div>
+                </div>
+                <div class="row" style="gap:8px; align-items:center; flex-wrap:wrap;">
+                  <button type="button" class="primary sm" onclick="triggerFontPicker()">导入字体</button>
+                  <input id="fontFileInput" type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" style="display:none;" onchange="handleFontSelected(this)" />
+                  <button id="btnClearCustomFont" type="button" class="sm danger" onclick="clearCustomFont()" disabled>移除字体</button>
+                  <button id="btnResetTypography" type="button" class="sm" onclick="resetTypography()">恢复默认</button>
+                </div>
+              </div>
+              <div id="typographyControlsWrap" class="typography-panel">
+                <div class="typography-row">
+                  <span class="typography-label">全局字体</span>
+                  <select id="fontFamilySelect" onchange="onFontFamilySelectChange()">
+                    <option value="">系统默认</option>
+                    <option value="Microsoft YaHei UI">微软雅黑 UI</option>
+                    <option value="PingFang SC">苹方 (PingFang SC)</option>
+                    <option value="Noto Sans SC">思源黑体 (Noto Sans SC)</option>
+                    <option value="HarmonyOS Sans SC">鸿蒙字体 (HarmonyOS Sans SC)</option>
+                    <option value="MiSans">小米兰亭 (MiSans)</option>
+                    <option value="SimSun">宋体 (SimSun)</option>
+                    <option value="KaiTi">楷体 (KaiTi)</option>
+                    <option value="FangSong">仿宋 (FangSong)</option>
+                    <option value="custom" id="fontOptionCustom" disabled style="display:none;">已导入字体</option>
+                    <option value="__manual__">自定义系统字体名称…</option>
+                  </select>
+                  <span id="customFontStatusTag" class="tag" style="display:none;"></span>
+                </div>
+                <div id="manualFontFamilyWrap" class="typography-row" style="display:none;">
+                  <span class="typography-label">字体名称</span>
+                  <input id="manualFontFamilyInput" type="text" placeholder="输入本机已安装字体名称，例如 LXGW WenKai" style="flex:1 1 200px; max-width:300px;" onkeydown="if(event.key==='Enter') applyManualFontFamily();" />
+                  <button type="button" class="sm primary" onclick="applyManualFontFamily()">应用</button>
+                </div>
+                <label class="typography-slider-row">
+                  <span class="typography-label">全局字号</span>
+                  <input id="fontSizeRange" type="range" min="12" max="20" step="1" value="14" oninput="onFontSizeSliderInput()" onchange="commitFontSizeSlider()" />
+                  <span id="fontSizeVal" class="typography-slider-val">14 px (默认)</span>
+                </label>
+                <div id="typographyPreview" class="typography-preview">vivo 轻连 · 字体与字号预览 0123456789 AaBbCc</div>
+              </div>
+            </div>
           </div>
 
           <div class="card">
             <h2 class="settings-cat-title"><svg class="ic"><use href="#i-desktop"/></svg>通用与窗口行为</h2>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">开机自启动</div>
+                <div class="settings-item-sub" id="autoLaunchSub">登录 Windows 时自动启动 vivo 轻连</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="autoLaunchCheck" type="checkbox" onchange="setAutoLaunch(this.checked)" /><span class="track"></span></span></label>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">开机自启后最小化到托盘</div>
+                <div class="settings-item-sub">随系统启动时不弹出主面板，仅在右下角托盘静默运行（手动打开不受影响）</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="autoLaunchMinimizedCheck" type="checkbox" onchange="setAutoLaunchMinimized(this.checked)" /><span class="track"></span></span></label>
+            </div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">关闭主面板按钮行为</div>
@@ -4801,6 +5245,13 @@
                 <div class="settings-item-sub">打开应用时自动连接预连接设备</div>
               </div>
               <label class="lead" style="gap:0;"><span class="switch"><input id="autoConnectCheck" type="checkbox" onchange="toggleAutoConnect(this.checked)" /><span class="track"></span></span></label>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">预连接后自动无线 ADB</div>
+                <div class="settings-item-sub">预连接或局域网设备连上后，自动通过 mDNS 发现动态端口并连接无线 ADB</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="autoWirelessAdbCheck" type="checkbox" checked onchange="setAutoWirelessAdb(this.checked)" /><span class="track"></span></span></label>
             </div>
             <div class="settings-item-row">
               <div>
@@ -5206,6 +5657,31 @@
     </div>
   </div>
 
+  <!-- 恢复出厂默认确认弹窗 -->
+  <div class="modal-back" id="factoryResetModal" onclick="if(event.target===this)closeFactoryResetModal()">
+    <div class="modal" style="max-width:480px;">
+      <div class="modal-head">
+        <h2>确认恢复出厂默认</h2>
+        <button type="button" class="sm text" onclick="closeFactoryResetModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div style="margin:10px 0 18px; font-size:13.5px; line-height:1.65; color:var(--md-on-surface);">
+        <p style="margin:0 0 8px;">此操作将把整个软件恢复为默认状态并清除所有本地缓存，包括：</p>
+        <ul style="margin:0 0 10px 18px; padding:0; color:var(--md-on-surface-variant); font-size:13px;">
+          <li>外观设置、自定义壁纸、导入的字体与字号</li>
+          <li>已保存设备、账号登录态、任务接力/键鼠/相机配置</li>
+          <li>AI 助手 API 配置与历史会话、浏览器/缩略图缓存</li>
+        </ul>
+        <p style="margin:0; padding:8px 12px; border-radius:10px; background:color-mix(in srgb, var(--md-ok) 12%, transparent); color:var(--md-ok); font-size:12.5px;">
+          不会删除任何已传输的文件（如 Downloads\vivo办公套件 与接收目录内的文件将完整保留）。
+        </p>
+      </div>
+      <div class="row" style="justify-content:flex-end; gap:8px;">
+        <button type="button" class="sm" onclick="closeFactoryResetModal()">取消</button>
+        <button type="button" id="btnConfirmFactoryReset" class="sm danger" onclick="confirmFactoryReset()">确认恢复出厂默认</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 自定义侧边栏功能弹窗 -->
   <div class="modal-back" id="sidebarCustomizeModal" onclick="if(event.target===this)closeSidebarCustomizeModal()">
     <div class="modal" style="max-width:480px;">
@@ -5213,12 +5689,15 @@
         <h2>自定义侧边栏显示</h2>
         <button type="button" class="sm text" onclick="closeSidebarCustomizeModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
       </div>
-      <div class="hint" style="margin:4px 0 0;">勾选显示/隐藏功能，按住左侧 ⋮⋮ 可拖动调整顺序（类别整体拖动排序，类别内各项独立排序，不可跨类拆开）。</div>
+      <div class="hint" style="margin:4px 0 0;">勾选显示/隐藏单个功能或整组类别，按住左侧 ⋮⋮ 可拖动调整顺序（类别整体拖动排序，类别内各项独立排序，不可跨类拆开）。</div>
       <div class="sidebar-cust-groups" id="sidebarCustomizeGroups">
         <div class="sidebar-cust-group" data-cust-group="devices" draggable="true">
           <div class="sidebar-cust-group-head">
             <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>设备</span>
-            <span class="sidebar-cust-drag-badge">拖动整组</span>
+            <div class="sidebar-cust-group-actions" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()">
+              <span class="sidebar-cust-drag-badge">拖动整组</span>
+              <label class="switch" title="显示或隐藏整个类别"><input type="checkbox" data-sidebar-group-toggle="devices" onchange="toggleSidebarGroup('devices', this.checked)" /><span class="track"></span></label>
+            </div>
           </div>
           <div class="sidebar-cust-items" data-cust-group-items="devices">
             <label class="sidebar-cust-row" data-cust-item="devices" data-cust-parent="devices">
@@ -5230,7 +5709,10 @@
         <div class="sidebar-cust-group" data-cust-group="apps" draggable="true">
           <div class="sidebar-cust-group-head">
             <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>软件</span>
-            <span class="sidebar-cust-drag-badge">拖动整组</span>
+            <div class="sidebar-cust-group-actions" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()">
+              <span class="sidebar-cust-drag-badge">拖动整组</span>
+              <label class="switch" title="显示或隐藏整个类别"><input type="checkbox" data-sidebar-group-toggle="apps" onchange="toggleSidebarGroup('apps', this.checked)" /><span class="track"></span></label>
+            </div>
           </div>
           <div class="sidebar-cust-items" data-cust-group-items="apps">
             <label class="sidebar-cust-row" data-cust-item="notes" data-cust-parent="apps" draggable="true">
@@ -5258,7 +5740,10 @@
         <div class="sidebar-cust-group" data-cust-group="tools" draggable="true">
           <div class="sidebar-cust-group-head">
             <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>工具</span>
-            <span class="sidebar-cust-drag-badge">拖动整组</span>
+            <div class="sidebar-cust-group-actions" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()">
+              <span class="sidebar-cust-drag-badge">拖动整组</span>
+              <label class="switch" title="显示或隐藏整个类别"><input type="checkbox" data-sidebar-group-toggle="tools" onchange="toggleSidebarGroup('tools', this.checked)" /><span class="track"></span></label>
+            </div>
           </div>
           <div class="sidebar-cust-items" data-cust-group-items="tools">
             <label class="sidebar-cust-row" data-cust-item="connect" data-cust-parent="tools" draggable="true">
@@ -5286,7 +5771,10 @@
         <div class="sidebar-cust-group" data-cust-group="cloud" draggable="true">
           <div class="sidebar-cust-group-head">
             <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>更多云服务</span>
-            <span class="sidebar-cust-drag-badge">拖动整组</span>
+            <div class="sidebar-cust-group-actions" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()">
+              <span class="sidebar-cust-drag-badge">拖动整组</span>
+              <label class="switch" title="显示或隐藏整个类别"><input type="checkbox" data-sidebar-group-toggle="cloud" onchange="toggleSidebarGroup('cloud', this.checked)" /><span class="track"></span></label>
+            </div>
           </div>
           <div class="sidebar-cust-items" data-cust-group-items="cloud">
             <label class="sidebar-cust-row" data-cust-item="clouddisk" data-cust-parent="cloud" draggable="true">
@@ -5312,6 +5800,85 @@
   </div>
 
   <!-- 云端文档预览弹窗 -->
+  <div class="modal-back" id="relayRulesModal" onclick="if(event.target===this)closeRelayRulesModal()">
+    <div class="modal" style="max-width:560px; max-height:86vh; display:flex; flex-direction:column; gap:14px;">
+      <div class="modal-head">
+        <h2>任务接力过滤与勿扰设置</h2>
+        <button type="button" class="sm text" onclick="closeRelayRulesModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div style="overflow:auto; display:flex; flex-direction:column; gap:12px; padding-right:2px;">
+        <div class="relay-rule-section">
+          <div class="relay-rule-section-title">
+            <span>勿扰模式</span>
+            <span id="relayDndLiveHint" class="tag">已关闭</span>
+          </div>
+          <div class="switch-row" style="padding:0;">
+            <label class="lead"><span class="switch"><input id="relayDndEnabled" type="checkbox" onchange="syncRelayRulesModalUi()" /><span class="track"></span></span>
+              <span>开启勿扰模式<div class="sw-sub">开启后可立即全天静音，或配合下方时段定时生效</div></span></label>
+          </div>
+          <div class="switch-row" style="padding:0;">
+            <label class="lead"><span class="switch"><input id="relayDndScheduleEnabled" type="checkbox" onchange="syncRelayRulesModalUi()" /><span class="track"></span></span>
+              <span>仅在定时勿扰时段生效</span></label>
+          </div>
+          <div class="relay-time-row" id="relayDndTimeRow">
+            <span>时段</span>
+            <input id="relayDndStart" type="time" value="23:00" onchange="syncRelayRulesModalUi()" />
+            <span>至</span>
+            <input id="relayDndEnd" type="time" value="08:00" onchange="syncRelayRulesModalUi()" />
+            <span class="hint" style="margin:0;">支持跨午夜（如 23:00 至 08:00）</span>
+          </div>
+          <div class="switch-row" style="padding:0;">
+            <label class="lead"><span class="switch"><input id="relayDndAllowCalls" type="checkbox" checked /><span class="track"></span></span>
+              <span>勿扰期间仍允许电话接力</span></label>
+          </div>
+          <div class="switch-row" style="padding:0;">
+            <label class="lead"><span class="switch"><input id="relayDndAllowVerifyCode" type="checkbox" checked /><span class="track"></span></span>
+              <span>勿扰期间仍允许验证码接力</span></label>
+          </div>
+        </div>
+
+        <div class="relay-rule-section">
+          <div class="relay-rule-section-title">
+            <span>应用通知过滤</span>
+            <span id="relayFilterCountTag" class="tag">0 个应用</span>
+          </div>
+          <div class="seg" id="relayAppFilterModeSeg" style="align-self:flex-start;">
+            <button type="button" data-mode="off" onclick="setRelayFilterModeDraft('off')">不过滤</button>
+            <button type="button" data-mode="blacklist" class="active" onclick="setRelayFilterModeDraft('blacklist')">黑名单</button>
+            <button type="button" data-mode="whitelist" onclick="setRelayFilterModeDraft('whitelist')">白名单</button>
+          </div>
+          <div id="relayAppFilterModeHint" class="hint" style="margin:0;">黑名单：屏蔽下方所选应用的通知推送</div>
+          <div class="row" style="gap:8px;">
+            <input id="relayAppFilterInput" type="text" placeholder="输入应用名或包名，如 微信 / com.tencent.mm" style="flex:1; min-width:0;" onkeydown="if(event.key==='Enter'){event.preventDefault();addRelayFilterAppFromInput();}" />
+            <button type="button" class="sm" onclick="addRelayFilterAppFromInput()">添加</button>
+          </div>
+          <div>
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <span class="hint" style="margin:0;">已选过滤列表</span>
+              <button type="button" class="sm text" onclick="clearRelayFilterAppsDraft()">清空列表</button>
+            </div>
+            <div id="relayAppFilterChips" class="relay-rule-chips"></div>
+          </div>
+          <div id="relaySeenAppsWrap" style="display:none;">
+            <div class="hint" style="margin:0 0 6px;">最近收到通知的应用（点击快速加入/移除）</div>
+            <div id="relaySeenAppsRow" class="relay-rule-chips"></div>
+          </div>
+          <div>
+            <div class="hint" style="margin:0 0 6px;">常用应用快捷选择</div>
+            <div id="relayPresetAppsRow" class="relay-rule-chips"></div>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="justify-content:space-between; gap:8px; padding-top:4px; border-top:1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);">
+        <button type="button" class="sm text" onclick="resetRelayRulesDraft()">恢复默认</button>
+        <div class="row" style="gap:8px;">
+          <button type="button" class="sm" onclick="closeRelayRulesModal()">取消</button>
+          <button type="button" class="sm primary" onclick="saveRelayRulesModal()">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-back" id="docPreviewModal" onclick="if(event.target===this)closeDocPreviewModal()">
     <div class="modal" style="max-width:900px; width:92vw;">
       <div class="modal-head">
@@ -5331,6 +5898,7 @@
     const state = {
       connection: null,
       connections: { activeSlot: 'phone', phone: null, pad: null },
+      adbMdns: [],
       account: null,
       canNativeLogin: false,
       qrStatus: { status: 'idle' },
@@ -5399,9 +5967,26 @@
       savedDevices: [],
       logs: [],
       relay: {
-        config: { phoneCall: true, verifyCode: true, verifyCodeAutoCopy: true, notify: true, picture: true, suppressNotifyWhileMirroring: true },
+        config: {
+          phoneCall: true,
+          verifyCode: true,
+          verifyCodeAutoCopy: true,
+          notify: true,
+          picture: true,
+          suppressNotifyWhileMirroring: true,
+          appFilterMode: 'blacklist',
+          appFilterList: [],
+          dndEnabled: false,
+          dndScheduleEnabled: false,
+          dndStart: '23:00',
+          dndEnd: '08:00',
+          dndAllowCalls: true,
+          dndAllowVerifyCode: true,
+        },
         activeCalls: {},
         history: [],
+        seenApps: [],
+        dndActive: false,
         filter: 'all',
         browserCards: [],
       },
@@ -5512,6 +6097,33 @@
     }
 
     let _lastConnRenderSig = '';
+    function renderHomeBatteryBadge(badgeEl, deviceInfo, visible) {
+      if (!badgeEl) return;
+      if (!visible) {
+        badgeEl.style.display = 'none';
+        badgeEl.className = 'badge';
+        badgeEl.innerHTML = '';
+        return;
+      }
+      const d = deviceInfo && typeof deviceInfo === 'object' ? deviceInfo : {};
+      const lvl = d.batteryLevel;
+      const hasNumeric = typeof lvl === 'number' && Number.isFinite(lvl);
+      const charging = d.batteryCharging === true || d.charging === true;
+      const isLowFlag = d.isLowBattery === true || d.isLowBattery === 1;
+      badgeEl.style.display = 'inline-flex';
+      if (hasNumeric) {
+        const pct = Math.max(0, Math.min(100, Math.round(lvl)));
+        badgeEl.className = pct <= 20 && !charging ? 'badge warn' : 'badge';
+        badgeEl.textContent = `电量: ${pct}%${charging ? ' ⚡' : ''}`;
+      } else if (isLowFlag) {
+        badgeEl.className = 'badge warn';
+        badgeEl.textContent = '电量: 低电量';
+      } else {
+        badgeEl.className = 'badge';
+        badgeEl.innerHTML = '电量: <span class="bat-q" data-tip="仅 ADB 连接时可读取">?</span>';
+      }
+    }
+
     function renderConnection(conn) {
       if (!conn) return;
       const wasConnected = state.connection && state.connection.status === 'connected';
@@ -5535,6 +6147,7 @@
         d0.deviceType,
         d0.batteryLevel,
         d0.batteryCharging,
+        d0.isLowBattery,
         d0.availableByte,
         d0.totalByte,
         (conn.steps || []).map((s) => `${s.id}:${s.status}:${s.detail}`).join('|'),
@@ -5593,11 +6206,10 @@
             ? `ADB · 通用安卓 · ${conn.serial || '-'}`
             : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`;
         }
-        hbBadge.style.display = 'inline-flex';
-        hbBadge.textContent = adbOnly ? 'ADB 在线' : `心跳: ${conn.heartbeatCount || 0}`;
+        renderHomeBatteryBadge(hbBadge, d0, isConnected);
       } else {
         protoBadge.style.display = 'none';
-        hbBadge.style.display = 'none';
+        renderHomeBatteryBadge(hbBadge, null, false);
       }
 
       durationHint.textContent = conn.connectDurationMs ? `建链耗时 ${conn.connectDurationMs} ms` : '';
@@ -5691,12 +6303,12 @@
               <div class="device-meta">${dispMeta}</div>
               <div class="device-meta" style="margin-top:4px;">${stateTag}${pkgTag}${lockTag}</div>
             </div>
-            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-              ${!isWireless && online ? `<button onclick="enableDeviceTcpip('${escapeHtml(dev.serial)}')" title="开启 5555 无线 ADB 端口">转无线 5555</button>` : ''}
+            <div class="usb-dev-actions">
+              ${!isWireless && online ? `<button class="sm" onclick="enableDeviceTcpip('${escapeHtml(dev.serial)}')" title="开启 5555 无线 ADB 端口">转无线 5555</button>` : ''}
               ${isWireless ? `<button class="danger sm" onclick="disconnectWirelessAdb('${escapeHtml(dev.serial)}')" title="断开此无线 ADB 连接">断开无线</button>` : ''}
               ${dev.pcsuiteInstalled === true
-                ? `<button class="primary" onclick="connectUsb('${escapeHtml(dev.serial)}', '${devTypeArg}')" ${vivoReady ? '' : 'disabled'}>USB 连接</button>`
-                : `<button class="primary" onclick="connectAdbDevice('${escapeHtml(dev.serial)}', '${devTypeArg}')" ${online ? '' : 'disabled'}>ADB 连接</button>`}
+                ? `<button class="primary sm" onclick="connectUsb('${escapeHtml(dev.serial)}', '${devTypeArg}')" ${vivoReady ? '' : 'disabled'}>USB 连接</button>`
+                : `<button class="primary sm" onclick="connectAdbDevice('${escapeHtml(dev.serial)}', '${devTypeArg}')" ${online ? '' : 'disabled'}>ADB 连接</button>`}
             </div>
           </div>
         `;
@@ -6214,6 +6826,233 @@
       }
     }
 
+    const DEFAULT_FONT_STACK = '"Google Sans", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+    const FONT_PRESETS = Object.freeze([
+      '',
+      'Microsoft YaHei UI',
+      'PingFang SC',
+      'Noto Sans SC',
+      'HarmonyOS Sans SC',
+      'MiSans',
+      'SimSun',
+      'KaiTi',
+      'FangSong',
+    ]);
+
+    function applyTypographyUi(prefs = null) {
+      const p = prefs && typeof prefs === 'object' ? prefs : (state.appPrefs || {});
+      const rawFamily = p.fontFamily !== undefined ? String(p.fontFamily || '') : String(localStorage.getItem('vivo_font_family') || '');
+      const rawSize = p.fontSize !== undefined ? Number(p.fontSize) : Number(localStorage.getItem('vivo_font_size') || 14);
+      const customFile = p.customFontFile !== undefined ? String(p.customFontFile || '') : String(localStorage.getItem('vivo_custom_font_file') || '');
+      const customName = p.customFontName !== undefined ? String(p.customFontName || '') : String(localStorage.getItem('vivo_custom_font_name') || '');
+      const customMime = p.customFontMime !== undefined ? String(p.customFontMime || '') : String(localStorage.getItem('vivo_custom_font_mime') || '');
+      const fontSize = Math.max(12, Math.min(20, Math.round(Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 14)));
+      const fontScale = Number((fontSize / 14).toFixed(4));
+      const cleanFamily = rawFamily.replace(/[{};<>\\"\r\n]/g, '').trim();
+      const effectiveFamily = (cleanFamily === 'custom' && !customFile) ? '' : cleanFamily;
+
+      try {
+        localStorage.setItem('vivo_font_family', effectiveFamily);
+        localStorage.setItem('vivo_font_size', String(fontSize));
+        localStorage.setItem('vivo_custom_font_file', customFile);
+        localStorage.setItem('vivo_custom_font_name', customName);
+        localStorage.setItem('vivo_custom_font_mime', customMime);
+      } catch (_) {}
+
+      let styleEl = document.getElementById('vivoCustomFontStyle');
+      if (customFile) {
+        const fontUrl = `/api/app/font?v=${encodeURIComponent(customFile)}`;
+        const fmt = /woff2/i.test(customMime) || /\.woff2$/i.test(customFile) ? 'woff2'
+          : /woff/i.test(customMime) || /\.woff$/i.test(customFile) ? 'woff'
+          : /otf|opentype/i.test(customMime) || /\.otf$/i.test(customFile) ? 'opentype'
+          : 'truetype';
+        if (!styleEl) {
+          styleEl = document.createElement('style');
+          styleEl.id = 'vivoCustomFontStyle';
+          document.head.appendChild(styleEl);
+        }
+        styleEl.textContent = `@font-face { font-family: "VivoConnectCustomFont"; src: url("${fontUrl}") format("${fmt}"); font-display: swap; }`;
+      } else if (styleEl) {
+        styleEl.textContent = '';
+      }
+
+      let stack = DEFAULT_FONT_STACK;
+      if (effectiveFamily === 'custom' && customFile) {
+        stack = `"VivoConnectCustomFont", ${DEFAULT_FONT_STACK}`;
+      } else if (effectiveFamily) {
+        stack = `"${effectiveFamily}", ${DEFAULT_FONT_STACK}`;
+      }
+      const root = document.documentElement;
+      root.style.setProperty('--app-font-family', stack);
+      root.style.setProperty('--app-font-size', `${fontSize}px`);
+      root.style.setProperty('--app-font-scale', String(fontScale));
+      if (fontSize === 14) {
+        if (typeof root.removeAttribute === 'function') root.removeAttribute('data-font-scaled');
+      } else if (typeof root.setAttribute === 'function') {
+        root.setAttribute('data-font-scaled', '1');
+      }
+
+      const sel = document.getElementById('fontFamilySelect');
+      const customOpt = document.getElementById('fontOptionCustom');
+      const statusTag = document.getElementById('customFontStatusTag');
+      const clearBtn = document.getElementById('btnClearCustomFont');
+      const manualWrap = document.getElementById('manualFontFamilyWrap');
+      const manualInput = document.getElementById('manualFontFamilyInput');
+      if (customOpt) {
+        customOpt.disabled = !customFile;
+        customOpt.style.display = customFile ? '' : 'none';
+        customOpt.textContent = customFile ? `已导入：${customName || '自定义字体'}` : '已导入字体';
+      }
+      if (statusTag) {
+        if (customFile) {
+          statusTag.style.display = '';
+          statusTag.textContent = `已导入：${customName || '自定义字体'}`;
+        } else {
+          statusTag.style.display = 'none';
+          statusTag.textContent = '';
+        }
+      }
+      if (clearBtn) clearBtn.disabled = !customFile;
+      if (sel) {
+        if (effectiveFamily === 'custom' && customFile) {
+          sel.value = 'custom';
+          if (manualWrap) manualWrap.style.display = 'none';
+        } else if (FONT_PRESETS.includes(effectiveFamily)) {
+          sel.value = effectiveFamily;
+          if (manualWrap) manualWrap.style.display = 'none';
+        } else {
+          sel.value = '__manual__';
+          if (manualWrap) manualWrap.style.display = 'flex';
+          if (manualInput && !manualInput.matches(':focus')) manualInput.value = effectiveFamily;
+        }
+      }
+
+      const sizeEl = document.getElementById('fontSizeRange');
+      const sizeVal = document.getElementById('fontSizeVal');
+      if (sizeEl) sizeEl.value = String(fontSize);
+      if (sizeVal) sizeVal.textContent = fontSize === 14 ? '14 px (默认)' : `${fontSize} px`;
+      const resetBtn = document.getElementById('btnResetTypography');
+      if (resetBtn) resetBtn.disabled = (effectiveFamily === '' && fontSize === 14);
+    }
+
+    function triggerFontPicker() {
+      const inp = document.getElementById('fontFileInput');
+      if (inp) inp.click();
+    }
+
+    async function handleFontSelected(input) {
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      try {
+        const res = await fetch('/api/app/font', {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'X-Font-Name': encodeURIComponent(file.name || 'custom-font.ttf'),
+          },
+          body: file,
+        });
+        const data = await res.json();
+        if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.prefs) applyAppPrefs(data.prefs);
+        showToast(`已导入并应用字体：${(data.prefs && data.prefs.customFontName) || file.name}`, '', null, 'success');
+      } catch (err) {
+        showErrorToast('导入字体失败', err);
+      } finally {
+        input.value = '';
+      }
+    }
+
+    async function onFontFamilySelectChange() {
+      const sel = document.getElementById('fontFamilySelect');
+      const manualWrap = document.getElementById('manualFontFamilyWrap');
+      const manualInput = document.getElementById('manualFontFamilyInput');
+      if (!sel) return;
+      const val = sel.value;
+      if (val === '__manual__') {
+        if (manualWrap) manualWrap.style.display = 'flex';
+        if (manualInput) manualInput.focus();
+        return;
+      }
+      if (manualWrap) manualWrap.style.display = 'none';
+      try {
+        const res = await updateAppPrefs({ fontFamily: val });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+        showToast(val === '' ? '已恢复系统默认字体' : val === 'custom' ? '已切换为已导入字体' : `已切换字体：${val}`);
+      } catch (err) {
+        showErrorToast('切换字体失败', err);
+      }
+    }
+
+    async function applyManualFontFamily() {
+      const inp = document.getElementById('manualFontFamilyInput');
+      const raw = String((inp && inp.value) || '').replace(/[{};<>\\"\r\n]/g, '').trim();
+      if (!raw) {
+        showToast('请输入有效的系统字体名称', '', null, 'warn', 3500);
+        return;
+      }
+      try {
+        const res = await updateAppPrefs({ fontFamily: raw });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+        showToast(`已应用系统字体：${raw}`);
+      } catch (err) {
+        showErrorToast('应用字体失败', err);
+      }
+    }
+
+    function onFontSizeSliderInput() {
+      const sizeEl = document.getElementById('fontSizeRange');
+      const sizeVal = document.getElementById('fontSizeVal');
+      const fontSize = Math.max(12, Math.min(20, Math.round(Number(sizeEl ? sizeEl.value : 14) || 14)));
+      const fontScale = Number((fontSize / 14).toFixed(4));
+      const root = document.documentElement;
+      root.style.setProperty('--app-font-size', `${fontSize}px`);
+      root.style.setProperty('--app-font-scale', String(fontScale));
+      if (fontSize === 14) {
+        if (typeof root.removeAttribute === 'function') root.removeAttribute('data-font-scaled');
+      } else if (typeof root.setAttribute === 'function') {
+        root.setAttribute('data-font-scaled', '1');
+      }
+      if (sizeVal) sizeVal.textContent = fontSize === 14 ? '14 px (默认)' : `${fontSize} px`;
+      if (state.appPrefs) state.appPrefs.fontSize = fontSize;
+      try { localStorage.setItem('vivo_font_size', String(fontSize)); } catch (_) {}
+      const resetBtn = document.getElementById('btnResetTypography');
+      if (resetBtn) {
+        const fam = (state.appPrefs && state.appPrefs.fontFamily) || '';
+        resetBtn.disabled = (fam === '' && fontSize === 14);
+      }
+    }
+
+    async function commitFontSizeSlider() {
+      onFontSizeSliderInput();
+      const fontSize = Number(document.getElementById('fontSizeRange')?.value ?? 14);
+      try {
+        await updateAppPrefs({ fontSize });
+      } catch (err) {
+        showErrorToast('保存字号失败', err);
+      }
+    }
+
+    async function clearCustomFont() {
+      try {
+        const res = await api('/api/app/font', 'DELETE');
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+        showToast('已移除导入的字体');
+      } catch (err) {
+        showErrorToast('移除字体失败', err);
+      }
+    }
+
+    async function resetTypography() {
+      try {
+        const res = await updateAppPrefs({ fontFamily: '', fontSize: 14 });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+        showToast('已恢复默认字体与字号 (14 px)', '', null, 'success');
+      } catch (err) {
+        showErrorToast('恢复默认失败', err);
+      }
+    }
+
     function applyTheme(t) {
       document.documentElement.setAttribute('data-theme', t);
       const d = document.getElementById('themeDark'), l = document.getElementById('themeLight');
@@ -6278,6 +7117,14 @@
       return base;
     }
 
+    var _sidebarGroupPrevState = {};
+    const SIDEBAR_GROUP_DEFS = {
+      devices: ['devices'],
+      apps: ['notes', 'docs', 'album', 'calendar', 'recorder'],
+      tools: ['connect', 'relay', 'camera', 'earbuds', 'logs'],
+      cloud: ['clouddisk', 'findphone', 'remotepc'],
+    };
+
     function applySidebarVisibility() {
       const vis = getEffectiveSidebarVisible();
       const remoteInstalled = Boolean(state.remotePc && state.remotePc.installed);
@@ -6302,13 +7149,7 @@
         }
       });
 
-      const groupDefs = {
-        devices: ['devices'],
-        apps: ['notes', 'docs', 'album', 'calendar', 'recorder'],
-        tools: ['connect', 'relay', 'camera', 'earbuds', 'logs'],
-        cloud: ['clouddisk', 'findphone', 'remotepc'],
-      };
-      Object.entries(groupDefs).forEach(([group, keys]) => {
+      Object.entries(SIDEBAR_GROUP_DEFS).forEach(([group, keys]) => {
         const anyVisible = keys.some((k) => {
           if (k === 'remotepc') return remoteInstalled && vis[k] !== false;
           return vis[k] !== false;
@@ -6317,6 +7158,10 @@
         if (label) label.style.display = anyVisible ? '' : 'none';
         const wrap = document.querySelector(`[data-sidebar-group-wrap="${group}"]`);
         if (wrap) wrap.style.display = anyVisible ? '' : 'none';
+        const grpToggle = document.querySelector(`input[data-sidebar-group-toggle="${group}"]`);
+        if (grpToggle) grpToggle.checked = anyVisible;
+        const grpCard = document.querySelector(`.sidebar-cust-group[data-cust-group="${group}"]`);
+        if (grpCard && grpCard.classList) grpCard.classList.toggle('is-group-hidden', !anyVisible);
       });
       if (typeof applySidebarOrder === 'function') applySidebarOrder();
 
@@ -6357,6 +7202,30 @@
     function toggleSidebarItem(key, on) {
       const vis = getEffectiveSidebarVisible();
       vis[key] = Boolean(on);
+      persistSidebarVisible(vis);
+    }
+
+    function toggleSidebarGroup(group, on) {
+      const keys = SIDEBAR_GROUP_DEFS[group];
+      if (!Array.isArray(keys) || !keys.length) return;
+      const vis = getEffectiveSidebarVisible();
+      if (!on) {
+        const hasAnyOn = keys.some((k) => vis[k] !== false);
+        if (hasAnyOn) {
+          const snap = {};
+          keys.forEach((k) => { snap[k] = vis[k] !== false; });
+          _sidebarGroupPrevState[group] = snap;
+        }
+        keys.forEach((k) => { vis[k] = false; });
+      } else {
+        const prev = _sidebarGroupPrevState[group];
+        if (prev && keys.some((k) => prev[k])) {
+          keys.forEach((k) => { vis[k] = Boolean(prev[k]); });
+        } else {
+          const anyDefaultOn = keys.some((k) => DEFAULT_SIDEBAR_VISIBLE[k] !== false);
+          keys.forEach((k) => { vis[k] = anyDefaultOn ? (DEFAULT_SIDEBAR_VISIBLE[k] !== false) : true; });
+        }
+      }
       persistSidebarVisible(vis);
     }
 
@@ -6408,38 +7277,52 @@
       return normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER);
     }
 
+    function _syncChildOrder(parent, desiredNodes) {
+      if (!parent || typeof parent.appendChild !== 'function' || !Array.isArray(desiredNodes)) return;
+      const nodes = desiredNodes.filter((n) => n && n.parentNode === parent);
+      if (nodes.length <= 1) return;
+      const desiredSet = new Set(nodes);
+      const current = Array.from(parent.children || []).filter((c) => desiredSet.has(c));
+      if (current.length === nodes.length && current.every((c, i) => c === nodes[i])) {
+        return;
+      }
+      nodes.forEach((n) => parent.appendChild(n));
+    }
+
     function applySidebarOrder() {
       const order = getEffectiveSidebarOrder();
       const drawerScroll = document.querySelector('.drawer-scroll');
       if (drawerScroll && typeof drawerScroll.appendChild === 'function') {
-        order.groups.forEach((g) => {
-          const wrap = drawerScroll.querySelector(`[data-sidebar-group-wrap="${g}"]`);
-          if (wrap) drawerScroll.appendChild(wrap);
-        });
+        const wraps = order.groups
+          .map((g) => drawerScroll.querySelector(`[data-sidebar-group-wrap="${g}"]`))
+          .filter(Boolean);
+        _syncChildOrder(drawerScroll, wraps);
       }
       order.groups.forEach((g) => {
         const container = document.querySelector(`[data-sidebar-group-items="${g}"]`);
         if (container && typeof container.appendChild === 'function') {
+          const items = [];
           (order.items[g] || []).forEach((k) => {
-            container.querySelectorAll(`[data-sidebar-key="${k}"]`).forEach((el) => container.appendChild(el));
+            container.querySelectorAll(`[data-sidebar-key="${k}"]`).forEach((el) => items.push(el));
           });
+          _syncChildOrder(container, items);
         }
       });
 
       const custGroups = document.getElementById('sidebarCustomizeGroups');
       if (custGroups && typeof custGroups.appendChild === 'function') {
-        order.groups.forEach((g) => {
-          const grpEl = custGroups.querySelector(`.sidebar-cust-group[data-cust-group="${g}"]`);
-          if (grpEl) custGroups.appendChild(grpEl);
-        });
+        const grps = order.groups
+          .map((g) => custGroups.querySelector(`.sidebar-cust-group[data-cust-group="${g}"]`))
+          .filter(Boolean);
+        _syncChildOrder(custGroups, grps);
       }
       order.groups.forEach((g) => {
         const custItems = document.querySelector(`[data-cust-group-items="${g}"]`);
         if (custItems && typeof custItems.appendChild === 'function') {
-          (order.items[g] || []).forEach((k) => {
-            const row = custItems.querySelector(`.sidebar-cust-row[data-cust-item="${k}"]`);
-            if (row) custItems.appendChild(row);
-          });
+          const rows = (order.items[g] || [])
+            .map((k) => custItems.querySelector(`.sidebar-cust-row[data-cust-item="${k}"]`))
+            .filter(Boolean);
+          _syncChildOrder(custItems, rows);
         }
       });
       if (typeof updateDrawerScrollHints === 'function') updateDrawerScrollHints();
@@ -6728,6 +7611,26 @@
       applySidebarVisibility();
     }
 
+    async function openAiAssistantWindow() {
+      const w = 620;
+      const h = Math.min(780, Math.max(560, Number(window.outerHeight) || 780));
+      const left = Math.max(0, (Number(window.screenX) || 0) + (Number(window.outerWidth) || 0) + 10);
+      const top = Math.max(0, Number(window.screenY) || 0);
+      const features = `width=${w},height=${h},left=${left},top=${top}`;
+      try {
+        const res = await api('/api/ai/open-window', 'POST', {});
+        if (res && res.native === false) {
+          window.open(res.url || '/ai-assistant.html', 'vivo-ai-assistant', features);
+        }
+      } catch (err) {
+        try {
+          window.open('/ai-assistant.html', 'vivo-ai-assistant', features);
+        } catch (_) {
+          showErrorToast('打开 AI 助手失败', err);
+        }
+      }
+    }
+
     async function launchVivoRemotePc() {
       try {
         const theme = document.documentElement.getAttribute('data-theme') || 'dark';
@@ -6787,6 +7690,31 @@
       }
     }
 
+    async function setAutoLaunch(enabled) {
+      const on = Boolean(enabled);
+      const chk = document.getElementById('autoLaunchCheck');
+      try {
+        await updateAppPrefs({ autoLaunch: on });
+        showToast(on ? '已开启开机自启动' : '已关闭开机自启动', '', null, 'success');
+      } catch (err) {
+        if (chk) chk.checked = Boolean(state.appPrefs && state.appPrefs.autoLaunch);
+        showErrorToast('设置开机自启动失败', err);
+      }
+    }
+
+    async function setAutoLaunchMinimized(enabled) {
+      const on = Boolean(enabled);
+      const chk = document.getElementById('autoLaunchMinimizedCheck');
+      try {
+        await updateAppPrefs({ autoLaunchMinimized: on });
+        showToast(on ? '已开启开机自启后最小化到托盘' : '已关闭开机自启后最小化到托盘', '', null, 'success');
+      } catch (err) {
+        if (chk) chk.checked = Boolean(state.appPrefs && state.appPrefs.autoLaunchMinimized);
+        showErrorToast('设置开机静默启动失败', err);
+      }
+    }
+
+    state.canAutoLaunch = Boolean(window.vivoWin);
     state.appInfo = {
       version: '1.2.5',
       author: 'HanTangQWQ',
@@ -6798,6 +7726,8 @@
       mirrorAlwaysOnTop: false,
       largeFileWarnEnabled: true,
       autoCheckUpdate: true,
+      autoLaunch: false,
+      autoLaunchMinimized: false,
       demoMode: localStorage.getItem('vivo_demo_mode') === '1',
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER),
@@ -6815,6 +7745,9 @@
         mirrorAlwaysOnTop: Boolean(prefs.mirrorAlwaysOnTop),
         largeFileWarnEnabled: prefs.largeFileWarnEnabled !== false,
         autoCheckUpdate: prefs.autoCheckUpdate !== false,
+        autoLaunch: prefs.autoLaunch !== undefined ? Boolean(prefs.autoLaunch) : Boolean(state.appPrefs && state.appPrefs.autoLaunch),
+        autoLaunchMinimized: prefs.autoLaunchMinimized !== undefined ? Boolean(prefs.autoLaunchMinimized) : Boolean(state.appPrefs && state.appPrefs.autoLaunchMinimized),
+        autoWirelessAdb: prefs.autoWirelessAdb !== undefined ? Boolean(prefs.autoWirelessAdb) : (state.appPrefs ? state.appPrefs.autoWirelessAdb !== false : true),
         demoMode: nextDemoMode,
         sidebarVisible: prefs.sidebarVisible && typeof prefs.sidebarVisible === 'object'
           ? { ...DEFAULT_SIDEBAR_VISIBLE, ...prefs.sidebarVisible }
@@ -6833,6 +7766,11 @@
         wallpaperAccent: typeof prefs.wallpaperAccent === 'string' ? prefs.wallpaperAccent : '',
         wallpaperPalette: Array.isArray(prefs.wallpaperPalette) ? prefs.wallpaperPalette : [],
         wallpaperPreset: prefs.wallpaperPreset && typeof prefs.wallpaperPreset === 'object' ? prefs.wallpaperPreset : null,
+        fontFamily: typeof prefs.fontFamily === 'string' ? prefs.fontFamily : (state.appPrefs ? String(state.appPrefs.fontFamily || '') : ''),
+        fontSize: Number.isFinite(Number(prefs.fontSize)) ? Math.round(Number(prefs.fontSize)) : (state.appPrefs && Number.isFinite(Number(state.appPrefs.fontSize)) ? Math.round(Number(state.appPrefs.fontSize)) : 14),
+        customFontFile: typeof prefs.customFontFile === 'string' ? prefs.customFontFile : (state.appPrefs ? String(state.appPrefs.customFontFile || '') : ''),
+        customFontName: typeof prefs.customFontName === 'string' ? prefs.customFontName : (state.appPrefs ? String(state.appPrefs.customFontName || '') : ''),
+        customFontMime: typeof prefs.customFontMime === 'string' ? prefs.customFontMime : (state.appPrefs ? String(state.appPrefs.customFontMime || '') : ''),
       };
       if (state.appPrefs.manualAccent) {
         localStorage.setItem('vivo_manual_accent', state.appPrefs.manualAccent);
@@ -6847,6 +7785,27 @@
       if (warnChk) warnChk.checked = state.appPrefs.largeFileWarnEnabled !== false;
       const autoUpdChk = document.getElementById('autoCheckUpdateCheck');
       if (autoUpdChk) autoUpdChk.checked = state.appPrefs.autoCheckUpdate !== false;
+      const canAutoLaunch = state.canAutoLaunch !== false && Boolean(window.vivoWin || state.canAutoLaunch);
+      const autoLaunchChk = document.getElementById('autoLaunchCheck');
+      if (autoLaunchChk) {
+        autoLaunchChk.checked = Boolean(state.appPrefs.autoLaunch);
+        autoLaunchChk.disabled = !canAutoLaunch;
+      }
+      const autoWlChk = document.getElementById('autoWirelessAdbCheck');
+      if (autoWlChk) {
+        autoWlChk.checked = state.appPrefs.autoWirelessAdb !== false;
+      }
+      const autoLaunchMinChk = document.getElementById('autoLaunchMinimizedCheck');
+      if (autoLaunchMinChk) {
+        autoLaunchMinChk.checked = Boolean(state.appPrefs.autoLaunchMinimized);
+        autoLaunchMinChk.disabled = !canAutoLaunch || !state.appPrefs.autoLaunch;
+      }
+      const autoLaunchSub = document.getElementById('autoLaunchSub');
+      if (autoLaunchSub) {
+        autoLaunchSub.textContent = canAutoLaunch
+          ? '登录 Windows 时自动启动 vivo 轻连'
+          : '仅桌面客户端 (.exe) 支持开机自启动';
+      }
       const demoChk = document.getElementById('demoModeCheck');
       if (demoChk) demoChk.checked = Boolean(state.appPrefs.demoMode);
       try { localStorage.setItem('vivo_demo_mode', state.appPrefs.demoMode ? '1' : '0'); } catch (_) {}
@@ -6872,6 +7831,7 @@
         applyAccentColor(restoreHex);
       }
       if (typeof applyWallpaperUi === 'function') applyWallpaperUi(state.appPrefs);
+      if (typeof applyTypographyUi === 'function') applyTypographyUi(state.appPrefs);
     }
 
     async function setLargeFileWarnEnabled(enabled) {
@@ -6997,33 +7957,47 @@
       syncAboutUi(res);
     }
 
-    async function checkAppUpdate() {
+    async function checkAppUpdate({ notifyToast = false } = {}) {
       const btn = document.getElementById('btnCheckUpdate');
       const box = document.getElementById('updateCheckResult');
       if (btn) { btn.disabled = true; btn.textContent = '检测中...'; }
+      if (notifyToast) showToast('正在检查更新…', '', null, 'info', 2500);
       if (box) {
         box.className = 'update-box show';
         box.textContent = '正在连接 GitHub Releases 检查最新版本...';
       }
       try {
         const res = await api('/api/app/check-update');
-        if (!box) return;
         if (!res.ok) {
-          box.innerHTML = `<div style="color:var(--md-warn); font-weight:600;">检测更新失败</div><div class="hint" style="margin:4px 0 8px;">${escapeHtml(res.error || '无法连接 GitHub，请稍后重试')}</div><button type="button" class="sm" onclick="openExternalUrl('${escapeHtml(res.releaseUrl || state.appInfo.repoUrl + '/releases')}')">打开 GitHub Releases 页面</button>`;
-          return;
+          if (box) {
+            box.innerHTML = `<div style="color:var(--md-warn); font-weight:600;">检测更新失败</div><div class="hint" style="margin:4px 0 8px;">${escapeHtml(res.error || '无法连接 GitHub，请稍后重试')}</div><button type="button" class="sm" onclick="openExternalUrl('${escapeHtml(res.releaseUrl || state.appInfo.repoUrl + '/releases')}')">打开 GitHub Releases 页面</button>`;
+          }
+          if (notifyToast) showToast(`检测更新失败：${res.error || '无法连接 GitHub'}`, '', null, 'warn', 4500);
+          return res;
         }
         if (res.hasUpdate) {
           const notesPreview = res.notes ? `<div class="hint" style="margin:6px 0 8px; white-space:pre-wrap; max-height:140px; overflow-y:auto;">${escapeHtml(res.notes)}</div>` : '';
-          box.innerHTML = `<div style="color:var(--md-ok); font-weight:700;">发现新版本 v${escapeHtml(res.latestVersion)}（当前 v${escapeHtml(res.currentVersion)}）</div>${notesPreview}<div class="row" style="margin-top:8px; gap:8px;"><button type="button" class="sm primary" onclick="openExternalUrl('${escapeHtml(res.releaseUrl)}')">前往 GitHub 下载</button></div>`;
+          if (box) {
+            box.innerHTML = `<div style="color:var(--md-ok); font-weight:700;">发现新版本 v${escapeHtml(res.latestVersion)}（当前 v${escapeHtml(res.currentVersion)}）</div>${notesPreview}<div class="row" style="margin-top:8px; gap:8px;"><button type="button" class="sm primary" onclick="openExternalUrl('${escapeHtml(res.releaseUrl)}')">前往 GitHub 下载</button></div>`;
+          }
+          if (notifyToast) {
+            openAppUpdateModal(res);
+          }
         } else {
           const msg = res.message || `当前 v${res.currentVersion} 已是最新版本`;
-          box.innerHTML = `<div style="color:var(--md-ok); font-weight:600;">${escapeHtml(msg)}</div><div class="hint" style="margin:4px 0 0;">当前版本：v${escapeHtml(res.currentVersion)} · 线上版本：v${escapeHtml(res.latestVersion || res.currentVersion)}</div>`;
+          if (box) {
+            box.innerHTML = `<div style="color:var(--md-ok); font-weight:600;">${escapeHtml(msg)}</div><div class="hint" style="margin:4px 0 0;">当前版本：v${escapeHtml(res.currentVersion)} · 线上版本：v${escapeHtml(res.latestVersion || res.currentVersion)}</div>`;
+          }
+          if (notifyToast) showToast(msg, '', null, 'success', 3500);
         }
+        return res;
       } catch (err) {
         if (box) {
           box.className = 'update-box show';
           box.innerHTML = `<div style="color:var(--md-warn);">检测更新失败：${escapeHtml(err.message)}</div>`;
         }
+        if (notifyToast) showToast(`检测更新失败：${err.message}`, '', null, 'warn', 4500);
+        return { ok: false, error: err.message };
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = '检测更新'; }
       }
@@ -7119,8 +8093,25 @@
       wallpaperAccent: localStorage.getItem('vivo_wp_accent') || '',
       wallpaperPalette: [],
     });
+    applyTypographyUi({
+      fontFamily: localStorage.getItem('vivo_font_family') || '',
+      fontSize: Number(localStorage.getItem('vivo_font_size') || 14),
+      customFontFile: localStorage.getItem('vivo_custom_font_file') || '',
+      customFontName: localStorage.getItem('vivo_custom_font_name') || '',
+      customFontMime: localStorage.getItem('vivo_custom_font_mime') || '',
+    });
     applyAppPrefs(state.appPrefs);
     if (window.vivoWin) document.getElementById('tbCtl').classList.add('on');
+
+    async function setAutoWirelessAdb(enabled) {
+      try {
+        const res = await api('/api/app/prefs', 'POST', { autoWirelessAdb: Boolean(enabled) });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+        showToast(enabled ? '已开启预连接后自动无线 ADB' : '已关闭自动无线 ADB', '', null, 'info', 3000);
+      } catch (err) {
+        showErrorToast('设置自动无线 ADB 失败', err);
+      }
+    }
 
     async function refreshUsbDevices() {
       const btn = document.getElementById('refreshUsbBtn');
@@ -7130,6 +8121,10 @@
         const res = await api('/api/usb/devices');
         document.getElementById('adbPathHint').textContent = `ADB 路径: ${res.adbPath}`;
         renderUsbDevices(res.devices);
+        if (Array.isArray(res.mdnsServices)) {
+          state.adbMdns = res.mdnsServices;
+          syncWirelessAdbMdnsUi();
+        }
         if (res.connections) renderConnections(res.connections);
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
@@ -7379,8 +8374,12 @@
       }
       for (const ip of Array.from(new Set(ips))) {
         try {
-          const r = await api('/api/adb/wireless-connect', 'POST', { ip, port: 5555 });
+          const r = await api('/api/adb/wireless-auto', 'POST', { slot, ip });
           if (Array.isArray(r.devices)) renderUsbDevices(r.devices);
+          if (Array.isArray(r.mdnsServices)) {
+            state.adbMdns = r.mdnsServices;
+            syncWirelessAdbMdnsUi();
+          }
           m = findAdbForSlot(slot);
           if (m) return m;
         } catch (err) {
@@ -7880,6 +8879,9 @@
       const typeLabel = target && target.deviceType === 'pad' ? '平板' : '手机';
       const devName = (target && target.deviceName) || (target && target.deviceId) || typeLabel;
       const deviceId = target && target.deviceId;
+      if (state.autoConnectSuspended) {
+        return { ok: false, skipped: true, attempts: 0, name: devName, error: '已暂停自动连接' };
+      }
       let lastError = '';
 
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -8014,11 +9016,38 @@
     const prevSidebarSlots = new Set();
     const prevSidebarStatuses = new Map();
 
+    function scheduleNavAnimCleanup(container) {
+      if (!container || typeof container.querySelectorAll !== 'function') return;
+      container.querySelectorAll('.nav-enter, .nav-just-connected').forEach((el) => {
+        if (!el || !el.classList) return;
+        const clear = () => {
+          if (el._navAnimTimer) {
+            clearTimeout(el._navAnimTimer);
+            el._navAnimTimer = null;
+          }
+          el.classList.remove('nav-enter', 'nav-just-connected');
+        };
+        if (el._navAnimTimer) clearTimeout(el._navAnimTimer);
+        const onEnd = (ev) => {
+          if (ev && ev.target && ev.target !== el) return;
+          if (ev && ev.animationName && ev.animationName !== 'navConnectPulse' && ev.animationName !== 'navSlideIn') return;
+          clear();
+        };
+        if (typeof el.addEventListener === 'function') {
+          el.addEventListener('animationend', onEnd);
+        }
+        el._navAnimTimer = setTimeout(clear, 850);
+      });
+    }
+
     function renderConnections(payload) {
       if (!payload) return;
       _batchRenderDepth += 1;
       try {
       state.connections = payload;
+      if (payload.autoConnectSuspended !== undefined) {
+        state.autoConnectSuspended = Boolean(payload.autoConnectSuspended);
+      }
       const activeSlot = payload.activeSlot || 'phone';
       const entries = getAllDeviceEntries();
       const visible = getVisibleDeviceSlots();
@@ -8055,6 +9084,7 @@
             const navTip = `${name} · ${nearOn ? '已连接' : cPeer ? '云端跨网已连接' : busy ? '连接中' : '未连接'}`;
             return `<button class="nav${animCls}" data-page="files" data-slot="${escapeHtml(d.slot)}" data-drop-slot="${escapeHtml(d.slot)}" data-full-name="${escapeHtml(name)}" data-tip="${escapeHtml(navTip)}" onclick="navDevice('${escapeHtml(d.slot)}')"><svg class="ic"><use href="${icon}"/></svg><span class="grow">${escapeHtml(name)}</span><span class="${dotCls}"></span></button>`;
           }).join('');
+          scheduleNavAnimCleanup(navList);
           sidebarSlotsInitialized = true;
         }
         prevSidebarSlots.clear();
@@ -8087,8 +9117,19 @@
         const cur = adbSel.value;
         adbSel.innerHTML = visible.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))} (${escapeHtml(d.slot)})</option>`).join('');
         if (visible.some((d) => d.slot === cur)) adbSel.value = cur;
+        recordConnectedDeviceWirelessIps();
         recordOnlineWirelessAdbDevices();
+        const curConn = state.connections && state.connections[adbSel.value];
+        if (!_adbTargetSlotManual && !(curConn && curConn.status === 'connected' && getConnectedSlotLanIp(adbSel.value))) {
+          const preferredSlot = (state.connections[activeSlot] && state.connections[activeSlot].status === 'connected' && getConnectedSlotLanIp(activeSlot))
+            ? activeSlot
+            : (visible.find((d) => d.status === 'connected' && getConnectedSlotLanIp(d.slot)) || {}).slot || '';
+          if (preferredSlot && visible.some((d) => d.slot === preferredSlot)) {
+            adbSel.value = preferredSlot;
+          }
+        }
         fillWirelessAdbInputsForSlot(adbSel.value, { force: false });
+        syncWirelessAdbMdnsUi();
         updateWirelessAdbActionButtons();
       renderEsDevices();
       }
@@ -8194,6 +9235,10 @@
       es.addEventListener('adb-devices', (ev) => {
         renderUsbDevices(JSON.parse(ev.data) || []);
         updateAdbTransportControls();
+      });
+      es.addEventListener('adb-mdns', (ev) => {
+        state.adbMdns = JSON.parse(ev.data || '[]') || [];
+        syncWirelessAdbMdnsUi();
       });
       es.addEventListener('state', (ev) => renderConnection(JSON.parse(ev.data)));
       es.addEventListener('step', () => {
@@ -8340,6 +9385,15 @@
           syncNotes(true).catch(() => {});
         }
       });
+      es.addEventListener('calendar-updated', () => {
+        if (isDemoMode()) return;
+        if (currentPage === 'calendar' || (state.calendar && state.calendar.loaded)) {
+          syncCalendar(true).catch(() => {});
+        }
+      });
+      es.addEventListener('app-prefs', (ev) => {
+        try { applyAppPrefs(JSON.parse(ev.data || '{}')); } catch (_) {}
+      });
       es.addEventListener('relay-status', (ev) => {
         const st = JSON.parse(ev.data || '{}');
         applyRelayStatus(st);
@@ -8460,7 +9514,7 @@
                   <button class="sm ${pcRun ? 'km-active' : ''}" onclick="${pcRun ? `stopPcMode('${escapeHtml(slot)}')` : `startPcMode('${escapeHtml(slot)}')`}" ${pcStarting || (!ok && !pcRun) ? 'disabled' : ''}>${pcStarting ? '启动中…' : pcRun ? '关闭电脑模式' : '电脑模式'}</button>` : '';
             const extClick = adbOnly ? `openWebExtScreenModal('${escapeHtml(slot)}')` : `startExtScreen('${escapeHtml(slot)}')`;
             return `
-              <div class="feature-row" data-drop-slot="${escapeHtml(slot)}" title="${adbOnly ? '通用 ADB 设备（支持低延迟投屏、文件读写、剪贴板与扩展屏）' : '可将文件直接拖拽到此行发送到 /Download/vivo办公套件'}">
+              <div class="feature-row" data-drop-slot="${escapeHtml(slot)}">
                 <div class="feature-label">${escapeHtml(badgeText)} ${subTag}</div>
                 <div class="toolbar" style="margin:0;">
                   <button class="primary sm" data-mirror-btn="${escapeHtml(slot)}" onclick="startMirror('${escapeHtml(slot)}')" ${(!ok && !adbMatch && mirrorEngine !== 'adb') || mRun ? 'disabled' : ''}>投屏</button>
@@ -8953,6 +10007,95 @@
       return null;
     }
 
+    var _adbTargetSlotManual = false;
+
+    function isLanIpv4(ip) {
+      const s = String(ip || '').trim();
+      if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) return false;
+      if (s.startsWith('127.') || s === '0.0.0.0') return false;
+      return s.split('.').every((p) => {
+        const n = Number(p);
+        return Number.isInteger(n) && n >= 0 && n <= 255;
+      });
+    }
+
+    function getConnectedSlotLanIp(slot) {
+      const conn = state.connections && state.connections[slot];
+      if (!conn || conn.status !== 'connected') return '';
+      if (isLanIpv4(conn.ip)) return String(conn.ip).trim();
+      const info = conn.deviceInfo && typeof conn.deviceInfo === 'object' ? conn.deviceInfo : null;
+      if (info && isLanIpv4(info.wlanIp)) return String(info.wlanIp).trim();
+      return '';
+    }
+
+    function findMdnsServiceForIp(ip) {
+      const cleanIp = String(ip || '').trim();
+      if (!cleanIp || !Array.isArray(state.adbMdns)) return null;
+      return state.adbMdns.find((s) => s && s.ip === cleanIp && Number(s.port) > 0) || null;
+    }
+
+    function recordConnectedDeviceWirelessIps() {
+      const slots = getVisibleDeviceSlots().map((d) => d.slot);
+      for (const s of slots) {
+        const liveIp = getConnectedSlotLanIp(s);
+        if (!liveIp) continue;
+        const wl = findWirelessAdbForSlot(s);
+        const wlParts = wl ? splitWirelessSerial(wl.serial) : null;
+        const mdns = findMdnsServiceForIp(liveIp);
+        const prev = getAdbWirelessRecord(s);
+        const port = (wlParts && wlParts.port)
+          || (mdns && String(mdns.port))
+          || (prev && prev.ip === liveIp && prev.port ? prev.port : '5555');
+        saveAdbWirelessRecord(s, liveIp, port);
+      }
+    }
+
+    function syncWirelessAdbMdnsUi() {
+      const sel = document.getElementById('adbTargetSlotSelect');
+      if (sel && sel.value) {
+        fillWirelessAdbInputsForSlot(sel.value, { force: false });
+      }
+      const hint = document.getElementById('adbMdnsHint');
+      if (!hint) return;
+      const list = Array.isArray(state.adbMdns) ? state.adbMdns : [];
+      if (!list.length) {
+        hint.textContent = 'Android 11+ 无线调试使用动态端口（非固定 5555）；点「发现端口」可通过 mDNS 自动获取。';
+        return;
+      }
+      const curIp = (document.getElementById('adbTargetIp')?.value || '').trim();
+      const matched = curIp ? list.filter((s) => s && s.ip === curIp) : [];
+      if (matched.length) {
+        hint.textContent = `已通过 mDNS 自动匹配动态端口：${matched.map((s) => `${s.ip}:${s.port}`).join('、')}`;
+      } else {
+        hint.textContent = `mDNS 已发现无线调试设备：${list.slice(0, 3).map((s) => `${s.ip}:${s.port}`).join('、')}${list.length > 3 ? ` 等 ${list.length} 个` : ''}`;
+      }
+    }
+
+    async function discoverWirelessAdbPorts() {
+      const btn = document.getElementById('btnDiscoverMdnsPorts');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '发现中...';
+      }
+      try {
+        const res = await api('/api/adb/mdns');
+        state.adbMdns = Array.isArray(res && res.services) ? res.services : [];
+        syncWirelessAdbMdnsUi();
+        if (state.adbMdns.length) {
+          showToast(`发现 ${state.adbMdns.length} 个无线调试端口：${state.adbMdns.map((s) => `${s.ip}:${s.port}`).join('、')}`, '', null, 'success', 4500);
+        } else {
+          showToast('未发现 mDNS 无线调试端口，请确认设备已开启「无线调试」', '', null, 'warn', 4500);
+        }
+      } catch (err) {
+        showErrorToast('发现无线调试端口失败', err);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '发现端口';
+        }
+      }
+    }
+
     function recordOnlineWirelessAdbDevices() {
       const online = (state.usbDevices || []).filter((d) => d && d.state === 'device' && (d.transport === 'wireless' || String(d.serial || '').includes(':')));
       if (!online.length) return;
@@ -8973,13 +10116,19 @@
       const wl = findWirelessAdbForSlot(slot);
       const wlParts = wl ? splitWirelessSerial(wl.serial) : null;
       const rec = getAdbWirelessRecord(slot);
-      const targetConn = state.connections && state.connections[slot];
-      const nextIp = (wlParts && wlParts.ip) || (rec && rec.ip) || (targetConn && targetConn.ip) || '';
-      const nextPort = (wlParts && wlParts.port) || (rec && rec.port) || '5555';
-      if (force || !ipInput.value.trim()) {
+      const liveIp = getConnectedSlotLanIp(slot);
+      const nextIp = (wlParts && wlParts.ip) || liveIp || (rec && rec.ip) || '';
+      const mdns = findMdnsServiceForIp(nextIp);
+      const recSameIpPort = rec && (!nextIp || rec.ip === nextIp) && rec.port ? rec.port : '';
+      const nextPort = (wlParts && wlParts.port) || (mdns && String(mdns.port)) || recSameIpPort || '5555';
+      if (force) {
+        ipInput.dataset.userEdited = '';
+        portInput.dataset.userEdited = '';
+      }
+      if (force || (document.activeElement !== ipInput && ipInput.dataset.userEdited !== '1' && nextIp)) {
         ipInput.value = nextIp;
       }
-      if (force || !portInput.value.trim() || portInput.value.trim() === '5555') {
+      if (force || (document.activeElement !== portInput && portInput.dataset.userEdited !== '1' && (nextPort !== '5555' || !portInput.value.trim()))) {
         portInput.value = nextPort;
       }
     }
@@ -9001,8 +10150,10 @@
     }
 
     function onAdbTargetSlotChange() {
+      _adbTargetSlotManual = true;
       const selSlot = document.getElementById('adbTargetSlotSelect').value;
       fillWirelessAdbInputsForSlot(selSlot, { force: true });
+      syncWirelessAdbMdnsUi();
       updateAdbTransportControls();
       updateWirelessAdbActionButtons();
       renderEsDevices();
@@ -9029,18 +10180,32 @@
     async function connectTargetWirelessAdb() {
       const sel = document.getElementById('adbTargetSlotSelect');
       const slot = sel ? sel.value : '';
-      const ip = (document.getElementById('adbTargetIp').value || '').trim();
-      const port = (document.getElementById('adbTargetPort').value || '5555').trim();
+      const ipInput = document.getElementById('adbTargetIp');
+      const portInput = document.getElementById('adbTargetPort');
+      const ip = (ipInput.value || '').trim();
+      const rawPort = (portInput.value || '').trim();
       try {
-        const res = await api('/api/adb/wireless-connect', 'POST', { ip, port });
-        saveAdbWirelessRecord(slot, ip, port);
+        let res;
+        let usedPort = rawPort;
+        if (!rawPort) {
+          res = await api('/api/adb/wireless-auto', 'POST', { slot, ip });
+          usedPort = String(res.port || '');
+          if (usedPort) portInput.value = usedPort;
+        } else {
+          res = await api('/api/adb/wireless-connect', 'POST', { ip, port: rawPort });
+        }
+        ipInput.dataset.userEdited = '';
+        portInput.dataset.userEdited = '';
+        saveAdbWirelessRecord(slot, ip, usedPort || '5555');
+        if (Array.isArray(res.mdnsServices)) state.adbMdns = res.mdnsServices;
         if (res.connections) renderConnections(res.connections);
         if (Array.isArray(res.devices)) renderUsbDevices(res.devices);
+        syncWirelessAdbMdnsUi();
         updateAdbTransportControls();
         updateWirelessAdbActionButtons();
       renderEsDevices();
         renderFeatureButtons();
-        showToast(`无线 ADB 已连接 (${ip}:${port})`, '', null, 'success');
+        showToast(`无线 ADB 已连接 (${ip}:${usedPort || 'auto'})`, '', null, 'success');
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
         showToast(`无线 ADB 连接失败: ${err.message}`);
@@ -10196,6 +11361,7 @@
       initSse();
       try {
         const status = await api('/api/status');
+        if (typeof status.canAutoLaunch === 'boolean') state.canAutoLaunch = status.canAutoLaunch;
         if (status.appVersion) syncAboutUi({ version: status.appVersion, prefs: status.appPrefs });
         else if (status.appPrefs) applyAppPrefs(status.appPrefs);
         if (status.remotePc) applyRemotePcStatus(status.remotePc);
@@ -10309,7 +11475,7 @@
       }
     }
 
-    function animateSpringElements(elements, { startDelayMs = 0, stepMs = 55, maxDelayMs = 330 } = {}) {
+    function animateSpringElements(elements, { startDelayMs = 0, stepMs = 55, maxDelayMs = 330, skipReflow = false } = {}) {
       if (!Array.isArray(elements) || !elements.length) return;
       if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         return;
@@ -10326,7 +11492,7 @@
           el._springAnimEndHandler = null;
         }
       }
-      if (elements[0] && elements[0].offsetWidth !== undefined) void elements[0].offsetWidth;
+      if (!skipReflow && elements[0] && elements[0].offsetWidth !== undefined) void elements[0].offsetWidth;
       elements.forEach((el, idx) => {
         const delayMs = Math.min(startDelayMs + idx * stepMs, maxDelayMs);
         el.style.animationDelay = `${delayMs}ms`;
@@ -10408,7 +11574,7 @@
       return boxes.length ? 155 : 130;
     }
 
-    function animatePageCards(page) {
+    function animatePageCards(page, { preAttach = false } = {}) {
       const pageEl = document.getElementById(`page-${page}`);
       if (!pageEl || typeof pageEl.querySelectorAll !== 'function') return;
       clearPageExitClasses(pageEl);
@@ -10422,7 +11588,7 @@
           clearTimeout(topbar._topbarCleanTimer);
           topbar._topbarCleanTimer = null;
         }
-        void topbar.offsetWidth;
+        if (!preAttach) void topbar.offsetWidth;
         topbar.classList.add('topbar-fade-in');
         topbar._topbarCleanTimer = setTimeout(() => {
           topbar.classList.remove('topbar-fade-in');
@@ -10431,7 +11597,7 @@
       }
       const boxes = collectPageAnimBoxes(pageEl);
       if (!boxes.length) return;
-      animateSpringElements(boxes);
+      animateSpringElements(boxes, { skipReflow: preAttach });
     }
 
     var _navTransitionTimer = null;
@@ -10461,17 +11627,24 @@
       }
 
       const commitSwitch = () => {
-        document.querySelectorAll('.page').forEach((p) => {
-          clearPageExitClasses(p);
-          p.classList.toggle('active', p.id === `page-${page}`);
-        });
-        const mainEl = document.querySelector('.main');
-        if (mainEl && mainEl.classList) {
-          mainEl.classList.toggle('cloud-svc-active', page === 'cloud-service');
-          if (typeof mainEl.scrollTop === 'number') mainEl.scrollTop = 0;
+        const wasHidden = Boolean(nextEl && nextEl.classList && !nextEl.classList.contains('active'));
+        const prevVis = nextEl && nextEl.style ? nextEl.style.visibility : '';
+        if (nextEl && nextEl.style) nextEl.style.visibility = 'hidden';
+        try {
+          document.querySelectorAll('.page').forEach((p) => {
+            clearPageExitClasses(p);
+            p.classList.toggle('active', p.id === `page-${page}`);
+          });
+          const mainEl = document.querySelector('.main');
+          if (mainEl && mainEl.classList) {
+            mainEl.classList.toggle('cloud-svc-active', page === 'cloud-service');
+            if (typeof mainEl.scrollTop === 'number') mainEl.scrollTop = 0;
+          }
+          if (typeof onCommit === 'function') onCommit();
+          animatePageCards(page, { preAttach: wasHidden });
+        } finally {
+          if (nextEl && nextEl.style) nextEl.style.visibility = prevVis;
         }
-        if (typeof onCommit === 'function') onCommit();
-        animatePageCards(page);
         if (page === 'cloud-service' && typeof scheduleCloudWebviewFit === 'function') {
           scheduleCloudWebviewFit();
         }
@@ -11379,10 +12552,7 @@
           protoBadge.style.display = 'inline-flex';
           protoBadge.textContent = `云端跨网 · x-trans${driveSuffix}`;
         }
-        if (hbBadge) {
-          hbBadge.style.display = 'inline-flex';
-          hbBadge.textContent = '云端在线';
-        }
+        renderHomeBatteryBadge(hbBadge, d, true);
         if (typeof renderFmControls === 'function') renderFmControls(true);
         const infoGrid = document.getElementById('deviceInfoGrid');
         if (infoGrid) {
@@ -11402,6 +12572,11 @@
             : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`);
         protoBadge.style.display = 'inline-flex';
         protoBadge.textContent = `${baseProto}${driveSuffix}`;
+        renderHomeBatteryBadge(hbBadge, d, true);
+      } else if (ok) {
+        renderHomeBatteryBadge(hbBadge, d, true);
+      } else {
+        renderHomeBatteryBadge(hbBadge, null, false);
       }
 
       const dcBtn = document.getElementById('disconnectBtn');
@@ -11560,9 +12735,52 @@
     (function initTips() {
       const tip = document.getElementById('tip');
       const truncSel = '.hero-name, .feature-label, .info-v, .device-name';
+      const skipTitleTags = new Set(['SVG', 'TITLE', 'SCRIPT', 'STYLE', 'IFRAME']);
       let activeTarget = null;
       let showTimer = null;
       let isVisible = false;
+
+      function promoteNativeTitle(el) {
+        if (!el || el.nodeType !== 1) return;
+        if (skipTitleTags.has(el.tagName)) return;
+        if (!el.hasAttribute('title')) return;
+        const raw = (el.getAttribute('title') || '').trim();
+        el.removeAttribute('title');
+        if (raw) {
+          el.setAttribute('data-tip', raw);
+        } else {
+          el.removeAttribute('data-tip');
+        }
+      }
+
+      function promoteSubtreeTitles(root) {
+        if (!root || root.nodeType !== 1) return;
+        promoteNativeTitle(root);
+        if (root.querySelectorAll) {
+          root.querySelectorAll('[title]').forEach(promoteNativeTitle);
+        }
+      }
+
+      promoteSubtreeTitles(document.body);
+      if (typeof MutationObserver === 'function' && document.body) {
+        const obs = new MutationObserver((mutations) => {
+          for (const m of mutations) {
+            if (m.type === 'attributes' && m.attributeName === 'title') {
+              promoteNativeTitle(m.target);
+            } else if (m.type === 'childList' && m.addedNodes && m.addedNodes.length) {
+              for (const n of m.addedNodes) {
+                promoteSubtreeTitles(n);
+              }
+            }
+          }
+        });
+        obs.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ['title'],
+        });
+      }
 
       function hideTip() {
         clearTimeout(showTimer);
@@ -11590,8 +12808,14 @@
           tip.style.top = `${Math.max(8, Math.min(window.innerHeight - h - 8, r.top + (r.height - h) / 2))}px`;
         } else {
           tip.classList.remove('tip-right');
-          tip.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left))}px`;
-          tip.style.top = `${Math.max(8, Math.min(window.innerHeight - h - 8, r.bottom + 6))}px`;
+          const centeredLeft = r.left + (r.width - w) / 2;
+          const left = Math.max(8, Math.min(window.innerWidth - w - 8, centeredLeft));
+          let top = r.bottom + 6;
+          if (top + h > window.innerHeight - 8) {
+            top = Math.max(8, r.top - h - 6);
+          }
+          tip.style.left = `${left}px`;
+          tip.style.top = `${top}px`;
         }
       }
 
@@ -11622,6 +12846,26 @@
           showForTarget(navBtn, text, true);
           return;
         }
+        const drawerTip = e.target.closest && e.target.closest('.drawer [data-tip]');
+        if (drawerTip) {
+          if (activeTarget === drawerTip) return;
+          const text = (drawerTip.getAttribute('data-tip') || '').trim();
+          if (!text) { hideTip(); return; }
+          activeTarget = drawerTip;
+          showForTarget(drawerTip, text, true);
+          return;
+        }
+        const titled = e.target.closest && e.target.closest('[title]');
+        if (titled) promoteNativeTitle(titled);
+        const tipEl = e.target.closest && e.target.closest('[data-tip]');
+        if (tipEl) {
+          if (activeTarget === tipEl) return;
+          const text = (tipEl.getAttribute('data-tip') || '').trim();
+          if (!text) return;
+          activeTarget = tipEl;
+          showForTarget(tipEl, text, false);
+          return;
+        }
         const el = e.target.closest && e.target.closest(truncSel);
         if (!el) return;
         if (el.scrollWidth <= el.clientWidth + 1) return;
@@ -11639,6 +12883,8 @@
         hideTip();
       });
 
+      document.addEventListener('pointerdown', hideTip);
+      document.addEventListener('change', hideTip);
       document.addEventListener('mousedown', hideTip);
       document.addEventListener('scroll', hideTip, true);
       window.addEventListener('blur', hideTip);
@@ -12378,6 +13624,10 @@
           modifiedAt: now - 3600000 * 3,
           createTime: now - 3600000 * 3,
           streamUrl: wavUrl,
+          summaryText: '1. 确认在设置「关于与更新」中新增全局演示模式开关。\n2. 演示模式隐藏账户名称、头像、设备具体名称、设备 ID、云端 ID 与非演示耳机 MAC。\n3. 笔记、文档、相册、日历与录音直接加载内置模拟界面。',
+          transcriptText: '[00:00 主持人] 今天的评审主要确认演示模式的隐藏范围。\n[00:18 产品] 关于与更新底下增加开关，开启后替换隐私字段。\n[00:42 开发] 同时修复侧边栏顶部聚焦环被裁切的问题。',
+          hasSummary: true,
+          hasTranscript: true,
           transcript: '【AI 摘要】\n1. 确认在设置「关于与更新」中新增全局演示模式开关。\n2. 演示模式隐藏账户名称、头像、设备具体名称、设备 ID、云端 ID 与非演示耳机 MAC。\n3. 笔记、文档、相册、日历与录音直接加载内置模拟界面。\n\n【待办事项】\n- 修复侧边栏顶部聚焦环被裁切的问题。',
         },
         {
@@ -12423,6 +13673,9 @@
           modifiedAt: now - 86400000 * 3,
           createTime: now - 86400000 * 3,
           streamUrl: wavUrl,
+          summaryText: '分享主题：轻量桌面客户端与 Material You 动效实践，重点介绍了渲染优化与资源清理。',
+          hasSummary: true,
+          hasTranscript: false,
           transcript: '分享主题：轻量桌面客户端与 Material You 动效实践，重点介绍了渲染优化与资源清理。',
         },
         {
@@ -12582,7 +13835,8 @@
       const ed = document.getElementById('noteEditorBody');
       if (ed) ed.innerHTML = '';
       const transBox = document.getElementById('recTranscriptBox');
-      if (transBox) { transBox.style.display = 'none'; transBox.textContent = ''; }
+      if (transBox) { transBox.style.display = 'none'; transBox.innerHTML = ''; }
+      _activeCloudTranscriptItem = null;
       const pTitle = document.getElementById('recPlayerTitle');
       if (pTitle) pTitle.textContent = '未选择录音';
       const pMeta = document.getElementById('recPlayerMeta');
@@ -13357,7 +14611,7 @@
         const imgCount = state.album.items.filter((x) => !isAlbumVideoItem(x)).length;
         const vidCount = state.album.items.filter((x) => isAlbumVideoItem(x)).length;
         if (sumEl) {
-          sumEl.textContent = `${slotName(slot)} · 共 ${state.album.items.length} 项（图片 ${imgCount} / 视频 ${vidCount}）· 缩略图按需加载`;
+          sumEl.textContent = `${slotName(slot)} · 共 ${state.album.items.length} 项（图片 ${imgCount} / 视频 ${vidCount}）`;
         }
         renderAlbumViewMode();
       } catch (err) {
@@ -13764,18 +15018,18 @@
           }
         }
         if (localPaths.length === files.length && localPaths.length > 0) {
-          await api('/api/fm/drop-send', 'POST', { slot, targetDir: '/Pictures/vivo轻连', paths: localPaths });
+          await api('/api/fm/drop-send', 'POST', { slot, targetDir: '/Download/vivo办公套件', paths: localPaths });
         } else {
           for (const file of files) {
             const res = await fetch(
-              `/api/fm/upload?slot=${encodeURIComponent(slot)}&targetDir=${encodeURIComponent('/Pictures/vivo轻连')}&fileName=${encodeURIComponent(file.name)}`,
+              `/api/fm/upload?slot=${encodeURIComponent(slot)}&targetDir=${encodeURIComponent('/Download/vivo办公套件')}&fileName=${encodeURIComponent(file.name)}`,
               { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }
             );
             const data = await res.json().catch(() => ({}));
             if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
           }
         }
-        showToast(`已上传 ${files.length} 个媒体文件到 /Pictures/vivo轻连`, '', null, 'success');
+        showToast(`已上传 ${files.length} 个媒体文件到 /Download/vivo办公套件`, '', null, 'success');
         await loadAlbumMedia({ silent: true });
       } catch (err) {
         showToast(`上传失败: ${err.message}`);
@@ -17843,6 +19097,32 @@
       renderRecorderList();
     }
 
+    function getCloudTranscriptInfo(item) {
+      if (!item || item.source !== 'cloud') {
+        return { summaryText: '', transcriptText: '', segments: [], hasSummary: false, hasTranscript: false };
+      }
+      const normalize = (v) => {
+        if (!v) return '';
+        if (typeof v === 'string') return v.trim();
+        if (Array.isArray(v)) {
+          return v.map((x) => (typeof x === 'string' ? x.trim() : (x && (x.content || x.text || x.summary || '')) || '')).filter(Boolean).join('\n').trim();
+        }
+        return typeof v === 'object' ? String(v.content || v.text || v.summary || '').trim() : String(v).trim();
+      };
+      const summaryText = String(item.summaryText || normalize(item.organizes) || '').trim();
+      const transcriptText = String(item.transcriptText || normalize(item.recognizes) || normalize(item.transcript) || '').trim();
+      const segments = Array.isArray(item.segments) ? item.segments : [];
+      return {
+        summaryText,
+        transcriptText,
+        segments,
+        hasSummary: Boolean(item.hasSummary || summaryText),
+        hasTranscript: Boolean(item.hasTranscript || transcriptText),
+      };
+    }
+
+    var _activeCloudTranscriptItem = null;
+
     function renderRecorderList() {
       const tbody = document.getElementById('recListBody');
       if (!tbody) return;
@@ -17866,25 +19146,181 @@
         const srcBadge = item.source === 'cloud'
           ? '<span class="tag ok" style="max-width:136px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:inline-flex;">云端</span>'
           : `<span class="tag" style="max-width:136px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:inline-flex;" title="${escapeHtml(fullName)}">${escapeHtml(shortSrc)}</span>`;
+        const cloudMeta = getCloudTranscriptInfo(item);
+        const cloudTags = item.source === 'cloud'
+          ? `${cloudMeta.hasSummary ? '<span class="tag ok" style="margin-left:6px;">含纪要</span>' : ''}${cloudMeta.hasTranscript ? '<span class="tag" style="margin-left:4px;">含转写</span>' : ''}`
+          : '';
         const ts = item.modifiedAt || item.createTime || 0;
         const t = ts ? new Date(Number(ts) || ts).toLocaleString() : '-';
         const sz = item.size !== undefined ? item.size : (item.fileSize || 0);
         const dlUrl = item.downloadUrl || item.streamUrl || (item.slot && item.filePath ? `/api/fm/download?slot=${encodeURIComponent(item.slot)}&path=${encodeURIComponent(item.filePath)}` : '');
         const canPlay = Boolean(item.streamUrl || (item.slot && item.filePath));
+        const hasCloudText = item.source === 'cloud' && (cloudMeta.hasSummary || cloudMeta.hasTranscript);
         return `
           <tr>
-            <td>🎙 ${escapeHtml(item.title || item.fileName || '未命名录音')}</td>
+            <td>🎙 ${escapeHtml(item.title || item.fileName || '未命名录音')}${cloudTags}</td>
             <td>${srcBadge}</td>
             <td>${escapeHtml(formatBytes(sz))}</td>
             <td>${escapeHtml(t)}</td>
             <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
               <button class="sm primary" onclick="playRecording(${idx})" ${!canPlay ? 'disabled' : ''}>播放</button>
+              ${hasCloudText ? `<button class="sm" onclick="openCloudRecorderTranscript(${idx})">查看纪要</button>` : ''}
               ${dlUrl ? `<button class="sm" onclick="downloadRecording(${idx})">下载</button>` : ''}
               <button class="sm danger" onclick="deleteRecording(${idx})">删除</button>
             </div></td>
           </tr>
         `;
       }).join('');
+    }
+
+    function closeCloudRecorderTranscript() {
+      _activeCloudTranscriptItem = null;
+      const transBox = document.getElementById('recTranscriptBox');
+      if (transBox) {
+        transBox.style.display = 'none';
+        transBox.innerHTML = '';
+      }
+    }
+
+    function renderCloudRecorderTranscriptPanel(item) {
+      const transBox = document.getElementById('recTranscriptBox');
+      if (!transBox) return;
+      if (!item || item.source !== 'cloud') {
+        closeCloudRecorderTranscript();
+        return;
+      }
+      const info = getCloudTranscriptInfo(item);
+      if (!info.hasSummary && !info.hasTranscript) {
+        closeCloudRecorderTranscript();
+        return;
+      }
+      _activeCloudTranscriptItem = item;
+      const title = item.title || item.fileName || '云端录音';
+      const ts = item.modifiedAt || item.createTime || 0;
+      const metaParts = ['vivo 云端录音'];
+      if (ts) metaParts.push(new Date(Number(ts) || ts).toLocaleString());
+      const sz = item.size !== undefined ? item.size : (item.fileSize || 0);
+      if (sz > 0) metaParts.push(formatBytes(sz));
+
+      const segHtml = info.segments.length
+        ? `<div class="rec-seg-list">${info.segments.map((s) => {
+            const label = [s.time, s.speaker].filter(Boolean).join(' ');
+            return `<div class="rec-seg-item">${label ? `<span class="rec-seg-meta">${escapeHtml(label)}</span>` : ''}${escapeHtml(s.text || '')}</div>`;
+          }).join('')}</div>`
+        : `<div class="rec-summary-text">${escapeHtml(info.transcriptText)}</div>`;
+
+      transBox.innerHTML = `
+        <div class="rec-summary-head">
+          <div>
+            <div class="rec-summary-title">${escapeHtml(title)}</div>
+            <div class="rec-summary-meta">${escapeHtml(metaParts.join(' · '))}</div>
+          </div>
+          <div class="row" style="gap:6px; flex-wrap:wrap;">
+            <button class="sm" onclick="copyCurrentRecorderTranscript()">复制全文</button>
+            <button class="sm primary" onclick="exportCurrentRecorderTranscriptToNote()">转为原子笔记</button>
+            <button class="sm" onclick="closeCloudRecorderTranscript()">关闭</button>
+          </div>
+        </div>
+        ${info.hasSummary ? `
+          <div class="rec-summary-block">
+            <div class="rec-summary-label">AI 纪要</div>
+            <div class="rec-summary-text">${escapeHtml(info.summaryText)}</div>
+          </div>
+        ` : ''}
+        ${info.hasTranscript ? `
+          <div class="rec-summary-block">
+            <div class="rec-summary-label">全文转写</div>
+            ${segHtml}
+          </div>
+        ` : ''}
+      `;
+      transBox.style.display = 'flex';
+    }
+
+    function openCloudRecorderTranscript(idx) {
+      const item = (state.recorder.filtered || [])[idx];
+      if (!item || item.source !== 'cloud') return;
+      renderCloudRecorderTranscriptPanel(item);
+      const transBox = document.getElementById('recTranscriptBox');
+      if (transBox && typeof transBox.scrollIntoView === 'function') {
+        transBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    function buildRecorderTranscriptMarkdown(item) {
+      const info = getCloudTranscriptInfo(item);
+      const parts = [];
+      if (info.hasSummary) parts.push(`## AI 纪要\n\n${info.summaryText}`);
+      if (info.hasTranscript) parts.push(`## 全文转写\n\n${info.transcriptText}`);
+      return parts.join('\n\n').trim();
+    }
+
+    async function copyCurrentRecorderTranscript() {
+      const item = _activeCloudTranscriptItem;
+      if (!item) return;
+      const md = buildRecorderTranscriptMarkdown(item);
+      if (!md) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(md);
+        } else {
+          await api('/api/relay/copy-text', 'POST', { text: md });
+        }
+        showToast('已复制录音纪要与转写全文', '', null, 'success');
+      } catch (err) {
+        showToast(`复制失败：${err.message}`, '', null, 'error');
+      }
+    }
+
+    async function exportCurrentRecorderTranscriptToNote() {
+      const item = _activeCloudTranscriptItem;
+      if (!item) return;
+      const title = `${item.title || item.fileName || '录音'} - 纪要`;
+      const md = buildRecorderTranscriptMarkdown(item);
+      if (!md) {
+        showToast('当前云端录音没有可导出的纪要或转写内容', '', null, 'warn');
+        return;
+      }
+      if (isDemoMode()) {
+        const fakeGuid = `demo-note-rec-${Date.now()}`;
+        const fakeHtml = md.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('');
+        state.notes.notes.unshift({
+          guid: fakeGuid,
+          title,
+          content: fakeHtml,
+          plainText: md,
+          bookGuid: state.notes.books[0] ? state.notes.books[0].guid : 'demo-book-1',
+          updatedAt: Date.now(),
+          createdAt: Date.now(),
+        });
+        if (typeof renderNotesList === 'function') renderNotesList();
+        showToast('演示模式：已模拟转为原子笔记', '查看笔记', () => {
+          if (typeof navTo === 'function') navTo('notes');
+          if (typeof openNoteDetail === 'function') openNoteDetail(fakeGuid, { force: true }).catch(() => {});
+        }, 'success');
+        return;
+      }
+      try {
+        const conv = await api('/api/notes/markdown/convert', 'POST', {
+          direction: 'md2html',
+          content: md,
+        });
+        const saved = await api('/api/notes/save', 'POST', {
+          title,
+          content: conv.html || '',
+        });
+        if (Array.isArray(saved.notes) && state.notes) {
+          state.notes.notes = saved.notes;
+          if (typeof renderNotesList === 'function') renderNotesList();
+        }
+        const savedGuid = saved.guid || '';
+        showToast('已转为原子笔记', '查看笔记', () => {
+          if (typeof navTo === 'function') navTo('notes');
+          if (savedGuid && typeof openNoteDetail === 'function') openNoteDetail(savedGuid, { force: true }).catch(() => {});
+        }, 'success');
+      } catch (err) {
+        showToast(`转为原子笔记失败：${err.message}`, '', null, 'error');
+      }
     }
 
     function downloadRecording(idx) {
@@ -17913,26 +19349,14 @@
       const audio = document.getElementById('recAudioPlayer');
       const titleEl = document.getElementById('recPlayerTitle');
       const metaEl = document.getElementById('recPlayerMeta');
-      const transBox = document.getElementById('recTranscriptBox');
       const url = item.streamUrl || (item.slot && item.filePath ? `/api/fm/download?slot=${encodeURIComponent(item.slot)}&path=${encodeURIComponent(item.filePath)}&inline=1` : '');
       const sz = item.size !== undefined ? item.size : (item.fileSize || 0);
       if (titleEl) titleEl.textContent = item.title || item.fileName || '录音回放';
       if (metaEl) metaEl.textContent = `${item.source === 'cloud' ? 'vivo 云端' : slotName(item.slot || 'phone')} · ${formatBytes(sz)}`;
-      const formatTrans = (v) => {
-        if (!v) return '';
-        if (typeof v === 'string') return v;
-        if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : (x && (x.content || x.text || x.summary || JSON.stringify(x))) || '')).filter(Boolean).join('\n');
-        return JSON.stringify(v);
-      };
-      const transcript = formatTrans(item.transcript) || formatTrans(item.organizes) || formatTrans(item.recognizes);
-      if (transBox) {
-        if (transcript) {
-          transBox.style.display = 'block';
-          transBox.textContent = `转写 / 纪要：\n${transcript}`;
-        } else {
-          transBox.style.display = 'none';
-          transBox.textContent = '';
-        }
+      if (item.source === 'cloud') {
+        renderCloudRecorderTranscriptPanel(item);
+      } else {
+        closeCloudRecorderTranscript();
       }
       if (!url) { showToast('此条云端录音仅提供元数据/转写纪要，请在设备端查看音频'); return; }
       if (audio) { audio.src = url; audio.play().catch(() => {}); }
@@ -17969,6 +19393,8 @@
       if (st.config) state.relay.config = st.config;
       state.relay.activeCalls = st.activeCalls || {};
       state.relay.history = Array.isArray(st.history) ? st.history : [];
+      state.relay.seenApps = Array.isArray(st.seenApps) ? st.seenApps : (state.relay.seenApps || []);
+      if (st.dndActive !== undefined) state.relay.dndActive = Boolean(st.dndActive);
       renderRelayPage();
       renderBrowserRelayDock();
     }
@@ -18114,11 +19540,249 @@
 
     async function testRelayPopup(type) {
       try {
-        await api('/api/relay/test', 'POST', { type });
+        const res = await api('/api/relay/test', 'POST', { type });
+        if (res && res.suppressed) {
+          showToast(res.detail || '当前规则已拦截此模拟弹窗', '查看设置', () => openRelayRulesModal(), 'warn', 5000);
+        }
       } catch (err) {
         showToast(`模拟失败: ${err.message}`);
       }
     }
+
+    const RELAY_PRESET_APPS = ['微信', 'QQ', '企业微信', '钉钉', '飞书', '淘宝', '抖音', '小红书', '微博', '美团'];
+    var _relayRulesDraft = null;
+
+    function isLocalDndActive(cfg) {
+      if (!cfg || !cfg.dndEnabled) return false;
+      if (!cfg.dndScheduleEnabled) return true;
+      const toMin = (s) => {
+        const m = String(s || '').match(/^(\d{1,2}):(\d{1,2})$/);
+        return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+      };
+      const st = toMin(cfg.dndStart || '23:00');
+      const en = toMin(cfg.dndEnd || '08:00');
+      if (st < 0 || en < 0) return false;
+      if (st === en) return true;
+      const now = new Date();
+      const cur = now.getHours() * 60 + now.getMinutes();
+      return st < en ? (cur >= st && cur < en) : (cur >= st || cur < en);
+    }
+
+    function openRelayRulesModal() {
+      const cfg = (state.relay && state.relay.config) || {};
+      _relayRulesDraft = {
+        appFilterMode: ['off', 'blacklist', 'whitelist'].includes(cfg.appFilterMode) ? cfg.appFilterMode : 'blacklist',
+        appFilterList: Array.isArray(cfg.appFilterList) ? cfg.appFilterList.slice() : [],
+        dndEnabled: Boolean(cfg.dndEnabled),
+        dndScheduleEnabled: Boolean(cfg.dndScheduleEnabled),
+        dndStart: cfg.dndStart || '23:00',
+        dndEnd: cfg.dndEnd || '08:00',
+        dndAllowCalls: cfg.dndAllowCalls !== false,
+        dndAllowVerifyCode: cfg.dndAllowVerifyCode !== false,
+      };
+      const el = (id) => document.getElementById(id);
+      if (el('relayDndEnabled')) el('relayDndEnabled').checked = _relayRulesDraft.dndEnabled;
+      if (el('relayDndScheduleEnabled')) el('relayDndScheduleEnabled').checked = _relayRulesDraft.dndScheduleEnabled;
+      if (el('relayDndStart')) el('relayDndStart').value = _relayRulesDraft.dndStart;
+      if (el('relayDndEnd')) el('relayDndEnd').value = _relayRulesDraft.dndEnd;
+      if (el('relayDndAllowCalls')) el('relayDndAllowCalls').checked = _relayRulesDraft.dndAllowCalls;
+      if (el('relayDndAllowVerifyCode')) el('relayDndAllowVerifyCode').checked = _relayRulesDraft.dndAllowVerifyCode;
+      if (el('relayAppFilterInput')) el('relayAppFilterInput').value = '';
+      syncRelayRulesModalUi();
+      openModalEl('relayRulesModal');
+    }
+
+    function closeRelayRulesModal() {
+      closeModalEl('relayRulesModal', {
+        onClosed: () => {
+          _relayRulesDraft = null;
+        },
+      });
+    }
+
+    function setRelayFilterModeDraft(mode) {
+      if (!_relayRulesDraft) return;
+      _relayRulesDraft.appFilterMode = ['off', 'blacklist', 'whitelist'].includes(mode) ? mode : 'blacklist';
+      syncRelayRulesModalUi();
+    }
+
+    function addRelayFilterAppFromInput() {
+      if (!_relayRulesDraft) return;
+      const inp = document.getElementById('relayAppFilterInput');
+      if (!inp) return;
+      const val = inp.value.trim();
+      if (!val) return;
+      const lower = val.toLowerCase();
+      if (!_relayRulesDraft.appFilterList.some((x) => String(x).toLowerCase() === lower)) {
+        _relayRulesDraft.appFilterList.push(val);
+      }
+      inp.value = '';
+      syncRelayRulesModalUi();
+    }
+
+    function toggleRelayFilterApp(entry) {
+      if (!_relayRulesDraft) return;
+      const val = String(entry || '').trim();
+      if (!val) return;
+      const lower = val.toLowerCase();
+      const idx = _relayRulesDraft.appFilterList.findIndex((x) => String(x).toLowerCase() === lower);
+      if (idx >= 0) _relayRulesDraft.appFilterList.splice(idx, 1);
+      else _relayRulesDraft.appFilterList.push(val);
+      syncRelayRulesModalUi();
+    }
+
+    function removeRelayFilterApp(entry) {
+      if (!_relayRulesDraft) return;
+      const lower = String(entry || '').trim().toLowerCase();
+      _relayRulesDraft.appFilterList = _relayRulesDraft.appFilterList.filter((x) => String(x).toLowerCase() !== lower);
+      syncRelayRulesModalUi();
+    }
+
+    function clearRelayFilterAppsDraft() {
+      if (!_relayRulesDraft) return;
+      _relayRulesDraft.appFilterList = [];
+      syncRelayRulesModalUi();
+    }
+
+    function resetRelayRulesDraft() {
+      if (!_relayRulesDraft) return;
+      _relayRulesDraft = {
+        appFilterMode: 'blacklist',
+        appFilterList: [],
+        dndEnabled: false,
+        dndScheduleEnabled: false,
+        dndStart: '23:00',
+        dndEnd: '08:00',
+        dndAllowCalls: true,
+        dndAllowVerifyCode: true,
+      };
+      const el = (id) => document.getElementById(id);
+      if (el('relayDndEnabled')) el('relayDndEnabled').checked = false;
+      if (el('relayDndScheduleEnabled')) el('relayDndScheduleEnabled').checked = false;
+      if (el('relayDndStart')) el('relayDndStart').value = '23:00';
+      if (el('relayDndEnd')) el('relayDndEnd').value = '08:00';
+      if (el('relayDndAllowCalls')) el('relayDndAllowCalls').checked = true;
+      if (el('relayDndAllowVerifyCode')) el('relayDndAllowVerifyCode').checked = true;
+      syncRelayRulesModalUi();
+    }
+
+    function syncRelayRulesModalUi() {
+      if (!_relayRulesDraft) return;
+      const el = (id) => document.getElementById(id);
+      const dndEnabled = Boolean(el('relayDndEnabled')?.checked);
+      const schedEnabled = Boolean(el('relayDndScheduleEnabled')?.checked);
+      const dndStart = el('relayDndStart')?.value || '23:00';
+      const dndEnd = el('relayDndEnd')?.value || '08:00';
+      _relayRulesDraft.dndEnabled = dndEnabled;
+      _relayRulesDraft.dndScheduleEnabled = schedEnabled;
+      _relayRulesDraft.dndStart = dndStart;
+      _relayRulesDraft.dndEnd = dndEnd;
+      if (el('relayDndScheduleEnabled')) el('relayDndScheduleEnabled').disabled = !dndEnabled;
+      if (el('relayDndStart')) el('relayDndStart').disabled = !dndEnabled || !schedEnabled;
+      if (el('relayDndEnd')) el('relayDndEnd').disabled = !dndEnabled || !schedEnabled;
+      if (el('relayDndAllowCalls')) el('relayDndAllowCalls').disabled = !dndEnabled;
+      if (el('relayDndAllowVerifyCode')) el('relayDndAllowVerifyCode').disabled = !dndEnabled;
+      const timeRow = el('relayDndTimeRow');
+      if (timeRow) timeRow.style.opacity = dndEnabled && schedEnabled ? '1' : '0.55';
+
+      const liveHint = el('relayDndLiveHint');
+      if (liveHint) {
+        const activeNow = isLocalDndActive(_relayRulesDraft);
+        if (!dndEnabled) {
+          liveHint.className = 'tag';
+          liveHint.textContent = '已关闭';
+        } else if (activeNow) {
+          liveHint.className = 'tag warn';
+          liveHint.textContent = schedEnabled ? `时段勿扰中 (${dndStart}-${dndEnd})` : '全天勿扰中';
+        } else {
+          liveHint.className = 'tag ok';
+          liveHint.textContent = `未到时段 (${dndStart}-${dndEnd})`;
+        }
+      }
+
+      const mode = _relayRulesDraft.appFilterMode || 'blacklist';
+      document.querySelectorAll('#relayAppFilterModeSeg button').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-mode') === mode);
+      });
+      const modeHint = el('relayAppFilterModeHint');
+      if (modeHint) {
+        modeHint.textContent = mode === 'off'
+          ? '不过滤：接收所有已开启设备的应用通知'
+          : mode === 'whitelist'
+            ? '白名单：仅接收下方列表内应用的通知（列表为空时会拦截全部应用通知）'
+            : '黑名单：屏蔽下方所选应用的通知推送';
+      }
+      const list = _relayRulesDraft.appFilterList || [];
+      const lowerSet = new Set(list.map((x) => String(x).toLowerCase()));
+      const cntTag = el('relayFilterCountTag');
+      if (cntTag) cntTag.textContent = `${list.length} 个应用`;
+
+      const chipsBox = el('relayAppFilterChips');
+      if (chipsBox) {
+        chipsBox.innerHTML = list.length
+          ? list.map((name) => `<span class="relay-rule-chip">${escapeHtml(name)}<button type="button" aria-label="移除" onclick="removeRelayFilterApp('${escapeHtml(name.replace(/\\/g, '\\\\').replace(/'/g, "\\'"))}')">&times;</button></span>`).join('')
+          : '<span class="hint" style="margin:0;">暂无条目，可在上方输入或点击下方快速添加</span>';
+      }
+
+      const seenApps = Array.isArray(state.relay.seenApps) ? state.relay.seenApps : [];
+      const seenWrap = el('relaySeenAppsWrap');
+      const seenRow = el('relaySeenAppsRow');
+      if (seenWrap && seenRow) {
+        if (seenApps.length) {
+          seenWrap.style.display = '';
+          seenRow.innerHTML = seenApps.slice(0, 16).map((a) => {
+            const val = a.appName || a.packageName || '';
+            const active = lowerSet.has(val.toLowerCase()) || (a.packageName && lowerSet.has(a.packageName.toLowerCase()));
+            const safeVal = escapeHtml(val.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+            return `<button type="button" class="relay-quick-chip${active ? ' active' : ''}" data-tip="${escapeHtml(a.packageName || val)}" onclick="toggleRelayFilterApp('${safeVal}')">${escapeHtml(val)}</button>`;
+          }).join('');
+        } else {
+          seenWrap.style.display = 'none';
+          seenRow.innerHTML = '';
+        }
+      }
+
+      const presetRow = el('relayPresetAppsRow');
+      if (presetRow) {
+        presetRow.innerHTML = RELAY_PRESET_APPS.map((name) => {
+          const active = lowerSet.has(name.toLowerCase());
+          const safe = escapeHtml(name.replace(/'/g, "\\'"));
+          return `<button type="button" class="relay-quick-chip${active ? ' active' : ''}" onclick="toggleRelayFilterApp('${safe}')">${escapeHtml(name)}</button>`;
+        }).join('');
+      }
+    }
+
+    async function saveRelayRulesModal() {
+      if (!_relayRulesDraft) return;
+      const el = (id) => document.getElementById(id);
+      const patch = {
+        appFilterMode: _relayRulesDraft.appFilterMode,
+        appFilterList: _relayRulesDraft.appFilterList.slice(),
+        dndEnabled: Boolean(el('relayDndEnabled')?.checked),
+        dndScheduleEnabled: Boolean(el('relayDndScheduleEnabled')?.checked),
+        dndStart: el('relayDndStart')?.value || '23:00',
+        dndEnd: el('relayDndEnd')?.value || '08:00',
+        dndAllowCalls: Boolean(el('relayDndAllowCalls')?.checked),
+        dndAllowVerifyCode: Boolean(el('relayDndAllowVerifyCode')?.checked),
+      };
+      try {
+        const res = await api('/api/relay/config', 'POST', patch);
+        if (res && res.config) state.relay.config = res.config;
+        state.relay.dndActive = isLocalDndActive(state.relay.config);
+        closeRelayRulesModal();
+        renderRelayPage();
+        showToast('过滤与勿扰设置已保存', '', null, 'success');
+      } catch (err) {
+        showErrorToast('保存过滤与勿扰设置失败', err);
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const modal = document.getElementById('relayRulesModal');
+        if (modal && modal.classList && modal.classList.contains('open')) closeRelayRulesModal();
+      }
+    });
 
     function switchRelayFilter(btn) {
       document.querySelectorAll('[data-relay-filter]').forEach((b) => b.classList.remove('active'));
@@ -18137,6 +19801,31 @@
       setChk('relayCfgSuppressMirror', cfg.suppressNotifyWhileMirroring);
       setChk('relayCfgPicture', cfg.picture);
       renderRelayDeviceSwitches();
+
+      const ruleTag = document.getElementById('relayRuleStatusTag');
+      if (ruleTag) {
+        const parts = [];
+        const dndOn = isLocalDndActive(cfg);
+        if (dndOn) {
+          parts.push(cfg.dndScheduleEnabled ? `勿扰中 (${cfg.dndStart || '23:00'}-${cfg.dndEnd || '08:00'})` : '勿扰生效中');
+        } else if (cfg.dndEnabled && cfg.dndScheduleEnabled) {
+          parts.push(`定时勿扰 ${cfg.dndStart || '23:00'}-${cfg.dndEnd || '08:00'}`);
+        }
+        const fList = Array.isArray(cfg.appFilterList) ? cfg.appFilterList : [];
+        if (cfg.appFilterMode === 'whitelist') {
+          parts.push(`白名单 · ${fList.length} 个应用`);
+        } else if (cfg.appFilterMode === 'blacklist' && fList.length > 0) {
+          parts.push(`黑名单 · ${fList.length} 个应用`);
+        }
+        if (parts.length) {
+          ruleTag.style.display = 'inline-flex';
+          ruleTag.className = dndOn ? 'tag warn' : 'tag';
+          ruleTag.textContent = parts.join(' · ');
+        } else {
+          ruleTag.style.display = 'none';
+          ruleTag.textContent = '';
+        }
+      }
 
       const callsBox = document.getElementById('relayActiveCallsBox');
       if (callsBox) {
@@ -18957,6 +20646,7 @@
             const dotCls = `nav-dot ${tws.connected ? 'on' : 'busy'}`;
             const ebTip = `${label} · ${tws.connected ? '蓝牙已连接' : '连接中'}`;
             navEarbudList.innerHTML = `<button class="nav${animCls}" data-page="earbuds" data-full-name="${escapeHtml(label)}" data-tip="${escapeHtml(ebTip)}" onclick="openAppPage('earbuds')"><svg class="ic"><use href="#i-earbuds"/></svg><span class="grow">${escapeHtml(label)}</span><span class="${dotCls}"></span></button>`;
+            scheduleNavAnimCleanup(navEarbudList);
             prevNavEarbudSig = ebSig;
           }
           prevNavEarbudConnected = Boolean(tws.connected);
@@ -19021,7 +20711,7 @@
         } else {
           radioSummary.textContent = radios.length
             ? `本机蓝牙：${radios.map((r) => r.name || r.mac).join(' / ')}`
-            : '若未检测到本机蓝牙或未打开，请检查 Windows 蓝牙开关；也可选择右上角品牌体验「演示模式」';
+            : '若未检测到本机蓝牙或未打开，请检查 Windows 蓝牙开关';
         }
       }
 
@@ -19730,9 +21420,121 @@
       { key: 'logs', title: '运行日志', sub: '协议日志与连通性调试', icon: 'i-log', kw: 'logs rizhi 日志 调试 报错', run: () => navTo('logs') },
     ];
 
+    const GLOBAL_SLASH_COMMANDS = [
+      { cmd: '/debug on', title: '开启调试模式', sub: '开启日志显示和演示模式', kw: 'debug on 调试 日志 演示 开启', tag: '回车执行' },
+      { cmd: '/debug off', title: '关闭调试模式', sub: '关闭日志显示和演示模式', kw: 'debug off 调试 日志 演示 关闭', tag: '回车执行' },
+      { cmd: '/restart', title: '重启软件', sub: '重新启动 vivo 轻连主程序', kw: 'restart 重启', tag: '回车执行' },
+      { cmd: '/restart all', title: '重启全部组件与依赖', sub: '断开设备并重启 ADB / 本地服务 / 鉴权桥接后重启软件', kw: 'restart all 全部 组件 依赖 重启 adb', tag: '回车执行' },
+      { cmd: '/disconnect', title: '断开所有设备', sub: '断开全部已连接设备与无线 ADB，并暂时停止自动连接', kw: 'disconnect 断开 所有 设备 停止自动连接', tag: '回车执行' },
+      { cmd: '/factory reset', title: '恢复出厂默认', sub: '恢复默认设置并清除所有缓存（保留已传输文件，需确认）', kw: 'factory reset 出厂 重置 恢复默认 清除缓存', tag: '需确认', danger: true },
+      { cmd: '/update', title: '检查更新', sub: '立刻连接 GitHub Releases 检查一次新版本', kw: 'update 更新 检查版本', tag: '回车执行' },
+    ];
+
+    function isSlashCommandQuery(raw) {
+      return String(raw || '').trimStart().startsWith('/');
+    }
+
+    function matchSlashCommands(raw) {
+      const norm = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!norm.startsWith('/')) return [];
+      if (norm === '/') return GLOBAL_SLASH_COMMANDS.slice();
+      const body = norm.slice(1).trim();
+      if (!body) return GLOBAL_SLASH_COMMANDS.slice();
+      const parts = body.split(' ').filter(Boolean);
+      return GLOBAL_SLASH_COMMANDS.filter((c) => {
+        const hay = `${c.cmd} ${c.title} ${c.sub} ${c.kw}`.toLowerCase();
+        return c.cmd.toLowerCase().startsWith(norm) || parts.every((p) => hay.includes(p));
+      });
+    }
+
+    function openFactoryResetModal() {
+      const btn = document.getElementById('btnConfirmFactoryReset');
+      if (btn) { btn.disabled = false; btn.textContent = '确认恢复出厂默认'; }
+      openModalEl('factoryResetModal');
+    }
+
+    function closeFactoryResetModal() {
+      closeModalEl('factoryResetModal');
+    }
+
+    async function confirmFactoryReset() {
+      const btn = document.getElementById('btnConfirmFactoryReset');
+      if (btn) { btn.disabled = true; btn.textContent = '正在重置…'; }
+      try {
+        const res = await api('/api/app/command/factory-reset', 'POST', { confirm: true });
+        try { localStorage.clear(); } catch (_) {}
+        try { sessionStorage.clear(); } catch (_) {}
+        closeFactoryResetModal();
+        showToast('已恢复默认并清除缓存（已传输文件已保留），即将重启…', '', null, 'success', 4000);
+        if (!res || !res.restarting) {
+          setTimeout(() => { window.location.reload(); }, 600);
+        }
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '确认恢复出厂默认'; }
+        showErrorToast('恢复出厂默认失败', err);
+      }
+    }
+
+    async function executeSlashCommand(rawCmd) {
+      const norm = String(rawCmd || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (norm === '/debug on' || norm === '/debug off') {
+        const on = norm === '/debug on';
+        try { localStorage.setItem('vivo_show_logs', on ? '1' : '0'); } catch (_) {}
+        const nextVis = { ...(typeof getEffectiveSidebarVisible === 'function' ? getEffectiveSidebarVisible() : {}), logs: on };
+        try {
+          const res = await api('/api/app/prefs', 'POST', { demoMode: on, sidebarVisible: nextVis });
+          if (res && res.prefs) applyAppPrefs(res.prefs);
+          if (typeof applySidebarVisibility === 'function') applySidebarVisibility();
+          if (typeof syncDemoModeState === 'function') syncDemoModeState({ forceRefresh: true });
+          showToast(on ? '已开启调试模式（日志显示 + 演示模式）' : '已关闭调试模式（日志显示 + 演示模式）', '', null, 'success', 3500);
+        } catch (err) {
+          showErrorToast('切换调试模式失败', err);
+        }
+        return true;
+      }
+      if (norm === '/restart' || norm === '/restart all') {
+        const mode = norm === '/restart all' ? 'all' : 'app';
+        showToast(mode === 'all' ? '正在重启所有组件与依赖…' : '正在重启软件…', '', null, 'info', 4000);
+        try {
+          const res = await api('/api/app/command/restart', 'POST', { mode });
+          if (res && !res.restarting) {
+            const detail = Array.isArray(res.steps) && res.steps.length ? res.steps.join('；') : '当前运行环境不支持自动拉起主进程';
+            showToast(mode === 'all' ? `组件重启完成：${detail}` : `已处理重启指令：${detail}`, '', null, 'info', 5000);
+          }
+        } catch (err) {
+          showErrorToast('重启失败', err);
+        }
+        return true;
+      }
+      if (norm === '/disconnect') {
+        state.autoConnectSuspended = true;
+        try {
+          const res = await api('/api/app/command/disconnect-all', 'POST', {});
+          if (res && res.connections && typeof renderConnections === 'function') {
+            renderConnections(res.connections);
+          }
+          showToast('已断开所有设备，并暂时停止自动连接', '', null, 'success', 4000);
+        } catch (err) {
+          showErrorToast('断开所有设备失败', err);
+        }
+        return true;
+      }
+      if (norm === '/factory reset') {
+        openFactoryResetModal();
+        return true;
+      }
+      if (norm === '/update') {
+        await checkAppUpdate({ notifyToast: true });
+        return true;
+      }
+      showToast(`未知命令：${rawCmd}（输入 / 查看可用命令）`, '', null, 'warn', 3500);
+      return false;
+    }
+
     const globalSearchState = {
       open: false,
       query: '',
+      slashMode: false,
       tab: 'all',
       activeIndex: 0,
       seq: 0,
@@ -19740,7 +21542,7 @@
       loadingDevices: false,
       syncing: false,
       flatItems: [],
-      results: { actions: [], notes: [], docs: [], files: [], calendar: [], recorder: [], album: [] },
+      results: { actions: [], notes: [], docs: [], files: [], calendar: [], recorder: [], album: [], commands: [] },
       meta: { cachedCounts: { notes: 0, docs: 0, calendar: 0, recorder: 0 }, connectedSlots: [], deviceWarnings: [] },
     };
 
@@ -19909,6 +21711,30 @@
       if (clearBtn) clearBtn.style.display = trimmed ? 'inline-flex' : 'none';
       if (kbd) kbd.style.display = trimmed ? 'none' : '';
 
+      if (globalSearchState.debounceTimer) {
+        clearTimeout(globalSearchState.debounceTimer);
+        globalSearchState.debounceTimer = null;
+      }
+
+      if (isSlashCommandQuery(q)) {
+        globalSearchState.slashMode = true;
+        globalSearchState.loadingDevices = false;
+        globalSearchState.results = {
+          actions: [],
+          notes: [],
+          docs: [],
+          files: [],
+          calendar: [],
+          recorder: [],
+          album: [],
+          commands: matchSlashCommands(q),
+        };
+        globalSearchState.activeIndex = 0;
+        renderGlobalSearchPanel();
+        return;
+      }
+
+      globalSearchState.slashMode = false;
       const instant = _gsComputeLocalInstant(trimmed);
       globalSearchState.results = {
         actions: instant.actions,
@@ -19918,14 +21744,11 @@
         calendar: instant.calendar,
         recorder: instant.recorder,
         album: instant.album,
+        commands: [],
       };
       globalSearchState.activeIndex = 0;
       renderGlobalSearchPanel();
 
-      if (globalSearchState.debounceTimer) {
-        clearTimeout(globalSearchState.debounceTimer);
-        globalSearchState.debounceTimer = null;
-      }
       if (!trimmed || isDemoMode()) {
         globalSearchState.loadingDevices = false;
         globalSearchState.results.files = [];
@@ -19991,6 +21814,38 @@
       if (!tabsEl || !resEl) return;
 
       const q = globalSearchState.query.trim();
+      if (globalSearchState.slashMode) {
+        tabsEl.style.display = 'none';
+        if (syncBtn) syncBtn.style.display = 'none';
+        const cmds = (globalSearchState.results && globalSearchState.results.commands) || [];
+        const flatCmds = [];
+        let cmdHtml = '';
+        if (cmds.length > 0) {
+          cmdHtml = `<div class="gs-group-title"><span>快捷命令</span><span>${cmds.length}</span></div>` + cmds.map((item) => {
+            const idx = flatCmds.length;
+            flatCmds.push({ kind: 'commands', item });
+            const isAct = idx === globalSearchState.activeIndex;
+            return `
+              <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+                <span class="gs-cmd-pill ${item.danger ? 'danger' : ''}">${escapeHtml(item.cmd)}</span>
+                <div class="gs-item-body">
+                  <div class="gs-item-title">${escapeHtml(item.title)}</div>
+                  <div class="gs-item-sub">${escapeHtml(item.sub)}</div>
+                </div>
+                <span class="gs-item-meta">${escapeHtml(item.tag || '回车执行')}</span>
+              </div>
+            `;
+          }).join('');
+        } else {
+          cmdHtml = `<div class="gs-empty">未找到匹配的命令「${escapeHtml(q)}」<br/><span style="font-size:11.5px; opacity:.78;">输入 <code>/</code> 查看全部可用命令。</span></div>`;
+        }
+        globalSearchState.flatItems = flatCmds;
+        if (globalSearchState.activeIndex >= flatCmds.length) globalSearchState.activeIndex = Math.max(0, flatCmds.length - 1);
+        resEl.innerHTML = cmdHtml;
+        if (statusEl) statusEl.textContent = '命令模式 · 回车执行 · ↑↓ 选择 · Esc 取消';
+        return;
+      }
+      tabsEl.style.display = '';
       const counts = _gsBuildCounts();
       const activeTab = globalSearchState.tab || 'all';
       tabsEl.innerHTML = GLOBAL_SEARCH_TABS.map((t) => `
@@ -20162,6 +22017,13 @@
       const input = document.getElementById('globalSearchInput');
       if (input) input.blur();
 
+      if (kind === 'commands') {
+        if (input) input.value = '';
+        globalSearchState.query = '';
+        globalSearchState.slashMode = false;
+        if (item && item.cmd) executeSlashCommand(item.cmd);
+        return;
+      }
       if (kind === 'actions') {
         if (item && typeof item.run === 'function') item.run();
         return;
@@ -20273,6 +22135,14 @@
           }
         } else if (ev.key === 'Enter') {
           ev.preventDefault();
+          if (globalSearchState.slashMode) {
+            const norm = String(input.value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const exactIdx = globalSearchState.flatItems.findIndex((it) => it && it.kind === 'commands' && it.item && it.item.cmd === norm);
+            if (exactIdx >= 0) {
+              activateGlobalSearchItem(exactIdx);
+              return;
+            }
+          }
           if (globalSearchState.flatItems.length > 0) {
             activateGlobalSearchItem(globalSearchState.activeIndex);
           }

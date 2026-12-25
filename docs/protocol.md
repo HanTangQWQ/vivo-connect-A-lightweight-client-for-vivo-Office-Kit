@@ -136,10 +136,10 @@
      - **vivo 云盘与查找设备官方 SSO 内嵌（`CloudSuiteServer` + Webview）**：
        - 通过 `transferToken` 生成免密跳转链接加载 `yun.vivo.com.cn/clouddisk/all` 与 `yun.vivo.com.cn/findphone/bound`，使用独立 `persist:vivo-cloud` 分区并授权 `*.vivo.com.cn` 的 `geolocation` / `notifications` / `clipboard-read` / `clipboard-sanitized-write` 权限。
        - 查找设备网页脚本本身存在拼写错误的 STUN 地址 `stun.services.mozilla1.com`，会持续触发 Chromium `-105` 错误日志；通过在 `electron/cloud-webview-preload.js` 使用 `webFrame.executeJavaScript`（`document_start`）拦截包装 `RTCPeerConnection` 过滤 `mozilla1.com`，并结合 `webview` `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')` 彻底消除报错。
-     - **vivo 远控 PC（`vivocontrol.exe`）启动权限与 `:9199` `/remoteControl` IPC**：
-       - `vivocontrol.exe` PE 清单嵌入 `<requestedExecutionLevel level="requireAdministrator" />`，普通进程直接 `spawn` 会抛出 `EACCES`；通过 Electron `shell.openPath`（底层 `ShellExecuteExW`）可无 PowerShell 合规拉起 UAC 提权。
-       - 其内部读取 `%APPDATA%\pcsuite\config.ini` 中的 `WsUrl` 并连接 `ws://127.0.0.1:9199/remoteControl?hashId=remoteControl`，采用 `APPWSCommunication` 协议每 3 秒发送 `heartbeat:{"msgId":"..."}`（1s 超时）；宿主必须回复 `receipt:{"msgId":"...","payload":""}` 才能阻止其检测 `TASKLIST pcsuite.exe` 后自动最小化到托盘与循环报超时。
-       - 退出时服务端必须主动发送 `close:{"msgId":"..."}` 并等待客户端回复 `receipt:` 后再以关闭码 `1000` 正常关闭连接（`callbackServer.stop()` 留 `80ms` FIN 缓冲窗口）；若直接销毁 TCP 连接会触发 `ECONNRESET` / `code=1006`，导致远控端 `reconnectTask` 无限重连报错。
+     - **vivo 远控 PC（`vivocontrol.exe`）启动权限与独立生命周期（解耦 `:9199` `/remoteControl` IPC）**：
+       - `vivocontrol.exe` PE 清单嵌入 `<requestedExecutionLevel level="requireAdministrator" />`，普通进程直接 `spawn` 会抛出 `EACCES`；通过独立控制台 `cmd.exe /d /c start "" "<exePath>"`（`detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true`，失败时回退 Electron `shell.openPath`）可无 PowerShell 合规拉起 UAC 提权，且彻底切断 stdout/stderr 继承，避免其 3 秒重试日志刷屏宿主控制台。
+       - 逆向 `vivoControl/resources/app.asar`（`APPWSCommunication` 模块 `471`/`518`/`304`）确认：一旦连上 `ws://127.0.0.1:9199/remoteControl?hashId=remoteControl` 并触发 `connected`，客户端会置位 `needCallback()`（`s = true`）；后续无论优雅发送 `close:{"msgId":"..."}` + `code=1000` 还是异常断开，只要触发 `disconnected`，`vivocontrol` 就会在 1 秒后执行 `TASKLIST /FI "imagename eq pcsuite.exe"`，因本程序名为 `vivo-connect.exe` 判定宿主不存在并调用 `hideMainWindow()` 自动隐藏/退出。
+       - 因此 `callback-server.js` 主动在 HTTP 升级阶段对 `/remoteControl` 返回 `403 Forbidden`，使 `vivocontrol` 永远不进入 `needCallback` 状态，关闭 `vivo-connect` 后远控 PC 保持独立运行；重复点击远控 PC 则由其内置 Electron `second-instance` 直接前置窗口，且 `remotePcDetector.close()` 不再发送 `close:` 关机消息。
      - **零 PowerShell 机器标识与卸载表检测、`/base-info` 边界**：
        - 注册表 `HKLM\SYSTEM\HardwareConfig\LastConfig`（转大写）与 `(Get-CimInstance Win32_ComputerSystemProduct).UUID` 字节完全一致，且在移除 `wmic` 的 Windows 11 24H2 上同样可用，配合原生 `reg.exe query` 检测卸载表可彻底消除启动阶段 PowerShell 触发火绒「隐藏执行PowerShell」警报。
        - 设备型号（`mobileDeviceName` / `product` / `mobileBrand`）与软件版本（`systemVersionName` / `osVersion` / `androidVersion`）均由 `:10380 POST /base-info` 直接返回，无需 ADB；总存储需兼容 `totalStorage` 字符串换算至 `totalByte`（必要时由 ADB 补齐）；精确电量百分比不在 `/base-info` 内（WS `PHONE_UPLOAD_POWER_STATUS:` 仅上报 `{ isLowBattery: 0|1 }`），实时百分比仍需依赖 ADB。
@@ -148,6 +148,15 @@
        - vivo 实机搜索返回 `{ fileName, savePath, fileType: 1|0, fileSize, date }`（区别于部分通用/ADB 格式 `{ name, path, isDir, size, mtime }`），统一归一化后方可正确识别文件夹并提取 `dirPath` 完成精准路径跳转。
      - **官方 `pcsuite` 进程安全边界：`vivoesService` Windows 服务启动权限边界**：
        - 官方安装的 `vivoesService` Windows 服务默认启动类型为 `DEMAND_START`，且可执行文件嵌入 `requireAdministrator` 清单，非管理员权限直接 `spawn` 会返回 `EACCES`；客户端检测失败后通过合规 UAC 提权执行 `sc config vivoesService start= auto & sc start vivoesService`。
+     - **Android 11+ 无线调试动态端口与纯 Node.js UDP mDNS 发现**：
+       - 实测设备开启「无线调试」后由系统分配随机高位端口（非固定 `5555`）并通过 `_adb-tls-connect._tcp.local` 广播；官方精简版 `pcsuite/adb_41/adb.exe` 未编译 Bonjour 客户端，导致 Windows 下 `adb mdns services` 失败。
+       - 在 `src/adb-manager.js` 实现纯 Node.js UDP 组播（`224.0.0.251:5353`）PTR 探测与 SRV/A 记录解析，实机局域网可稳定发现动态端口（如 `192.168.6.240:38125`）；结合预连接自动回填设备 IP 实现自动无线 ADB 连接，并对 mDNS `._adb-tls-connect._tcp` 传输类型与 `sysfs` 电量读取做了兼容兜底。
+     - **`原子随身听_17.0.12.2.apk` 静态逆向结论**：
+       - 通过只读分析 ZIP / AXML / DEX 确认该应用未开启本地 TCP/UDP/HTTP/WS 监听端口，不支持免 ADB 局域网直连读取播放信息或切歌；仅声明 Android 16+ AppFunctions 媒体控制/播放状态/歌词接口（需经 `adb shell cmd app_function` 调用）。
+     - **官方 `:10380` 协议 PC → 手机通知能力边界**：
+       - 扫描 `pcsuite/resources/app.asar` 中全部 WS 消息前缀确认：所有 `NOTIFY_*`（`NOTIFY_CLIENT_RECEIVED_NOTIFICATION:`、`NOTIFY_RECEIVED_SMS_CODE:`、`NOTIFY_PHONE_CALL:` 等）均为**手机 → PC 单向推送**；PC → 手机仅包含 `CLIPBOARD_TEXT:`、`PC_CONFIG:`、`PC_CLICK_NOTIFICATION:`、通话控制与文件传输，无官方 PC 推自定义通知到手机通知栏的接口。
+     - **录音机云端转写与 AI 纪要边界**：
+       - 录音转写原文与 AI 纪要仅由 vivo 云端录音接口提供；本地设备直读的 `/Recordings/Record` 音频文件不走云端转写接口。
 
 ---
 
@@ -159,7 +168,7 @@
 
 | 模块文件 | 职责 |
 | :--- | :--- |
-| `vivo-connect-v1/electron/main.js` | Electron 主进程：启动本地服务、创建自适应默认尺寸主窗口（支持最小化到系统托盘/退出策略）、独立设备投屏窗口（含置顶、等比锁窗与多应用子窗）、任务接力悬浮弹窗、独立笔记编辑窗口、vivo 账号登录窗口及原生文件拖出 IPC |
+| `vivo-connect-v1/electron/main.js` | Electron 主进程：启动本地服务、创建自适应主窗口、常驻系统托盘与电量汇总、开机自启动（`--autostart-minimized`）、独立投屏/顶底栏/接力弹窗/笔记窗/AI 助手窗（右侧并排不重叠定位）、重启与恢复出厂生命周期钩子 |
 | `vivo-connect-v1/electron/main-preload.js` | 主窗口预加载脚本：桥接无边框窗口控制（含最小化/最大化/关闭/退出/外链打开 `vivoWin`）与 Electron 文件路径及原生拖出（`vivoFiles`） |
 | `vivo-connect-v1/electron/mirror-preload.js` | 投屏窗口预加载脚本：向 `mirror.html` 暴露最前端置顶、等比锁窗、自动隐藏光标检测及多应用子窗 IPC（`vivoMirrorWin`） |
 | `vivo-connect-v1/electron/mirror-topbar-preload.js` | 投屏独立贴边悬浮顶栏窗口预加载脚本 |
@@ -176,8 +185,8 @@
 | `vivo-connect-v1/src/vivo-notes.js` | 原子笔记同步与连续互通（`5224` `NoteMaodunCipher`、`/sync/getSyncState` 冲突消解、文件夹列表与统计、云盘 STS 资源代理 + 魔数识别 + `206 Range`、`.hdw` ZIP 手写页解包、WS `NOTE_VIEW_DETAIL` 与整数 `requestCode` `takePhoto`/`takeDoc`/`takeGraffiti`/`takeAlbum`/取消） |
 | `vivo-connect-v1/src/note-export.js` | 原子笔记 Markdown 双向转换与纯 JS 多格式导出（`.txt` / `.md` / `.zip` / `.docx`） |
 | `vivo-connect-v1/src/vivo-calendar.js` | vivo 日历云端双向同步（`/vcalendar/suite/web/calendar/*`、Snowflake 字符串 ID 保真、`buildCalendarContentHash` MD5、`moduleData` 合并、16 色调色板与中文化日历映射、`.ics` 导出） |
-| `vivo-connect-v1/src/vivo-recorder.js` | 录音机双源同步（vivo 云端 `/recorder-api/suite/web/record/*` 含转写/纪要 + 10380 设备 `/Recordings/Record{,/Call,/App}` 直读与在线试听） |
-| `vivo-connect-v1/src/task-relay.js` | 任务接力引擎（`10380` WS `TELECOM_EVENT`/验证码/通知图标缓存与跨设备去重聚合/相机拍照与截图延迟拉取、分设备开关与历史增删） |
+| `vivo-connect-v1/src/vivo-recorder.js` | 录音机双源同步（vivo 云端 `/recorder-api/suite/web/record/*` 含**云端转写原文与 AI 纪要** + 10380 设备 `/Recordings/Record{,/Call,/App}` 直读与在线试听） |
+| `vivo-connect-v1/src/task-relay.js` | 任务接力引擎（`10380` WS `TELECOM_EVENT`/验证码/通知图标缓存与跨设备去重聚合/拍照与截图延迟拉取、分设备开关、**应用白/黑名单过滤、手动与跨午夜定时勿扰**及历史增删） |
 | `vivo-connect-v1/src/adb-task-relay.js` | 通用 Android ADB 通知/任务接力桥接适配 |
 | `vivo-connect-v1/src/keymouse-manager.js` | 键鼠协同控制器（驱动 `vivorelay.exe`、处理 `SHADOW_LIKE:startup/ready` 与 `bizAction`、屏幕相对位置同步、协同剪贴板互斥及 `anywhere_control` 能力探测） |
 | `vivo-connect-v1/src/camera-share.js` | 共享摄像头管理器（驱动 `vCamera.exe`、DirectShow `Filters.dll` 注册检测与提权安装/卸载、`10380` 相机信令、`:9199` `/shareCamera` IPC、参数配置与暂停恢复） |
@@ -195,7 +204,7 @@
 | `vivo-connect-v1/src/vivo-account.js` | 本地账号凭证持久化管理、`openId`+`token` 头拉取 `getUserInfo` 昵称/头像、设备 `base-info` 回填与向 `vivoesService` 同步 |
 | `vivo-connect-v1/src/qr-connect.js` | 扫码建链会话管理（支持登录态与免登录游客模式，支持 `/scan/sid` 与 `/scan/getPhone` 轮询） |
 | `vivo-connect-v1/src/ssdp-scanner.js` | 原生 UDP `239.255.255.250:2200` 多网卡 `vivo_connect` SSDP 广播扫描 |
-| `vivo-connect-v1/src/adb-manager.js` | USB ADB 与无线 ADB 管理（设备枚举、端口转发、无线连接/配对、离线无线设备自动清理、`AdbPortalService` 拉起） |
+| `vivo-connect-v1/src/adb-manager.js` | USB ADB 与无线 ADB 管理（设备枚举、端口转发、无线连接/配对、离线无线设备自动清理、**纯 Node.js UDP 组播 mDNS 动态端口发现**、mDNS 传输识别与 `sysfs` 电量兜底读取） |
 | `vivo-connect-v1/src/adb-evdev-grab.js` | 纯 JS 生成 DEX `EvdevGrab` 工具（ADB 硬件熄屏期间屏蔽物理触控防误触与实体电源键唤醒） |
 | `vivo-connect-v1/src/web-mirror.js` | 网页/Electron 内嵌低延迟投屏调度器（统一协调 `10381` 与 `scrcpy-server` 引擎、画质/FPS、H.264 WS 推流、触控/按键注入、多应用子窗） |
 | `vivo-connect-v1/src/scrcpy-mirror.js` | `scrcpy-server` v5.0.1 会话驱动（Annex-B H.264 解析、触控/按键/文本输入、OLED/LCD 兼容硬件熄屏与背光恢复、多应用 `new_display`） |
@@ -207,18 +216,21 @@
 | `vivo-connect-v1/src/adb-clipboard.js` | 通用 Android ADB 常驻双向剪贴板同步 |
 | `vivo-connect-v1/src/file-manager.js` | `/pc_file_manager/*` 全功能客户端（路径规范化、`totalCount: 0` 分页兼容、缩略图、无限大小传输、上传后延迟刷新、`UPDATE_STORAGE:` 实时联动、TAR 进度流式上传、Range 音频流与电脑接收目录） |
 | `vivo-connect-v1/src/global-search.js` | 全局搜索聚合引擎（多关键词分词与打分、笔记/文档/日历/录音内存检索、多设备并发文件搜索与单机超时降级、vivo 实机字段兼容） |
-| `vivo-connect-v1/src/remote-pc.js` | vivo 远控 PC 零 PowerShell 检测（`fs.existsSync` + `reg.exe query`）、`shell.openPath` 合规启动、`:9199` `/remoteControl` 心跳与 `close:` 优雅关闭握手 |
-| `vivo-connect-v1/src/app-prefs.js` | 桌面偏好配置持久化存储（托盘/退出、自定义壁纸与 `wallpaperPreset` 快照、手动主题色 `manualAccent`、侧边栏显示/排序、>5 GB 大文件提醒、自动检测更新、投屏默认置顶） |
+| `vivo-connect-v1/src/ai-assistant.js` | AI 助手后端服务（OpenAI 兼容 SSE 流式输出、思考过程与增量 `tool_calls` 拼接、`AbortController` 随时中断、多会话持久化 `ai-sessions.json`、强制人工确认工具与演示模式拦截、`resetAll()`） |
+| `vivo-connect-v1/src/battery-monitor.js` | 设备/耳机低电量与充满提醒追踪器（迟滞防抖、演示模式脱敏）与 Windows 托盘实时电量汇总 |
+| `vivo-connect-v1/src/remote-pc.js` | vivo 远控 PC 零 PowerShell 检测（`fs.existsSync` + `reg.exe query`）、脱离控制台合规启动与独立生命周期解耦 |
+| `vivo-connect-v1/src/app-prefs.js` | 桌面偏好配置持久化存储（托盘/退出、开机自启、自动无线 ADB、演示模式、自定义壁纸与预设、全局字体/字号/导入字体、侧边栏显示/排序、>5 GB 大文件提醒、自动检测更新、`reset()`） |
 | `vivo-connect-v1/src/app-updater.js` | Semver 语义版本比较与 GitHub Releases/Tags 更新检测器（对应仓库 `HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit`） |
 | `vivo-connect-v1/src/ws-client.js` | 轻量原生 WebSocket 客户端实现（支持子协议、HTTP `CONNECT` 代理隧道、`ALPNProtocols: ['http/1.1']`、自签 TLS 与 `error` 监听器计数防护） |
-| `vivo-connect-v1/public/index.html` | Material You 主控制面板 UI（磨砂玻璃悬浮长椭圆侧边栏与独立设置按钮、自定义壁纸与取色、独立相册、首页虚拟磁盘开关、云端与常用设备集成、四视图日历、`v1.2.0` 关于与检测更新） |
-| `vivo-connect-v1/public/relay-popup.html` | 任务接力独立悬浮通知/来电弹窗页（含 WebCodecs AAC-ADTS 通话语音播放） |
+| `vivo-connect-v1/public/index.html` | Material You 主控制面板 UI（全局 `/` 命令模式、字体字号与本地字体导入、统一悬浮提示、侧边栏整类隐藏与排序、自定义壁纸、独立相册、首页电量徽章、全局演示模式与全部业务页） |
+| `vivo-connect-v1/public/ai-assistant.html` | 独立窗口 AI 助手 UI（响应式防换行标题栏、SSE 流式输出、可折叠思考过程、停止按钮/`Esc` 中断、多会话抽屉、6 套一键快捷工作流与风险确认卡片） |
+| `vivo-connect-v1/public/relay-popup.html` | 任务接力独立悬浮通知/来电弹窗页（含 WebCodecs AAC-ADTS 通话语音播放与消失退场动画） |
 | `vivo-connect-v1/public/mirror.html` | 独立投屏播放器窗口（WebCodecs / ADB 解码、等比锁窗、自动隐藏顶底栏、方向切换与双模式截屏） |
 | `vivo-connect-v1/public/mirror-topbar.html` | 投屏独立贴边悬浮顶栏页（滑入/滑出淡入淡出） |
 | `vivo-connect-v1/public/mirror-navbar.html` | 投屏独立贴边悬浮虚拟导航栏页（与顶栏对称动画、零抖动） |
 | `vivo-connect-v1/public/ext-client.html` | 通用 Android Web 扩展屏客户端页 |
 | `vivo-connect-v1/scripts/build-exe.js` | Electron 打包脚本（集成 `vivoesService`、`vivorelay`、`adb`、`scrcpy-server.jar`、`vivoScreen`/`PCMode`、`VivoExtScreen`、`vivoCamera`、`Filters.dll`、可选 `vdfs` 与 `vivo-bt-helper.exe`） |
-| `vivo-connect-v1/test/protocol.test.js` | 全套协议与模块回归测试集（83 项测试，覆盖连接握手、v7.2.1 鉴权、云端跨网与代理回退、VDFS/WebDAV、云盘/查找设备 SSO、原子笔记云端文档、远控 PC 检测与优雅关闭握手、全局搜索聚合与实机字段兼容、投屏/多应用子窗、ADB 熄屏与多品牌适配、相册与无限传输、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、笔记/日历/录音、壁纸预设持久化与 `v1.2.5` 更新检测、自定义侧边栏排序与动画、安装脚本生成等） |
+| `vivo-connect-v1/test/protocol.test.js` | 全套协议与模块回归测试集（94 项测试，覆盖连接握手、v7.2.1 鉴权、云端跨网与代理回退、VDFS/WebDAV、云盘/查找设备 SSO、原子笔记云端文档、远控 PC 独立生命周期解耦、全局搜索与 `/` 快捷命令、AI 助手确认闭环/流式/中断/多会话持久化、全局字体字号与导入字体、托盘电量与低电量提醒、开机自启、纯 Node UDP mDNS 自动无线 ADB 与电量读取、任务接力过滤与勿扰、录音云端转写、全局演示模式、投屏/多应用子窗、ADB 熄屏与多品牌适配、相册与无限传输、电脑模式、扩展屏、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、壁纸预设持久化与更新检测、自定义侧边栏排序与动画、安装脚本生成等） |
 
 ### 2. 核心功能亮点（v1.2.5）
 
@@ -228,6 +240,7 @@
 - **三段式胶囊侧边栏与自定义排序**：顶部独立账号胶囊、独立留白带微动效 `^`/`v` 滚动箭头、暗色低透明度高对比度文字、独立小窗口自定义显示模块（含日志）与组/组内拖拽排序。
 - **自定义壁纸预设持久化与自动更新检测**：关闭壁纸自动保存完整预设快照并切回手动主题色，重开/重启完整恢复；启动时默认自动检测更新。
 - **过渡动画、四大表格对齐、设备信息精简与零启动 PowerShell**：双阶段页面切换（含「云盘 ↔ 查找设备」，`transform-origin: center top`）、弹窗淡出动画；文档/文件管理/录音/相册统一 18px 圆角满宽表头与独立滚动条；首页设备信息精简为等高 4 格；ES `/version` 2 次快速重试与解锁提示。
+- **独立 AI 助手、全局 `/` 命令、字体自定义与系统体验升级（v1.2.5+）**：独立 AI 助手窗口默认贴靠主窗口右侧并排不重叠，支持 SSE 流式输出、随时中断、多会话持久化、6 套快捷工作流与人工确认闭环；全局搜索栏输入 `/` 进入命令模式（`/debug on|off`、`/restart [all]`、`/disconnect`、`/factory reset`、`/update`）；设置支持自定义字体/字号与导入本地 `TTF/OTF/WOFF/WOFF2` 并同步 AI 窗口；常驻系统托盘汇总电量与低电量/充满提醒；开机自启与静默最小化；预连接自动回填 IP + 纯 Node UDP mDNS 自动无线 ADB；任务接力应用过滤与定时勿扰；录音云端转写纪要；全局演示模式与统一悬浮提示。
 
 ### 3. 核心功能亮点（v1.2.0）
 
@@ -270,11 +283,15 @@
 | 局域网连接手机后云端跨网设备列表出现重复项（如 6 位 `1cb13e` / `f8f744` 与 64 位长 ID 并存） | 局域网建链与 `es-devices` / `scan-preconnect` 把 `phoneBleId` / `deviceId` 短 ID 误作 `cloudDeviceId` 写入 `cloud-devices.json` | 仅使用真实 `cloudDeviceId` 注册；在 `CloudConnectManager` 中拒绝 6 位十六进制及 6–10 位纯数字短 ID，启动加载时自动清理历史短 ID 重复项并回写持久化文件 |
 | 启动软件触发火绒「隐藏执行 PowerShell」警报 | `remote-pc.js` 与 `vivo-connector.js` 启动阶段调用了 `powershell.exe`，且提权辅助脚本包含 `-WindowStyle Hidden` | 改用 `fs.existsSync` + `reg.exe query` 及 `HKLM\SYSTEM\HardwareConfig\LastConfig` 获取机器 UUID；移除显式 UAC 脚本的 `-WindowStyle Hidden` |
 | 查找设备持续输出 `stun.services.mozilla1.com` `-105` 错误日志 | 官方页面脚本内含失效/拼写错误的 STUN 域名 | 在 `cloud-webview-preload.js` 的 `document_start` 阶段拦截包装 `RTCPeerConnection` 过滤 `mozilla1.com`，并设置 `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')` |
-| 点击远控 PC 报 `spawn EACCES`，拉起后自动最小化到托盘；关闭本软件时远控端循环报 `ECONNRESET` / `code=1006` | `vivocontrol.exe` 含 `requireAdministrator` 清单；缺少 `:9199` `/remoteControl` 心跳回执；本软件退出前未发送 `close:` 握手且立即 `destroy()` Socket | 改用 Electron `shell.openPath` 启动；在 `remote-pc.js` 回复 `heartbeat:`/`close:`/`command:` 回执，并在 `before-quit`/`shutdown()` 中先发 `close:` 等待 `receipt:`、`callbackServer.stop()` 留 `80ms` FIN 缓冲后关闭 |
+| 点击远控 PC 报 `spawn EACCES`；关闭本软件后远控 PC 自动隐藏/退出，控制台循环刷 `code=1006` 重连日志 | `vivocontrol.exe` 含 `requireAdministrator` 清单；一旦连上 `:9199` `/remoteControl` 即触发 `needCallback()`，断开后（含发送 `close:` + `1000`）会检测 `TASKLIST pcsuite.exe` 并调用 `hideMainWindow()`；直接 `shell.openPath` 在开发控制台下会继承 stdout | 改用 `cmd.exe /d /c start` 脱离控制台启动（`detached: true, stdio: 'ignore', windowsHide: true`，失败回退 `shell.openPath`）；`callback-server.js` 拒绝 `/remoteControl` WS 升级（`403`）且 `remotePcDetector.close()` 不再发送 `close:`，使远控 PC 生命周期完全独立 |
 | 关闭再开启自定义背景壁纸后预览变空、参数与取色丢失 | `setWallpaperEnabled()` 未解包 `updateAppPrefs()` 返回的 `{ ok, prefs }`，直接把外层对象传入 `applyWallpaperUi()`；后端缺少预设快照与手动色记录 | 在 `app-prefs.js` 新增 `wallpaperPreset` 与 `manualAccent`，开关时自动保存/恢复完整壁纸预设与主题色来源，修复前端解包 |
 | 全局搜索结果「下载」文字偏移，且设备文件夹/文件点击无法跳到对应路径 | `.gs-quick-btn` 在 `<a>` 标签下缺少 `inline-flex` 居中；未兼容 vivo 实机 `savePath`/`fileType`/`fileSize`/`date` 字段；`switchActiveSlot()` 默认把 `#fmPathInput` 重置为 `'/'` | `.gs-quick-btn` 设为 `inline-flex` 居中并增加「跳转到」/「进入」按钮；统一兼容实机字段并新增 `switchActiveSlot(slot, { skipFmLoad: true })` |
 | 文档/文件管理/录音/相册表格右上角表头与滚动条之间出现双圆角/缺口 | 外层容器同时开启 `border-radius: 18px` 与 `overflow: auto`，8px 垂直滚动条把 `<table>` 左挤且 `th:last-child` 重复收圆角 | 拆分为满宽固定表头容器 `.docs-table-head`/`.fm-table-head` + 独立滚动体 `.docs-table-scroll`/`.fm-table-scroll`（共享 `<colgroup>` 与 `scrollbar-gutter: stable`） |
 | 暗色壁纸低不透明度下侧边栏文字模糊难辨，滚动小箭头与功能项重叠，长卡片切换上冲盖入标题框 | 暗色壁纸未单独提亮侧边栏文字；箭头为 `absolute` 覆盖且继承按钮底框；高卡片 `scale()` 按中心缩放并受 `linear()` 超调影响 | 为暗色壁纸增加亮白文字 + 阴影；将 `^`/`v` 箭头改为 `.drawer-card` 独立上下 `26px` 透明 Flex 带子；`.spring-card-in`/`.spring-card-out` 增加 `transform-origin: center top` 并收敛起跳幅度 |
+| 无线 ADB 连接后不读取电量，且平板无线调试端口每次随机变化并非 `5555`；`adb mdns services` 报错 | `classifyTransport` 未识别 `._adb-tls-connect._tcp` mDNS 序列号；官方精简版 `adb.exe` 缺少 Bonjour 客户端；部分系统 `dumpsys battery` 返回异常需回退 `sysfs` | 在 `adb-manager.js` 增加 mDNS 传输识别、`sysfs` 电量回退及纯 Node.js UDP 组播（`224.0.0.251:5353`）PTR/SRV/A 解析发现，联动预连接 IP 自动完成无线 ADB 建链与即时电量轮询 |
+| 点击系统托盘图标无法恢复主面板，且与设置里关闭主面板按钮行为不一致 | `window-all-closed` 与托盘恢复逻辑分散，`mainWindow` 被关闭后未正确重建或退出 | 提取 `createMainWindow()`，`win.on('closed')` 在非退出态触发 `app.quit()`，`window-all-closed` 仅在最小化到托盘且主窗存活时保持常驻，`showMainWindowFromTray()` 统一执行恢复/置顶/聚焦与重建兜底 |
+| 侧边栏切换页面右侧出现短暂白闪；点击「设置」时左侧已连接平板重播连接成功动画 | 滚动容器缺少 `color-scheme` / `scrollbar-gutter: stable` 与背景色铺底；`applySidebarOrder()` 无条件重新 `appendChild` 导致 DOM 重排重触发 CSS 动画 | 增加 `color-scheme: dark/light`、`html { background: var(--md-surface); }`、`scrollbar-gutter: stable`、`contain: layout style`；新增 `_syncChildOrder()` 仅在顺序变化时调整节点并及时清理 `.nav-just-connected` |
+| 独立 AI 助手窗口窄屏下标题栏按钮竖排换行，且打开时重叠主窗口 | 标题栏按钮缺少 `white-space: nowrap` / `flex-shrink: 0` 与窄屏断点；创建窗口时未参考主窗口 bounds 避让 | 默认宽/最小宽提升至 `620`/`460` 并加窄屏响应式断点；新增 `computeAiAssistantWindowBounds()` 按右侧优先、左移双窗并排、副屏与左侧避让顺序实现右侧不重叠定位 |
 
 ---
 
@@ -288,7 +305,7 @@ Set-Location "vivo-connect-v1"
 # 1. 安装依赖（首次）
 npm install
 
-# 2. 运行全部单元测试（83 项）
+# 2. 运行全部单元测试（94 项）
 npm test
 
 # 3. 启动 Electron 桌面端开发模式
@@ -314,9 +331,10 @@ npm run pack
 
 ### 当前验证范围
 - **静态逆向已验证**：官方 `app.asar`（含 `app-connection.js`、`app-modules.js`、`app-modules-note.js` 等）业务编排、`9197/9199/9200/10380/10381/2200` 与 `\\.\pipe\vivo_auth_server` 协议栈、`NoteMaodunCipher` 加解密头部格式、日历与录音云端接口、共享摄像头/电脑模式/键鼠协同/任务接力 IPC 与文件传输协议均已核实。
-- **自动化测试已验证**：`npm test` 全部 **83/83** 项协议与模块回归测试通过（`test/protocol.test.js`，覆盖云端 Protobuf 3 编解码与 `HTTP CONNECT` 代理回退、`CLOUD_MODULES` 与 VPush 唤醒、VDFS IPC 时序与回执信封、RFC 4918 WebDAV 服务与 `Desktop.ini` 短路、云盘/查找设备 SSO 与 STUN 过滤、原子笔记云端文档、远控 PC 零 PowerShell 检测与优雅关闭握手、全局搜索聚合与实机字段兼容、多品牌 ADB 适配与离线清理、独立相册与无限传输、vivo TWS 5 Hi-Fi 至臻大师音效、壁纸预设持久化与 `v1.2.5` 更新检测、自定义侧边栏与排序、Inno Setup 安装脚本生成等，均为本地 Mock 验证）。
+- **自动化测试已验证**：`npm test` 全部 **94/94** 项协议与模块回归测试通过（`test/protocol.test.js`，覆盖云端 Protobuf 3 编解码与 `HTTP CONNECT` 代理回退、`CLOUD_MODULES` 与 VPush 唤醒、VDFS IPC 时序与回执信封、RFC 4918 WebDAV 服务与 `Desktop.ini` 短路、云盘/查找设备 SSO 与 STUN 过滤、原子笔记云端文档、远控 PC 独立生命周期解耦、全局搜索聚合与 `/` 快捷命令、AI 助手确认闭环/流式输出/中断/多会话持久化、全局字体字号与导入字体、托盘电量汇总与低电量提醒、开机自启、纯 Node UDP mDNS 自动无线 ADB 与电量读取、任务接力过滤与勿扰、录音云端转写、全局演示模式、多品牌 ADB 适配与离线清理、独立相册与无限传输、vivo TWS 5 Hi-Fi 至臻大师音效、壁纸预设持久化与 `v1.2.5` 更新检测、自定义侧边栏与排序、Inno Setup 安装脚本生成等，均为本地 Mock 验证）。
 - **实机联调状态**：
-  - 已在 vivo X300 Pro、iQOO Pad5 Pro 等真机、真实账号接口及真实 `v7.2.1` 系统服务 `vivoesService_x64.exe` 上完成联调验证：v7.2.1 管道鉴权与 UAC 自启、**云端跨网远程互联（实机读取 35 个目录返回 `HTTP 207`）**、**VDFS 实机挂载（0 `[E]` 错误）与 WebDAV `V:\` 真实盘符浏览**、**vivo TWS 5 Hi-Fi 识别与至臻大师音效**、多品牌 ADB 适配与投屏贴边唤醒、独立相册缩略图/视频封面与原生拖出、无限大小文件传输、自定义壁纸与悬浮侧边栏、系统托盘最小化，以及原有投屏/扩展屏/电脑模式/任务接力/键鼠协同/共享摄像头/剪贴板/文件管理/笔记/日历/录音全部功能。
+  - 已在 vivo X300 Pro、iQOO Pad5 Pro 等真机、真实账号接口及真实 `v7.2.1` 系统服务 `vivoesService_x64.exe` 上完成联调验证：v7.2.1 管道鉴权与 UAC 自启、**云端跨网远程互联（实机读取 35 个目录返回 `HTTP 207`）**、**VDFS 实机挂载（0 `[E]` 错误）与 WebDAV `V:\` 真实盘符浏览**、**纯 Node.js UDP mDNS 局域网无线 ADB 动态端口发现（`192.168.6.240:38125`）**、**vivo TWS 5 Hi-Fi 识别与至臻大师音效**、多品牌 ADB 适配与投屏贴边唤醒、独立相册缩略图/视频封面与原生拖出、无限大小文件传输、自定义壁纸与悬浮侧边栏、系统托盘最小化，以及原有投屏/扩展屏/电脑模式/任务接力/键鼠协同/共享摄像头/剪贴板/文件管理/笔记/日历/录音全部功能；`原子随身听_17.0.12.2.apk` 已完成只读静态逆向分析（0 监听端口）。
+  - 注：AI 助手真实 LLM API 对接、Electron 多屏右侧并排定位及 `app.relaunch()` / `/factory reset` 实机重启流程目前仅通过自动化 Mock 与静态代码检查验证，尚未做全量人工 GUI 验收。
 
 ### 尚未覆盖 / 后续可演进方向
 1. **双设备同时屏幕扩展**：受限于官方 `VivoExtScreen.exe` 与 Windows 虚拟显示驱动单实例机制，当前一次仅可对单台原生扩展屏设备生效（通用 Android 可另用 Web 扩展屏）。

@@ -1,6 +1,7 @@
 'use strict';
 
 const EventEmitter = require('events');
+const dgram = require('dgram');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -236,6 +237,258 @@ function parseAdbMdnsServices(stdout = '') {
   return results;
 }
 
+function _encodeDnsName(name) {
+  const parts = String(name || '').split('.').filter(Boolean);
+  const bufs = [];
+  for (const part of parts) {
+    const b = Buffer.from(part, 'utf8');
+    if (b.length === 0 || b.length > 63) continue;
+    bufs.push(Buffer.from([b.length]), b);
+  }
+  bufs.push(Buffer.from([0]));
+  return Buffer.concat(bufs);
+}
+
+function buildMdnsPtrQuery(service = '_adb-tls-connect._tcp.local', unicastResponse = true) {
+  const hdr = Buffer.alloc(12);
+  hdr.writeUInt16BE(1, 4); // QDCOUNT = 1
+  const qname = _encodeDnsName(service);
+  const tail = Buffer.alloc(4);
+  tail.writeUInt16BE(12, 0); // QTYPE = PTR
+  tail.writeUInt16BE(unicastResponse ? 0x8001 : 0x0001, 2); // QU or QM, IN
+  return Buffer.concat([hdr, qname, tail]);
+}
+
+function _readDnsName(buf, startOffset) {
+  const labels = [];
+  let off = startOffset;
+  let nextOff = startOffset;
+  let jumped = false;
+  let jumps = 0;
+  while (off < buf.length && jumps < 32) {
+    const len = buf[off];
+    if (len === 0) {
+      if (!jumped) nextOff = off + 1;
+      return { name: labels.join('.'), nextOff };
+    }
+    if ((len & 0xc0) === 0xc0) {
+      if (off + 1 >= buf.length) return { name: labels.join('.'), nextOff: buf.length };
+      if (!jumped) nextOff = off + 2;
+      const ptr = ((len & 0x3f) << 8) | buf[off + 1];
+      off = ptr;
+      jumped = true;
+      jumps += 1;
+      continue;
+    }
+    if (len > 63 || off + 1 + len > buf.length) {
+      return { name: labels.join('.'), nextOff: buf.length };
+    }
+    labels.push(buf.slice(off + 1, off + 1 + len).toString('utf8'));
+    off += 1 + len;
+  }
+  return { name: labels.join('.'), nextOff: jumped ? nextOff : off };
+}
+
+function parseMdnsResponsePacket(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return [];
+  const qdCount = buf.readUInt16BE(4);
+  const anCount = buf.readUInt16BE(6);
+  const nsCount = buf.readUInt16BE(8);
+  const arCount = buf.readUInt16BE(10);
+  let off = 12;
+  for (let i = 0; i < qdCount && off < buf.length; i += 1) {
+    const q = _readDnsName(buf, off);
+    off = q.nextOff + 4;
+  }
+  const totalRr = anCount + nsCount + arCount;
+  const records = [];
+  for (let i = 0; i < totalRr && off < buf.length; i += 1) {
+    const nr = _readDnsName(buf, off);
+    off = nr.nextOff;
+    if (off + 10 > buf.length) break;
+    const type = buf.readUInt16BE(off);
+    const rdlen = buf.readUInt16BE(off + 8);
+    off += 10;
+    if (off + rdlen > buf.length) break;
+    if (type === 12) {
+      records.push({ type: 'PTR', name: nr.name, ptr: _readDnsName(buf, off).name });
+    } else if (type === 33 && rdlen >= 6) {
+      records.push({
+        type: 'SRV',
+        name: nr.name,
+        port: buf.readUInt16BE(off + 4),
+        target: _readDnsName(buf, off + 6).name,
+      });
+    } else if (type === 1 && rdlen === 4) {
+      records.push({
+        type: 'A',
+        name: nr.name,
+        ip: `${buf[off]}.${buf[off + 1]}.${buf[off + 2]}.${buf[off + 3]}`,
+      });
+    }
+    off += rdlen;
+  }
+  return records;
+}
+
+function extractMdnsConnectServices(records, fallbackIp = '') {
+  const norm = (s) => String(s || '').trim().replace(/\.$/, '').toLowerCase();
+  const list = Array.isArray(records) ? records : [];
+  const aByHost = new Map();
+  const srvByInstance = new Map();
+  const instances = [];
+
+  for (const r of list) {
+    if (!r || typeof r !== 'object') continue;
+    if (r.type === 'A' && r.name && r.ip) {
+      aByHost.set(norm(r.name), String(r.ip).trim());
+    } else if (r.type === 'SRV' && r.name && r.port) {
+      srvByInstance.set(norm(r.name), {
+        rawName: String(r.name).trim().replace(/\.$/, ''),
+        port: Number(r.port) || 0,
+        target: norm(r.target),
+      });
+    } else if (r.type === 'PTR' && r.ptr) {
+      const ptrName = String(r.ptr).trim().replace(/\.$/, '');
+      if (/_adb-tls-connect\._tcp/i.test(r.name || '') || /_adb-tls-connect\._tcp/i.test(ptrName)) {
+        instances.push(ptrName);
+      }
+    }
+  }
+
+  for (const [key, srv] of srvByInstance.entries()) {
+    if (key.includes('_adb-tls-connect._tcp') && !instances.some((x) => norm(x) === key)) {
+      instances.push(srv.rawName);
+    }
+  }
+
+  const out = [];
+  const seen = new Set();
+  for (const inst of instances) {
+    const srv = srvByInstance.get(norm(inst));
+    if (!srv || srv.port <= 0 || srv.port > 65535) continue;
+    const ip = aByHost.get(srv.target) || String(fallbackIp || '').trim();
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) || ip.startsWith('127.')) continue;
+    const serial = `${ip}:${srv.port}`;
+    if (seen.has(serial)) continue;
+    seen.add(serial);
+    const shortName = inst.replace(/\._adb-tls-connect\._tcp(?:\.local)?$/i, '') || inst;
+    out.push({
+      name: shortName,
+      serviceType: '_adb-tls-connect._tcp',
+      ip,
+      port: srv.port,
+      serial,
+    });
+  }
+  return out;
+}
+
+function discoverMdnsConnectServicesUdp({
+  timeoutMs = 1200,
+  service = '_adb-tls-connect._tcp.local',
+} = {}) {
+  return new Promise((resolve) => {
+    const found = new Map();
+    const recordsBySender = new Map();
+    let settled = false;
+    let activeSock = null;
+    let timer = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (activeSock) {
+        try { activeSock.close(); } catch (_) {}
+        activeSock = null;
+      }
+      resolve(Array.from(found.values()));
+    };
+
+    const getIpv4Ifaces = () => {
+      const addrs = [];
+      try {
+        const map = os.networkInterfaces();
+        for (const list of Object.values(map)) {
+          for (const a of list || []) {
+            if (a && a.family === 'IPv4' && !a.internal && a.address) {
+              addrs.push(a.address);
+            }
+          }
+        }
+      } catch (_) {}
+      return addrs;
+    };
+
+    const attachSocket = (sock, isPort5353) => {
+      activeSock = sock;
+      sock.on('error', () => {
+        if (!isPort5353) finish();
+      });
+      sock.on('message', (msg, rinfo) => {
+        try {
+          const sender = (rinfo && rinfo.address) || '';
+          const recs = parseMdnsResponsePacket(msg);
+          if (!recs.length) return;
+          const prev = recordsBySender.get(sender) || [];
+          const merged = prev.concat(recs);
+          recordsBySender.set(sender, merged);
+          for (const svc of extractMdnsConnectServices(merged, sender)) {
+            found.set(svc.serial, svc);
+          }
+        } catch (_) {}
+      });
+      sock.bind(isPort5353 ? 5353 : 0, () => {
+        const ifaces = getIpv4Ifaces();
+        const qQu = buildMdnsPtrQuery(service, true);
+        const qQm = isPort5353 ? buildMdnsPtrQuery(service, false) : null;
+        if (ifaces.length > 0) {
+          for (const addr of ifaces) {
+            if (isPort5353) {
+              try { sock.addMembership('224.0.0.251', addr); } catch (_) {}
+            }
+            try {
+              sock.setMulticastInterface(addr);
+              sock.send(qQu, 5353, '224.0.0.251');
+              if (qQm) sock.send(qQm, 5353, '224.0.0.251');
+            } catch (_) {}
+          }
+        } else {
+          try {
+            sock.send(qQu, 5353, '224.0.0.251');
+            if (qQm) sock.send(qQm, 5353, '224.0.0.251');
+          } catch (_) {}
+        }
+        timer = setTimeout(finish, Math.max(200, Number(timeoutMs) || 1200));
+        if (typeof timer.unref === 'function') timer.unref();
+      });
+    };
+
+    try {
+      const sock5353 = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      let fellBack = false;
+      sock5353.once('error', () => {
+        if (fellBack || settled) return;
+        fellBack = true;
+        try { sock5353.close(); } catch (_) {}
+        try {
+          const sockEphemeral = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+          attachSocket(sockEphemeral, false);
+        } catch (_) {
+          finish();
+        }
+      });
+      attachSocket(sock5353, true);
+    } catch (_) {
+      finish();
+    }
+  });
+}
+
 function parseBatteryOutput(stdout = '') {
   const text = String(stdout || '');
   const lvlMatch = text.match(/\blevel:\s*(\d+)/i);
@@ -375,7 +628,7 @@ class AdbManager extends EventEmitter {
    * @returns {'usb'|'wireless'}
    */
   static classifyTransport(serial) {
-    return /:\d+$/.test(String(serial || '')) ? 'wireless' : 'usb';
+    return /:\d+$|\._adb-tls-connect\._tcp\.?$/i.test(String(serial || '').trim()) ? 'wireless' : 'usb';
   }
 
   /**
@@ -970,7 +1223,10 @@ class AdbManager extends EventEmitter {
     if (!wlanIp && AdbManager.classifyTransport(targetSerial) === 'wireless') {
       wlanIp = targetSerial.split(':')[0];
     }
-    const { batteryLevel, batteryCharging } = parseBatteryOutput(batteryOut);
+    let { batteryLevel, batteryCharging } = parseBatteryOutput(batteryOut);
+    if (batteryLevel === null) {
+      ({ batteryLevel, batteryCharging } = await this.getBatteryStatus(targetSerial));
+    }
 
     const resultInfo = {
       mobileDeviceName,
@@ -1543,13 +1799,33 @@ class AdbManager extends EventEmitter {
     return { child, offsetInFirst, lengthBytes: len };
   }
 
-  async listMdnsConnectServices() {
+  async getBatteryStatus(serial) {
+    const target = String(serial || '').trim();
+    if (!target) return { batteryLevel: null, batteryCharging: false };
+    const out = await this._safeShell(target, ['dumpsys', 'battery']);
+    const parsed = parseBatteryOutput(out);
+    if (parsed.batteryLevel !== null) return parsed;
+    const capRaw = String((await this._safeShell(target, ['cat', '/sys/class/power_supply/battery/capacity'])) || '').trim();
+    const capMatch = capRaw.match(/^(\d{1,3})$/);
+    if (!capMatch) return parsed;
+    const batteryLevel = Math.max(0, Math.min(100, parseInt(capMatch[1], 10)));
+    const statusRaw = String((await this._safeShell(target, ['cat', '/sys/class/power_supply/battery/status'])) || '').trim();
+    const batteryCharging = /^(charging|full)$/i.test(statusRaw);
+    return { batteryLevel, batteryCharging };
+  }
+
+  async listMdnsConnectServices({ timeoutMs = 1200 } = {}) {
     try {
-      const { stdout } = await this.runAdb(['mdns', 'services'], 3000);
-      return parseAdbMdnsServices(stdout);
+      const { stdout } = await this.runAdb(['mdns', 'services'], 2000);
+      const parsed = parseAdbMdnsServices(stdout);
+      if (parsed.length > 0) return parsed;
     } catch (_) {
-      return [];
+      // Windows bundled adb_41 often lacks Bonjour; fall back to pure-Node UDP mDNS
     }
+    if (typeof this._discoverMdnsUdp === 'function') {
+      return this._discoverMdnsUdp({ timeoutMs });
+    }
+    return discoverMdnsConnectServicesUdp({ timeoutMs });
   }
 
   /**
@@ -1609,5 +1885,9 @@ module.exports = {
   parseWlanIpOutput,
   parseBatteryOutput,
   parseAdbMdnsServices,
+  buildMdnsPtrQuery,
+  parseMdnsResponsePacket,
+  extractMdnsConnectServices,
+  discoverMdnsConnectServicesUdp,
   parseContentQueryOutput,
 };

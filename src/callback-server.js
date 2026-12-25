@@ -644,6 +644,14 @@ class PcsuiteCallbackServer extends EventEmitter {
         const query = Object.fromEntries(urlObj.searchParams.entries());
         const hashId = query.hashId || '';
 
+        // Intentionally reject vivoControl /remoteControl WS IPC so closing vivo-connect
+        // never triggers vivocontrol's connected->disconnected->TASKLIST(pcsuite.exe)->hideMainWindow check.
+        if (pathname.toLowerCase() === '/remotecontrol' || String(hashId).toLowerCase() === 'remotecontrol') {
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+
         const accept = crypto
           .createHash('sha1')
           .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)

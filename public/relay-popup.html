@@ -68,6 +68,14 @@
       from { opacity: 0; transform: translateY(10px) scale(0.98); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
+    @keyframes popOut {
+      from { opacity: 1; transform: translateX(0) scale(1); }
+      to { opacity: 0; transform: translateX(26px) scale(0.96); }
+    }
+    .card.leaving {
+      animation: popOut 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
+      pointer-events: none;
+    }
     .head {
       display: flex;
       align-items: center;
@@ -266,6 +274,7 @@
       calls: new Map(), // slot -> call
       cards: [], // non-call transient cards
       timers: new Map(), // id -> timerId
+      leavingIds: new Set(),
       tickTimer: null,
       audioSessions: new Map(), // slot -> CallAudioSession
     };
@@ -565,14 +574,51 @@
 
     function dismissCard(id) {
       pauseAutoHide(id);
-      state.cards = state.cards.filter((c) => c.id !== id);
-      render();
+      if (state.leavingIds.has(id)) return;
+      const exists = state.cards.some((c) => c.id === id);
+      if (!exists) return;
+      state.leavingIds.add(id);
+      const escSel = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : String(v).replace(/"/g, '\\"'));
+      const cardEl = stackEl.querySelector(`.card[data-card-id="${escSel(id)}"]`);
+      if (cardEl) {
+        cardEl.classList.add('leaving');
+        setTimeout(() => {
+          state.leavingIds.delete(id);
+          state.cards = state.cards.filter((c) => c.id !== id);
+          render();
+        }, 220);
+      } else {
+        state.leavingIds.delete(id);
+        state.cards = state.cards.filter((c) => c.id !== id);
+        render();
+      }
+    }
+
+    function dismissCallCard(slot) {
+      const leaveKey = `call:${slot}`;
+      if (state.leavingIds.has(leaveKey)) return;
+      if (!state.calls.has(slot)) return;
+      const escSel = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : String(v).replace(/"/g, '\\"'));
+      const cardEl = stackEl.querySelector(`.card[data-call-slot="${escSel(slot)}"]`);
+      if (cardEl) {
+        state.leavingIds.add(leaveKey);
+        cardEl.classList.add('leaving');
+        setTimeout(() => {
+          state.leavingIds.delete(leaveKey);
+          state.calls.delete(slot);
+          render();
+        }, 220);
+      } else {
+        state.calls.delete(slot);
+        render();
+      }
     }
 
     function upsertTransientCard(card, ttlMs) {
       card._ttlMs = ttlMs;
       card._hint = '';
       card._hintErr = false;
+      state.leavingIds.delete(card.id);
       const idx = state.cards.findIndex((c) => c.id === card.id);
       if (idx >= 0) state.cards[idx] = card;
       else state.cards.push(card);
@@ -593,12 +639,13 @@
         });
         const data = await res.json();
         if (data && data.call) {
-          if (data.call.ended) {
-            state.calls.delete(slot);
-          } else {
-            state.calls.set(slot, data.call);
-          }
           ensureAudioForCall(data.call);
+          if (data.call.ended) {
+            dismissCallCard(slot);
+            return;
+          }
+          state.leavingIds.delete(`call:${slot}`);
+          state.calls.set(slot, data.call);
           render();
         }
       } catch (_) {}
@@ -720,7 +767,7 @@
         const duration = isActive && call.connectedAt ? ` · ${fmtDuration(Date.now() - call.connectedAt)}` : '';
         const audioSess = state.audioSessions.get(call.slot);
         blocks.push(`
-          <div class="card">
+          <div class="card${state.leavingIds.has(`call:${call.slot}`) ? ' leaving' : ''}" data-call-slot="${esc(call.slot)}">
             <div class="head">
               <div class="head-left">
                 <div class="app-icon">📞</div>
@@ -756,7 +803,7 @@
       for (const c of state.cards) {
         if (c.type === 'verify-code') {
           blocks.push(`
-            <div class="card" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 6000)">
+            <div class="card${state.leavingIds.has(c.id) ? ' leaving' : ''}" data-card-id="${esc(c.id)}" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 6000)">
               <div class="head">
                 <div class="head-left">
                   <div class="app-icon">💬</div>
@@ -777,7 +824,7 @@
           `);
         } else if (c.type === 'notification') {
           blocks.push(`
-            <div class="card" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 5000)">
+            <div class="card${state.leavingIds.has(c.id) ? ' leaving' : ''}" data-card-id="${esc(c.id)}" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 5000)">
               <div class="head">
                 <div class="head-left">
                   <div class="app-icon">${c.iconUrl ? `<img src="${esc(c.iconUrl)}" onerror="this.remove()" />` : '🔔'}</div>
@@ -796,7 +843,7 @@
           `);
         } else if (c.type === 'picture') {
           blocks.push(`
-            <div class="card" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 8000)">
+            <div class="card${state.leavingIds.has(c.id) ? ' leaving' : ''}" data-card-id="${esc(c.id)}" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 8000)">
               <div class="head">
                 <div class="head-left">
                   <div class="app-icon">🖼️</div>
@@ -868,12 +915,13 @@
     es.addEventListener('relay-call', (ev) => {
       const call = JSON.parse(ev.data || '{}');
       if (!call || !call.slot) return;
-      if (call.ended || call.callState === CALL_STATE.DISCONNECTED) {
-        state.calls.delete(call.slot);
-      } else {
-        state.calls.set(call.slot, call);
-      }
       ensureAudioForCall(call);
+      if (call.ended || call.callState === CALL_STATE.DISCONNECTED) {
+        dismissCallCard(call.slot);
+        return;
+      }
+      state.leavingIds.delete(`call:${call.slot}`);
+      state.calls.set(call.slot, call);
       render();
     });
     es.addEventListener('relay-verify-code', (ev) => {

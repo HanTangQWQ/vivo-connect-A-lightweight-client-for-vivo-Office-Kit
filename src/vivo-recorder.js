@@ -17,6 +17,70 @@ function classifyRecordCategory(filePath = '', explicitCategory = null) {
   return 'record';
 }
 
+function _formatSegmentTime(rawTime) {
+  if (rawTime === undefined || rawTime === null || rawTime === '') return '';
+  const n = Number(rawTime);
+  if (Number.isFinite(n) && n >= 0) {
+    const totalSec = n >= 1000 ? Math.floor(n / 1000) : Math.floor(n);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return String(rawTime).trim();
+}
+
+function _extractCloudText(entry) {
+  if (!entry) return '';
+  if (typeof entry === 'string') return entry.trim();
+  if (typeof entry === 'object') {
+    const raw = entry.content ?? entry.text ?? entry.summary ?? entry.result ?? entry.title ?? entry.value ?? '';
+    return typeof raw === 'string' ? raw.trim() : '';
+  }
+  return String(entry).trim();
+}
+
+function formatCloudTranscriptData(recognizes = [], organizes = []) {
+  const orgList = Array.isArray(organizes) ? organizes : (organizes ? [organizes] : []);
+  const recList = Array.isArray(recognizes) ? recognizes : (recognizes ? [recognizes] : []);
+
+  const summaryParts = [];
+  for (const item of orgList) {
+    const txt = _extractCloudText(item);
+    if (txt) summaryParts.push(txt);
+  }
+  const summaryText = summaryParts.join('\n').trim();
+
+  const segments = [];
+  const transcriptParts = [];
+  for (const item of recList) {
+    const txt = _extractCloudText(item);
+    if (!txt) continue;
+    let speaker = '';
+    let time = '';
+    if (item && typeof item === 'object') {
+      speaker = String(item.speaker || item.speakerName || item.roleName || item.role || '').trim();
+      time = _formatSegmentTime(item.startTime ?? item.beginTime ?? item.time ?? item.offsetMs ?? '');
+    }
+    if (speaker || time) {
+      segments.push({ speaker, time, text: txt });
+      const prefix = [time, speaker].filter(Boolean).join(' ');
+      transcriptParts.push(`[${prefix}] ${txt}`);
+    } else {
+      segments.push({ speaker: '', time: '', text: txt });
+      transcriptParts.push(txt);
+    }
+  }
+  const transcriptText = transcriptParts.join('\n').trim();
+
+  return {
+    summaryText,
+    transcriptText,
+    segments,
+    hasSummary: Boolean(summaryText),
+    hasTranscript: Boolean(transcriptText),
+  };
+}
+
 /**
  * Dual-source vivo Recorder Sync Manager:
  * 1) Cloud Sync (`https://psuite.vivo.com.cn/recorder-api/suite/web/record/*` from module 338)
@@ -167,6 +231,7 @@ class VivoRecorderManager {
         : typeof arrBean.summaryText === 'string' && arrBean.summaryText
           ? [arrBean.summaryText]
           : [];
+    const formatted = formatCloudTranscriptData(recognizes, organizes);
     return {
       id: `cloud_${merged.localId || merged.guid || title}`,
       source: 'cloud',
@@ -182,6 +247,11 @@ class VivoRecorderManager {
       inRecycle: Number(merged.inRecycle) === 1,
       recognizes,
       organizes,
+      summaryText: formatted.summaryText,
+      transcriptText: formatted.transcriptText,
+      segments: formatted.segments,
+      hasSummary: formatted.hasSummary,
+      hasTranscript: formatted.hasTranscript,
       cloudVersion: merged.cloudVersion || 0,
     };
   }
@@ -336,4 +406,4 @@ class VivoRecorderManager {
   }
 }
 
-module.exports = { VivoRecorderManager, classifyRecordCategory };
+module.exports = { VivoRecorderManager, classifyRecordCategory, formatCloudTranscriptData };

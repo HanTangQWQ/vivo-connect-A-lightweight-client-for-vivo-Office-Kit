@@ -253,6 +253,12 @@ class SavedDevicesStore {
     this._save();
     return true;
   }
+
+  clear() {
+    this.devices = [];
+    this._save();
+    return [];
+  }
 }
 
 module.exports = {

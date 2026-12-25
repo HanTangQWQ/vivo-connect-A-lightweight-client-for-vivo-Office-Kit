@@ -39,7 +39,7 @@ const {
 } = require('./note-export');
 const { VivoCalendarManager } = require('./vivo-calendar');
 const { VivoRecorderManager } = require('./vivo-recorder');
-const { TaskRelayManager } = require('./task-relay');
+const { TaskRelayManager, DEFAULT_RELAY_CONFIG } = require('./task-relay');
 const { KeyMouseManager } = require('./keymouse-manager');
 const { CameraShareManager } = require('./camera-share');
 const { PcModeManager } = require('./pc-mode');
@@ -53,6 +53,8 @@ const { SavedDevicesStore } = require('./device-history');
 const { REPO_URL, AUTHOR_URL, checkForUpdates } = require('./app-updater');
 const { VivoRemotePcDetector } = require('./remote-pc');
 const { performGlobalSearch } = require('./global-search');
+const { AiAssistantService } = require('./ai-assistant');
+const { BatteryAlertTracker, buildTrayBatterySummary } = require('./battery-monitor');
 
 const APP_VERSION = String((require('../package.json') || {}).version || '1.2.5');
 
@@ -62,6 +64,7 @@ const MIRROR_TOPBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-
 const MIRROR_NAVBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-navbar.html');
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
 const EXT_CLIENT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-client.html');
+const AI_ASSISTANT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ai-assistant.html');
 
 function readBinaryBody(req, maxBytes = 30 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -90,6 +93,52 @@ const WALLPAPER_MIME_EXT = Object.freeze({
   'image/bmp': 'bmp',
   'image/avif': 'avif',
 });
+
+const FONT_EXT_MIME = Object.freeze({
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+});
+
+const FONT_MIME_EXT = Object.freeze({
+  'font/ttf': 'ttf',
+  'application/x-font-ttf': 'ttf',
+  'application/font-sfnt': 'ttf',
+  'font/sfnt': 'ttf',
+  'font/otf': 'otf',
+  'application/x-font-opentype': 'otf',
+  'font/woff': 'woff',
+  'application/font-woff': 'woff',
+  'font/woff2': 'woff2',
+  'application/font-woff2': 'woff2',
+});
+
+function detectFontFormat(buffer, fileName = '', contentType = '') {
+  if (!buffer || buffer.length < 4) return null;
+  const b0 = buffer[0];
+  const b1 = buffer[1];
+  const b2 = buffer[2];
+  const b3 = buffer[3];
+  const sig = buffer.subarray(0, 4).toString('ascii');
+  let ext = '';
+  if (sig === 'wOF2') ext = 'woff2';
+  else if (sig === 'wOFF') ext = 'woff';
+  else if (sig === 'OTTO') ext = 'otf';
+  else if ((b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) || sig === 'true') ext = 'ttf';
+  else if (sig === 'ttcf') ext = 'ttf';
+
+  if (!ext) {
+    const fileExt = path.extname(String(fileName || '')).replace(/^\./, '').toLowerCase();
+    if (FONT_EXT_MIME[fileExt]) {
+      // Require non-text binary header or matching mime when magic bytes weren't recognized
+      const mimeExt = FONT_MIME_EXT[String(contentType || '').toLowerCase()];
+      if (mimeExt === fileExt) ext = fileExt;
+    }
+  }
+  if (!ext || !FONT_EXT_MIME[ext]) return null;
+  return { ext, mime: FONT_EXT_MIME[ext] };
+}
 
 function readJsonBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -359,9 +408,14 @@ function createAppServer({
   vdfsOptions = null,
   webdavOptions = null,
   appPrefsPath = '',
+  aiConfigPath = '',
+  aiFetchImpl = null,
   savedDevicesPath = '',
   createThumbnailBuffer = null,
   onAppPrefsChanged = null,
+  onApplyAutoLaunch = null,
+  onBatteryStateChange = null,
+  onDesktopNotify = null,
   updateApiBaseUrl = 'https://api.github.com',
   getPrimaryScreenSize = null,
   vivoesBridge: injectedBridge = null,
@@ -374,6 +428,10 @@ function createAppServer({
   onShowItemInFolder = null,
   onFocusMainWindow = null,
   onOpenNoteWindow = null,
+  onOpenAiWindow = null,
+  onRestartApp = null,
+  onRestartDependencies = null,
+  onFactoryReset = null,
   remotePcOptions = null,
 } = {}) {
   const adbManager = new AdbManager();
@@ -393,8 +451,12 @@ function createAppServer({
   const wallpaperDir = appPrefsPath
     ? path.join(path.dirname(appPrefsPath), 'wallpapers')
     : path.join(process.env.APPDATA || os.homedir(), 'vivo-connect', 'wallpapers');
+  const fontDir = appPrefsPath
+    ? path.join(path.dirname(appPrefsPath), 'fonts')
+    : path.join(process.env.APPDATA || os.homedir(), 'vivo-connect', 'fonts');
   const savedDevices = new SavedDevicesStore({ configPath: savedDevicesPath });
   const manualDisconnectedIds = new Set();
+  let autoConnectSuspended = false;
   const pendingIncomingTransfers = new Map();
   const dragOutRoot = path.join(os.tmpdir(), 'vivo-connect-dragout');
   const dragPrepareInFlight = new Map();
@@ -471,7 +533,14 @@ function createAppServer({
   const adbBindings = new Map(); // slot -> { hardwareId, serial, transport, pref, usbSerial, wirelessSerial }
   let adbUsbPresent = new Set();
   let lastAdbStateSig = '';
+  let lastMdnsServices = [];
+  let lastMdnsSig = '';
+  const autoWirelessInFlight = new Map();
+  const autoWirelessAttempted = new Map();
   let adbPollTimer = null;
+  let adbBatteryPollTimer = null;
+  let lastTraySummarySig = '';
+  const batteryTracker = new BatteryAlertTracker();
   let adbBusy = false;
   let lastLanDevices = [];
   let lastEsDevices = [];
@@ -698,6 +767,12 @@ function createAppServer({
               deviceType: String(dInfo.deviceType || conn.deviceType || (String(slot).startsWith('pad') ? 'pad' : 'phone')),
             });
           }
+          if (resolveSlotLanIp(conn)) {
+            refreshMdnsServices().catch(() => {});
+            if (appPrefs.get().autoWirelessAdb) {
+              autoConnectWirelessAdbForSlot(slot, conn, { force: false }).catch(() => {});
+            }
+          }
         }
         if (conn.deviceInfo) {
           normalizeDeviceStorageInfo(conn.deviceInfo);
@@ -876,6 +951,7 @@ function createAppServer({
     onStateChange: (st) => {
       broadcastSse('tws-status', st);
       broadcastFeatures();
+      if (typeof evaluateBatteryAndTray === 'function') evaluateBatteryAndTray();
     },
     ...(twsOptions || {}),
   });
@@ -1138,6 +1214,7 @@ function createAppServer({
     const map = registry.getSnapshotsMap();
     return {
       activeSlot,
+      autoConnectSuspended,
       ...map,
       devices: registry.getDeviceList().map((d) => ({ ...d, adb: adbBindings.get(d.slot) || null })),
     };
@@ -1234,14 +1311,34 @@ function createAppServer({
 
     const prevUsb = adbUsbPresent;
     adbUsbPresent = new Set(list.filter((d) => d.transport === 'usb' && d.hardwareId).map((d) => d.hardwareId));
+    const prevBindingSerials = new Map();
+    for (const [s, b] of adbBindings.entries()) {
+      prevBindingSerials.set(s, (b && b.serial) || '');
+    }
+    let batteryCleared = false;
+    const batteryRefreshSlots = [];
+    let forceBatteryRefresh = false;
 
     for (const [slot, conn] of registry.entries()) {
       const group = findAdbGroupForSlot(slot, list);
       if (!group) {
         adbBindings.delete(slot);
+        adbBatteryAttemptMap.delete(slot);
         const prefEntry = adbPrefs.get(slot);
         if (prefEntry && prefEntry.mode === 'wireless') {
           adbPrefs.delete(slot);
+        }
+        if (
+          conn &&
+          conn.mode !== 'adb' &&
+          conn.status === 'connected' &&
+          conn.deviceInfo &&
+          conn.deviceInfo._batterySource === 'adb'
+        ) {
+          conn.deviceInfo.batteryLevel = null;
+          conn.deviceInfo.batteryCharging = false;
+          delete conn.deviceInfo._batterySource;
+          batteryCleared = true;
         }
         if (conn && conn.mode === 'adb' && conn.status === 'connected') {
           const isWirelessDrop = AdbManager.classifyTransport(conn.serial) === 'wireless';
@@ -1293,14 +1390,24 @@ function createAppServer({
       if (conn && conn.mode === 'adb' && effective && effective.serial && conn.serial !== effective.serial) {
         conn.serial = effective.serial;
       }
+      const nextSerial = effective ? effective.serial : '';
+      const prevSerial = prevBindingSerials.get(slot) || '';
       adbBindings.set(slot, {
         hardwareId,
-        serial: effective ? effective.serial : '',
+        serial: nextSerial,
         transport: effective ? effective.transport : '',
         pref: preferWireless ? 'wireless' : 'auto',
         usbSerial: group.usb ? group.usb.serial : '',
         wirelessSerial: group.wireless ? group.wireless.serial : '',
       });
+      if (conn && conn.status === 'connected' && nextSerial) {
+        const serialChanged = nextSerial !== prevSerial;
+        const missingBattery = !(conn.deviceInfo && typeof conn.deviceInfo.batteryLevel === 'number' && Number.isFinite(conn.deviceInfo.batteryLevel));
+        if (serialChanged || missingBattery) {
+          batteryRefreshSlots.push(slot);
+          if (serialChanged) forceBatteryRefresh = true;
+        }
+      }
     }
 
     // Follow transport switches for running ADB mirror sessions, but only for the same device.
@@ -1324,10 +1431,13 @@ function createAppServer({
       devices: list.map((d) => `${d.serial}|${d.state}|${d.transport}|${d.hardwareId || ''}|${d.deviceType || ''}|${d.model || ''}|${d.brandLabel || ''}|${d.pcsuiteInstalled}`),
       bindings: Array.from(adbBindings.entries()),
     });
-    if (sig !== lastAdbStateSig) {
+    if (sig !== lastAdbStateSig || batteryCleared) {
       lastAdbStateSig = sig;
       broadcastSse('adb-devices', list);
       broadcastConnections();
+    }
+    if (batteryRefreshSlots.length > 0) {
+      pollAdbBatteryLevels({ force: forceBatteryRefresh, slots: batteryRefreshSlots }).catch(() => {});
     }
   }
 
@@ -1360,20 +1470,312 @@ function createAppServer({
   }
 
   function startAdbPolling() {
-    if (adbPollTimer) return;
-    adbPollTimer = setInterval(() => {
-      const anyConnected = registry.values().some((c) => c && c.status === 'connected');
-      const anyAdbSession = Array.from(webMirror.sessions.values()).some((s) => s && s.running && s.source === 'adb');
-      if (!anyConnected && !anyAdbSession && !lastUsbDevices.length) return;
-      refreshAdbDevices().catch(() => {});
-    }, 5000);
-    if (typeof adbPollTimer.unref === 'function') adbPollTimer.unref();
+    if (!adbPollTimer) {
+      adbPollTimer = setInterval(() => {
+        const anyConnected = registry.values().some((c) => c && c.status === 'connected');
+        const anyAdbSession = Array.from(webMirror.sessions.values()).some((s) => s && s.running && s.source === 'adb');
+        if (!anyConnected && !anyAdbSession && !lastUsbDevices.length) return;
+        refreshAdbDevices().catch(() => {});
+      }, 5000);
+      if (typeof adbPollTimer.unref === 'function') adbPollTimer.unref();
+    }
+    if (!adbBatteryPollTimer) {
+      adbBatteryPollTimer = setInterval(() => {
+        pollAdbBatteryLevels().catch(() => {});
+      }, 60000);
+      if (typeof adbBatteryPollTimer.unref === 'function') adbBatteryPollTimer.unref();
+    }
+  }
+
+  function isLanIpv4(ip) {
+    const s = String(ip || '').trim();
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) return false;
+    if (s.startsWith('127.') || s === '0.0.0.0') return false;
+    return s.split('.').every((part) => {
+      const n = Number(part);
+      return Number.isInteger(n) && n >= 0 && n <= 255;
+    });
+  }
+
+  function resolveSlotLanIp(conn) {
+    if (!conn) return '';
+    if (isLanIpv4(conn.ip)) return String(conn.ip).trim();
+    const info = conn.deviceInfo && typeof conn.deviceInfo === 'object' ? conn.deviceInfo : null;
+    if (info && isLanIpv4(info.wlanIp)) return String(info.wlanIp).trim();
+    return '';
+  }
+
+  async function refreshMdnsServices() {
+    if (typeof adbManager.listMdnsConnectServices !== 'function') {
+      return lastMdnsServices;
+    }
+    let services = [];
+    try {
+      const raw = await adbManager.listMdnsConnectServices();
+      services = Array.isArray(raw) ? raw : [];
+    } catch (_) {
+      services = [];
+    }
+    lastMdnsServices = services;
+    const sig = JSON.stringify(services.map((s) => `${s.serial}|${s.name || ''}`));
+    if (sig !== lastMdnsSig) {
+      lastMdnsSig = sig;
+      broadcastSse('adb-mdns', services);
+    }
+    return services;
+  }
+
+  async function findWirelessPortCandidatesForIp(ip, _slot = '') {
+    const cleanIp = String(ip || '').trim();
+    const mdnsServices = await refreshMdnsServices().catch(() => lastMdnsServices);
+    if (!isLanIpv4(cleanIp)) {
+      return { mdnsServices, mdnsMatches: [], candidates: [] };
+    }
+    const candidates = [];
+    const seen = new Set();
+    const pushCand = (cand) => {
+      const serial = `${cand.ip}:${cand.port}`;
+      if (seen.has(serial)) return;
+      seen.add(serial);
+      candidates.push({ ...cand, serial });
+    };
+
+    const mdnsMatches = mdnsServices.filter((s) => s && s.ip === cleanIp && Number(s.port) > 0);
+    for (const svc of mdnsMatches) {
+      pushCand({ ip: svc.ip, port: Number(svc.port), source: 'mdns', name: svc.name || '' });
+    }
+
+    const savedList = typeof savedDevices.list === 'function' ? savedDevices.list() : [];
+    for (const entry of savedList) {
+      if (!entry) continue;
+      if (entry.lanIp !== cleanIp && entry.wlanIp !== cleanIp) continue;
+      const wl = String(entry.wirelessSerial || '').trim();
+      if (wl.startsWith(`${cleanIp}:`)) {
+        const port = Number(wl.slice(cleanIp.length + 1));
+        if (port > 0 && port <= 65535) {
+          pushCand({ ip: cleanIp, port, source: 'saved' });
+        }
+      }
+    }
+
+    pushCand({ ip: cleanIp, port: 5555, source: 'tcpip5555' });
+    return { mdnsServices, mdnsMatches, candidates };
+  }
+
+  async function autoConnectWirelessAdbForSlot(slot, conn, { force = false, fallback5555 = true } = {}) {
+    if (!conn || conn.status !== 'connected' || conn.mode === 'adb') {
+      return { ok: false, skipped: true, reason: 'not-eligible' };
+    }
+    if (!force && autoConnectSuspended) {
+      return { ok: false, skipped: true, reason: 'auto-connect-suspended' };
+    }
+    if (!force && !appPrefs.get().autoWirelessAdb) {
+      return { ok: false, skipped: true, reason: 'disabled' };
+    }
+    const existingBinding = adbBindings.get(slot);
+    if (existingBinding && existingBinding.wirelessSerial) {
+      const missingBat = !(conn.deviceInfo && typeof conn.deviceInfo.batteryLevel === 'number' && Number.isFinite(conn.deviceInfo.batteryLevel));
+      if (missingBat) {
+        await pollAdbBatteryLevels({ force: true, slots: [slot] }).catch(() => {});
+      }
+      return { ok: true, alreadyConnected: true, serial: existingBinding.wirelessSerial };
+    }
+    const ip = resolveSlotLanIp(conn);
+    if (!ip) {
+      return { ok: false, skipped: true, reason: 'no-lan-ip' };
+    }
+    if (autoWirelessInFlight.has(slot)) {
+      return autoWirelessInFlight.get(slot);
+    }
+    const attemptKey = `${slot}|${ip}`;
+    const lastTryAt = autoWirelessAttempted.get(attemptKey) || 0;
+    if (!force && Date.now() - lastTryAt < 30000) {
+      return { ok: false, skipped: true, reason: 'throttled', ip };
+    }
+    autoWirelessAttempted.set(attemptKey, Date.now());
+
+    const task = (async () => {
+      const { mdnsServices, candidates } = await findWirelessPortCandidatesForIp(ip, slot);
+      const effectiveCandidates = fallback5555
+        ? candidates
+        : candidates.filter((c) => c.source !== 'tcpip5555');
+      for (const cand of effectiveCandidates) {
+        try {
+          await adbManager.connectWireless(cand.ip, cand.port);
+          autoWirelessAttempted.delete(attemptKey);
+          const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+          applyAdbDevices(devices);
+          await pollAdbBatteryLevels({ force: true }).catch(() => {});
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'info',
+            tag: 'ADB',
+            message: `自动连接无线 ADB 成功 (${slot}): ${cand.serial} (${cand.source})`,
+          });
+          return {
+            ok: true,
+            serial: cand.serial,
+            ip: cand.ip,
+            port: cand.port,
+            source: cand.source,
+            mdnsServices,
+            devices,
+            connections: getConnectionsPayload(),
+          };
+        } catch (_) {
+          // continue to next candidate
+        }
+      }
+      return {
+        ok: false,
+        ip,
+        mdnsServices,
+        error: '未发现可用的无线调试端口（请确认设备已开启无线调试并完成过一次配对）',
+      };
+    })();
+
+    autoWirelessInFlight.set(slot, task);
+    try {
+      return await task;
+    } finally {
+      if (autoWirelessInFlight.get(slot) === task) {
+        autoWirelessInFlight.delete(slot);
+      }
+    }
+  }
+
+  let adbBatteryBusy = false;
+  let adbBatteryPending = null;
+  let adbBatteryPromise = null;
+  const adbBatteryAttemptMap = new Map(); // slot -> { serial, at }
+
+  function applyAdbBatteryToConnector(conn, st) {
+    if (!conn || !st || typeof st.batteryLevel !== 'number' || !Number.isFinite(st.batteryLevel)) {
+      return false;
+    }
+    if (!conn.deviceInfo || typeof conn.deviceInfo !== 'object') conn.deviceInfo = {};
+    const nextLvl = Math.max(0, Math.min(100, Math.round(st.batteryLevel)));
+    const nextChg = Boolean(st.batteryCharging);
+    const prevLvl = conn.deviceInfo.batteryLevel;
+    const prevChg = Boolean(conn.deviceInfo.batteryCharging);
+    conn.deviceInfo._batterySource = 'adb';
+    if (prevLvl !== nextLvl || prevChg !== nextChg) {
+      conn.deviceInfo.batteryLevel = nextLvl;
+      conn.deviceInfo.batteryCharging = nextChg;
+      return true;
+    }
+    return false;
+  }
+
+  async function _runAdbBatteryPass({ force = false, slots = null } = {}) {
+    if (typeof adbManager.getBatteryStatus !== 'function') return;
+    const slotFilter = Array.isArray(slots) && slots.length > 0 ? new Set(slots) : null;
+    const now = Date.now();
+    let changed = false;
+    for (const [slot, conn] of registry.entries()) {
+      if (slotFilter && !slotFilter.has(slot)) continue;
+      if (!conn || conn.status !== 'connected') continue;
+      const serial = resolveSlotAdbSerial(slot, conn);
+      if (!serial) continue;
+      const prevAttempt = adbBatteryAttemptMap.get(slot);
+      if (
+        !force &&
+        prevAttempt &&
+        prevAttempt.serial === serial &&
+        now - prevAttempt.at < 15000
+      ) {
+        continue;
+      }
+      adbBatteryAttemptMap.set(slot, { serial, at: now });
+      const st = await adbManager.getBatteryStatus(serial).catch(() => null);
+      if (applyAdbBatteryToConnector(conn, st)) {
+        changed = true;
+      }
+    }
+    if (changed) broadcastConnections();
+  }
+
+  async function pollAdbBatteryLevels({ force = false, slots = null } = {}) {
+    if (adbBatteryBusy) {
+      if (!adbBatteryPending) {
+        adbBatteryPending = {
+          force: Boolean(force),
+          slots: Array.isArray(slots) && slots.length > 0 ? Array.from(new Set(slots)) : null,
+        };
+      } else {
+        adbBatteryPending.force = Boolean(adbBatteryPending.force || force);
+        if (!Array.isArray(slots) || slots.length === 0 || adbBatteryPending.slots === null) {
+          adbBatteryPending.slots = null;
+        } else {
+          adbBatteryPending.slots = Array.from(new Set([...adbBatteryPending.slots, ...slots]));
+        }
+      }
+      if (adbBatteryPromise) await adbBatteryPromise;
+      return;
+    }
+    adbBatteryBusy = true;
+    adbBatteryPromise = (async () => {
+      try {
+        await _runAdbBatteryPass({ force, slots });
+        while (adbBatteryPending) {
+          const next = adbBatteryPending;
+          adbBatteryPending = null;
+          await _runAdbBatteryPass(next);
+        }
+      } finally {
+        adbBatteryBusy = false;
+        adbBatteryPromise = null;
+        adbBatteryPending = null;
+      }
+    })();
+    await adbBatteryPromise;
+  }
+
+  function evaluateBatteryAndTray() {
+    const demoMode = Boolean(appPrefs.get().demoMode);
+    const devices = registry.values().map((conn) => {
+      const info = (conn && conn.deviceInfo) || {};
+      return {
+        slot: conn.slot,
+        connected: Boolean(conn && conn.status === 'connected'),
+        deviceType: info.deviceType || conn.deviceType || '',
+        deviceName: info.mobileDeviceName || conn.ip || conn.slot || '',
+        deviceInfo: info,
+      };
+    });
+    const earbuds = vivoTws ? vivoTws.getStatus() : null;
+    const deviceAlerts = batteryTracker.evaluateDevices(devices, { demoMode });
+    const earbudAlerts = batteryTracker.evaluateEarbuds(earbuds, { demoMode });
+    const alerts = [...deviceAlerts, ...earbudAlerts];
+    if (typeof onDesktopNotify === 'function') {
+      for (const alert of alerts) {
+        try {
+          onDesktopNotify(alert);
+        } catch (_) {
+          // ignore notification adapter errors
+        }
+      }
+    }
+    const summary = buildTrayBatterySummary({ devices, earbuds, demoMode });
+    const sig = JSON.stringify(summary);
+    if (sig !== lastTraySummarySig) {
+      lastTraySummarySig = sig;
+      if (typeof onBatteryStateChange === 'function') {
+        try {
+          onBatteryStateChange(summary);
+        } catch (_) {
+          // ignore tray adapter errors
+        }
+      }
+    }
+    return { summary, alerts };
   }
 
   function broadcastConnections() {
     broadcastSse('connections', getConnectionsPayload());
     const active = getActiveConnector();
     if (active) broadcastSse('state', active.getSnapshot());
+    evaluateBatteryAndTray();
   }
 
   function getActiveAuth() {
@@ -1449,6 +1851,166 @@ function createAppServer({
     });
   }
 
+  const resolveSlotAdbSerial = (targetSlot, targetConn) => {
+    const binding = adbBindings.get(targetSlot);
+    return (binding && binding.serial) || (targetConn && targetConn.serial) || '';
+  };
+
+  const aiAssistant = new AiAssistantService({
+    configPath: aiConfigPath || (appPrefsPath ? path.join(path.dirname(appPrefsPath), 'ai-config.json') : ''),
+    appPrefs,
+    fetchImpl: aiFetchImpl || null,
+    getAppStatus: () => ({
+      activeSlot,
+      account: activeAccountMgr ? activeAccountMgr.getPublicAccount() : { loggedIn: false },
+      devices: registry.values().map((c) => {
+        const d = c.deviceInfo || {};
+        return {
+          slot: c.slot,
+          type: c.deviceType || (String(c.slot || '').startsWith('pad') ? 'pad' : 'phone'),
+          status: c.status,
+          name: d.mobileDeviceName || c.ip || c.slot,
+          batteryLevel: d.batteryLevel,
+          storage: {
+            available: d.availableStorage || '',
+            total: d.totalStorage || '',
+          },
+        };
+      }),
+      mirror: getCombinedMirrorStatus(),
+      clipboard: clipboardSync.getStatus(),
+      keyMouse: keyMouse.getStatus(),
+      pcMode: pcMode.getStatus(),
+      cameraShare: cameraShare.getStatus(),
+      drive: webdavDrive ? webdavDrive.getStatus() : {},
+      earbuds: vivoTws ? vivoTws.getStatus() : {},
+      receiveDir: resolvePcReceiveDir(customReceiveDir).saveDir,
+    }),
+    performGlobalSearch: ({ query, limit }) => performGlobalSearch({
+      query,
+      limit,
+      notesManager,
+      calendarManager,
+      recorderManager,
+      registry,
+      fileManager,
+      adbManager,
+      resolveSlotAdbSerial,
+    }),
+    notesManager,
+    calendarManager,
+    recorderManager,
+    fileManager,
+    adbManager,
+    getTargetConnector,
+    resolveSlotAdbSerial,
+    getReceiveDir: () => resolvePcReceiveDir(customReceiveDir).saveDir,
+    broadcastSse,
+    upsertTransferProgress,
+    broadcastFmChanged,
+    vnoteHtmlToMarkdown,
+    markdownToVnoteHtml,
+    featureActions: {
+      toggleFeature: async ({ feature, enabled, slot = 'phone' }) => {
+        const effSlot = String(slot || activeSlot || 'phone').trim() || 'phone';
+        if (feature === 'demo_mode') {
+          const prefs = appPrefs.update({ demoMode: Boolean(enabled) });
+          if (typeof onAppPrefsChanged === 'function') onAppPrefsChanged(prefs);
+          broadcastSse('app-prefs', prefs);
+          return { feature, enabled: prefs.demoMode, prefs };
+        }
+        if (feature === 'mirror_always_on_top') {
+          const prefs = appPrefs.update({ mirrorAlwaysOnTop: Boolean(enabled) });
+          if (typeof onAppPrefsChanged === 'function') onAppPrefsChanged(prefs);
+          broadcastSse('app-prefs', prefs);
+          return { feature, enabled: prefs.mirrorAlwaysOnTop, prefs };
+        }
+        if (feature === 'clipboard') {
+          const status = clipboardSync.setSlotEnabled(effSlot, Boolean(enabled));
+          broadcastFeatures();
+          return { feature, slot: effSlot, enabled: Boolean(enabled), clipboard: status };
+        }
+        if (feature === 'mirror') {
+          if (!enabled) {
+            webMirror.stop(effSlot);
+            screenMirror.stop(effSlot);
+            if (onCloseMirrorWindow) onCloseMirrorWindow(effSlot);
+            broadcastFeatures();
+            return { feature, slot: effSlot, enabled: false };
+          }
+          const addr = server.address();
+          if (!addr || !addr.port) throw new Error('本地服务未监听，无法启动投屏');
+          const r = await globalThis.fetch(`http://127.0.0.1:${addr.port}/api/mirror/start`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slot: effSlot }),
+          });
+          const data = await r.json();
+          if (!r.ok || data.ok === false) throw new Error(data.error || '启动投屏失败');
+          return { feature, slot: effSlot, enabled: true, result: data };
+        }
+        if (feature === 'keymouse') {
+          if (enabled) {
+            await keyMouse.start(effSlot, { ipcPort: callbackServer.port || 9199 });
+          } else {
+            await keyMouse.stop(effSlot);
+          }
+          broadcastFeatures();
+          return { feature, slot: effSlot, enabled: Boolean(enabled) };
+        }
+        if (feature === 'pcmode') {
+          if (enabled) {
+            await pcMode.start(effSlot, { ipcPort: callbackServer.port || 9199 });
+          } else {
+            pcMode.stop(effSlot, 'ai-assistant');
+          }
+          broadcastFeatures();
+          return { feature, slot: effSlot, enabled: Boolean(enabled) };
+        }
+        if (feature === 'camera') {
+          if (enabled) {
+            await cameraShare.start(effSlot, { timeoutMs: 15000 });
+          } else {
+            cameraShare.stop('ai-assistant');
+          }
+          broadcastFeatures();
+          return { feature, slot: effSlot, enabled: Boolean(enabled) };
+        }
+        if (feature === 'drive') {
+          const drive = enabled
+            ? await webdavDrive.mount(effSlot, {})
+            : await webdavDrive.unmount(effSlot);
+          broadcastSse('drive-status', drive);
+          broadcastFeatures();
+          return { feature, slot: effSlot, enabled: Boolean(enabled), drive };
+        }
+        throw new Error(`不支持的功能：${feature}`);
+      },
+      controlEarbuds: async ({ action, value, noiseLevel }) => {
+        if (!vivoTws) throw new Error('耳机控制模块未启用');
+        let tws;
+        if (action === 'noise') {
+          tws = noiseLevel !== undefined && noiseLevel !== null
+            ? vivoTws.setNoiseLevel(Number(noiseLevel))
+            : vivoTws.setNoiseMode(Number(value));
+        } else if (action === 'eq') {
+          tws = vivoTws.setEq(Number(value));
+        } else if (action === 'spatial') {
+          tws = vivoTws.setSpatial(Boolean(value));
+        } else if (action === 'game') {
+          tws = vivoTws.setGameMode(Boolean(value));
+        } else if (action === 'wear_detection') {
+          tws = vivoTws.setWearDetection(Boolean(value));
+        } else if (action === 'find') {
+          tws = vivoTws.setFindDevice(Boolean(value));
+        } else {
+          throw new Error(`不支持的耳机操作：${action}`);
+        }
+        return { action, tws };
+      },
+    },
+  });
+
   function handleStorageOrMediaWsMessage(slot, targetConn, msg) {
     if (typeof msg !== 'string') return;
     if (msg.startsWith('UPDATE_STORAGE:')) {
@@ -1474,6 +2036,34 @@ function createAppServer({
         broadcastConnections();
       }
       broadcastFmChanged(slot, 'storage-update');
+      return;
+    }
+    if (msg.startsWith('PHONE_UPLOAD_POWER_STATUS:')) {
+      const raw = msg.slice('PHONE_UPLOAD_POWER_STATUS:'.length).trim();
+      let payload = null;
+      if (raw) {
+        try {
+          payload = JSON.parse(raw);
+        } catch (_) {
+          payload = null;
+        }
+      }
+      if (payload && typeof payload === 'object' && targetConn) {
+        if (!targetConn.deviceInfo || typeof targetConn.deviceInfo !== 'object') {
+          targetConn.deviceInfo = {};
+        }
+        if (payload.isLowBattery !== undefined && payload.isLowBattery !== null) {
+          targetConn.deviceInfo.isLowBattery = Boolean(Number(payload.isLowBattery) || payload.isLowBattery === true);
+        }
+        const rawLevel = payload.batteryLevel ?? payload.level ?? payload.power;
+        if (rawLevel !== undefined && rawLevel !== null && rawLevel !== '') {
+          const n = Number(rawLevel);
+          if (Number.isFinite(n) && n >= 0 && n <= 100) {
+            targetConn.deviceInfo.batteryLevel = Math.round(n);
+          }
+        }
+        broadcastConnections();
+      }
       return;
     }
     if (msg.startsWith('NOTIFY_SCREEN_SHOT_SYNC:')) {
@@ -1886,6 +2476,209 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/ai-assistant.html') {
+        const html = await fs.promises.readFile(AI_ASSISTANT_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
+      // ===== AI 助手 API（独立窗口 + 强制操作确认） =====
+      if (req.method === 'POST' && pathname === '/api/ai/open-window') {
+        if (typeof onOpenAiWindow === 'function') {
+          onOpenAiWindow();
+          sendJson(res, 200, { ok: true, native: true, url: '/ai-assistant.html' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, native: false, url: '/ai-assistant.html' });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/ai/config') {
+        sendJson(res, 200, { ok: true, config: aiAssistant.getPublicConfig() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/config') {
+        const body = await readJsonBody(req);
+        const config = aiAssistant.updateConfig(body || {});
+        sendJson(res, 200, { ok: true, config });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/test') {
+        const body = await readJsonBody(req);
+        const override = body && typeof body === 'object' && (body.baseUrl || body.model || body.apiKey)
+          ? {
+            ...(body.baseUrl !== undefined ? { baseUrl: String(body.baseUrl).trim() } : {}),
+            ...(body.model !== undefined ? { model: String(body.model).trim() } : {}),
+            ...(body.apiKey !== undefined && String(body.apiKey).trim() !== '' ? { apiKey: String(body.apiKey).trim() } : {}),
+          }
+          : null;
+        const result = await aiAssistant.testConnection(override);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/ai/session') {
+        const sessionId = urlObj.searchParams.get('sessionId') || 'default';
+        sendJson(res, 200, { ok: true, ...aiAssistant.getSessionState(sessionId) });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/ai/sessions') {
+        sendJson(res, 200, { ok: true, sessions: aiAssistant.listSessions() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/sessions') {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, { ok: true, ...aiAssistant.createSession(body || {}) });
+        return;
+      }
+
+      if (req.method === 'PATCH' && pathname.startsWith('/api/ai/sessions/')) {
+        const sid = decodeURIComponent(pathname.slice('/api/ai/sessions/'.length));
+        const body = await readJsonBody(req);
+        try {
+          const session = aiAssistant.renameSession(sid, body && body.title);
+          sendJson(res, 200, { ok: true, session, sessions: aiAssistant.listSessions() });
+        } catch (err) {
+          sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/ai/sessions/')) {
+        const sid = decodeURIComponent(pathname.slice('/api/ai/sessions/'.length));
+        try {
+          const result = aiAssistant.deleteSession(sid);
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/chat/abort') {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, aiAssistant.abortSession((body && body.sessionId) || 'default'));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/chat') {
+        const body = await readJsonBody(req);
+        try {
+          const result = await aiAssistant.chat({
+            sessionId: (body && body.sessionId) || 'default',
+            message: (body && body.message) || '',
+          });
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/chat/stream') {
+        const body = await readJsonBody(req);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+        if (typeof res.flushHeaders === 'function') res.flushHeaders();
+        const reqAbort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) {
+            try { reqAbort.abort(new Error('CLIENT_DISCONNECTED')); } catch (_) {}
+          }
+        });
+        const sendEvent = (ev, data) => {
+          if (res.writableEnded || res.destroyed) return;
+          try {
+            res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+          } catch (_) {}
+        };
+        try {
+          const result = await aiAssistant.chatStream({
+            sessionId: (body && body.sessionId) || 'default',
+            message: (body && body.message) || '',
+            signal: reqAbort.signal,
+            onEvent: (ev, data) => sendEvent(ev, data),
+          });
+          sendEvent('done', { ok: true, ...result, sessions: aiAssistant.listSessions() });
+        } catch (err) {
+          sendEvent('error', { ok: false, error: err.message || String(err) });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/action/decide') {
+        const body = await readJsonBody(req);
+        try {
+          const result = await aiAssistant.decideAction({
+            sessionId: (body && body.sessionId) || 'default',
+            actionId: (body && body.actionId) || '',
+            decision: (body && body.decision) || '',
+          });
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/action/decide/stream') {
+        const body = await readJsonBody(req);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+        if (typeof res.flushHeaders === 'function') res.flushHeaders();
+        const reqAbort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) {
+            try { reqAbort.abort(new Error('CLIENT_DISCONNECTED')); } catch (_) {}
+          }
+        });
+        const sendEvent = (ev, data) => {
+          if (res.writableEnded || res.destroyed) return;
+          try {
+            res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+          } catch (_) {}
+        };
+        try {
+          const result = await aiAssistant.decideActionStream({
+            sessionId: (body && body.sessionId) || 'default',
+            actionId: (body && body.actionId) || '',
+            decision: (body && body.decision) || '',
+            signal: reqAbort.signal,
+            onEvent: (ev, data) => sendEvent(ev, data),
+          });
+          sendEvent('done', { ok: true, ...result, sessions: aiAssistant.listSessions() });
+        } catch (err) {
+          sendEvent('error', { ok: false, error: err.message || String(err) });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/session/clear') {
+        const body = await readJsonBody(req);
+        sendJson(res, 200, { ok: true, ...aiAssistant.clearSession((body && body.sessionId) || 'default') });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/ext-client.html') {
         const html = await fs.promises.readFile(EXT_CLIENT_HTML_PATH, 'utf8');
         res.writeHead(200, {
@@ -1908,6 +2701,9 @@ function createAppServer({
         res.write(`event: saved-devices\ndata: ${JSON.stringify(savedDevices.list())}\n\n`);
         if (lastUsbDevices.length > 0) {
           res.write(`event: adb-devices\ndata: ${JSON.stringify(lastUsbDevices)}\n\n`);
+        }
+        if (lastMdnsServices.length > 0) {
+          res.write(`event: adb-mdns\ndata: ${JSON.stringify(lastMdnsServices)}\n\n`);
         }
         res.write(`event: account\ndata: ${JSON.stringify(activeAccountMgr.getPublicAccount())}\n\n`);
         res.write(`event: qr-status\ndata: ${JSON.stringify(qrStatus)}\n\n`);
@@ -1964,6 +2760,8 @@ function createAppServer({
           ok: true,
           appVersion: APP_VERSION,
           appPrefs: appPrefs.get(),
+          autoConnectSuspended,
+          canAutoLaunch: typeof onApplyAutoLaunch === 'function',
           remotePc: remotePcStatus,
           adbPath: adbManager.adbPath,
           localIps: getLocalIpv4s(),
@@ -2038,13 +2836,36 @@ function createAppServer({
       }
 
       if (req.method === 'GET' && pathname === '/api/app/prefs') {
-        sendJson(res, 200, { ok: true, prefs: appPrefs.get() });
+        sendJson(res, 200, { ok: true, prefs: appPrefs.get(), canAutoLaunch: typeof onApplyAutoLaunch === 'function' });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/app/prefs') {
         const body = await readJsonBody(req);
+        const prev = appPrefs.get();
         const next = appPrefs.update(body || {});
+        const touchesAutoLaunch = Boolean(body && (body.autoLaunch !== undefined || body.autoLaunchMinimized !== undefined));
+        let autoLaunchResult = null;
+        if (touchesAutoLaunch && typeof onApplyAutoLaunch === 'function') {
+          try {
+            autoLaunchResult = await onApplyAutoLaunch(next);
+            if (autoLaunchResult && autoLaunchResult.ok === false) {
+              throw new Error(autoLaunchResult.error || '设置开机自启动失败');
+            }
+          } catch (err) {
+            appPrefs.update({
+              autoLaunch: prev.autoLaunch,
+              autoLaunchMinimized: prev.autoLaunchMinimized,
+            });
+            sendJson(res, 500, {
+              ok: false,
+              error: err && err.message ? err.message : '设置开机自启动失败',
+              prefs: appPrefs.get(),
+              canAutoLaunch: true,
+            });
+            return;
+          }
+        }
         if (typeof onAppPrefsChanged === 'function') {
           try {
             onAppPrefsChanged(next);
@@ -2052,7 +2873,23 @@ function createAppServer({
             // ignore observer error
           }
         }
-        sendJson(res, 200, { ok: true, prefs: next });
+        broadcastSse('app-prefs', next);
+        if (Boolean(next.demoMode) !== Boolean(prev.demoMode)) {
+          evaluateBatteryAndTray();
+        }
+        if (next.autoWirelessAdb && !prev.autoWirelessAdb) {
+          for (const [s, c] of registry.entries()) {
+            if (c && c.status === 'connected' && c.mode !== 'adb' && !(adbBindings.get(s)?.wirelessSerial)) {
+              autoConnectWirelessAdbForSlot(s, c, { force: false }).catch(() => {});
+            }
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          prefs: next,
+          canAutoLaunch: typeof onApplyAutoLaunch === 'function',
+          ...(autoLaunchResult ? { autoLaunchResult } : {}),
+        });
         return;
       }
 
@@ -2134,6 +2971,331 @@ function createAppServer({
           accentSource: 'manual',
         });
         sendJson(res, 200, { ok: true, prefs });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/app/font') {
+        const prefs = appPrefs.get();
+        if (!prefs.customFontFile) {
+          sendJson(res, 404, { ok: false, error: '未导入自定义字体' });
+          return;
+        }
+        const targetPath = path.join(fontDir, path.basename(prefs.customFontFile));
+        if (!fs.existsSync(targetPath)) {
+          sendJson(res, 404, { ok: false, error: '字体文件不存在' });
+          return;
+        }
+        const buf = await fs.promises.readFile(targetPath);
+        res.writeHead(200, {
+          'Content-Type': prefs.customFontMime || 'font/ttf',
+          'Content-Length': buf.length,
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        });
+        res.end(buf);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/font') {
+        const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        let buffer = null;
+        let mime = '';
+        let rawName = '';
+        if (contentType === 'application/json') {
+          const body = await readJsonBody(req, 48 * 1024 * 1024);
+          const decoded = decodeDataUrlBuffer(body && body.dataUrl);
+          if (!decoded || !decoded.buffer || !decoded.buffer.length) {
+            sendJson(res, 400, { ok: false, error: '无效的字体文件数据' });
+            return;
+          }
+          buffer = decoded.buffer;
+          mime = String(decoded.mimeType || '').toLowerCase();
+          rawName = String((body && body.fileName) || '').trim();
+        } else {
+          mime = contentType;
+          const hdrName = String(req.headers['x-font-name'] || '').trim();
+          try { rawName = hdrName ? decodeURIComponent(hdrName) : ''; } catch (_) { rawName = hdrName; }
+          buffer = await readBinaryBody(req, 35 * 1024 * 1024);
+        }
+        const detected = detectFontFormat(buffer, rawName, mime);
+        if (!detected || !buffer || !buffer.length) {
+          sendJson(res, 400, { ok: false, error: '仅支持 TTF / OTF / WOFF / WOFF2 字体文件' });
+          return;
+        }
+        fs.mkdirSync(fontDir, { recursive: true });
+        const prevFile = appPrefs.get().customFontFile;
+        const fileName = `custom-font-${Date.now()}.${detected.ext}`;
+        const destPath = path.join(fontDir, fileName);
+        await fs.promises.writeFile(destPath, buffer);
+        if (prevFile && prevFile !== fileName) {
+          const oldPath = path.join(fontDir, path.basename(prevFile));
+          fs.promises.unlink(oldPath).catch(() => {});
+        }
+        const baseName = rawName ? path.basename(rawName, path.extname(rawName)).trim() : '';
+        const displayName = baseName || '自定义字体';
+        const prefs = appPrefs.update({
+          fontFamily: 'custom',
+          customFontFile: fileName,
+          customFontName: displayName,
+          customFontMime: detected.mime,
+        });
+        broadcastSse('app-prefs', prefs);
+        sendJson(res, 200, { ok: true, url: `/api/app/font?v=${encodeURIComponent(fileName)}`, prefs });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/app/font') {
+        const prev = appPrefs.get();
+        if (prev.customFontFile) {
+          const oldPath = path.join(fontDir, path.basename(prev.customFontFile));
+          await fs.promises.unlink(oldPath).catch(() => {});
+        }
+        const prefs = appPrefs.update({
+          customFontFile: '',
+          customFontName: '',
+          customFontMime: '',
+          ...(prev.fontFamily === 'custom' ? { fontFamily: '' } : {}),
+        });
+        broadcastSse('app-prefs', prefs);
+        sendJson(res, 200, { ok: true, prefs });
+        return;
+      }
+
+      const disconnectAllAndStopFeatures = async ({ markManual = true } = {}) => {
+        const disconnectedSlots = [];
+        const disconnectedWireless = [];
+        const wirelessSerials = new Set();
+
+        for (const [s, binding] of adbBindings.entries()) {
+          if (binding && binding.wirelessSerial) wirelessSerials.add(String(binding.wirelessSerial));
+        }
+        for (const d of lastUsbDevices) {
+          if (d && d.serial && (/:\d+$/.test(String(d.serial)) || d.transport === 'wireless')) {
+            wirelessSerials.add(String(d.serial));
+          }
+        }
+        for (const [s, c] of registry.entries()) {
+          if (c && c.status === 'connected') {
+            disconnectedSlots.push(s);
+            if (c.serial && /:\d+$/.test(String(c.serial))) wirelessSerials.add(String(c.serial));
+            if (markManual) {
+              const di = c.deviceInfo || {};
+              const matched = savedDevices.findMatching({
+                hardwareId: c.hardwareId || di.hardwareId || '',
+                deviceId: c.connectedDeviceId || di.phoneBleId || '',
+                serial: c.serial || '',
+                ip: c.ip || di.wlanIp || '',
+              });
+              if (matched && matched.id) manualDisconnectedIds.add(matched.id);
+            }
+          }
+        }
+        if (markManual) {
+          for (const d of savedDevices.list()) {
+            if (d && d.id) manualDisconnectedIds.add(d.id);
+          }
+        }
+
+        try { if (pcMode && typeof pcMode.stop === 'function') pcMode.stop('all', 'disconnect-all'); } catch (_) {}
+        try { if (cameraShare && typeof cameraShare.stop === 'function') cameraShare.stop('disconnect-all'); } catch (_) {}
+        try { if (keyMouse && typeof keyMouse.stopProcess === 'function') await keyMouse.stopProcess(); } catch (_) {}
+        try { if (webMirror && typeof webMirror.stop === 'function') webMirror.stop('all'); } catch (_) {}
+        try { if (screenMirror && typeof screenMirror.stop === 'function') screenMirror.stop('all'); } catch (_) {}
+        try { if (extScreen && typeof extScreen.stop === 'function') extScreen.stop('all'); } catch (_) {}
+        try { if (qrConnect && typeof qrConnect.cancel === 'function') qrConnect.cancel(); } catch (_) {}
+        try { if (vivoTws && typeof vivoTws.disconnect === 'function') await vivoTws.disconnect(); } catch (_) {}
+
+        await Promise.all(registry.values().map((c) => c.disconnect(false).catch(() => {})));
+        for (const key of registry.keys()) {
+          registry.removeExtraSlot(key);
+        }
+        activeSlot = 'phone';
+
+        for (const ser of wirelessSerials) {
+          try {
+            if (typeof adbManager.disconnectWireless === 'function') {
+              await adbManager.disconnectWireless(ser);
+            }
+            disconnectedWireless.push(ser);
+          } catch (_) {}
+        }
+        adbBindings.clear();
+
+        if (cloudManager && typeof cloudManager.disconnectAll === 'function') {
+          await cloudManager.disconnectAll().catch(() => {});
+        }
+        broadcastConnections();
+        broadcastSse('saved-devices', savedDevices.list());
+        return { disconnectedSlots, disconnectedWireless };
+      };
+
+      if (req.method === 'POST' && pathname === '/api/app/command/disconnect-all') {
+        autoConnectSuspended = true;
+        const { disconnectedSlots, disconnectedWireless } = await disconnectAllAndStopFeatures({ markManual: true });
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'CMD',
+          message: `已执行 /disconnect：断开 ${disconnectedSlots.length} 个设备通道，${disconnectedWireless.length} 个无线 ADB，已暂停自动连接`,
+        });
+        sendJson(res, 200, {
+          ok: true,
+          autoConnectSuspended: true,
+          disconnectedSlots,
+          disconnectedWireless,
+          connections: getConnectionsPayload(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/command/restart') {
+        const body = await readJsonBody(req);
+        const mode = body && body.mode === 'all' ? 'all' : 'app';
+        autoConnectSuspended = false;
+        const steps = [];
+
+        if (mode === 'all') {
+          await disconnectAllAndStopFeatures({ markManual: false });
+          steps.push('已断开所有设备并停止投屏/协同组件');
+          try {
+            if (typeof adbManager.runAdb === 'function') {
+              await adbManager.runAdb(['kill-server'], 6000);
+              await adbManager.runAdb(['start-server'], 8000);
+              steps.push('已重启 ADB 服务');
+            }
+          } catch (err) {
+            steps.push(`ADB 重启跳过/失败: ${err.message}`);
+          }
+          if (typeof onRestartDependencies === 'function') {
+            try {
+              await onRestartDependencies();
+              steps.push('已重启本地服务与鉴权桥接');
+            } catch (err) {
+              steps.push(`依赖重启异常: ${err.message}`);
+            }
+          } else {
+            try {
+              if (activeServiceManager && typeof activeServiceManager.stop === 'function') activeServiceManager.stop();
+              if (injectedAuthServer && typeof injectedAuthServer.stop === 'function') {
+                await injectedAuthServer.stop().catch(() => {});
+                if (typeof injectedAuthServer.start === 'function') await injectedAuthServer.start();
+              }
+              steps.push('已重启内置依赖');
+            } catch (err) {
+              steps.push(`内置依赖重启异常: ${err.message}`);
+            }
+          }
+          thumbCache.clear();
+          autoWirelessAttempted.clear();
+          manualDisconnectedIds.clear();
+          steps.push('已清理运行时缓存');
+          if (typeof onRestartApp !== 'function' && callbackServer) {
+            try {
+              await callbackServer.stop().catch(() => {});
+              await callbackServer.start();
+              steps.push('已重启回调服务');
+            } catch (err) {
+              steps.push(`回调服务重启异常: ${err.message}`);
+            }
+          }
+        }
+
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'CMD',
+          message: `已执行 /restart${mode === 'all' ? ' all' : ''}（${steps.join('；') || '准备重启主程序'}）`,
+        });
+        const restarting = typeof onRestartApp === 'function';
+        if (restarting) onRestartApp({ mode });
+        sendJson(res, 200, { ok: true, mode, steps, restarting });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/command/factory-reset') {
+        const body = await readJsonBody(req);
+        if (!body || body.confirm !== true) {
+          sendJson(res, 400, { ok: false, error: '必须明确确认后才能恢复出厂默认' });
+          return;
+        }
+        const preservedTransferDir = resolvePcReceiveDir(customReceiveDir).saveDir;
+        const cleared = [];
+
+        await disconnectAllAndStopFeatures({ markManual: false });
+        try { if (vivoTws && typeof vivoTws.stop === 'function') vivoTws.stop(); } catch (_) {}
+
+        // Reset preferences, wallpapers, and imported fonts (NEVER touch transferred files!)
+        appPrefs.reset();
+        cleared.push('app-prefs');
+        const removeDirSafe = (dir) => {
+          try {
+            if (dir && fs.existsSync(dir)) {
+              fs.rmSync(dir, { recursive: true, force: true });
+              return true;
+            }
+          } catch (_) {}
+          return false;
+        };
+        if (removeDirSafe(wallpaperDir)) cleared.push('wallpapers');
+        if (removeDirSafe(fontDir)) cleared.push('fonts');
+        if (removeDirSafe(dragOutRoot)) cleared.push('dragout-temp');
+
+        // Clear saved devices & caches
+        savedDevices.clear();
+        cleared.push('saved-devices');
+        manualDisconnectedIds.clear();
+        autoWirelessAttempted.clear();
+        thumbCache.clear();
+        autoConnectSuspended = false;
+        customReceiveDir = '';
+
+        // Reset AI assistant config & persisted sessions
+        if (aiAssistant && typeof aiAssistant.resetAll === 'function') {
+          aiAssistant.resetAll();
+          cleared.push('ai-assistant');
+        }
+
+        // Logout & delete local account credentials
+        if (activeAccountMgr && typeof activeAccountMgr.logout === 'function') {
+          await activeAccountMgr.logout({ vivoesBridge }).catch(() => {});
+          cleared.push('account');
+        }
+
+        // Reset task relay in-memory config BEFORE deleting config files so updateConfig does not recreate relay-config.json
+        if (taskRelay && typeof taskRelay.updateConfig === 'function') {
+          try { taskRelay.updateConfig({ ...DEFAULT_RELAY_CONFIG }); } catch (_) {}
+        }
+        const unlinkSafe = (p, label) => {
+          try {
+            if (p && fs.existsSync(p)) {
+              fs.unlinkSync(p);
+              cleared.push(label);
+            }
+          } catch (_) {}
+        };
+        unlinkSafe(relayConfigPath, 'relay-config');
+        unlinkSafe(keyMouseOptions && keyMouseOptions.configPath, 'keymouse-config');
+        unlinkSafe(cameraShareOptions && cameraShareOptions.configPath, 'camera-config');
+        unlinkSafe(pcModeOptions && pcModeOptions.configPath, 'pcmode-config');
+
+        if (typeof onFactoryReset === 'function') {
+          await onFactoryReset().catch(() => {});
+          cleared.push('electron-caches');
+        }
+
+        const freshPrefs = appPrefs.get();
+        broadcastSse('app-prefs', freshPrefs);
+        broadcastConnections();
+        broadcastSse('saved-devices', savedDevices.list());
+
+        const restarting = typeof onRestartApp === 'function';
+        if (restarting) onRestartApp({ mode: 'factory-reset' });
+        sendJson(res, 200, {
+          ok: true,
+          preservedTransferDir,
+          cleared,
+          prefs: freshPrefs,
+          restarting,
+        });
         return;
       }
 
@@ -2534,6 +3696,65 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/adb/mdns') {
+        const services = await refreshMdnsServices();
+        sendJson(res, 200, { ok: true, services });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/wireless-auto') {
+        autoConnectSuspended = false;
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || '').trim();
+        const rawIp = String((body && body.ip) || '').trim();
+        const targetConn = slot && registry.has(slot) ? registry.get(slot) : null;
+        if (targetConn && targetConn.status === 'connected' && targetConn.mode !== 'adb') {
+          const autoRes = await autoConnectWirelessAdbForSlot(slot, targetConn, { force: true, fallback5555: true });
+          sendJson(res, autoRes.ok ? 200 : 409, autoRes);
+          return;
+        }
+        const effectiveIp = isLanIpv4(rawIp) ? rawIp : resolveSlotLanIp(targetConn);
+        if (!effectiveIp) {
+          sendJson(res, 400, { ok: false, error: '缺少有效的设备局域网 IP 地址', mdnsServices: lastMdnsServices });
+          return;
+        }
+        const { mdnsServices, candidates } = await findWirelessPortCandidatesForIp(effectiveIp, slot);
+        for (const cand of candidates) {
+          try {
+            await adbManager.connectWireless(cand.ip, cand.port);
+            const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+            applyAdbDevices(devices);
+            await pollAdbBatteryLevels({ force: true }).catch(() => {});
+            pushLog({
+              time: new Date().toISOString(),
+              level: 'info',
+              tag: 'ADB',
+              message: `自动连接无线 ADB 成功: ${cand.serial} (${cand.source})`,
+            });
+            sendJson(res, 200, {
+              ok: true,
+              serial: cand.serial,
+              ip: cand.ip,
+              port: cand.port,
+              source: cand.source,
+              mdnsServices,
+              devices,
+              connections: getConnectionsPayload(),
+            });
+            return;
+          } catch (_) {
+            // continue to next candidate
+          }
+        }
+        sendJson(res, 409, {
+          ok: false,
+          ip: effectiveIp,
+          mdnsServices,
+          error: '未发现可用的无线调试端口（请确认设备已开启无线调试并完成过一次配对）',
+        });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/adb/wireless-pair') {
         const body = await readJsonBody(req);
         const result = await adbManager.pairWireless(body.ip, body.port, body.code);
@@ -2543,10 +3764,12 @@ function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/adb/wireless-connect') {
+        autoConnectSuspended = false;
         const body = await readJsonBody(req);
         const result = await adbManager.connectWireless(body.ip, body.port);
         const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
         applyAdbDevices(devices);
+        await pollAdbBatteryLevels({ force: true }).catch(() => {});
         pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `无线 ADB 已连接: ${result.serial}` });
         sendJson(res, 200, { ...result, devices, connections: getConnectionsPayload() });
         return;
@@ -2594,18 +3817,14 @@ function createAppServer({
         if (mode === 'wireless') {
           let binding = adbBindings.get(slot);
           if (!binding || !binding.wirelessSerial) {
-            if (target.ip) {
-              try {
-                await adbManager.connectWireless(target.ip, 5555);
-              } catch (err) {
-                pushLog({
-                  time: new Date().toISOString(),
-                  level: 'warn',
-                  tag: 'ADB',
-                  message: `${slot} 无线 ADB 自动连接失败: ${err.message}`,
-                });
-              }
-            }
+            await autoConnectWirelessAdbForSlot(slot, target, { force: true, fallback5555: true }).catch((err) => {
+              pushLog({
+                time: new Date().toISOString(),
+                level: 'warn',
+                tag: 'ADB',
+                message: `${slot} 无线 ADB 自动连接失败: ${err.message}`,
+              });
+            });
             await refreshAdbDevices({ quick: false });
             binding = adbBindings.get(slot);
           }
@@ -2623,6 +3842,7 @@ function createAppServer({
         // Apply the choice to the current device list immediately, then refresh from adb.
         applyAdbDevices(lastUsbDevices);
         await refreshAdbDevices({ quick: false });
+        await pollAdbBatteryLevels({ force: true }).catch(() => {});
         sendJson(res, 200, {
           ok: true,
           adb: adbBindings.get(slot) || null,
@@ -3298,11 +4518,6 @@ function createAppServer({
         sendJson(res, 200, { ok: true, ...listRes, adbBound: Boolean(adbSerial) });
         return;
       }
-
-      const resolveSlotAdbSerial = (targetSlot, targetConn) => {
-        const binding = adbBindings.get(targetSlot);
-        return (binding && binding.serial) || (targetConn && targetConn.serial) || '';
-      };
 
       if (req.method === 'GET' && pathname === '/api/fm/search') {
         const key = urlObj.searchParams.get('key') || '';
@@ -4275,6 +5490,7 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/calendar/event/save') {
         const body = await readJsonBody(req);
         const result = await calendarManager.saveEvent(body);
+        broadcastSse('calendar-updated', { action: 'save', guid: String((body && body.guid) || (result && result.guid) || '') });
         sendJson(res, 200, {
           ok: true,
           result,
@@ -4287,6 +5503,7 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/calendar/event/delete') {
         const body = await readJsonBody(req);
         const result = await calendarManager.deleteEvent(body.guid || '');
+        broadcastSse('calendar-updated', { action: 'delete', guid: String((body && body.guid) || '') });
         sendJson(res, 200, { ok: true, result, events: calendarManager.events });
         return;
       }
@@ -4424,6 +5641,7 @@ function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/es/connect') {
+        autoConnectSuspended = false;
         const body = await readJsonBody(req);
         if (!body.deviceId || !['es-preconnect', 'es-ssdp', 'es-ble'].includes(body.mode)) {
           sendJson(res, 400, { ok: false, error: '缺少参数 mode (es-preconnect/es-ssdp/es-ble) 或 deviceId' });
@@ -4469,13 +5687,14 @@ function createAppServer({
       if (req.method === 'GET' && pathname === '/api/usb/devices') {
         const devices = await adbManager.listDevices();
         applyAdbDevices(devices);
+        const mdnsServices = await refreshMdnsServices().catch(() => lastMdnsServices);
         pushLog({
           time: new Date().toISOString(),
           level: 'info',
           tag: 'ADB',
           message: `刷新 USB 设备完成，发现 ${devices.length} 台设备`,
         });
-        sendJson(res, 200, { ok: true, adbPath: adbManager.adbPath, devices, connections: getConnectionsPayload() });
+        sendJson(res, 200, { ok: true, adbPath: adbManager.adbPath, devices, mdnsServices, connections: getConnectionsPayload() });
         return;
       }
 
@@ -4526,6 +5745,9 @@ function createAppServer({
           });
           if (matched && matched.connector.mode !== 'adb' && queriedInfo && queriedInfo.isVivoBrand) {
             activeSlot = matched.slot;
+            if (typeof queriedInfo.batteryLevel === 'number') {
+              applyAdbBatteryToConnector(matched.connector, queriedInfo);
+            }
             if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
             broadcastConnections();
             sendJson(res, 200, {
@@ -4569,6 +5791,7 @@ function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/usb/connect') {
+        autoConnectSuspended = false;
         const body = await readJsonBody(req);
         if (!body.serial) {
           sendJson(res, 400, { ok: false, error: '缺少参数 serial' });
@@ -4761,6 +5984,9 @@ function createAppServer({
         });
         if (existing) {
           activeSlot = existing.slot;
+          if (queriedInfo && typeof queriedInfo.batteryLevel === 'number') {
+            applyAdbBatteryToConnector(existing.connector, queriedInfo);
+          }
           if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
           broadcastConnections();
           return {
@@ -5017,6 +6243,7 @@ function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/devices/quick-connect') {
+        autoConnectSuspended = false;
         const body = await readJsonBody(req);
         if (body && body.all) {
           const list = savedDevices.list();
@@ -5052,6 +6279,16 @@ function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/devices/auto-reconnect') {
+        if (autoConnectSuspended) {
+          sendJson(res, 200, {
+            ok: true,
+            suspended: true,
+            results: [],
+            connections: getConnectionsPayload(),
+            savedDevices: savedDevices.list(),
+          });
+          return;
+        }
         const list = savedDevices
           .list()
           .filter((d) => d.autoReconnect !== false && !manualDisconnectedIds.has(d.id) && !isVivoSavedEntry(d));
@@ -5334,6 +6571,17 @@ function createAppServer({
   });
 
   startAdbPolling();
+  evaluateBatteryAndTray();
+  server.on('close', () => {
+    if (adbPollTimer) {
+      clearInterval(adbPollTimer);
+      adbPollTimer = null;
+    }
+    if (adbBatteryPollTimer) {
+      clearInterval(adbBatteryPollTimer);
+      adbBatteryPollTimer = null;
+    }
+  });
 
   return {
     server,
@@ -5345,6 +6593,9 @@ function createAppServer({
     savedDevices,
     applyAdbDevices,
     refreshAdbDevices,
+    refreshMdnsServices,
+    autoConnectWirelessAdbForSlot,
+    pollAdbBatteryLevels,
     ssdpScanner,
     vivoesBridge,
     vivoesAuthServer,
@@ -5373,6 +6624,7 @@ function createAppServer({
     calendarManager,
     recorderManager,
     appPrefs,
+    aiAssistant,
     dragOutRoot,
   };
 }

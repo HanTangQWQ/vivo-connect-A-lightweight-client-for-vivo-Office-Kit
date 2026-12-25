@@ -7,12 +7,13 @@ const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const zlib = require('zlib');
-const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session, desktopCapturer, Tray, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session, desktopCapturer, Tray, Menu, Notification } = require('electron');
 const { resolveOfficialPcDeviceId } = require('../src/vivo-connector');
 const { VivoEsBridge } = require('../src/vivoes-bridge');
 const { VivoEsAuthServer } = require('../src/vivoes-auth');
 const { VivoEsServiceManager } = require('../src/service-manager');
 const { VivoAccountManager } = require('../src/vivo-account');
+const { launchDetachedWindowsExe } = require('../src/remote-pc');
 const { createAppServer, listenWithRetry } = require('../src/server');
 
 const gotLock = app.requestSingleInstanceLock();
@@ -25,6 +26,7 @@ let mainWindow = null;
 let relayPopupWindow = null;
 let appTray = null;
 let trayIconCache = null;
+let lastTraySummary = { tooltip: 'vivo 轻连 · 跨端互联\n暂无已连接设备', lines: ['暂无已连接设备'] };
 let runtime = null;
 let serverPort = 18380;
 let isQuitting = false;
@@ -34,6 +36,7 @@ const mirrorWindowStates = new Map();
 const topbarToMirrorWin = new WeakMap();
 const navbarToMirrorWin = new WeakMap();
 const noteWindows = new Map();
+let aiAssistantWindow = null;
 
 function computeMirrorTargetBounds({
   currentBounds,
@@ -727,11 +730,152 @@ function createTrayIconImage() {
   return trayIconCache;
 }
 
+function createMainWindow(port, { showImmediately = false } = {}) {
+  const workArea = (() => {
+    try {
+      return screen.getPrimaryDisplay().workArea;
+    } catch (_) {
+      return { width: 1440, height: 960 };
+    }
+  })();
+  const defaultWidth = Math.min(1320, Math.max(1000, (Number(workArea.width) || 1440) - 40));
+  const defaultHeight = Math.min(960, Math.max(760, (Number(workArea.height) || 960) - 24));
+
+  const win = new BrowserWindow({
+    width: defaultWidth,
+    height: defaultHeight,
+    center: true,
+    minWidth: 1000,
+    minHeight: 680,
+    show: false,
+    frame: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#111318',
+    title: 'vivo 轻连 · 跨端互联',
+    webPreferences: {
+      preload: path.join(__dirname, 'main-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+    },
+  });
+  mainWindow = win;
+
+  const launchedMinimized = !showImmediately && process.argv.includes('--autostart-minimized');
+  const revealMainWin = () => {
+    if (win && !win.isDestroyed()) {
+      if (!win.isVisible()) win.show();
+      if (showImmediately) {
+        if (typeof win.moveTop === 'function') win.moveTop();
+        win.focus();
+      }
+    }
+  };
+  if (launchedMinimized) {
+    try {
+      ensureAppTray();
+    } catch (err) {
+      console.warn('[main] create tray for silent startup failed:', err && err.message ? err.message : err);
+      win.once('ready-to-show', revealMainWin);
+      setTimeout(revealMainWin, 1500);
+    }
+  } else {
+    win.once('ready-to-show', revealMainWin);
+    setTimeout(revealMainWin, showImmediately ? 800 : 1500);
+  }
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (EXTERNAL_URL_SCHEMES.test(String(url || ''))) {
+      shell.openExternal(String(url)).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+  win.on('maximize', () => win && !win.isDestroyed() && win.webContents.send('win-maximized', true));
+  win.on('unmaximize', () => win && !win.isDestroyed() && win.webContents.send('win-maximized', false));
+
+  win.loadURL(`http://127.0.0.1:${port}/`);
+  try {
+    ensureAppTray();
+  } catch (err) {
+    console.warn('[main] create resident tray failed:', err && err.message ? err.message : err);
+  }
+  createRelayPopupWindow(port);
+  win.on('close', (event) => {
+    if (!isQuitting && currentAppPrefs && currentAppPrefs.closeBehavior === 'minimize') {
+      event.preventDefault();
+      hideMainWindowToTray(win);
+    }
+  });
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+    if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
+      relayPopupWindow.destroy();
+      relayPopupWindow = null;
+    }
+    if (!isQuitting) {
+      app.quit();
+    }
+  });
+  return win;
+}
+
 function showMainWindowFromTray() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
+    if (typeof mainWindow.moveTop === 'function') mainWindow.moveTop();
     mainWindow.focus();
+    return;
+  }
+  if (!isQuitting && runtime && serverPort) {
+    createMainWindow(serverPort, { showImmediately: true });
+  }
+}
+
+function rebuildTrayMenu() {
+  if (!appTray || appTray.isDestroyed()) return;
+  const lines = (lastTraySummary && Array.isArray(lastTraySummary.lines) && lastTraySummary.lines.length)
+    ? lastTraySummary.lines
+    : ['暂无已连接设备'];
+  const statusItems = lines.slice(0, 6).map((line) => ({
+    label: String(line || ''),
+    enabled: false,
+  }));
+  appTray.setToolTip(String((lastTraySummary && lastTraySummary.tooltip) || 'vivo 轻连 · 跨端互联').slice(0, 127));
+  appTray.setContextMenu(
+    Menu.buildFromTemplate([
+      ...statusItems,
+      { type: 'separator' },
+      { label: '打开主面板', click: () => showMainWindowFromTray() },
+      { type: 'separator' },
+      { label: '退出 vivo 轻连', click: () => app.quit() },
+    ])
+  );
+}
+
+function updateTraySummary(summary) {
+  if (!summary || typeof summary !== 'object') return;
+  lastTraySummary = {
+    tooltip: String(summary.tooltip || 'vivo 轻连 · 跨端互联').slice(0, 127),
+    lines: Array.isArray(summary.lines) && summary.lines.length ? summary.lines : ['暂无已连接设备'],
+  };
+  rebuildTrayMenu();
+}
+
+function showDesktopNotification(alert) {
+  if (!alert || typeof alert !== 'object') return;
+  if (typeof Notification !== 'function' || !Notification.isSupported()) return;
+  try {
+    const icon = createTrayIconImage();
+    const n = new Notification({
+      title: String(alert.title || 'vivo 轻连'),
+      body: String(alert.body || ''),
+      icon: icon && !icon.isEmpty() ? icon : undefined,
+      silent: false,
+    });
+    n.on('click', () => showMainWindowFromTray());
+    n.show();
+  } catch (err) {
+    console.warn('[main] desktop notification failed:', err && err.message ? err.message : err);
   }
 }
 
@@ -739,17 +883,10 @@ function ensureAppTray() {
   if (appTray && !appTray.isDestroyed()) return appTray;
   const icon = createTrayIconImage();
   const tray = new Tray(icon);
-  tray.setToolTip('vivo 轻连 · 跨端互联');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: '打开主面板', click: () => showMainWindowFromTray() },
-      { type: 'separator' },
-      { label: '退出 vivo 轻连', click: () => app.quit() },
-    ])
-  );
   tray.on('click', () => showMainWindowFromTray());
   tray.on('double-click', () => showMainWindowFromTray());
   appTray = tray;
+  rebuildTrayMenu();
   return tray;
 }
 
@@ -763,6 +900,23 @@ function hideMainWindowToTray(win) {
     return;
   }
   win.hide();
+}
+
+function applyAutoLaunchSettings(prefs) {
+  const enabled = Boolean(prefs && prefs.autoLaunch);
+  const minimized = Boolean(prefs && prefs.autoLaunchMinimized);
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return { ok: false, supported: false, error: '当前操作系统不支持应用内开机自启设置' };
+  }
+  const baseArgs = app.isPackaged ? [] : [path.resolve(__dirname, '..')];
+  const launchArgs = minimized ? [...baseArgs, '--autostart-minimized'] : baseArgs;
+  app.setLoginItemSettings({
+    openAtLogin: enabled,
+    openAsHidden: minimized,
+    path: process.execPath,
+    args: launchArgs,
+  });
+  return { ok: true, supported: true, openAtLogin: enabled, minimized };
 }
 
 app.on('second-instance', () => {
@@ -1070,6 +1224,120 @@ function openNoteEditorWindow({ guid = '', title = '' } = {}) {
     }
   });
   win.loadURL(`http://127.0.0.1:${serverPort}/?mode=note-window&guid=${encodeURIComponent(String(guid || ''))}`);
+  return win;
+}
+
+function computeAiAssistantWindowBounds(mainWin, {
+  preferredWidth = 620,
+  minWidth = 460,
+  preferredHeight = 780,
+  minHeight = 560,
+  gap = 10,
+} = {}) {
+  const clamp = (val, lo, hi) => Math.max(lo, Math.min(hi, val));
+  if (mainWin && !mainWin.isDestroyed()) {
+    const mb = mainWin.getBounds();
+    const disp = screen.getDisplayMatching(mb);
+    const wa = disp.workArea;
+    const height = Math.max(minHeight, Math.min(mb.height || preferredHeight, wa.height));
+    const y = clamp(mb.y, wa.y, wa.y + wa.height - height);
+    const rightSpace = (wa.x + wa.width) - (mb.x + mb.width) - gap;
+    const isMaxOrFull = mainWin.isMaximized() || mainWin.isFullScreen();
+
+    // 1. Enough space directly on the right side of main window
+    if (rightSpace >= preferredWidth) {
+      return { x: mb.x + mb.width + gap, y, width: preferredWidth, height, shiftMainX: null };
+    }
+    // 2. Shift main window left so both fit side-by-side at preferred width
+    if (!isMaxOrFull && wa.width >= mb.width + preferredWidth + gap) {
+      const shiftMainX = Math.max(wa.x, wa.x + wa.width - preferredWidth - gap - mb.width);
+      return { x: shiftMainX + mb.width + gap, y, width: preferredWidth, height, shiftMainX };
+    }
+    // 3. Shift main window to left edge and fit AI at >= minWidth on the right
+    if (!isMaxOrFull && wa.width >= mb.width + minWidth + gap) {
+      const width = Math.min(preferredWidth, wa.width - mb.width - gap);
+      return { x: wa.x + mb.width + gap, y, width, height, shiftMainX: wa.x };
+    }
+    // 4. Right space fits >= minWidth without moving main window
+    if (rightSpace >= minWidth) {
+      return { x: mb.x + mb.width + gap, y, width: rightSpace, height, shiftMainX: null };
+    }
+    // 5. Place on another monitor to the right if available
+    const allDisplays = screen.getAllDisplays();
+    const rightDisplays = allDisplays
+      .filter((d) => d && d.workArea && d.workArea.x >= wa.x + wa.width - 10)
+      .sort((a, b) => a.workArea.x - b.workArea.x);
+    if (rightDisplays.length > 0) {
+      const rwa = rightDisplays[0].workArea;
+      const rh = Math.max(minHeight, Math.min(height, rwa.height));
+      return {
+        x: rwa.x + gap,
+        y: clamp(mb.y, rwa.y, rwa.y + rwa.height - rh),
+        width: Math.min(preferredWidth, Math.max(minWidth, rwa.width - gap * 2)),
+        height: rh,
+        shiftMainX: null,
+      };
+    }
+    // 6. Fit on the left side without overlap if available
+    const leftSpace = mb.x - wa.x - gap;
+    if (leftSpace >= minWidth) {
+      const width = Math.min(preferredWidth, leftSpace);
+      return { x: mb.x - gap - width, y, width, height, shiftMainX: null };
+    }
+    // 7. Single-screen maximized fallback: dock right edge
+    const width = Math.min(preferredWidth, wa.width);
+    return { x: wa.x + wa.width - width, y, width, height, shiftMainX: null };
+  }
+
+  const pwa = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(preferredWidth, pwa.width);
+  const height = Math.max(minHeight, Math.min(preferredHeight, pwa.height));
+  return {
+    x: pwa.x + pwa.width - width - gap,
+    y: pwa.y + Math.max(0, Math.round((pwa.height - height) / 2)),
+    width,
+    height,
+    shiftMainX: null,
+  };
+}
+
+function openAiAssistantWindow() {
+  if (aiAssistantWindow && !aiAssistantWindow.isDestroyed()) {
+    if (aiAssistantWindow.isMinimized()) aiAssistantWindow.restore();
+    aiAssistantWindow.show();
+    aiAssistantWindow.focus();
+    return aiAssistantWindow;
+  }
+  const placement = computeAiAssistantWindowBounds(mainWindow);
+  if (placement.shiftMainX !== null && mainWindow && !mainWindow.isDestroyed()) {
+    const mb = mainWindow.getBounds();
+    mainWindow.setBounds({ x: placement.shiftMainX, y: mb.y, width: mb.width, height: mb.height });
+  }
+  const win = new BrowserWindow({
+    x: placement.x,
+    y: placement.y,
+    width: placement.width,
+    height: placement.height,
+    minWidth: 460,
+    minHeight: 560,
+    frame: false,
+    hasShadow: true,
+    autoHideMenuBar: true,
+    backgroundColor: '#111318',
+    title: 'AI 助手 · vivo 轻连',
+    webPreferences: {
+      preload: path.join(__dirname, 'main-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  aiAssistantWindow = win;
+  win.on('closed', () => {
+    if (aiAssistantWindow === win) {
+      aiAssistantWindow = null;
+    }
+  });
+  win.loadURL(`http://127.0.0.1:${serverPort}/ai-assistant.html`);
   return win;
 }
 
@@ -1710,6 +1978,7 @@ app.whenReady().then(async () => {
     vivoesBridge,
     vivoesAuthServer,
     appPrefsPath: path.join(app.getPath('userData'), 'app-prefs.json'),
+    aiConfigPath: path.join(app.getPath('userData'), 'ai-config.json'),
     savedDevicesPath: path.join(app.getPath('userData'), 'saved-devices.json'),
     createThumbnailBuffer: (buf, { maxSize = 320, quality = 72 } = {}) => {
       try {
@@ -1731,6 +2000,9 @@ app.whenReady().then(async () => {
     onAppPrefsChanged: (nextPrefs) => {
       currentAppPrefs = nextPrefs || { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
     },
+    onApplyAutoLaunch: (nextPrefs) => applyAutoLaunchSettings(nextPrefs),
+    onBatteryStateChange: (summary) => updateTraySummary(summary),
+    onDesktopNotify: (alert) => showDesktopNotification(alert),
     relayConfigPath: path.join(app.getPath('userData'), 'relay-config.json'),
     getPrimaryScreenSize: () => {
       try {
@@ -1779,16 +2051,76 @@ app.whenReady().then(async () => {
     onShowItemInFolder: (filePath) => {
       if (filePath) shell.showItemInFolder(String(filePath));
     },
-    onFocusMainWindow: () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-      }
-    },
+    onFocusMainWindow: () => showMainWindowFromTray(),
     onOpenNoteWindow: (opts) => openNoteEditorWindow(opts),
+    onOpenAiWindow: () => openAiAssistantWindow(),
+    onRestartApp: ({ mode = 'app' } = {}) => {
+      console.log(`[main] restarting app (mode=${mode})`);
+      try {
+        app.relaunch();
+      } catch (err) {
+        console.warn('[main] app.relaunch failed:', err && err.message ? err.message : err);
+      }
+      setTimeout(() => {
+        isQuitting = false;
+        app.quit();
+      }, 180);
+    },
+    onRestartDependencies: async () => {
+      try { serviceManager.stop(); } catch (_) {}
+      try {
+        await vivoesAuthServer.stop().catch(() => {});
+        await vivoesAuthServer.start();
+      } catch (err) {
+        console.warn('[main] vivoesAuthServer restart failed:', err && err.message ? err.message : err);
+      }
+      try {
+        await serviceManager.ensureRunning(vivoesBridge, {
+          appDataDir: app.getPath('appData'),
+          account: accountManager.getRawAccount(),
+          allowElevation: false,
+        });
+      } catch (err) {
+        console.warn('[main] serviceManager restart failed:', err && err.message ? err.message : err);
+      }
+      await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
+      return { ok: true };
+    },
+    onFactoryReset: async () => {
+      try {
+        closeMirrorWindow('all');
+        for (const nw of noteWindows.values()) {
+          if (nw && !nw.isDestroyed()) nw.destroy();
+        }
+        noteWindows.clear();
+        if (aiAssistantWindow && !aiAssistantWindow.isDestroyed()) {
+          aiAssistantWindow.destroy();
+          aiAssistantWindow = null;
+        }
+      } catch (_) {}
+      try { app.setLoginItemSettings({ openAtLogin: false }); } catch (_) {}
+      await Promise.allSettled([
+        session.defaultSession.clearCache(),
+        session.defaultSession.clearStorageData(),
+        session.fromPartition('persist:vivo-cloud').clearCache(),
+        session.fromPartition('persist:vivo-cloud').clearStorageData(),
+      ]);
+      return { ok: true };
+    },
     remotePcOptions: {
-      openPathFn: (exePath) => shell.openPath(String(exePath || '')),
+      openPathFn: async (exePath) => {
+        const target = String(exePath || '').trim();
+        if (!target) return '远控 PC 路径为空';
+        if (process.platform === 'win32') {
+          try {
+            await launchDetachedWindowsExe(target);
+            return '';
+          } catch (_) {
+            // fall back to shell.openPath
+          }
+        }
+        return shell.openPath(target);
+      },
     },
   });
   try {
@@ -1802,6 +2134,13 @@ app.whenReady().then(async () => {
   runtime = appServer;
   if (appServer.appPrefs) {
     currentAppPrefs = appServer.appPrefs.get();
+    if (currentAppPrefs && currentAppPrefs.autoLaunch) {
+      try {
+        applyAutoLaunchSettings(currentAppPrefs);
+      } catch (err) {
+        console.warn('[main] sync autoLaunch failed:', err && err.message ? err.message : err);
+      }
+    }
   }
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
@@ -1866,55 +2205,7 @@ app.whenReady().then(async () => {
     }
   });
 
-  mainWindow = new BrowserWindow({
-    width: defaultWidth,
-    height: defaultHeight,
-    center: true,
-    minWidth: 1000,
-    minHeight: 680,
-    show: false,
-    frame: false,
-    autoHideMenuBar: true,
-    backgroundColor: '#111318',
-    title: 'vivo 轻连 · 跨端互联',
-    webPreferences: {
-      preload: path.join(__dirname, 'main-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      webviewTag: true,
-    },
-  });
-  const revealMainWin = () => {
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
-      mainWindow.show();
-    }
-  };
-  mainWindow.once('ready-to-show', revealMainWin);
-  setTimeout(revealMainWin, 1500);
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (EXTERNAL_URL_SCHEMES.test(String(url || ''))) {
-      shell.openExternal(String(url)).catch(() => {});
-    }
-    return { action: 'deny' };
-  });
-  mainWindow.on('maximize', () => mainWindow && mainWindow.webContents.send('win-maximized', true));
-  mainWindow.on('unmaximize', () => mainWindow && mainWindow.webContents.send('win-maximized', false));
-
-  mainWindow.loadURL(`http://127.0.0.1:${port}/`);
-  createRelayPopupWindow(port);
-  mainWindow.on('close', (event) => {
-    if (!isQuitting && currentAppPrefs && currentAppPrefs.closeBehavior === 'minimize') {
-      event.preventDefault();
-      hideMainWindowToTray(mainWindow);
-    }
-  });
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-    if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
-      relayPopupWindow.destroy();
-      relayPopupWindow = null;
-    }
-  });
+  createMainWindow(port, { showImmediately: false });
 }).catch((err) => {
   console.error('[main] startup error:', err);
 });
@@ -1930,6 +2221,10 @@ app.on('before-quit', async (event) => {
         if (nw && !nw.isDestroyed()) nw.destroy();
       }
       noteWindows.clear();
+      if (aiAssistantWindow && !aiAssistantWindow.isDestroyed()) {
+        aiAssistantWindow.destroy();
+        aiAssistantWindow = null;
+      }
       if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
         relayPopupWindow.destroy();
         relayPopupWindow = null;
@@ -1975,7 +2270,13 @@ app.on('before-quit', async (event) => {
 });
 
 app.on('window-all-closed', () => {
-  if (!isQuitting && appTray && !appTray.isDestroyed()) {
+  if (
+    !isQuitting &&
+    currentAppPrefs &&
+    currentAppPrefs.closeBehavior === 'minimize' &&
+    mainWindow &&
+    !mainWindow.isDestroyed()
+  ) {
     return;
   }
   app.quit();

@@ -5,6 +5,21 @@ const path = require('path');
 
 const VALID_CLOSE_BEHAVIORS = new Set(['exit', 'minimize']);
 const VALID_ACCENT_SOURCES = new Set(['manual', 'wallpaper']);
+const DEFAULT_FONT_SIZE = 14;
+const MIN_FONT_SIZE = 12;
+const MAX_FONT_SIZE = 20;
+
+function normalizeFontFamily(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(/[{};<>\\"\r\n]/g, '').trim().slice(0, 120);
+  return cleaned;
+}
+
+function normalizeFontDisplayName(raw) {
+  if (typeof raw !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 80);
+}
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 const DEFAULT_SIDEBAR_VISIBLE = Object.freeze({
@@ -134,11 +149,19 @@ function normalizePrefs(raw) {
   const wallpaperFile = typeof obj.wallpaperFile === 'string' && obj.wallpaperFile.trim()
     ? path.basename(obj.wallpaperFile.trim())
     : '';
+  const customFontFile = typeof obj.customFontFile === 'string' && obj.customFontFile.trim()
+    ? path.basename(obj.customFontFile.trim())
+    : '';
+  let fontFamily = normalizeFontFamily(obj.fontFamily);
+  if (fontFamily === 'custom' && !customFontFile) fontFamily = '';
   return {
     closeBehavior: VALID_CLOSE_BEHAVIORS.has(obj.closeBehavior) ? obj.closeBehavior : 'exit',
     mirrorAlwaysOnTop: Boolean(obj.mirrorAlwaysOnTop),
     largeFileWarnEnabled: obj.largeFileWarnEnabled !== false,
     autoCheckUpdate: obj.autoCheckUpdate !== false,
+    autoLaunch: Boolean(obj.autoLaunch),
+    autoLaunchMinimized: Boolean(obj.autoLaunchMinimized),
+    autoWirelessAdb: obj.autoWirelessAdb !== false,
     demoMode: Boolean(obj.demoMode),
     sidebarVisible: normalizeSidebarVisible(obj.sidebarVisible),
     sidebarOrder: normalizeSidebarOrder(obj.sidebarOrder),
@@ -153,6 +176,11 @@ function normalizePrefs(raw) {
     wallpaperAccent: normalizeHex(obj.wallpaperAccent, ''),
     wallpaperPalette: normalizePalette(obj.wallpaperPalette),
     wallpaperPreset: normalizeWallpaperPreset(obj.wallpaperPreset),
+    fontFamily,
+    fontSize: Math.round(clampNumber(obj.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE, DEFAULT_FONT_SIZE)),
+    customFontFile,
+    customFontName: normalizeFontDisplayName(obj.customFontName),
+    customFontMime: typeof obj.customFontMime === 'string' ? obj.customFontMime.trim() : '',
   };
 }
 
@@ -214,6 +242,15 @@ class AppPrefsStore {
     if (src.autoCheckUpdate !== undefined) {
       next.autoCheckUpdate = Boolean(src.autoCheckUpdate);
     }
+    if (src.autoLaunch !== undefined) {
+      next.autoLaunch = Boolean(src.autoLaunch);
+    }
+    if (src.autoLaunchMinimized !== undefined) {
+      next.autoLaunchMinimized = Boolean(src.autoLaunchMinimized);
+    }
+    if (src.autoWirelessAdb !== undefined) {
+      next.autoWirelessAdb = Boolean(src.autoWirelessAdb);
+    }
     if (src.demoMode !== undefined) {
       next.demoMode = Boolean(src.demoMode);
     }
@@ -272,6 +309,29 @@ class AppPrefsStore {
     }
     if (src.wallpaperPalette !== undefined) {
       next.wallpaperPalette = normalizePalette(src.wallpaperPalette);
+    }
+    if (src.customFontFile !== undefined) {
+      next.customFontFile = typeof src.customFontFile === 'string' && src.customFontFile.trim()
+        ? path.basename(src.customFontFile.trim())
+        : '';
+      if (next.customFontFile === '') {
+        next.customFontName = '';
+        next.customFontMime = '';
+        if (next.fontFamily === 'custom') next.fontFamily = '';
+      }
+    }
+    if (src.customFontName !== undefined && next.customFontFile !== '') {
+      next.customFontName = normalizeFontDisplayName(src.customFontName);
+    }
+    if (src.customFontMime !== undefined && next.customFontFile !== '') {
+      next.customFontMime = typeof src.customFontMime === 'string' ? src.customFontMime.trim() : '';
+    }
+    if (src.fontFamily !== undefined) {
+      next.fontFamily = normalizeFontFamily(src.fontFamily);
+      if (next.fontFamily === 'custom' && !next.customFontFile) next.fontFamily = '';
+    }
+    if (src.fontSize !== undefined) {
+      next.fontSize = Math.round(clampNumber(src.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE, next.fontSize));
     }
 
     if (wasEnabled && src.wallpaperEnabled === false && !clearingWallpaper) {
@@ -332,12 +392,22 @@ class AppPrefsStore {
     this._save();
     return this.get();
   }
+
+  reset() {
+    this.prefs = normalizePrefs({});
+    this._save();
+    return this.get();
+  }
 }
 
 module.exports = {
   AppPrefsStore,
   DEFAULT_SIDEBAR_VISIBLE,
   DEFAULT_SIDEBAR_ORDER,
+  DEFAULT_FONT_SIZE,
+  MIN_FONT_SIZE,
+  MAX_FONT_SIZE,
+  normalizeFontFamily,
   normalizeSidebarVisible,
   normalizeSidebarOrder,
   normalizeWallpaperPreset,

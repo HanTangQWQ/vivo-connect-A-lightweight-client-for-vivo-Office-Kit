@@ -650,7 +650,7 @@
       flex-direction: column;
       overflow: hidden;
       border-radius: 36px;
-      padding: 0 10px;
+      padding: 0 8px;
       background: var(--md-surface-container);
       border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
       box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
@@ -665,7 +665,7 @@
       flex-direction: column;
       gap: 6px;
       margin: 0;
-      padding: 2px 4px;
+      padding: 8px 6px;
       scrollbar-width: none;
     }
     .drawer-scroll::-webkit-scrollbar { width: 0; height: 0; display: none; }
@@ -673,7 +673,7 @@
       position: relative;
       flex-shrink: 0;
       width: 100%;
-      height: 26px;
+      height: 20px;
       margin: 0;
       padding: 0;
       border-radius: 0;
@@ -4911,6 +4911,13 @@
               </div>
               <label class="lead" style="gap:0;"><span class="switch"><input id="autoCheckUpdateCheck" type="checkbox" checked onchange="setAutoCheckUpdate(this.checked)" /><span class="track"></span></span></label>
             </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">演示模式</div>
+                <div class="settings-item-sub">开启后全局隐藏账户名称、头像、设备具体名称、设备 ID、云端 ID 与非演示耳机 MAC，并为笔记、文档、相册、日历、录音展示模拟界面</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="demoModeCheck" type="checkbox" onchange="setDemoMode(this.checked)" /><span class="track"></span></span></label>
+            </div>
             <div class="about-links">
               <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit')">GitHub 项目仓库</button>
               <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ')">作者主页（HanTangQWQ）</button>
@@ -5469,13 +5476,20 @@
 
     function buildDeviceInfoCells(d, fallbackName = '') {
       const obj = d && typeof d === 'object' ? d : {};
+      const demo = isDemoMode();
       const brandPart = obj.mobileBrand || '';
       const modelCode = obj.product || obj.model || '';
       const osPart = obj.androidVersion ? `Android ${obj.androidVersion}` : '';
-      const brandSummary = [brandPart, modelCode, osPart].filter(Boolean).join(' / ') || '-';
+      const brandSummary = demo
+        ? (['演示设备', osPart].filter(Boolean).join(' / ') || '-')
+        : ([brandPart, modelCode, osPart].filter(Boolean).join(' / ') || '-');
       const swVer = obj.systemVersionName || obj.osVersion || obj.romVersion || '-';
+      const rawName = fallbackName || obj.mobileDeviceName || '';
+      const displayName = rawName
+        ? (demo ? maskDeviceName(rawName, { isPad: obj.deviceType === 'pad' }) : rawName)
+        : '-';
       return [
-        ['设备名称', fallbackName || obj.mobileDeviceName || '-'],
+        ['设备名称', displayName],
         ['品牌 / 代号 / 系统', brandSummary],
         ['软件版本号', swVer],
         ['可用 / 总存储', formatDeviceStorageText(obj)],
@@ -5504,7 +5518,9 @@
       state.connection = conn;
 
       const d0 = conn.deviceInfo || {};
+      const demoFlag = isDemoMode() ? '1' : '0';
       const connSig = JSON.stringify([
+        demoFlag,
         conn.status,
         conn.mode,
         conn.serial,
@@ -5568,9 +5584,15 @@
 
       if (isConnected || isBusy) {
         protoBadge.style.display = 'inline-flex';
-        protoBadge.textContent = adbOnly
-          ? `ADB · 通用安卓 · ${conn.serial || '-'}`
-          : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`;
+        if (isDemoMode()) {
+          protoBadge.textContent = adbOnly
+            ? 'ADB · 通用安卓'
+            : `${(conn.mode || '').toUpperCase() || 'LAN'} · 已连接`;
+        } else {
+          protoBadge.textContent = adbOnly
+            ? `ADB · 通用安卓 · ${conn.serial || '-'}`
+            : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`;
+        }
         hbBadge.style.display = 'inline-flex';
         hbBadge.textContent = adbOnly ? 'ADB 在线' : `心跳: ${conn.heartbeatCount || 0}`;
       } else {
@@ -5622,7 +5644,9 @@
         return;
       }
       const activeEntries = getAllDeviceEntries().filter((c) => c && c.status === 'connected');
+      const demoMode = isDemoMode();
       const usbSig = JSON.stringify([
+        demoMode ? '1' : '0',
         state.usbDevices.map((dev) => `${dev.serial}|${dev.state}|${dev.model}|${dev.brandLabel}|${dev.deviceType}|${dev.transport}|${dev.pcsuiteInstalled}|${dev.screenLocked}|${dev.hardwareId}`),
         activeEntries.map((c) => `${c.slot}|${c.serial}|${c.hardwareId}`),
       ]);
@@ -5656,11 +5680,15 @@
         const isWireless = dev.transport ? dev.transport === 'wireless' : String(dev.serial || '').includes(':');
         const transportTag = `<span class="tag ${isWireless ? 'warn' : 'ok'}">${isWireless ? '无线 ADB' : '有线 ADB'}</span>`;
         const devTypeArg = dev.deviceType === 'pad' ? 'pad' : 'phone';
+        const dispName = demoMode ? maskDeviceName(dev.model || dev.serial, { isPad: dev.deviceType === 'pad' }) : (dev.model || dev.serial);
+        const dispMeta = demoMode
+          ? (dev.androidVersion ? `Android ${escapeHtml(dev.androidVersion)}` : 'ADB 设备')
+          : `序列号: ${escapeHtml(dev.serial)}${dev.androidVersion ? ` · Android ${escapeHtml(dev.androidVersion)}` : ''}${dev.connbaseId ? ` · connbase_id: ${escapeHtml(dev.connbaseId)}` : ''}`;
         return `
           <div class="device-item">
             <div>
-              <div class="device-name">${escapeHtml(dev.model || dev.serial)} ${brandTag}<span class="tag">${typeLabel}</span>${transportTag}${connectedTag}</div>
-              <div class="device-meta">序列号: ${escapeHtml(dev.serial)}${dev.androidVersion ? ` · Android ${escapeHtml(dev.androidVersion)}` : ''}${dev.connbaseId ? ` · connbase_id: ${escapeHtml(dev.connbaseId)}` : ''}</div>
+              <div class="device-name">${escapeHtml(dispName)} ${demoMode ? '' : brandTag}<span class="tag">${typeLabel}</span>${transportTag}${connectedTag}</div>
+              <div class="device-meta">${dispMeta}</div>
               <div class="device-meta" style="margin-top:4px;">${stateTag}${pkgTag}${lockTag}</div>
             </div>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
@@ -5690,15 +5718,20 @@
         box.innerHTML = '<div class="empty">未收到 SSDP 设备广播（请确保手机在「vivo 办公套件 / 互联」页面且与电脑同网段）</div>';
         return;
       }
+      const demoMode = isDemoMode();
       box.innerHTML = state.lanDevices.map((dev) => {
         const cs = state.connections || {};
         const devices = Array.isArray(cs.devices) ? cs.devices : ['phone', 'pad'].map((s) => ({ slot: s, ...(cs[s] || {}) }));
         const isOn = devices.some((c) => c && c.status === 'connected' && c.ip === dev.ip);
+        const dispName = demoMode ? maskDeviceName(dev.deviceName, { isPad: dev.deviceType === 'pad' }) : dev.deviceName;
+        const dispMeta = demoMode
+          ? '局域网设备'
+          : `${escapeHtml(dev.ip)}:${dev.port} · ID: ${escapeHtml(dev.deviceId || '-')}`;
         return `
         <div class="device-item">
           <div>
-            <div class="device-name">${escapeHtml(dev.deviceName)} <span class="tag">${dev.deviceType === 'pad' ? '平板' : '手机'}</span>${isOn ? '<span class="tag ok">已连接</span>' : ''}</div>
-            <div class="device-meta">${escapeHtml(dev.ip)}:${dev.port} · ID: ${escapeHtml(dev.deviceId || '-')}</div>
+            <div class="device-name">${escapeHtml(dispName)} <span class="tag">${dev.deviceType === 'pad' ? '平板' : '手机'}</span>${isOn ? '<span class="tag ok">已连接</span>' : ''}</div>
+            <div class="device-meta">${dispMeta}</div>
           </div>
           <button class="primary" onclick="connectLan('${escapeHtml(dev.ip)}', ${Number(dev.port) || 10380}, '${dev.deviceType === 'pad' ? 'pad' : 'phone'}')">${isOn ? '重新连接' : '连接'}</button>
         </div>`;
@@ -6738,6 +6771,22 @@
       }
     }
 
+    async function setDemoMode(enabled) {
+      const on = Boolean(enabled);
+      if (!state.appPrefs) state.appPrefs = {};
+      state.appPrefs.demoMode = on;
+      try { localStorage.setItem('vivo_demo_mode', on ? '1' : '0'); } catch (_) {}
+      document.documentElement.setAttribute('data-demo-mode', on ? '1' : '0');
+      syncDemoModeState({ forceRefresh: true });
+      try {
+        const res = await api('/api/app/prefs', 'POST', { demoMode: on });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+        showToast(on ? '已开启演示模式' : '已关闭演示模式', '', null, 'success');
+      } catch (err) {
+        showErrorToast('保存演示模式设置失败', err);
+      }
+    }
+
     state.appInfo = {
       version: '1.2.5',
       author: 'HanTangQWQ',
@@ -6749,6 +6798,7 @@
       mirrorAlwaysOnTop: false,
       largeFileWarnEnabled: true,
       autoCheckUpdate: true,
+      demoMode: localStorage.getItem('vivo_demo_mode') === '1',
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER),
     };
@@ -6758,11 +6808,14 @@
 
     function applyAppPrefs(prefs) {
       if (!prefs || typeof prefs !== 'object') return;
+      const prevDemoMode = Boolean(state.appPrefs && state.appPrefs.demoMode);
+      const nextDemoMode = prefs.demoMode !== undefined ? Boolean(prefs.demoMode) : prevDemoMode;
       state.appPrefs = {
         closeBehavior: prefs.closeBehavior === 'minimize' ? 'minimize' : 'exit',
         mirrorAlwaysOnTop: Boolean(prefs.mirrorAlwaysOnTop),
         largeFileWarnEnabled: prefs.largeFileWarnEnabled !== false,
         autoCheckUpdate: prefs.autoCheckUpdate !== false,
+        demoMode: nextDemoMode,
         sidebarVisible: prefs.sidebarVisible && typeof prefs.sidebarVisible === 'object'
           ? { ...DEFAULT_SIDEBAR_VISIBLE, ...prefs.sidebarVisible }
           : getEffectiveSidebarVisible(),
@@ -6794,6 +6847,13 @@
       if (warnChk) warnChk.checked = state.appPrefs.largeFileWarnEnabled !== false;
       const autoUpdChk = document.getElementById('autoCheckUpdateCheck');
       if (autoUpdChk) autoUpdChk.checked = state.appPrefs.autoCheckUpdate !== false;
+      const demoChk = document.getElementById('demoModeCheck');
+      if (demoChk) demoChk.checked = Boolean(state.appPrefs.demoMode);
+      try { localStorage.setItem('vivo_demo_mode', state.appPrefs.demoMode ? '1' : '0'); } catch (_) {}
+      document.documentElement.setAttribute('data-demo-mode', state.appPrefs.demoMode ? '1' : '0');
+      if (typeof syncDemoModeState === 'function') {
+        syncDemoModeState({ forceRefresh: prevDemoMode !== state.appPrefs.demoMode });
+      }
       if (typeof applySidebarVisibility === 'function') applySidebarVisibility();
       const quitBtn = document.getElementById('btnQuitAppNow');
       if (quitBtn) quitBtn.style.display = window.vivoWin ? '' : 'none';
@@ -7089,9 +7149,40 @@
       if (dt === 'phone') return false;
       return sl === 'pad' || sl.startsWith('pad-') || sl.startsWith('pad_');
     }
+    function isDemoMode() {
+      return Boolean(state.appPrefs && state.appPrefs.demoMode);
+    }
+    function maskDeviceName(rawName, { isPad = false, slot = '', isDemo = false, kind = '', disconnectedFallback = '' } = {}) {
+      if (!isDemoMode() || isDemo) {
+        return rawName || disconnectedFallback || (isPad ? '平板' : '手机');
+      }
+      if (kind === 'earbud') return '蓝牙耳机';
+      if (kind === 'pc') return '本机电脑';
+      const pad = isPad || (slot ? isPadSlot(slot) : false);
+      const slotStr = String(slot || '');
+      const suffixMatch = slotStr.match(/[-_](\d+)$/);
+      const suffix = suffixMatch ? ` ${suffixMatch[1]}` : '';
+      if (!rawName && disconnectedFallback) return disconnectedFallback;
+      return `${pad ? '演示平板' : '演示手机'}${suffix}`;
+    }
+    function getMaskedAccountBadgeText() {
+      if (state.account && state.account.loggedIn) {
+        return isDemoMode() ? 'vivo 账号: 已登录（演示）' : `vivo 账号: ${state.account.nickName || state.account.phone || state.account.openId}`;
+      }
+      return '游客模式 (可扫码/USB)';
+    }
+    function getMaskedProfileSub() {
+      if (state.account && state.account.loggedIn) {
+        return isDemoMode() ? '已登录（演示）' : (state.account.nickName || state.account.phone || state.account.openId || 'V');
+      }
+      return '游客模式';
+    }
     function slotName(s) {
       const c = state.connections && state.connections[s];
       const nm = c && c.deviceInfo && c.deviceInfo.mobileDeviceName;
+      if (isDemoMode()) {
+        return maskDeviceName(nm, { slot: s, isPad: isPadSlot(s), disconnectedFallback: isPadSlot(s) ? '平板' : '手机' });
+      }
       if (nm) return nm;
       return isPadSlot(s) ? '平板' : '手机';
     }
@@ -7315,7 +7406,7 @@
         const res = await api('/api/adb/connect', 'POST', { serial, deviceType });
         if (res.connections) renderConnections(res.connections);
         const name = (res.connection && res.connection.deviceInfo && res.connection.deviceInfo.mobileDeviceName) || serial;
-        showToast(`通用 ADB 设备已连接: ${name}`, '', null, 'success');
+        showToast(`通用 ADB 设备已连接: ${isDemoMode() ? maskDeviceName(name, { slot: res.slot, isPad: deviceType === 'pad' }) : name}`, '', null, 'success');
         return res;
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'ADB', message: err.message });
@@ -7391,6 +7482,7 @@
         box.innerHTML = '<div class="empty">未发现可唤醒的 vivo 设备。请确保手机开启蓝牙/同局域网并打开互联开关，点击上方按钮扫描。</div>';
         return;
       }
+      const demoMode = isDemoMode();
       const esHtml = state.esDevices.map((dev) => {
         const matchedEntry = getAllDeviceEntries().find(
           (c) => c.connectedDeviceId === dev.deviceId || (c.deviceInfo && c.deviceInfo.phoneBleId === dev.deviceId)
@@ -7408,11 +7500,15 @@
           : dev.source === 'es-preconnect'
             ? (dev.isConnected ? '<span class="tag ok">已预连</span>' : '<span class="tag warn">待唤醒</span>')
             : '';
+        const dispName = demoMode ? maskDeviceName(dev.deviceName, { isPad: dev.deviceType === 'pad' }) : dev.deviceName;
+        const dispMeta = demoMode
+          ? '近场发现设备'
+          : `ID: ${escapeHtml(dev.deviceId)}${dev.account ? ` · 账号: ${escapeHtml(dev.account)}` : ''}`;
         return `
           <div class="device-item">
             <div>
-              <div class="device-name">${escapeHtml(dev.deviceName)} <span class="tag">${typeLabel}</span><span class="tag ok">${escapeHtml(srcLabel)}</span>${onlineTag}</div>
-              <div class="device-meta">ID: ${escapeHtml(dev.deviceId)}${dev.account ? ` · 账号: ${escapeHtml(dev.account)}` : ''}</div>
+              <div class="device-name">${escapeHtml(dispName)} <span class="tag">${typeLabel}</span><span class="tag ok">${escapeHtml(srcLabel)}</span>${onlineTag}</div>
+              <div class="device-meta">${dispMeta}</div>
             </div>
             <button class="primary" onclick="connectEs('${escapeHtml(dev.source)}', '${escapeHtml(dev.deviceId)}')" ${isSlotConnecting ? 'disabled' : ''}>${isSlotConnecting ? '建链中...' : isThisConnected ? '重新连接' : '唤醒并连接'}</button>
           </div>
@@ -7432,11 +7528,15 @@
         const pinTag = dev.pinned ? '<span class="tag ok">置顶</span>' : '';
         const addrHint = dev.wirelessSerial || (dev.wlanIp ? `${dev.wlanIp}${dev.wirelessPort ? ':' + dev.wirelessPort : ''}` : '') || dev.usbSerial || '-';
         const timeText = dev.lastConnectedAt ? new Date(dev.lastConnectedAt).toLocaleString() : '-';
+        const dispName = demoMode ? maskDeviceName(dev.name, { isPad: dev.deviceType === 'pad' }) : dev.name;
+        const dispMeta = demoMode
+          ? `上次通道: ${escapeHtml(dev.lastMode || 'adb')} · 上次连接: ${escapeHtml(timeText)}`
+          : `上次通道: ${escapeHtml(dev.lastMode || 'adb')} · 地址/序列号: ${escapeHtml(addrHint)} · 上次连接: ${escapeHtml(timeText)}`;
         return `
           <div class="device-item">
             <div>
-              <div class="device-name">${escapeHtml(dev.name)} ${brandTag}<span class="tag">${typeLabel}</span>${pinTag}${statusTag}</div>
-              <div class="device-meta">上次通道: ${escapeHtml(dev.lastMode || 'adb')} · 地址/序列号: ${escapeHtml(addrHint)} · 上次连接: ${escapeHtml(timeText)}</div>
+              <div class="device-name">${escapeHtml(dispName)} ${demoMode ? '' : brandTag}<span class="tag">${typeLabel}</span>${pinTag}${statusTag}</div>
+              <div class="device-meta">${dispMeta}</div>
             </div>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
               ${linked
@@ -7564,13 +7664,16 @@
       const logoutBtn = document.getElementById('logoutBtn');
       const qrHint = document.getElementById('qrModeTag');
       if (state.account && state.account.loggedIn) {
-        const label = state.account.nickName || state.account.phone || state.account.openId;
-        badge.textContent = `vivo 账号: ${label}`;
+        const demo = isDemoMode();
+        const label = demo ? '已登录（演示模式）' : (state.account.nickName || state.account.phone || state.account.openId);
+        badge.textContent = getMaskedAccountBadgeText();
         badge.className = 'badge connected';
         loginBtn.style.display = 'none';
         logoutBtn.style.display = 'inline-block';
-        if (profileBtn) profileBtn.setAttribute('data-tip', `已登录 (${label}) · 点击退出账号`);
-        if (qrHint) qrHint.textContent = `当前模式: 已登录 (${label})，扫码或近场均可自动携带账号态`;
+        if (profileBtn) profileBtn.setAttribute('data-tip', demo ? '已登录（演示模式） · 点击退出账号' : `已登录 (${label}) · 点击退出账号`);
+        if (qrHint) qrHint.textContent = demo
+          ? '当前模式: 已登录（演示模式），扫码或近场均可自动携带账号态'
+          : `当前模式: 已登录 (${label})，扫码或近场均可自动携带账号态`;
       } else {
         badge.textContent = '游客模式 (可扫码/USB)';
         badge.className = 'badge';
@@ -7595,7 +7698,9 @@
         cancelBtn.style.display = 'inline-block';
         createBtn.textContent = '刷新二维码';
       } else if (st.status === 'scanned') {
-        textEl.textContent = `已扫码: ${st.deviceName || 'vivo 设备'} (${st.ip || ''})，正在建链...`;
+        textEl.textContent = isDemoMode()
+          ? '已扫码: 演示设备，正在建链...'
+          : `已扫码: ${st.deviceName || 'vivo 设备'} (${st.ip || ''})，正在建链...`;
         textEl.style.color = '#86efac';
         cancelBtn.style.display = 'none';
         createBtn.textContent = '生成连接二维码';
@@ -7645,8 +7750,12 @@
       const modal = document.getElementById('logoutConfirmModal');
       const txt = document.getElementById('logoutConfirmAccountText');
       if (txt && state.account && state.account.loggedIn) {
-        const label = state.account.nickName || state.account.phone || state.account.openId || '';
-        txt.textContent = `确认退出当前登录的 vivo 账号「${label}」吗？退出后云端同步、云盘与查找设备登录态将被清除。`;
+        if (isDemoMode()) {
+          txt.textContent = '确认退出当前登录的 vivo 账号吗？退出后云端同步、云盘与查找设备登录态将被清除。';
+        } else {
+          const label = state.account.nickName || state.account.phone || state.account.openId || '';
+          txt.textContent = `确认退出当前登录的 vivo 账号「${label}」吗？退出后云端同步、云盘与查找设备登录态将被清除。`;
+        }
       }
       openModalEl(modal);
     }
@@ -7914,14 +8023,18 @@
       const entries = getAllDeviceEntries();
       const visible = getVisibleDeviceSlots();
 
+      const demoMode = isDemoMode();
       // 侧边栏动态设备列表（均支持拖拽文件发送，新增条目与连接成功带过渡动效）
       const navList = document.getElementById('navDeviceList');
       if (navList) {
         const listSig = visible.map((d) => {
           const nearOn = d.status === 'connected';
           const cPeer = !nearOn ? getCloudPeerForSlot(d.slot) : null;
-          const name = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (cPeer && cPeer.deviceName) || (d.slot === 'phone' ? '手机' : d.slot === 'pad' ? '平板' : d.slot);
-          return `${d.slot}|${isPadSlot(d.slot) ? '1' : '0'}|${d.status || ''}|${cPeer ? 'cloud' : ''}|${name}`;
+          const rawNm = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (cPeer && cPeer.deviceName) || '';
+          const name = demoMode
+            ? maskDeviceName(rawNm, { slot: d.slot, isPad: isPadSlot(d.slot), disconnectedFallback: d.slot === 'phone' ? '手机' : d.slot === 'pad' ? '平板' : d.slot })
+            : (rawNm || (d.slot === 'phone' ? '手机' : d.slot === 'pad' ? '平板' : d.slot));
+          return `${demoMode ? '1' : '0'}|${d.slot}|${isPadSlot(d.slot) ? '1' : '0'}|${d.status || ''}|${cPeer ? 'cloud' : ''}|${name}`;
         }).join('\n');
         if (listSig !== prevSidebarListSig || !sidebarSlotsInitialized) {
           prevSidebarListSig = listSig;
@@ -7932,7 +8045,10 @@
             const on = nearOn || Boolean(cPeer);
             const busy = d.status === 'connecting';
             const dotCls = 'nav-dot' + (on ? ' on' : busy ? ' busy' : '');
-            const name = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (cPeer && cPeer.deviceName) || (d.slot === 'phone' ? '手机' : d.slot === 'pad' ? '平板' : d.slot);
+            const rawNm = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (cPeer && cPeer.deviceName) || '';
+            const name = demoMode
+              ? maskDeviceName(rawNm, { slot: d.slot, isPad: isPadSlot(d.slot), disconnectedFallback: d.slot === 'phone' ? '手机' : d.slot === 'pad' ? '平板' : d.slot })
+              : (rawNm || (d.slot === 'phone' ? '手机' : d.slot === 'pad' ? '平板' : d.slot));
             const isNewSlot = sidebarSlotsInitialized && !prevSidebarSlots.has(d.slot);
             const justConnected = on && prevSidebarStatuses.get(d.slot) !== 'connected';
             const animCls = `${isNewSlot ? ' nav-enter' : ''}${justConnected ? ' nav-just-connected' : ''}`;
@@ -7955,7 +8071,9 @@
         const fallback = isPadSlot(d.slot) ? '平板' : '手机';
         const cPeer = d.status !== 'connected' ? getCloudPeerForSlot(d.slot) : null;
         const nm = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || (cPeer && cPeer.deviceName) || '';
-        const short = nm ? nm.slice(0, 10) : `${fallback}${d.slot.includes('-') ? ' ' + d.slot.split('-')[1] : ''}`;
+        const short = demoMode
+          ? (nm ? maskDeviceName(nm, { slot: d.slot, isPad: isPadSlot(d.slot) }) : `${fallback}${d.slot.includes('-') ? ' ' + d.slot.split('-')[1] : ''}`)
+          : (nm ? nm.slice(0, 10) : `${fallback}${d.slot.includes('-') ? ' ' + d.slot.split('-')[1] : ''}`);
         return `<button class="${d.slot === activeSlot ? 'active' : ''}" data-slot-tab="${escapeHtml(d.slot)}" onclick="switchActiveSlot('${escapeHtml(d.slot)}')">${escapeHtml(short)}</button>`;
       }).join('');
       const heroSeg = document.getElementById('heroSlotSeg');
@@ -8209,6 +8327,7 @@
         renderNoteRelayBanner(JSON.parse(ev.data));
       });
       es.addEventListener('note-sync-complete', (ev) => {
+        if (isDemoMode()) return;
         const d = JSON.parse(ev.data);
         appendLog({ time: new Date().toISOString(), level: 'info', tag: 'NOTES', message: `收到设备笔记变更通知 (${d.slot || ''})` });
         if (currentPage === 'notes' || state.notes.loaded) {
@@ -8216,6 +8335,7 @@
         }
       });
       es.addEventListener('notes-updated', () => {
+        if (isDemoMode()) return;
         if (currentPage === 'notes' || state.notes.loaded) {
           syncNotes(true).catch(() => {});
         }
@@ -8324,7 +8444,9 @@
             const pcState = pcSlots[slot] || {};
             const pcRun = Boolean(pcState.running);
             const pcStarting = Boolean(pcState.starting);
-            const title = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机');
+            const title = isDemoMode()
+          ? maskDeviceName((d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || '', { slot, isPad: pad, disconnectedFallback: pad ? '平板' : '手机' })
+          : ((d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机'));
             const badgeText = ok ? title : (adbMatch ? `${title} (仅ADB在线)` : `${pad ? '平板' : '手机'} (未连接)`);
             const brandLabel = (d.deviceInfo && d.deviceInfo.brandLabel) || '';
             const genericTag = adbOnly ? `<span class="tag" style="margin-left:4px;">${escapeHtml(brandLabel ? `${brandLabel} · 通用ADB` : '通用ADB')}</span>` : '';
@@ -8429,7 +8551,7 @@
         seen.add(s);
         nodes.push({
           slot: s,
-          label: s === 'pc' ? '本机电脑' : (item.deviceName || slotName(s)),
+          label: s === 'pc' ? '本机电脑' : (isDemoMode() ? slotName(s) : (item.deviceName || slotName(s))),
           isPc: s === 'pc',
         });
       }
@@ -8439,7 +8561,7 @@
       for (const s of activeSlots) {
         if (!seen.has(s)) {
           const conn = state.connections && state.connections[s];
-          const name = (conn && conn.deviceInfo && conn.deviceInfo.mobileDeviceName) || slotName(s);
+          const name = isDemoMode() ? slotName(s) : ((conn && conn.deviceInfo && conn.deviceInfo.mobileDeviceName) || slotName(s));
           nodes.push({ slot: s, label: name, isPc: false });
         }
       }
@@ -10974,9 +11096,14 @@
         toggleBtn.textContent = '连接云端网关';
       }
 
-      const loginTxt = cloud.loggedIn ? `账号已登录 (${escapeHtml(cloud.openId || '')})` : '未登录 vivo 账号';
+      const demoMode = isDemoMode();
+      const loginTxt = cloud.loggedIn
+        ? (demoMode ? '账号已登录' : `账号已登录 (${escapeHtml(cloud.openId || '')})`)
+        : '未登录 vivo 账号';
       const errTxt = cloud.lastError ? ` · 最近错误: ${escapeHtml(cloud.lastError)}` : '';
-      statusHint.innerHTML = `${loginTxt} · 本机云端 ID: <code>${escapeHtml(cloud.pcDeviceId || '-')}</code>${cloud.wsConnected ? ` · 心跳 ${Number(cloud.pingCount) || 0}` : ''}${errTxt}`;
+      statusHint.innerHTML = demoMode
+        ? `${loginTxt}${cloud.wsConnected ? ` · 心跳 ${Number(cloud.pingCount) || 0}` : ''}${errTxt}`
+        : `${loginTxt} · 本机云端 ID: <code>${escapeHtml(cloud.pcDeviceId || '-')}</code>${cloud.wsConnected ? ` · 心跳 ${Number(cloud.pingCount) || 0}` : ''}${errTxt}`;
 
       if (trafficRow) {
         const tf = cloud.traffic;
@@ -11019,11 +11146,15 @@
               ? '<span class="tag warn">连接中…</span>'
               : '<span class="tag">待唤醒</span>';
         const safeName = escapeHtml(dev.deviceName || dev.cloudDeviceId);
+        const dispName = escapeHtml(demoMode ? maskDeviceName(dev.deviceName || dev.cloudDeviceId, { isPad: dev.deviceType === 'pad' }) : (dev.deviceName || dev.cloudDeviceId));
+        const metaRow = demoMode
+          ? ''
+          : `<div class="device-meta">cloudDeviceId: ${cid}${dev.mobileDeviceId ? ` · deviceId: ${escapeHtml(dev.mobileDeviceId)}` : ''}</div>`;
         return `
           <div class="device-item">
             <div>
-              <div class="device-name">${safeName} <span class="tag">${typeLabel}</span>${stTag}</div>
-              <div class="device-meta">cloudDeviceId: ${cid}${dev.mobileDeviceId ? ` · deviceId: ${escapeHtml(dev.mobileDeviceId)}` : ''}</div>
+              <div class="device-name">${dispName} <span class="tag">${typeLabel}</span>${stTag}</div>
+              ${metaRow}
             </div>
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
               ${dev.connected
@@ -11073,7 +11204,7 @@
         state.cloud = res.cloud;
         renderCloudCard();
         renderHero();
-        showToast(`跨网连接成功: ${(res.peer && res.peer.deviceName) || cloudDeviceId}`, '', null, 'success');
+        showToast(`跨网连接成功: ${isDemoMode() ? maskDeviceName(deviceName || cloudDeviceId, { isPad: deviceType === 'pad' }) : ((res.peer && res.peer.deviceName) || cloudDeviceId)}`, '', null, 'success');
       } catch (err) {
         showToast(`跨网连接失败: ${err.message}`);
       }
@@ -11225,13 +11356,16 @@
 
       const nameEl = document.getElementById('heroName');
       if (nameEl) {
-        nameEl.textContent = ok
+        const rawHeroName = ok
           ? (d.mobileDeviceName || conn.ip || `已连接${label}`)
           : cloudPeer
             ? (cloudPeer.deviceName || d.mobileDeviceName || `云端 vivo ${label}`)
-            : conn.status === 'connecting'
-              ? `正在连接${label}…`
-              : `${label}未连接`;
+            : '';
+        nameEl.textContent = ok || cloudPeer
+          ? (isDemoMode() ? maskDeviceName(rawHeroName, { slot, isPad }) : rawHeroName)
+          : conn.status === 'connecting'
+            ? `正在连接${label}…`
+            : `${label}未连接`;
       }
 
       const connBadge = document.getElementById('connBadge');
@@ -11261,9 +11395,11 @@
           `).join('');
         }
       } else if (ok && protoBadge && driveSuffix) {
-        const baseProto = adbOnly
-          ? `ADB · 通用安卓 · ${conn.serial || '-'}`
-          : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`;
+        const baseProto = isDemoMode()
+          ? (adbOnly ? 'ADB · 通用安卓' : `${(conn.mode || '').toUpperCase() || 'LAN'} · 已连接`)
+          : (adbOnly
+            ? `ADB · 通用安卓 · ${conn.serial || '-'}`
+            : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`);
         protoBadge.style.display = 'inline-flex';
         protoBadge.textContent = `${baseProto}${driveSuffix}`;
       }
@@ -11367,14 +11503,19 @@
       const sub = document.getElementById('profileSub');
       const av = document.getElementById('avatarLetter');
       if (state.account && state.account.loggedIn) {
-        const nick = state.account.nickName || state.account.phone || state.account.openId || 'V';
-        if (sub) sub.textContent = nick;
-        if (av) {
-          const initial = escapeHtml(String(nick).slice(0, 1).toUpperCase() || 'V');
-          if (state.account.avatar) {
-            av.innerHTML = `<img src="${escapeHtml(state.account.avatar)}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" onerror="this.parentNode.textContent='${initial}'" />`;
-          } else {
-            av.textContent = String(nick).slice(0, 1).toUpperCase();
+        if (isDemoMode()) {
+          if (sub) sub.textContent = getMaskedProfileSub();
+          if (av) av.textContent = 'V';
+        } else {
+          const nick = state.account.nickName || state.account.phone || state.account.openId || 'V';
+          if (sub) sub.textContent = nick;
+          if (av) {
+            const initial = escapeHtml(String(nick).slice(0, 1).toUpperCase() || 'V');
+            if (state.account.avatar) {
+              av.innerHTML = `<img src="${escapeHtml(state.account.avatar)}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" onerror="this.parentNode.textContent='${initial}'" />`;
+            } else {
+              av.textContent = String(nick).slice(0, 1).toUpperCase();
+            }
           }
         }
       } else {
@@ -11546,7 +11687,7 @@
         if (res.connections) renderConnections(res.connections);
         if (Array.isArray(res.savedDevices)) renderSavedDevices(res.savedDevices);
         const name = (res.connection && res.connection.deviceInfo && res.connection.deviceInfo.mobileDeviceName) || res.slot;
-        showToast(`已连接「${name}」(${formatSavedStrategyLabel(res.strategy)})`, '', null, 'success');
+        showToast(`已连接「${isDemoMode() ? slotName(res.slot) : name}」(${formatSavedStrategyLabel(res.strategy)})`, '', null, 'success');
         if (openMirror && res.slot) {
           await startMirror(res.slot, true);
         }
@@ -11604,10 +11745,15 @@
       const loginPrompt = document.getElementById('docsLoginPrompt');
       const tableWrap = document.getElementById('docsTableWrap');
       const uploadBtn = document.getElementById('btnDocsUpload');
-      const loggedIn = Boolean(state.account && state.account.loggedIn);
+      const demo = isDemoMode();
+      const loggedIn = demo || Boolean(state.account && state.account.loggedIn);
       if (loginPrompt) loginPrompt.style.display = loggedIn ? 'none' : '';
       if (tableWrap) tableWrap.style.display = loggedIn ? '' : 'none';
       if (uploadBtn) uploadBtn.disabled = !loggedIn;
+      const sumHint = document.getElementById('docsSummaryHint');
+      if (sumHint && demo && state.docs && state.docs.counts) {
+        sumHint.textContent = `演示模式 · 模拟云端文档 · 共 ${state.docs.counts.all || 0} 份`;
+      }
       if (!loggedIn) return;
 
       const docsState = state.docs || { documents: [], counts: {}, filter: 'all' };
@@ -11677,6 +11823,12 @@
     }
 
     async function syncDocs(showFeedback = false) {
+      if (isDemoMode()) {
+        if (!state.docs.loaded || !_demoRealAppBackup) enterDemoAppMocks();
+        renderDocsList();
+        if (showFeedback) showToast('演示模式：已加载模拟文档', '', null, 'success');
+        return;
+      }
       if (!state.account || !state.account.loggedIn) {
         renderDocsList();
         return;
@@ -11704,6 +11856,10 @@
     }
 
     function triggerDocUpload() {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟文档不支持真实云端传输', '', null, 'warn');
+        return;
+      }
       if (!state.account || !state.account.loggedIn) {
         showToast('请先登录 vivo 账号', '', null, 'warn');
         return;
@@ -11749,6 +11905,10 @@
     }
 
     function downloadCloudDoc(guid) {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟文档不支持真实云端传输', '', null, 'warn');
+        return;
+      }
       if (!guid) return;
       const url = `/api/docs/download?guid=${encodeURIComponent(guid)}&disposition=attachment`;
       const a = document.createElement('a');
@@ -11771,6 +11931,21 @@
     async function openCloudDoc(guid) {
       const doc = (state.docs.documents || []).find((d) => d.guid === guid);
       if (!doc) return;
+      if (isDemoMode() || doc._demoPreviewHtml || doc._demoPreviewText) {
+        const modal = document.getElementById('docPreviewModal');
+        const title = document.getElementById('docPreviewTitle');
+        const body = document.getElementById('docPreviewBody');
+        const dlBtn = document.getElementById('docPreviewDownloadBtn');
+        if (title) title.textContent = doc.fileName || doc.name;
+        if (dlBtn) dlBtn.onclick = () => showToast('演示模式：模拟文档不支持真实云端传输', '', null, 'warn');
+        if (body) {
+          body.innerHTML = doc._demoPreviewHtml
+            ? doc._demoPreviewHtml
+            : `<pre style="margin:0;padding:18px;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.65;color:var(--md-on-surface);">${escapeHtml(doc._demoPreviewText || '（演示文档预览内容）')}</pre>`;
+        }
+        openModalEl(modal);
+        return;
+      }
       if (doc.docType === 'pdf') {
         const modal = document.getElementById('docPreviewModal');
         const title = document.getElementById('docPreviewTitle');
@@ -11815,6 +11990,14 @@
       if (!doc) return;
       const next = prompt('请输入新的文档名称', doc.fileName || doc.name);
       if (next === null || !next.trim()) return;
+      if (isDemoMode()) {
+        doc.fileName = next.trim();
+        doc.name = next.trim();
+        doc.sortTime = Date.now();
+        renderDocsList();
+        showToast('演示模式：文档已重命名', '', null, 'success');
+        return;
+      }
       try {
         const res = await api('/api/docs/rename', 'POST', { guid, name: next.trim() });
         if (Array.isArray(res.documents)) state.docs.documents = res.documents;
@@ -11830,6 +12013,13 @@
       const doc = (state.docs.documents || []).find((d) => d.guid === guid);
       if (!doc) return;
       if (!confirm(`确认从云端删除文档「${doc.fileName || doc.name}」吗？`)) return;
+      if (isDemoMode()) {
+        state.docs.documents = (state.docs.documents || []).filter((d) => d.guid !== guid);
+        state.docs.counts = computeDemoDocCounts(state.docs.documents);
+        renderDocsList();
+        showToast('演示模式：文档已删除', '', null, 'success');
+        return;
+      }
       try {
         const res = await api('/api/docs/delete', 'POST', { guid });
         if (Array.isArray(res.documents)) state.docs.documents = res.documents;
@@ -11841,9 +12031,620 @@
       }
     }
 
+    /* ===== 全局演示模式模拟数据与状态切换 ===== */
+    var _demoRealAppBackup = null;
+    var _demoAudioWavUrl = '';
+
+    function createDemoAlbumSvgDataUrl(title, subtitle, c1, c2, c3 = '#ffffff', isVideo = false) {
+      const safeTitle = String(title || '').replace(/[<>&'"]/g, '');
+      const safeSub = String(subtitle || '').replace(/[<>&'"]/g, '');
+      const badge = isVideo
+        ? `<g transform="translate(300 185)"><circle r="34" fill="rgba(15,23,42,0.58)" stroke="rgba(255,255,255,0.8)" stroke-width="3"/><polygon points="-10,-15 18,0 -10,15" fill="#fff"/></g>`
+        : '';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400">
+        <defs>
+          <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="${c1}"/>
+            <stop offset="100%" stop-color="${c2}"/>
+          </linearGradient>
+        </defs>
+        <rect width="600" height="400" fill="url(#g)"/>
+        <circle cx="470" cy="110" r="88" fill="${c3}" fill-opacity="0.18"/>
+        <path d="M0 315 Q160 220 320 295 T600 260 L600 400 L0 400 Z" fill="rgba(15,23,42,0.22)"/>
+        <path d="M0 345 Q210 275 400 340 T600 320 L600 400 L0 400 Z" fill="rgba(15,23,42,0.34)"/>
+        ${badge}
+        <text x="34" y="346" fill="#fff" font-size="24" font-weight="700" font-family="Microsoft YaHei,Segoe UI,sans-serif">${safeTitle}</text>
+        <text x="34" y="374" fill="rgba(255,255,255,0.84)" font-size="14" font-family="Microsoft YaHei,Segoe UI,sans-serif">${safeSub}</text>
+      </svg>`;
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    }
+
+    function createDemoAudioWavDataUrl() {
+      if (_demoAudioWavUrl) return _demoAudioWavUrl;
+      const sampleRate = 8000;
+      const durationSec = 2.0;
+      const numSamples = Math.floor(sampleRate * durationSec);
+      const dataSize = numSamples * 2;
+      const buffer = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buffer);
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, dataSize, true);
+      for (let i = 0; i < numSamples; i += 1) {
+        const t = i / sampleRate;
+        const env = Math.sin(Math.PI * Math.min(1, t / durationSec)) * 0.25;
+        const f = t < 0.7 ? 523.25 : t < 1.3 ? 659.25 : 783.99;
+        const s = Math.sin(2 * Math.PI * f * t) * env;
+        view.setInt16(44 + i * 2, Math.max(-32767, Math.min(32767, Math.round(s * 32767))), true);
+      }
+      const bytes = new Uint8Array(buffer);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+      _demoAudioWavUrl = `data:audio/wav;base64,${btoa(bin)}`;
+      return _demoAudioWavUrl;
+    }
+
+    function computeDemoDocCounts(docs) {
+      const counts = { all: 0, pdf: 0, word: 0, excel: 0, ppt: 0, txt: 0 };
+      for (const d of (docs || [])) {
+        counts.all += 1;
+        if (counts[d.docType] !== undefined) counts[d.docType] += 1;
+      }
+      return counts;
+    }
+
+    function buildDemoNotesDataset() {
+      const now = Date.now();
+      const books = [
+        { guid: 'demo-nb-work', name: '工作项目', nameNew: '工作项目', count: 2 },
+        { guid: 'demo-nb-study', name: '学习笔记', nameNew: '学习笔记', count: 2 },
+        { guid: 'demo-nb-life', name: '生活灵感', nameNew: '生活灵感', count: 1 },
+      ];
+      const notes = [
+        {
+          guid: 'demo-note-1',
+          noteBookGuid: 'demo-nb-work',
+          title: '跨端办公套件演示清单',
+          titleText: '跨端办公套件演示清单',
+          previewText: '展示首页概览、笔记连续互通、云端文档、相册分类浏览、日历多视图与录音转写...',
+          isPinned: true,
+          stickTop: 1,
+          stickTopTime: now,
+          type: 0,
+          encryptType: 0,
+          isLocked: false,
+          isHandwrite: false,
+          createTime: now - 3600000 * 12,
+          updateTime: now - 600000,
+          contentUpdateTime: now - 600000,
+          content: `<h2>跨端办公套件演示清单</h2><p>用于快速展示 <b>vivo 轻连</b> 的核心协同能力：</p><ul><li>首页：设备状态、存储与快捷功能卡片</li><li>原子笔记：富文本 / Markdown 双模式编辑</li><li>云端文档：分类筛选、在线预览与整理</li><li>设备相册：两级相册卡片与缩略图预览</li><li>日历：年 / 月 / 周 / 列表四视图与农历节日</li><li>录音机：设备与云端双来源回放与 AI 纪要</li></ul><blockquote>提示：演示模式下所有账户、设备标识、云端 ID 与真实耳机 MAC 均已隐藏。</blockquote>`,
+        },
+        {
+          guid: 'demo-note-2',
+          noteBookGuid: 'demo-nb-work',
+          title: 'Q4 产品迭代评审纪要',
+          titleText: 'Q4 产品迭代评审纪要',
+          previewText: '重点优化文件拖拽体验、双设备切换动效与弱网重连提示...',
+          isPinned: false,
+          stickTop: 0,
+          type: 0,
+          encryptType: 0,
+          isLocked: false,
+          isHandwrite: false,
+          createTime: now - 86400000 * 2,
+          updateTime: now - 86400000,
+          contentUpdateTime: now - 86400000,
+          content: `<h3>Q4 产品迭代评审纪要</h3><p>参会：设计、客户端、测试团队</p><table border="1" style="border-collapse:collapse;width:100%;"><tr><th>模块</th><th>优先级</th><th>说明</th></tr><tr><td>跨端文件</td><td>P0</td><td>优化大文件进度提示</td></tr><tr><td>主题壁纸</td><td>P1</td><td>自动取色与暗色对比度微调</td></tr><tr><td>蓝牙耳机</td><td>P1</td><td>降噪档位与 EQ 卡片精简</td></tr></table><p>下一步：下周三完成回归验证。</p>`,
+        },
+        {
+          guid: 'demo-note-3',
+          noteBookGuid: 'demo-nb-study',
+          title: 'Material You 配色与圆角规范',
+          titleText: 'Material You 配色与圆角规范',
+          previewText: '使用 tonal surface 层次替代重边框，卡片圆角统一 20px-28px...',
+          isPinned: false,
+          stickTop: 0,
+          type: 0,
+          encryptType: 0,
+          isLocked: false,
+          isHandwrite: false,
+          createTime: now - 86400000 * 5,
+          updateTime: now - 86400000 * 3,
+          contentUpdateTime: now - 86400000 * 3,
+          content: `<h3>Material You 配色与圆角规范</h3><p>核心设计原则：</p><p>• 容器层级：surface → surface-container → surface-high</p><p>• 强调色：主色与容器色自动派生，确保文本对比度</p><pre><code>--radius-card: 24px;\n--radius-pill: 999px;</code></pre>`,
+        },
+        {
+          guid: 'demo-note-4',
+          noteBookGuid: 'demo-nb-study',
+          title: '每周英语阅读摘录',
+          titleText: '每周英语阅读摘录',
+          previewText: 'Clarity precedes mastery. Design tools that disappear into the workflow...',
+          isPinned: false,
+          stickTop: 0,
+          type: 0,
+          encryptType: 0,
+          isLocked: false,
+          isHandwrite: false,
+          createTime: now - 86400000 * 7,
+          updateTime: now - 86400000 * 4,
+          contentUpdateTime: now - 86400000 * 4,
+          content: `<h3>每周英语阅读摘录</h3><blockquote>"Good software feels like a quiet, capable room where everything is within reach."</blockquote><p>关键词汇：seamless（无缝的）、latency（延迟）、cohesive（统一的）。</p>`,
+        },
+        {
+          guid: 'demo-note-5',
+          noteBookGuid: 'demo-nb-life',
+          title: '周末短途摄影路线',
+          titleText: '周末短途摄影路线',
+          previewText: '清晨湖畔日出 → 老街咖啡馆 → 山顶观景台日落延时...',
+          isPinned: false,
+          stickTop: 0,
+          type: 0,
+          encryptType: 0,
+          isLocked: false,
+          isHandwrite: false,
+          createTime: now - 86400000 * 10,
+          updateTime: now - 86400000 * 6,
+          contentUpdateTime: now - 86400000 * 6,
+          content: `<h3>周末短途摄影路线</h3><p>1. 06:30 湖畔栈道（拍摄蓝调与倒影）</p><p>2. 10:00 老街手冲咖啡馆（休整与整理照片）</p><p>3. 16:40 山顶观景台（日落逆光与延时摄影）</p><p>记得带好备用电池与便携三脚架。</p>`,
+        },
+      ];
+      return { books, notes };
+    }
+
+    function buildDemoDocsDataset() {
+      const now = Date.now();
+      const documents = [
+        {
+          guid: 'demo-doc-1',
+          fileName: '2026 年度产品规划白皮书.pdf',
+          name: '2026 年度产品规划白皮书.pdf',
+          docType: 'pdf',
+          displayExt: 'PDF',
+          documentSize: 4823449,
+          sortTime: now - 3600000 * 4,
+          _demoPreviewHtml: `<div style="padding:24px;line-height:1.75;"><h3>2026 年度产品规划白皮书（演示预览）</h3><p>本文件为演示模式内置模拟 PDF 预览，用于展示文档列表筛选、排序及弹窗浏览体验。</p><ul><li>第一章：跨端互联愿景与核心体验指标</li><li>第二章：多设备并发架构与局域网直传</li><li>第三章：无障碍与隐私演示模式设计</li></ul></div>`,
+        },
+        {
+          guid: 'demo-doc-2',
+          fileName: '视觉设计系统规范 v3.2.pdf',
+          name: '视觉设计系统规范 v3.2.pdf',
+          docType: 'pdf',
+          displayExt: 'PDF',
+          documentSize: 7340032,
+          sortTime: now - 86400000 * 2,
+          _demoPreviewHtml: `<div style="padding:24px;line-height:1.75;"><h3>视觉设计系统规范 v3.2（演示预览）</h3><p>涵盖色彩 Token、圆角层级、字号梯队、聚焦环与动效曲线规范。</p></div>`,
+        },
+        {
+          guid: 'demo-doc-3',
+          fileName: '项目需求评审会议记录.docx',
+          name: '项目需求评审会议记录.docx',
+          docType: 'word',
+          displayExt: 'DOCX',
+          documentSize: 524288,
+          sortTime: now - 86400000,
+          _demoPreviewHtml: `<div style="padding:24px;line-height:1.75;"><h3>项目需求评审会议记录（演示预览）</h3><p>会议结论：确认新版演示模式开关位于「设置 → 关于与更新」，覆盖笔记、文档、相册、日历、录音五大模块。</p></div>`,
+        },
+        {
+          guid: 'demo-doc-4',
+          fileName: '跨平台互联测试报告.docx',
+          name: '跨平台互联测试报告.docx',
+          docType: 'word',
+          displayExt: 'DOCX',
+          documentSize: 1245184,
+          sortTime: now - 86400000 * 4,
+          _demoPreviewHtml: `<div style="padding:24px;line-height:1.75;"><h3>跨平台互联测试报告（演示预览）</h3><p>各项协议与回归测试全部通过，文件传输、投屏与耳机演示逻辑稳定。</p></div>`,
+        },
+        {
+          guid: 'demo-doc-5',
+          fileName: '季度预算与资源排期.xlsx',
+          name: '季度预算与资源排期.xlsx',
+          docType: 'excel',
+          displayExt: 'XLSX',
+          documentSize: 891289,
+          sortTime: now - 86400000 * 3,
+          _demoPreviewHtml: `<div style="padding:24px;line-height:1.75;"><h3>季度预算与资源排期（演示预览）</h3><p>表格示例：Q1 研发 45% · Q2 测试 20% · Q3 体验优化 20% · Q4 发布运维 15%。</p></div>`,
+        },
+        {
+          guid: 'demo-doc-6',
+          fileName: 'vivo 轻连方案分享.pptx',
+          name: 'vivo 轻连方案分享.pptx',
+          docType: 'ppt',
+          displayExt: 'PPTX',
+          documentSize: 9437184,
+          sortTime: now - 86400000 * 5,
+          _demoPreviewHtml: `<div style="padding:24px;line-height:1.75;"><h3>vivo 轻连方案分享（演示预览）</h3><p>共 18 页演示文稿，涵盖协议逆向思路、轻量客户端架构与 Material You UI 实践。</p></div>`,
+        },
+        {
+          guid: 'demo-doc-7',
+          fileName: '快捷操作与排查备忘.txt',
+          name: '快捷操作与排查备忘.txt',
+          docType: 'txt',
+          displayExt: 'TXT',
+          documentSize: 18432,
+          sortTime: now - 86400000 * 7,
+          _demoPreviewText: '1. 按 Ctrl+K 可打开全局快捷搜索\n2. 在设置中可切换深浅主题与自定义壁纸\n3. 开启演示模式后不会向屏幕渲染真实账号信息、设备 ID 与非演示耳机 MAC\n4. 笔记、文档、相册、日历与录音均使用内置模拟数据展示',
+        },
+      ];
+      return { documents, counts: computeDemoDocCounts(documents) };
+    }
+
+    function buildDemoAlbumDataset() {
+      const now = Date.now();
+      const defs = [
+        { name: 'IMG_20261225_071520.jpg', bucket: 'Camera', type: 'image', w: 4096, h: 2730, size: 4210000, ago: 3600000 * 2, t: '晨曦湖畔', sub: '相机 · 演示照片', c1: '#2563eb', c2: '#7c3aed', c3: '#fde68a' },
+        { name: 'IMG_20261224_173210.jpg', bucket: 'Camera', type: 'image', w: 4096, h: 2730, size: 3890000, ago: 86400000, t: '晚霞山脊', sub: '相机 · 演示照片', c1: '#ea580c', c2: '#db2777', c3: '#fef08a' },
+        { name: 'IMG_20261222_142008.jpg', bucket: 'Camera', type: 'image', w: 4096, h: 3072, size: 3560000, ago: 86400000 * 2, t: '林间光影', sub: '相机 · 演示照片', c1: '#059669', c2: '#0f766e', c3: '#bbf7d0' },
+        { name: 'IMG_20261220_093514.jpg', bucket: 'Camera', type: 'image', w: 3072, h: 4096, size: 3120000, ago: 86400000 * 4, t: '海风栈道', sub: '相机 · 演示照片', c1: '#0284c7', c2: '#1e3a8a', c3: '#bae6fd' },
+        { name: 'IMG_20261218_201105.jpg', bucket: 'Camera', type: 'image', w: 4096, h: 2730, size: 4680000, ago: 86400000 * 6, t: '城市夜景', sub: '相机 · 演示照片', c1: '#312e81', c2: '#0f172a', c3: '#60a5fa' },
+        { name: 'Screenshot_20261225_091000.png', bucket: 'Screenshots', type: 'image', w: 1260, h: 2800, size: 920000, ago: 3600000 * 5, t: '桌面布局截屏', sub: '截屏 · 演示图片', c1: '#4f46e5', c2: '#06b6d4', c3: '#e0e7ff' },
+        { name: 'Screenshot_20261223_164512.png', bucket: 'Screenshots', type: 'image', w: 1260, h: 2800, size: 840000, ago: 86400000 * 3, t: '配色参考截屏', sub: '截屏 · 演示图片', c1: '#9333ea', c2: '#ec4899', c3: '#fae8ff' },
+        { name: 'Screenshot_20261221_110327.png', bucket: 'Screenshots', type: 'image', w: 1260, h: 2800, size: 780000, ago: 86400000 * 5, t: '行程路线截屏', sub: '截屏 · 演示图片', c1: '#0d9488', c2: '#2563eb', c3: '#ccfbf1' },
+        { name: 'ScreenRecord_20261224.mp4', bucket: 'ScreenRecorder', type: 'video', w: 1080, h: 2400, size: 28400000, duration: 42000, ago: 86400000 + 7200000, t: '界面交互录屏', sub: '录屏 · 00:42 · 演示视频', c1: '#1d4ed8', c2: '#0f172a', c3: '#93c5fd' },
+        { name: 'VID_20261219_174500.mp4', bucket: 'Camera', type: 'video', w: 3840, h: 2160, size: 64200000, duration: 86000, ago: 86400000 * 7, t: '海岸延时摄影', sub: '视频 · 01:26 · 演示视频', c1: '#b45309', c2: '#7c2d12', c3: '#fcd34d' },
+      ];
+      return defs.map((d) => {
+        const p = `/demo/DCIM/${d.bucket}/${d.name}`;
+        const thumb = createDemoAlbumSvgDataUrl(d.t, d.sub, d.c1, d.c2, d.c3, d.type === 'video');
+        return {
+          fileName: d.name,
+          name: d.name,
+          savePath: p,
+          path: p,
+          mediaType: d.type,
+          bucketName: d.bucket,
+          date: now - d.ago,
+          fileSize: d.size,
+          size: d.size,
+          width: d.w,
+          height: d.h,
+          duration: d.duration || 0,
+          _demoThumbUrl: thumb,
+        };
+      });
+    }
+
+    function buildDemoCalendarDataset() {
+      const now = new Date();
+      const mkTime = (dayOffset, h, m = 0) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, h, m, 0, 0).getTime();
+      const calendars = [
+        { guid: 'demo-cal-work', calendarId: 'demo-cal-work', id: 'demo-cal-work', displayName: '工作', accountName: 'demo_work', colorHex: '#3F92FF', friendlyName: '工作' },
+        { guid: 'demo-cal-life', calendarId: 'demo-cal-life', id: 'demo-cal-life', displayName: '个人', accountName: 'local account', colorHex: '#5BCC77', friendlyName: '个人' },
+        { guid: 'demo-cal-study', calendarId: 'demo-cal-study', id: 'demo-cal-study', displayName: '学习与成长', accountName: 'demo_study', colorHex: '#7979D9', friendlyName: '学习与成长' },
+        { guid: 'demo-cal-rem', calendarId: 'demo-cal-rem', id: 'demo-cal-rem', displayName: '重要提醒', accountName: 'demo_rem', colorHex: '#FF9D58', friendlyName: '重要提醒' },
+      ];
+      const rawEvents = [
+        { guid: 'demo-ev-1', cal: 'demo-cal-work', title: '产品演示与体验评审', start: mkTime(0, 10, 0), end: mkTime(0, 11, 30), loc: 'A3 会议室', desc: '演示跨端互联与隐私保护模式' },
+        { guid: 'demo-ev-2', cal: 'demo-cal-life', title: '午间咖啡与散步', start: mkTime(0, 12, 30), end: mkTime(0, 13, 15), loc: '园区中庭', desc: '' },
+        { guid: 'demo-ev-3', cal: 'demo-cal-study', title: '阅读与笔记整理', start: mkTime(0, 20, 0), end: mkTime(0, 21, 0), loc: '书房', desc: '整理本周原子笔记重点' },
+        { guid: 'demo-ev-4', cal: 'demo-cal-work', title: '跨端同步周例会', start: mkTime(1, 14, 0), end: mkTime(1, 15, 0), loc: '线上会议', desc: '每周围绕稳定性与体验复盘', rule: 'FREQ=WEEKLY' },
+        { guid: 'demo-ev-5', cal: 'demo-cal-rem', title: '版本发布检查日', start: mkTime(2, 0, 0), end: mkTime(2, 23, 59), allDay: true, loc: '', desc: '确认打包校验和与更新日志' },
+        { guid: 'demo-ev-6', cal: 'demo-cal-life', title: '周末户外摄影', start: mkTime(3, 7, 0), end: mkTime(3, 11, 0), loc: '湖畔公园', desc: '携带广角与长焦镜头' },
+        { guid: 'demo-ev-7', cal: 'demo-cal-work', title: '设计走查与细节打磨', start: mkTime(-1, 15, 30), end: mkTime(-1, 16, 30), loc: '设计工位', desc: '优化侧边栏焦点环与过渡动效' },
+        { guid: 'demo-ev-8', cal: 'demo-cal-study', title: '前端动画性能优化笔记', start: mkTime(-3, 19, 30), end: mkTime(-3, 21, 0), loc: '书房', desc: '整理 CSS transform 与合成层技巧' },
+        { guid: 'demo-ev-9', cal: 'demo-cal-rem', title: '月度备份提醒', start: mkTime(5, 9, 0), end: mkTime(5, 9, 30), loc: '', desc: '备份本地重要文档与笔记导出' },
+      ];
+      const calMap = new Map(calendars.map((c) => [c.guid, c]));
+      const events = rawEvents.map((e) => {
+        const c = calMap.get(e.cal);
+        return {
+          guid: e.guid,
+          id: e.guid,
+          calendarId: e.cal,
+          calendarGuid: e.cal,
+          colorHex: c ? c.colorHex : '#3F92FF',
+          friendlyName: c ? c.friendlyName : '个人',
+          displayName: c ? c.displayName : '个人',
+          title: e.title,
+          dtStart: e.start,
+          dtEnd: e.end,
+          startTime: e.start,
+          dtstart: e.start,
+          allDay: Boolean(e.allDay),
+          location: e.loc || '',
+          description: e.desc || '',
+          rule: e.rule || '',
+        };
+      });
+      return { calendars, events };
+    }
+
+    function buildDemoRecorderDataset() {
+      const now = Date.now();
+      const wavUrl = createDemoAudioWavDataUrl();
+      return [
+        {
+          id: 'demo-rec-1',
+          guid: 'demo-rec-1',
+          title: '产品方案评审会议纪要',
+          fileName: '会议纪要_20261225.m4a',
+          source: 'cloud',
+          slot: 'phone',
+          category: 'record',
+          size: 12451840,
+          fileSize: 12451840,
+          modifiedAt: now - 3600000 * 3,
+          createTime: now - 3600000 * 3,
+          streamUrl: wavUrl,
+          transcript: '【AI 摘要】\n1. 确认在设置「关于与更新」中新增全局演示模式开关。\n2. 演示模式隐藏账户名称、头像、设备具体名称、设备 ID、云端 ID 与非演示耳机 MAC。\n3. 笔记、文档、相册、日历与录音直接加载内置模拟界面。\n\n【待办事项】\n- 修复侧边栏顶部聚焦环被裁切的问题。',
+        },
+        {
+          id: 'demo-rec-2',
+          guid: 'demo-rec-2',
+          title: '设计灵感口述备忘',
+          fileName: '设计灵感_20261224.m4a',
+          source: 'device',
+          slot: 'phone',
+          category: 'record',
+          size: 4820480,
+          fileSize: 4820480,
+          modifiedAt: now - 86400000,
+          createTime: now - 86400000,
+          streamUrl: wavUrl,
+          transcript: '深色模式下卡片层级通过明度差区分，避免过重描边；侧边栏顶部与底部预留充足呼吸空间。',
+        },
+        {
+          id: 'demo-rec-3',
+          guid: 'demo-rec-3',
+          title: '客户沟通通话录音（演示）',
+          fileName: '通话录音_演示联系人.m4a',
+          source: 'device',
+          slot: 'phone',
+          category: 'call',
+          size: 6291456,
+          fileSize: 6291456,
+          modifiedAt: now - 86400000 * 2,
+          createTime: now - 86400000 * 2,
+          streamUrl: wavUrl,
+          transcript: '双方确认了演示环境准备时间，以及离线展示所需的模拟数据范围。',
+        },
+        {
+          id: 'demo-rec-4',
+          guid: 'demo-rec-4',
+          title: '线上分享会语音回放',
+          fileName: '应用录音_分享会.m4a',
+          source: 'cloud',
+          slot: 'phone',
+          category: 'app',
+          size: 18874368,
+          fileSize: 18874368,
+          modifiedAt: now - 86400000 * 3,
+          createTime: now - 86400000 * 3,
+          streamUrl: wavUrl,
+          transcript: '分享主题：轻量桌面客户端与 Material You 动效实践，重点介绍了渲染优化与资源清理。',
+        },
+        {
+          id: 'demo-rec-5',
+          guid: 'demo-rec-5',
+          title: '采访提纲练习录音',
+          fileName: '采访练习_20261221.m4a',
+          source: 'cloud',
+          slot: 'phone',
+          category: 'record',
+          size: 8388608,
+          fileSize: 8388608,
+          modifiedAt: now - 86400000 * 4,
+          createTime: now - 86400000 * 4,
+          streamUrl: wavUrl,
+          transcript: '整理了开场白、三个核心问题与总结语，语速控制平稳自然。',
+        },
+        {
+          id: 'demo-rec-6',
+          guid: 'demo-rec-6',
+          title: '项目周报通话记录（演示）',
+          fileName: '通话录音_周报同步.m4a',
+          source: 'cloud',
+          slot: 'phone',
+          category: 'call',
+          size: 5242880,
+          fileSize: 5242880,
+          modifiedAt: now - 86400000 * 6,
+          createTime: now - 86400000 * 6,
+          streamUrl: wavUrl,
+          transcript: '本周重点：完成核心模块演示态切换与跨模块一致性检查。',
+        },
+      ];
+    }
+
+    function cloneStateForDemoBackup(obj) {
+      if (!obj || typeof obj !== 'object') return obj;
+      const out = { ...obj };
+      if (Array.isArray(obj.books)) out.books = obj.books.slice();
+      if (Array.isArray(obj.notes)) out.notes = obj.notes.slice();
+      if (Array.isArray(obj.documents)) out.documents = obj.documents.slice();
+      if (obj.counts && typeof obj.counts === 'object') out.counts = { ...obj.counts };
+      if (Array.isArray(obj.items)) out.items = obj.items.slice();
+      if (Array.isArray(obj.displayItems)) out.displayItems = obj.displayItems.slice();
+      if (Array.isArray(obj.filtered)) out.filtered = obj.filtered.slice();
+      if (Array.isArray(obj.calendars)) out.calendars = obj.calendars.slice();
+      if (Array.isArray(obj.events)) out.events = obj.events.slice();
+      if (obj.selectedPaths instanceof Set) out.selectedPaths = new Set(obj.selectedPaths);
+      if (obj.hiddenCalendars instanceof Set) out.hiddenCalendars = new Set(obj.hiddenCalendars);
+      return out;
+    }
+
+    function renderAllDemoAffectedApps() {
+      if (typeof renderNoteBookList === 'function') renderNoteBookList();
+      if (typeof renderNotesList === 'function') renderNotesList();
+      if (typeof renderDocsList === 'function') renderDocsList();
+      if (typeof syncAlbumSlotSelect === 'function') syncAlbumSlotSelect();
+      if (typeof renderAlbumViewMode === 'function') renderAlbumViewMode();
+      if (typeof renderCalendarFilters === 'function') renderCalendarFilters();
+      if (typeof renderCalendar === 'function') renderCalendar();
+      if (typeof renderRecorderList === 'function') renderRecorderList();
+    }
+
+    function enterDemoAppMocks() {
+      if (!state.notes || !state.docs || !state.album || !state.calendar || !state.recorder) return;
+      if (_demoRealAppBackup === null) {
+        _demoRealAppBackup = {
+          notes: cloneStateForDemoBackup(state.notes),
+          docs: cloneStateForDemoBackup(state.docs),
+          album: cloneStateForDemoBackup(state.album),
+          calendar: cloneStateForDemoBackup(state.calendar),
+          recorder: cloneStateForDemoBackup(state.recorder),
+        };
+      }
+      const notesDs = buildDemoNotesDataset();
+      state.notes.books = notesDs.books;
+      state.notes.notes = notesDs.notes;
+      state.notes.stats = { totalNotes: notesDs.notes.length };
+      state.notes.selectedBook = '__all__';
+      state.notes.savedSnapshot = null;
+      state.notes.loaded = true;
+
+      const docsDs = buildDemoDocsDataset();
+      state.docs.documents = docsDs.documents;
+      state.docs.counts = docsDs.counts;
+      state.docs.filter = 'all';
+      state.docs.loading = false;
+      state.docs.lastSyncAt = new Date().toISOString();
+      state.docs.loaded = true;
+
+      const albumItems = buildDemoAlbumDataset();
+      state.album.slot = 'demo-phone';
+      state.album.loadedSlot = 'demo-phone';
+      state.album.mode = 'folders';
+      state.album.bucket = '__all__';
+      state.album.mediaType = 'all';
+      state.album.query = '';
+      state.album.selectedPaths = new Set();
+      state.album.items = albumItems;
+      state.album.displayItems = albumItems;
+      state.album.loading = false;
+      for (const it of albumItems) {
+        if (it.mediaType === 'video' && it._demoThumbUrl && typeof _albumVideoPosterCache !== 'undefined') {
+          _albumVideoPosterCache.set(getAlbumVideoPosterKey('demo-phone', it.savePath), it._demoThumbUrl);
+        }
+      }
+      const albSumEl = document.getElementById('albumSummaryHint');
+      if (albSumEl) {
+        const imgCnt = albumItems.filter((x) => x.mediaType !== 'video').length;
+        const vidCnt = albumItems.filter((x) => x.mediaType === 'video').length;
+        albSumEl.textContent = `演示手机 · 模拟相册共 ${albumItems.length} 项（图片 ${imgCnt} / 视频 ${vidCnt}）`;
+      }
+
+      const calDs = buildDemoCalendarDataset();
+      state.calendar.calendars = calDs.calendars;
+      state.calendar.events = calDs.events;
+      state.calendar.hiddenCalendars = new Set();
+      state.calendar.lastSyncAt = new Date().toISOString();
+      state.calendar.loaded = true;
+
+      const recItems = buildDemoRecorderDataset();
+      state.recorder.category = 'all';
+      state.recorder.items = recItems;
+      state.recorder.filtered = recItems;
+      state.recorder.loaded = true;
+
+      renderAllDemoAffectedApps();
+      if (notesDs.notes[0] && typeof openNoteDetail === 'function') {
+        openNoteDetail(notesDs.notes[0].guid, { force: true }).catch(() => {});
+      }
+    }
+
+    function exitDemoAppMocks() {
+      if (_demoRealAppBackup === null) return;
+      const b = _demoRealAppBackup;
+      _demoRealAppBackup = null;
+      const audio = document.getElementById('recAudioPlayer');
+      if (audio) {
+        try { audio.pause(); audio.removeAttribute('src'); } catch (_) {}
+      }
+      if (typeof closeAlbumLightbox === 'function') {
+        try { closeAlbumLightbox(); } catch (_) {}
+      }
+      if (typeof closeDocPreviewModal === 'function') {
+        try { closeDocPreviewModal(); } catch (_) {}
+      }
+      state.notes = b.notes;
+      state.notes.savedSnapshot = null;
+      state.docs = b.docs;
+      state.album = b.album;
+      state.calendar = b.calendar;
+      state.recorder = b.recorder;
+      renderAllDemoAffectedApps();
+      if (typeof showRichNoteEditor === 'function') showRichNoteEditor();
+      const tInp = document.getElementById('noteTitleInput');
+      if (tInp) tInp.value = '';
+      const ed = document.getElementById('noteEditorBody');
+      if (ed) ed.innerHTML = '';
+      const transBox = document.getElementById('recTranscriptBox');
+      if (transBox) { transBox.style.display = 'none'; transBox.textContent = ''; }
+      const pTitle = document.getElementById('recPlayerTitle');
+      if (pTitle) pTitle.textContent = '未选择录音';
+      const pMeta = document.getElementById('recPlayerMeta');
+      if (pMeta) pMeta.textContent = '点击列表中的「播放」在线试听';
+    }
+
+    function syncDemoModeState({ forceRefresh = false } = {}) {
+      const demo = isDemoMode();
+      if (demo) {
+        if (forceRefresh || !_demoRealAppBackup) {
+          if (state.notes && state.docs && state.album && state.calendar && state.recorder) {
+            enterDemoAppMocks();
+          }
+        }
+      } else if (_demoRealAppBackup) {
+        exitDemoAppMocks();
+      }
+      if (forceRefresh) {
+        _lastConnRenderSig = '';
+        _lastUsbRenderSig = '';
+        prevSidebarListSig = '';
+        prevNavEarbudSig = '';
+      }
+      try { if (typeof renderAccount === 'function') renderAccount(state.account); } catch (_) {}
+      try { if (typeof renderConnections === 'function' && state.connections) renderConnections(state.connections); } catch (_) {}
+      try { if (typeof renderConnection === 'function' && state.connection) renderConnection(state.connection); } catch (_) {}
+      try { if (typeof renderHero === 'function') renderHero(); } catch (_) {}
+      try { if (typeof renderUsbDevices === 'function') renderUsbDevices(state.usbDevices || []); } catch (_) {}
+      try { if (typeof renderLanDevices === 'function') renderLanDevices(state.lanDevices || []); } catch (_) {}
+      try { if (typeof renderEsDevices === 'function') renderEsDevices(state.esDevices || []); } catch (_) {}
+      try { if (typeof renderCloudCard === 'function') renderCloudCard(); } catch (_) {}
+      try { if (typeof renderEarbudsPage === 'function') renderEarbudsPage(); } catch (_) {}
+      try { if (typeof renderRelayPage === 'function') renderRelayPage(); } catch (_) {}
+      try { if (typeof renderKeyMousePositionBar === 'function') renderKeyMousePositionBar(); } catch (_) {}
+      try { if (typeof renderTransferDock === 'function') renderTransferDock(); } catch (_) {}
+      try { if (typeof renderNoteRelayBanner === 'function' && state.notes) renderNoteRelayBanner(state.notes.relay); } catch (_) {}
+    }
+
     /* ===== 软件导航入口 (笔记 / 文档 / 相册 / 日历 / 录音) ===== */
     function openAppPage(page) {
       const loadPage = () => {
+        if (isDemoMode()) {
+          if (_demoRealAppBackup === null) enterDemoAppMocks();
+          if (page === 'album') {
+            syncAlbumSlotSelect();
+            renderAlbumViewMode();
+          } else if (page === 'docs') {
+            renderDocsList();
+          } else if (page === 'calendar') {
+            renderCalendarFilters();
+            renderCalendar();
+          } else if (page === 'recorder') {
+            renderRecorderList();
+          } else if (page === 'notes') {
+            renderNoteBookList();
+            renderNotesList();
+          }
+          if (page === 'relay') loadRelayStatus().catch(() => {});
+          if (page === 'camera') loadCameraStatus(false).catch(() => {});
+          if (page === 'earbuds') loadTwsStatus(true).catch(() => {});
+          return;
+        }
         if (page === 'notes' && !state.notes.loaded) syncNotes(false).catch(() => {});
         if (page === 'docs') {
           renderDocsList();
@@ -12002,12 +12803,18 @@
     }
 
     function prefetchAlbumDragIdx(idx) {
+      if (isDemoMode()) return;
       const slot = getAlbumTargetSlot();
       const items = collectAlbumDragItems(idx);
       if (items.length && items.length <= 10) prefetchDragOutItems(slot, items).catch(() => {});
     }
 
     function onAlbumItemDragStart(ev, idx) {
+      if (isDemoMode()) {
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        showToast('演示模式：模拟相册暂不支持拖出到外部', '', null, 'warn');
+        return;
+      }
       const slot = getAlbumTargetSlot();
       handleExternalDragStart(ev, slot, collectAlbumDragItems(idx));
     }
@@ -12282,6 +13089,7 @@
     }
 
     function getAlbumTargetSlot() {
+      if (isDemoMode()) return 'demo-phone';
       const connected = getAlbumConnectedEntries();
       if (!connected.length) return '';
       if (state.album.slot && connected.some((d) => d.slot === state.album.slot)) return state.album.slot;
@@ -12293,6 +13101,14 @@
     function syncAlbumSlotSelect() {
       const sel = document.getElementById('albumSlotSelect');
       if (!sel) return;
+      if (isDemoMode()) {
+        state.album.slot = 'demo-phone';
+        sel.innerHTML = '<option value="demo-phone">演示手机</option>';
+        sel.value = 'demo-phone';
+        sel.disabled = true;
+        updateAlbumActionButtons();
+        return;
+      }
       const connected = getAlbumConnectedEntries();
       const target = getAlbumTargetSlot();
       state.album.slot = target;
@@ -12337,6 +13153,7 @@
     }
 
     function getAlbumThumbUrl(slot, item, w = 320) {
+      if (item && item._demoThumbUrl) return item._demoThumbUrl;
       const p = getAlbumItemPath(item);
       return `/api/fm/thumb?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&w=${w}`;
     }
@@ -12485,6 +13302,16 @@
     }
 
     async function loadAlbumMedia({ silent = false } = {}) {
+      if (isDemoMode()) {
+        if (!state.album.items || !state.album.items.length || _demoRealAppBackup === null) {
+          enterDemoAppMocks();
+        } else {
+          syncAlbumSlotSelect();
+          renderAlbumViewMode();
+        }
+        if (!silent) showToast('演示模式：已加载模拟相册', '', null, 'success');
+        return;
+      }
       syncAlbumSlotSelect();
       const slot = getAlbumTargetSlot();
       const sumEl = document.getElementById('albumSummaryHint');
@@ -12782,6 +13609,10 @@
     }
 
     async function albumDownloadSingleIdx(idx) {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟媒体不支持真实下载', '', null, 'warn');
+        return;
+      }
       const item = (state.album.displayItems || [])[idx];
       const slot = getAlbumTargetSlot();
       if (!item || !slot) return;
@@ -12804,6 +13635,13 @@
       const p = getAlbumItemPath(item);
       const name = item.fileName || item.name || p.split('/').pop() || '媒体';
       if (!confirm(`确认从设备删除「${name}」？`)) return;
+      if (isDemoMode()) {
+        state.album.items = state.album.items.filter((x) => getAlbumItemPath(x) !== p);
+        state.album.selectedPaths.delete(p);
+        renderAlbumItems({ animate: false });
+        showToast('演示模式：已从模拟相册移除', '', null, 'success');
+        return;
+      }
       try {
         await api('/api/fm/delete', 'POST', { slot, paths: [p] });
         state.album.items = state.album.items.filter((x) => getAlbumItemPath(x) !== p);
@@ -12816,6 +13654,10 @@
     }
 
     async function albumBatchDownloadZip() {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟媒体不支持打包下载', '', null, 'warn');
+        return;
+      }
       const slot = getAlbumTargetSlot();
       const paths = Array.from(state.album.selectedPaths);
       if (!slot || !paths.length) return;
@@ -12849,6 +13691,10 @@
     }
 
     async function albumBatchSaveToPc(explicitPaths = null) {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟媒体不支持保存到电脑', '', null, 'warn');
+        return;
+      }
       const slot = getAlbumTargetSlot();
       const paths = Array.isArray(explicitPaths) ? explicitPaths : Array.from(state.album.selectedPaths);
       if (!slot || !paths.length) return;
@@ -12870,6 +13716,14 @@
       const paths = Array.from(state.album.selectedPaths);
       if (!slot || !paths.length) return;
       if (!confirm(`确认从设备删除选中的 ${paths.length} 个媒体文件？`)) return;
+      if (isDemoMode()) {
+        const delSet = new Set(paths);
+        state.album.items = state.album.items.filter((x) => !delSet.has(getAlbumItemPath(x)));
+        state.album.selectedPaths.clear();
+        renderAlbumItems({ animate: false });
+        showToast(`演示模式：已移除 ${paths.length} 项模拟媒体`, '', null, 'success');
+        return;
+      }
       try {
         await api('/api/fm/delete', 'POST', { slot, paths });
         const delSet = new Set(paths);
@@ -12883,6 +13737,10 @@
     }
 
     function triggerAlbumUpload() {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟相册不支持真实上传', '', null, 'warn');
+        return;
+      }
       const inp = document.getElementById('albumFileInput');
       if (inp) inp.click();
     }
@@ -12951,10 +13809,17 @@
       if (isVideo && item.duration) metaParts.push(formatAudioDurationMs(item.duration));
       if (item.fileSize || item.size) metaParts.push(formatBytes(item.fileSize || item.size));
       if (item.date) metaParts.push(new Date(Number(item.date)).toLocaleString());
+      if (item._demoThumbUrl && isVideo) metaParts.push('演示视频封面预览');
       if (metaEl) metaEl.textContent = metaParts.join(' · ');
       if (countEl) countEl.textContent = `${idx + 1} / ${list.length}`;
 
-      if (isVideo) {
+      if (item._demoThumbUrl) {
+        vid.pause();
+        vid.style.display = 'none';
+        vid.removeAttribute('src');
+        img.style.display = 'block';
+        img.src = item._demoThumbUrl;
+      } else if (isVideo) {
         img.style.display = 'none';
         img.removeAttribute('src');
         vid.style.display = 'block';
@@ -12986,6 +13851,10 @@
     }
 
     function albumOpenNativeByIdx(idx) {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟媒体不支持外部打开', '', null, 'warn');
+        return;
+      }
       const item = (state.album.displayItems || [])[idx];
       const slot = getAlbumTargetSlot();
       if (!item || !slot) return;
@@ -13055,9 +13924,10 @@
             ? `<span class="tag err" title="${escapeHtml(t.error || '')}">失败</span>`
             : `<span class="tag warn">${isRecv ? '接收 ' : ''}${pct}% ${escapeHtml(speed)}</span>`;
         const title = t.fileCount > 1 ? `${t.fileName} 等 ${t.fileCount} 项` : t.fileName;
+        const devLabel = isDemoMode() ? slotName(t.slot) : (t.deviceName || slotName(t.slot));
         const dirText = isRecv
-          ? `${formatBytes(t.sentBytes || 0)} / ${formatBytes(t.totalBytes || 0)} ← ${t.deviceName || slotName(t.slot)}${t.targetDir ? ` · ${t.targetDir}` : ''}`
-          : `${formatBytes(t.sentBytes || 0)} / ${formatBytes(t.totalBytes || 0)} → ${t.deviceName || slotName(t.slot)}${t.targetDir ? ` (${t.targetDir})` : ''}`;
+          ? `${formatBytes(t.sentBytes || 0)} / ${formatBytes(t.totalBytes || 0)} ← ${devLabel}${t.targetDir ? ` · ${t.targetDir}` : ''}`
+          : `${formatBytes(t.sentBytes || 0)} / ${formatBytes(t.totalBytes || 0)} → ${devLabel}${t.targetDir ? ` (${t.targetDir})` : ''}`;
         return `
           <div class="transfer-item">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -14781,6 +15651,10 @@
     }
 
     async function exportCurrentNote(format) {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟界面暂不调用真实导出接口', '', null, 'warn');
+        return;
+      }
       const cur = state.notes.currentNote;
       const isHandwrite = Boolean(cur && (cur.isHandwrite || Number(cur.type) === 100));
       const title = (document.getElementById('noteTitleInput')?.value || (cur && (cur.title || cur.titleText)) || '').trim() || '无标题笔记';
@@ -15053,6 +15927,16 @@
     }
 
     async function syncNotes(silent = false) {
+      if (isDemoMode()) {
+        if (!state.notes.loaded || _demoRealAppBackup === null) {
+          enterDemoAppMocks();
+        } else {
+          renderNoteBookList();
+          renderNotesList();
+        }
+        if (!silent) showToast('演示模式：已加载模拟笔记', '', null, 'success');
+        return;
+      }
       const btn = document.getElementById('btnSyncNotes');
       if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
       try {
@@ -15265,6 +16149,23 @@
       }
       state.notes.selectedGuid = guid;
       renderNotesList();
+      if (isDemoMode()) {
+        const n = (state.notes.notes || []).find((x) => String(x.guid) === String(guid));
+        if (!n) return;
+        state.notes.currentNote = n;
+        const tInp = document.getElementById('noteTitleInput');
+        if (tInp) tInp.value = n.title || n.titleText || '';
+        const sel = document.getElementById('noteBookSelect');
+        if (sel) sel.value = !n.noteBookGuid || String(n.noteBookGuid) === '0' ? '' : String(n.noteBookGuid);
+        showRichNoteEditor();
+        const editor = document.getElementById('noteEditorBody');
+        if (editor) {
+          editor.innerHTML = String(n.content || '<p><br></p>');
+          editor.setAttribute('contenteditable', 'true');
+        }
+        captureNoteSavedSnapshot();
+        return;
+      }
       try {
         const res = await api(`/api/notes/detail?guid=${encodeURIComponent(guid)}`);
         const n = res.note || {};
@@ -15325,6 +16226,13 @@
     async function createNewNoteBook() {
       const name = prompt('请输入新建笔记本名称：');
       if (!name || !name.trim()) return;
+      if (isDemoMode()) {
+        const newBook = { guid: `demo-nb-${Date.now()}`, name: name.trim(), nameNew: name.trim(), count: 0 };
+        state.notes.books = [...(state.notes.books || []), newBook];
+        renderNoteBookList();
+        showToast('演示模式：已新建模拟笔记本', '', null, 'success');
+        return;
+      }
       try {
         await api('/api/notes/notebook/create', 'POST', { name: name.trim() });
         await syncNotes();
@@ -15334,6 +16242,10 @@
     }
 
     async function openCurrentNoteInWindow() {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟界面暂不支持独立窗口编辑', '', null, 'warn');
+        return;
+      }
       const guid = state.notes.selectedGuid || '';
       const title = (document.getElementById('noteTitleInput')?.value || '').trim();
       try {
@@ -15355,6 +16267,49 @@
       const title = (document.getElementById('noteTitleInput').value || '').trim();
       const content = getActiveNoteVnoteHtml();
       const noteBookGuid = document.getElementById('noteBookSelect')?.value || '';
+      if (isDemoMode()) {
+        const now = Date.now();
+        const plain = content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        let target = state.notes.selectedGuid
+          ? (state.notes.notes || []).find((x) => String(x.guid) === String(state.notes.selectedGuid))
+          : null;
+        if (target) {
+          target.title = title || '无标题笔记';
+          target.titleText = target.title;
+          target.content = content;
+          target.previewText = plain.slice(0, 80);
+          target.noteBookGuid = noteBookGuid || '0';
+          target.updateTime = now;
+          target.contentUpdateTime = now;
+        } else {
+          target = {
+            guid: `demo-note-${now}`,
+            title: title || '无标题笔记',
+            titleText: title || '无标题笔记',
+            content,
+            previewText: plain.slice(0, 80),
+            noteBookGuid: noteBookGuid || '0',
+            isPinned: false,
+            stickTop: 0,
+            type: 0,
+            encryptType: 0,
+            isLocked: false,
+            isHandwrite: false,
+            createTime: now,
+            updateTime: now,
+            contentUpdateTime: now,
+          };
+          state.notes.notes = [target, ...(state.notes.notes || [])];
+          state.notes.selectedGuid = target.guid;
+        }
+        state.notes.currentNote = target;
+        state.notes.stats = { totalNotes: (state.notes.notes || []).length };
+        captureNoteSavedSnapshot();
+        renderNoteBookList();
+        renderNotesList();
+        showToast('演示模式：已保存至模拟笔记', '', null, 'success');
+        return true;
+      }
       try {
         const res = await api('/api/notes/save', 'POST', {
           guid: state.notes.selectedGuid || undefined,
@@ -15379,6 +16334,17 @@
     async function deleteCurrentNote() {
       if (!state.notes.selectedGuid) return;
       if (!confirm('确认删除当前笔记并同步到云端？')) return;
+      if (isDemoMode()) {
+        const delId = String(state.notes.selectedGuid);
+        state.notes.notes = (state.notes.notes || []).filter((x) => String(x.guid) !== delId);
+        state.notes.stats = { totalNotes: (state.notes.notes || []).length };
+        renderNoteBookList();
+        renderNotesList();
+        if (state.notes.notes[0]) await openNoteDetail(state.notes.notes[0].guid, { force: true });
+        else createNewNote({ force: true });
+        showToast('演示模式：已删除模拟笔记', '', null, 'success');
+        return;
+      }
       try {
         await api('/api/notes/delete', 'POST', { guids: [state.notes.selectedGuid] });
         createNewNote({ force: true });
@@ -15458,6 +16424,10 @@
     }
 
     async function triggerNoteAction(action) {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟界面暂不调用真实设备/云端接口', '', null, 'warn');
+        return;
+      }
       const slot = document.getElementById('noteContSlotSelect')?.value || (state.connections && state.connections.activeSlot) || 'phone';
       const conn = state.connections && state.connections[slot];
       if (!conn || conn.status !== 'connected') {
@@ -15529,7 +16499,7 @@
       state.notes.relay = relay;
       const banner = document.getElementById('noteRelayBanner');
       if (!banner) return;
-      if (!relay || relay.open === false || !relay.guid) {
+      if (isDemoMode() || !relay || relay.open === false || !relay.guid) {
         banner.classList.remove('on');
         return;
       }
@@ -15948,6 +16918,16 @@
     }
 
     async function syncCalendar(silent = false) {
+      if (isDemoMode()) {
+        if (!state.calendar.loaded || _demoRealAppBackup === null) {
+          enterDemoAppMocks();
+        } else {
+          renderCalendarFilters();
+          renderCalendar();
+        }
+        if (!silent) showToast('演示模式：已加载模拟日程', '', null, 'success');
+        return;
+      }
       const btn = document.getElementById('btnSyncCalendar');
       if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
       try {
@@ -16186,7 +17166,9 @@
 
       const subEl = document.getElementById('calSyncSummary');
       if (subEl) {
-        if (!loaded) {
+        if (isDemoMode()) {
+          subEl.textContent = `演示模式 · 模拟日程 · 共 ${(events || []).length} 条日程 · ${(state.calendar.calendars || []).length} 个日历源`;
+        } else if (!loaded) {
           subEl.textContent = 'vivo 云端日程双向同步 · 多视图 · ICS 导出';
         } else {
           const tStr = lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -16758,6 +17740,37 @@
         description: document.getElementById('calInputDesc').value.trim(),
         allDay: document.getElementById('calInputAllDay').checked,
       };
+      if (isDemoMode()) {
+        const calObj = (state.calendar.calendars || []).find((c) => String(c.guid || c.id) === String(selectedCalId)) || (state.calendar.calendars || [])[0];
+        const nextGuid = payload.guid || `demo-ev-${Date.now()}`;
+        const evObj = {
+          guid: nextGuid,
+          id: nextGuid,
+          calendarId: calObj ? String(calObj.guid || calObj.id) : 'demo-cal-life',
+          calendarGuid: calObj ? String(calObj.guid || calObj.id) : 'demo-cal-life',
+          colorHex: calObj ? calObj.colorHex : '#3F92FF',
+          friendlyName: calObj ? calObj.friendlyName : '个人',
+          displayName: calObj ? calObj.displayName : '个人',
+          title: payload.title,
+          dtStart: payload.dtStart,
+          dtEnd: payload.dtEnd,
+          startTime: payload.dtStart,
+          dtstart: payload.dtStart,
+          allDay: payload.allDay,
+          location: payload.location,
+          description: payload.description,
+          rule: payload.rule,
+        };
+        const list = state.calendar.events || [];
+        const idx = list.findIndex((x) => String(x.guid || x.id) === String(nextGuid));
+        if (idx >= 0) list[idx] = evObj;
+        else list.push(evObj);
+        state.calendar.events = list;
+        closeCalEventModal();
+        renderCalendar();
+        showToast('演示模式：已保存至模拟日程', '', null, 'success');
+        return;
+      }
       try {
         await api('/api/calendar/event/save', 'POST', payload);
         closeCalEventModal();
@@ -16770,6 +17783,12 @@
 
     async function deleteCalEvent(guid) {
       if (!confirm('确认删除该日程并同步到云端？')) return;
+      if (isDemoMode()) {
+        state.calendar.events = (state.calendar.events || []).filter((x) => String(x.guid || x.id) !== String(guid));
+        renderCalendar();
+        showToast('演示模式：已删除模拟日程', '', null, 'success');
+        return;
+      }
       try {
         await api('/api/calendar/event/delete', 'POST', { guid });
         await syncCalendar(true);
@@ -16779,6 +17798,10 @@
     }
 
     function exportCalendarIcs() {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟日程暂不支持导出 .ics', '', null, 'warn');
+        return;
+      }
       window.open('/api/calendar/export.ics', '_blank');
     }
 
@@ -16786,6 +17809,15 @@
     state.recorder = { category: 'all', items: [], filtered: [], loaded: false };
 
     async function syncRecorder(silent = false) {
+      if (isDemoMode()) {
+        if (!state.recorder.loaded || _demoRealAppBackup === null) {
+          enterDemoAppMocks();
+        } else {
+          renderRecorderList();
+        }
+        if (!silent) showToast('演示模式：已加载模拟录音', '', null, 'success');
+        return;
+      }
       const btn = document.getElementById('btnSyncRecorder');
       if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
       try {
@@ -16856,6 +17888,10 @@
     }
 
     function downloadRecording(idx) {
+      if (isDemoMode()) {
+        showToast('演示模式：模拟录音不支持真实下载', '', null, 'warn');
+        return;
+      }
       const item = (state.recorder.filtered || [])[idx];
       if (!item) return;
       if (item.slot && item.filePath) {
@@ -16906,6 +17942,13 @@
       const item = (state.recorder.filtered || [])[idx];
       if (!item) return;
       if (!confirm(`确认删除录音？\n${item.title || item.fileName}`)) return;
+      if (isDemoMode()) {
+        const delKey = item.guid || item.id;
+        state.recorder.items = (state.recorder.items || []).filter((x) => (x.guid || x.id) !== delKey);
+        renderRecorderList();
+        showToast('演示模式：已删除模拟录音', '', null, 'success');
+        return;
+      }
       try {
         await api('/api/recorder/delete', 'POST', {
           source: item.source,
@@ -16990,7 +18033,9 @@
         const pad = isPadSlot(slot);
         const adbOnly = isAdbOnlyConn(d);
         const ok = d.status === 'connected';
-        const title = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机');
+        const title = isDemoMode()
+          ? maskDeviceName((d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || '', { slot, isPad: pad, disconnectedFallback: pad ? '平板' : '手机' })
+          : ((d.deviceInfo && d.deviceInfo.mobileDeviceName) || d.ip || (pad ? '平板' : '手机'));
         const enabled = devMap[slot] !== false;
         const subText = `${pad ? '平板' : '手机'}${adbOnly ? ' (ADB免装)' : ''} · ${ok ? '在线' : '未连接'}`;
         return `
@@ -17096,11 +18141,13 @@
       const callsBox = document.getElementById('relayActiveCallsBox');
       if (callsBox) {
         const activeList = Object.values(state.relay.activeCalls || {}).filter((c) => c && !c.ended);
-        callsBox.innerHTML = activeList.map((c) => `
+        callsBox.innerHTML = activeList.map((c) => {
+          const devName = isDemoMode() ? slotName(c.slot) : (c.deviceName || '');
+          return `
           <div class="relay-call-banner">
             <div>
               <div style="font-weight:700; font-size:15px;">📞 ${escapeHtml(c.name || c.number)} · ${escapeHtml(c.statusText || '')}</div>
-              <div class="hint" style="margin:2px 0 0;">${escapeHtml(c.number)} ${c.location ? `· ${escapeHtml(c.location)}` : ''} · ${escapeHtml(c.deviceName || '')}</div>
+              <div class="hint" style="margin:2px 0 0;">${escapeHtml(c.number)} ${c.location ? `· ${escapeHtml(c.location)}` : ''} · ${escapeHtml(devName)}</div>
             </div>
             <div class="row" style="gap:8px;">
               ${c.callState === 2 ? `
@@ -17113,7 +18160,8 @@
               `}
             </div>
           </div>
-        `).join('');
+        `;
+        }).join('');
       }
 
       const listEl = document.getElementById('relayHistoryList');
@@ -17127,6 +18175,7 @@
 
       listEl.innerHTML = rows.map((h) => {
         const tStr = h.time ? new Date(h.time).toLocaleTimeString() : '';
+        const hDevName = isDemoMode() ? maskDeviceName(h.deviceName || '', { slot: h.slot || 'phone' }) : (h.deviceName || '');
         const delBtn = `<button class="relay-del-btn" title="删除记录" aria-label="删除记录" onclick="deleteRelayHistoryItem('${escapeHtml(h.id)}')">×</button>`;
         if (h.type === 'call') {
           return `
@@ -17134,7 +18183,7 @@
               <div class="relay-hist-icon">📞</div>
               <div style="flex:1; min-width:180px;">
                 <div style="font-weight:600;">${escapeHtml(h.name || h.number)} <span class="badge">${escapeHtml(h.statusText || '电话')}</span></div>
-                <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.number)}${h.location ? ` · ${escapeHtml(h.location)}` : ''} · ${escapeHtml(h.deviceName || '')} · ${escapeHtml(tStr)}</div>
+                <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.number)}${h.location ? ` · ${escapeHtml(h.location)}` : ''} · ${escapeHtml(hDevName)} · ${escapeHtml(tStr)}</div>
               </div>
               ${delBtn}
             </div>
@@ -17146,7 +18195,7 @@
               <div class="relay-hist-icon">💬</div>
               <div style="flex:1; min-width:180px;">
                 <div style="font-weight:700; font-family:Consolas, monospace; font-size:16px;">${escapeHtml(h.smsCode)} ${h.smsSign ? `<span class="badge">【${escapeHtml(h.smsSign)}】</span>` : ''}</div>
-                <div class="hint" style="margin:2px 0 0;">${h.copied ? '已自动复制 · ' : ''}${escapeHtml(h.deviceName || '')} · ${escapeHtml(tStr)}</div>
+                <div class="hint" style="margin:2px 0 0;">${h.copied ? '已自动复制 · ' : ''}${escapeHtml(hDevName)} · ${escapeHtml(tStr)}</div>
               </div>
               <button class="sm primary" onclick="relayCopyCode('${escapeHtml(h.smsCode)}')">复制验证码</button>
               ${delBtn}
@@ -17158,8 +18207,8 @@
             <div class="relay-hist-item">
               <div class="relay-hist-icon">${h.iconUrl ? `<img src="${escapeHtml(h.iconUrl)}" onerror="this.remove()" />` : '🔔'}</div>
               <div style="flex:1; min-width:180px;">
-                <div style="font-weight:600;">【${escapeHtml(h.appName || '通知')}】${escapeHtml(h.title || '')} ${h.deviceCount > 1 ? `<span class="badge">${escapeHtml(h.deviceName || '')}</span>` : ''}</div>
-                <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.content || '')} · ${escapeHtml(h.deviceName || '')} · ${escapeHtml(tStr)}</div>
+                <div style="font-weight:600;">【${escapeHtml(h.appName || '通知')}】${escapeHtml(h.title || '')} ${h.deviceCount > 1 ? `<span class="badge">${escapeHtml(hDevName)}</span>` : ''}</div>
+                <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.content || '')} · ${escapeHtml(hDevName)} · ${escapeHtml(tStr)}</div>
               </div>
               ${h.pendingIntentId ? `<button class="sm" onclick="relayClickNotification('${escapeHtml(h.id)}')">在手机打开</button>` : ''}
               ${delBtn}
@@ -17172,7 +18221,7 @@
               <img class="relay-hist-thumb" src="${escapeHtml(h.thumbUrl)}" />
               <div style="flex:1; min-width:180px;">
                 <div style="font-weight:600;">${escapeHtml(h.fileName)} <span class="badge">${escapeHtml(h.kindLabel || '图片')}</span></div>
-                <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.width)}×${escapeHtml(h.height)} · ${formatBytes(h.size)} · ${escapeHtml(h.deviceName || '')} · ${escapeHtml(tStr)}</div>
+                <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.width)}×${escapeHtml(h.height)} · ${formatBytes(h.size)} · ${escapeHtml(hDevName)} · ${escapeHtml(tStr)}</div>
               </div>
               <div class="row" style="gap:6px;">
                 <button class="sm primary" onclick="relayCopyPicture('${escapeHtml(h.id)}')">复制</button>
@@ -17893,12 +18942,14 @@
       }
 
       // 侧边栏「设备」列表显示已连接 / 连接中的耳机，点击直接跳转到耳机专区
+      const demoMode = isDemoMode();
       const navEarbudList = document.getElementById('navEarbudList');
       if (navEarbudList) {
         if (tws.connected || tws.connecting) {
           const dev = tws.device || {};
-          const label = dev.displayName || dev.name || '蓝牙耳机';
-          const ebSig = `${dev.mac || ''}|${label}|${tws.connected ? 'on' : 'busy'}`;
+          const isDemoEarbud = Boolean(dev.isDemo);
+          const label = demoMode && !isDemoEarbud ? '蓝牙耳机' : (dev.displayName || dev.name || '蓝牙耳机');
+          const ebSig = `${demoMode ? '1' : '0'}|${isDemoEarbud ? 'd' : 'r'}|${dev.mac || ''}|${label}|${tws.connected ? 'on' : 'busy'}`;
           if (ebSig !== prevNavEarbudSig) {
             const isNewEb = !prevNavEarbudSig;
             const justEbConn = Boolean(tws.connected) && !prevNavEarbudConnected;
@@ -17965,13 +19016,19 @@
       const radioSummary = document.getElementById('twsRadioSummary');
       if (radioSummary) {
         const radios = Array.isArray(tws.localRadios) ? tws.localRadios : [];
-        radioSummary.textContent = radios.length
-          ? `本机蓝牙：${radios.map((r) => r.name || r.mac).join(' / ')}`
-          : '若未检测到本机蓝牙或未打开，请检查 Windows 蓝牙开关；也可选择右上角品牌体验「演示模式」';
+        if (demoMode && radios.length) {
+          radioSummary.textContent = '本机蓝牙已就绪（演示模式已隐藏适配器信息）';
+        } else {
+          radioSummary.textContent = radios.length
+            ? `本机蓝牙：${radios.map((r) => r.name || r.mac).join(' / ')}`
+            : '若未检测到本机蓝牙或未打开，请检查 Windows 蓝牙开关；也可选择右上角品牌体验「演示模式」';
+        }
       }
 
       if (tws.connected || tws.connecting) {
         const dev = tws.device || {};
+        const isDemoEarbud = Boolean(dev.isDemo);
+        const maskThisEarbud = demoMode && !isDemoEarbud;
         const art = document.getElementById('twsArtIcon');
         if (art) {
           art.innerHTML = dev.isHeadphones
@@ -17979,7 +19036,7 @@
             : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5a3.5 3.5 0 0 0-3.5 3.5v2.2a2.8 2.8 0 0 0 2 2.68V19a1.5 1.5 0 0 0 3 0v-6.5h-1a1.5 1.5 0 0 1-1.5-1.5V8.5a1.5 1.5 0 0 1 3 0V11h2V8.5A3.5 3.5 0 0 0 7 5zm10 0a3.5 3.5 0 0 0-3.5 3.5V11h2V8.5a1.5 1.5 0 0 1 3 0V11a1.5 1.5 0 0 1-1.5 1.5h-1V19a1.5 1.5 0 0 0 3 0v-5.62a2.8 2.8 0 0 0 2-2.68V8.5A3.5 3.5 0 0 0 17 5z"/></svg>';
         }
         const titleEl = document.getElementById('twsDeviceTitle');
-        if (titleEl) titleEl.textContent = dev.displayName || dev.name || '蓝牙耳机';
+        if (titleEl) titleEl.textContent = maskThisEarbud ? '蓝牙耳机' : (dev.displayName || dev.name || '蓝牙耳机');
         const brandPill = document.getElementById('twsBrandPill');
         if (brandPill) {
           brandPill.style.display = tws.brandLabel ? '' : 'none';
@@ -17991,7 +19048,15 @@
           hifiPill.textContent = tws.hardwareProject ? `Hi-Fi · ${tws.hardwareProject}` : 'Hi-Fi';
         }
         const macEl = document.getElementById('twsMacText');
-        if (macEl) macEl.textContent = dev.mac ? `MAC: ${dev.mac}` : '';
+        if (macEl) {
+          if (maskThisEarbud) {
+            macEl.textContent = '';
+            macEl.style.display = 'none';
+          } else {
+            macEl.style.display = '';
+            macEl.textContent = dev.mac ? `MAC: ${dev.mac}` : '';
+          }
+        }
         const fwPill = document.getElementById('twsFirmwarePill');
         if (fwPill) {
           fwPill.style.display = tws.firmware ? '' : 'none';
@@ -18174,10 +19239,14 @@
                 const btnText = d.status === 0
                   ? (d.isLocal ? '本机连接' : isExp ? '尝试切换 (实验)' : '连接')
                   : (d.isLocal ? '本机断开' : isExp ? '尝试断开 (实验)' : '断开');
+                const mcName = maskThisEarbud
+                  ? (d.isLocal ? '本机电脑' : '已连接设备')
+                  : (d.name || d.mac);
+                const mcMacHtml = maskThisEarbud ? '' : `<div class="hint" style="margin:2px 0 0;">${escapeHtml(d.mac)}</div>`;
                 return `<div class="tws-mc-row">
                   <div>
-                    <div class="row" style="gap:8px; flex-wrap:wrap;"><strong>${escapeHtml(d.name || d.mac)}</strong>${localTag}${stTag}</div>
-                    <div class="hint" style="margin:2px 0 0;">${escapeHtml(d.mac)}</div>
+                    <div class="row" style="gap:8px; flex-wrap:wrap;"><strong>${escapeHtml(mcName)}</strong>${localTag}${stTag}</div>
+                    ${mcMacHtml}
                   </div>
                   <button class="sm ${d.status === 0 ? 'primary' : ''}" onclick="triggerTwsMultipoint('${escapeHtml(d.mac)}','${nextAction}',${d.isLocal ? 'true' : 'false'})">${btnText}</button>
                 </div>`;
@@ -18192,10 +19261,16 @@
         if (!list.length) return `<div class="hint" style="margin:4px 0;">${escapeHtml(emptyMsg)}</div>`;
         return list
           .map((d) => {
+            const itemIsDemo = Boolean(d && d.isDemo);
+            const maskRow = demoMode && !itemIsDemo;
             const isCurrent = Boolean(tws.connected && tws.device && tws.device.mac === d.mac);
             const btTag = d.connected ? '<span class="tag ok">系统已连接</span>' : '<span class="tag">已配对未连接</span>';
             const brandTag = d.brandLabel ? `<span class="tag">${escapeHtml(d.brandLabel)}</span>` : '';
-            const modelTag = d.isSupportedEarbud && d.displayName && d.displayName !== d.name ? `<span class="tag">${escapeHtml(d.displayName)}</span>` : '';
+            const modelTag = !maskRow && d.isSupportedEarbud && d.displayName && d.displayName !== d.name ? `<span class="tag">${escapeHtml(d.displayName)}</span>` : '';
+            const rowTitle = maskRow
+              ? (d.isSupportedEarbud ? (d.brandLabel ? `${d.brandLabel} 蓝牙耳机` : '蓝牙耳机') : '蓝牙设备')
+              : (d.name || d.mac);
+            const rowMacHtml = maskRow ? '' : `<div class="hint" style="margin:2px 0 0;">MAC: ${escapeHtml(d.mac)}</div>`;
             const brandArg = useFallbackBrand ? 'null' : `'${escapeHtml(d.brand || '')}'`;
             const primaryAction = isCurrent
               ? '<button class="sm danger" onclick="disconnectTws()">断开控制</button>'
@@ -18205,8 +19280,8 @@
               : '';
             return `<div class="tws-dev-row">
               <div>
-                <div class="row" style="gap:8px; flex-wrap:wrap;"><strong>${escapeHtml(d.name || d.mac)}</strong>${brandTag}${modelTag}${btTag}</div>
-                <div class="hint" style="margin:2px 0 0;">MAC: ${escapeHtml(d.mac)}</div>
+                <div class="row" style="gap:8px; flex-wrap:wrap;"><strong>${escapeHtml(rowTitle)}</strong>${brandTag}${modelTag}${btTag}</div>
+                ${rowMacHtml}
               </div>
               <div class="row" style="gap:8px;">${secondaryAction}${primaryAction}</div>
             </div>`;
@@ -18283,7 +19358,10 @@
           if (!state.features) state.features = {};
           state.features.tws = res.tws;
           renderEarbudsPage();
-          showToast(`已连接 ${res.tws.device ? res.tws.device.displayName : name}`);
+          const toastDevName = isDemoMode() && !(res.tws.device && res.tws.device.isDemo)
+            ? '蓝牙耳机'
+            : (res.tws.device ? res.tws.device.displayName : name);
+          showToast(`已连接 ${toastDevName}`);
         }
       } catch (err) {
         showToast(err.message);
@@ -18716,7 +19794,10 @@
         return { actions, notes: [], docs: [], calendar: [], recorder: [], album: [] };
       }
 
-      const notes = (state.notes && Array.isArray(state.notes.items) ? state.notes.items : [])
+      const rawNotesList = (state.notes && Array.isArray(state.notes.notes) && state.notes.notes.length)
+        ? state.notes.notes
+        : (state.notes && Array.isArray(state.notes.items) ? state.notes.items : []);
+      const notes = rawNotesList
         .filter((n) => n && _gsMatchAll(`${n.titleText || n.title || ''} ${n.previewText || ''}`, tokens))
         .slice(0, 12)
         .map((n) => ({
@@ -18845,7 +19926,7 @@
         clearTimeout(globalSearchState.debounceTimer);
         globalSearchState.debounceTimer = null;
       }
-      if (!trimmed) {
+      if (!trimmed || isDemoMode()) {
         globalSearchState.loadingDevices = false;
         globalSearchState.results.files = [];
         renderGlobalSearchPanel();
@@ -18976,7 +20057,7 @@
           <span class="gs-item-ic"><svg class="ic"><use href="#${item.slot === 'pad' ? 'i-tablet' : 'i-phone'}"/></svg></span>
           <div class="gs-item-body">
             <div class="gs-item-title">${_gsHighlight(item.name, q)}</div>
-            <div class="gs-item-sub">${escapeHtml(item.deviceName || slotName(item.slot))}${subPathHtml}</div>
+            <div class="gs-item-sub">${escapeHtml(isDemoMode() ? slotName(item.slot) : (item.deviceName || slotName(item.slot)))}${subPathHtml}</div>
           </div>
           <span class="gs-item-meta">
             ${item.isDir

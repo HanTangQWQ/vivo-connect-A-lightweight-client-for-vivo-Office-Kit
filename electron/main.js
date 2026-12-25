@@ -788,6 +788,10 @@ function openMirrorWindow({
   const isPad = !isSubWindow && (String(deviceType || '').toLowerCase() === 'pad' || /^pad/i.test(effectiveSlot));
   const cascade = (mirrorWindows.size % 5) * 32;
   const pinnedOnTop = Boolean(currentAppPrefs && currentAppPrefs.mirrorAlwaysOnTop);
+  const demoModeActive = Boolean(currentAppPrefs && currentAppPrefs.demoMode);
+  const effectiveTitle = demoModeActive
+    ? (isPad ? '演示平板 · 投屏' : '演示手机 · 投屏')
+    : title;
   let initW = isPad ? 780 : 420;
   let initH = isPad ? 560 : 860;
   let initX = (isPad ? 540 : 100) + cascade;
@@ -822,7 +826,7 @@ function openMirrorWindow({
     alwaysOnTop: pinnedOnTop,
     autoHideMenuBar: true,
     backgroundColor: '#090d16',
-    title,
+    title: effectiveTitle,
     webPreferences: {
       preload: path.join(__dirname, 'mirror-preload.js'),
       contextIsolation: true,

@@ -5733,6 +5733,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const { DEFAULT_SIDEBAR_VISIBLE, normalizeSidebarOrder } = require('../src/app-prefs');
     const wpDefaults = {
       autoCheckUpdate: true,
+      demoMode: false,
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrder(),
       wallpaperEnabled: false,
@@ -8704,7 +8705,9 @@ async function run() {
   console.log('[PASS] testDocsRemotePcSidebarUpdateAndStorage');
   await testGlobalSearchEndToEnd();
   console.log('[PASS] testGlobalSearchEndToEnd');
-  console.log('ALL TESTS PASSED (83/83)');
+  await testDemoModeAndSidebarNavClippingFix();
+  console.log('[PASS] testDemoModeAndSidebarNavClippingFix');
+  console.log('ALL TESTS PASSED (84/84)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -12114,6 +12117,101 @@ async function testGlobalSearchEndToEnd() {
   assert.ok(quickBtnCss.includes('display: inline-flex;') && quickBtnCss.includes('align-items: center;'));
   assert.ok(html.includes('>跳转到</button>'));
   assert.ok(html.includes('async function switchActiveSlot(slot, { skipFmLoad = false } = {})'));
+}
+
+async function testDemoModeAndSidebarNavClippingFix() {
+  const { AppPrefsStore } = require('../src/app-prefs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-demo-mode-test-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+  try {
+    // 1. AppPrefsStore defaults & persistence for demoMode
+    const store = new AppPrefsStore({ configPath: prefsPath });
+    assert.strictEqual(store.get().demoMode, false, 'demoMode should default to false');
+    store.update({ demoMode: true });
+    assert.strictEqual(new AppPrefsStore({ configPath: prefsPath }).get().demoMode, true, 'demoMode should persist true');
+    store.update({ demoMode: false });
+    assert.strictEqual(new AppPrefsStore({ configPath: prefsPath }).get().demoMode, false, 'demoMode should persist false');
+
+    // 2. REST API /api/app/prefs and /api/status expose demoMode
+    const app = createAppServer({ callbackPort: 0, appPrefsPath: prefsPath });
+    const port = await listenWithRetry(app.server, 0);
+    const reqJson = (method, reqPath, body = null) => new Promise((resolve, reject) => {
+      const data = body ? Buffer.from(JSON.stringify(body)) : null;
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: reqPath,
+        method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {},
+      }, (resp) => {
+        const chunks = [];
+        resp.on('data', (c) => chunks.push(c));
+        resp.on('end', () => resolve({ status: resp.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      });
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+    try {
+      const g0 = await reqJson('GET', '/api/app/prefs');
+      assert.strictEqual(g0.status, 200);
+      assert.strictEqual(g0.data.prefs.demoMode, false);
+      const p1 = await reqJson('POST', '/api/app/prefs', { demoMode: true });
+      assert.strictEqual(p1.status, 200);
+      assert.strictEqual(p1.data.prefs.demoMode, true);
+      const st = await reqJson('GET', '/api/status');
+      assert.strictEqual(st.status, 200);
+      assert.strictEqual(st.data.appPrefs.demoMode, true);
+    } finally {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+
+    // 3. Settings UI placement & sidebar top-clipping CSS fix in public/index.html
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const aboutIdx = html.indexOf('关于与更新');
+    const demoCheckIdx = html.indexOf('id="demoModeCheck"');
+    const aboutLinksIdx = html.indexOf('class="about-links"', aboutIdx);
+    assert.ok(aboutIdx > 0 && demoCheckIdx > aboutIdx && demoCheckIdx < aboutLinksIdx, 'demoModeCheck must sit inside 关于与更新 card');
+    assert.ok(html.includes('onchange="setDemoMode(this.checked)"'));
+
+    const drawerScrollCss = html.slice(html.indexOf('.drawer-scroll {'), html.indexOf('.drawer-scroll::-webkit-scrollbar'));
+    assert.ok(drawerScrollCss.includes('padding: 8px 6px;'), '.drawer-scroll must reserve top/bottom padding for focus ring and hover lift');
+
+    // 4. Privacy masking & demo earbud exception
+    assert.ok(html.includes('function isDemoMode()'));
+    assert.ok(html.includes('function maskDeviceName('));
+    assert.ok(html.includes('if (!isDemoMode() || isDemo)'));
+    assert.ok(html.includes('const isDemoEarbud = Boolean(dev.isDemo);'));
+    assert.ok(html.includes('const maskThisEarbud = demoMode && !isDemoEarbud;'));
+    assert.ok(html.includes('本机蓝牙已就绪（演示模式已隐藏适配器信息）'));
+    assert.ok(html.includes('const itemIsDemo = Boolean(d && d.isDemo);'));
+
+    // 5. Simulated UI datasets for notes, docs, album, calendar, recorder
+    for (const fn of [
+      'function buildDemoNotesDataset()',
+      'function buildDemoDocsDataset()',
+      'function buildDemoAlbumDataset()',
+      'function buildDemoCalendarDataset()',
+      'function buildDemoRecorderDataset()',
+      'function enterDemoAppMocks()',
+      'function exitDemoAppMocks()',
+      'function syncDemoModeState(',
+    ]) {
+      assert.ok(html.includes(fn), `missing ${fn}`);
+    }
+
+    // 6. Secondary windows respect demoMode
+    const mainJs = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+    const mirrorHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'mirror.html'), 'utf8');
+    const relayHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'relay-popup.html'), 'utf8');
+    assert.ok(mainJs.includes('currentAppPrefs.demoMode'));
+    assert.ok(mirrorHtml.includes('/api/app/prefs') && mirrorHtml.includes('applyMirrorDeviceTitle'));
+    assert.ok(relayHtml.includes('/api/app/prefs') && relayHtml.includes('maskRelayDeviceName'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 run().catch((err) => {

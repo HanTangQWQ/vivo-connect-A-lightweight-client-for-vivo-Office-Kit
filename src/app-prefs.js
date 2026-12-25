@@ -139,6 +139,7 @@ function normalizePrefs(raw) {
     mirrorAlwaysOnTop: Boolean(obj.mirrorAlwaysOnTop),
     largeFileWarnEnabled: obj.largeFileWarnEnabled !== false,
     autoCheckUpdate: obj.autoCheckUpdate !== false,
+    demoMode: Boolean(obj.demoMode),
     sidebarVisible: normalizeSidebarVisible(obj.sidebarVisible),
     sidebarOrder: normalizeSidebarOrder(obj.sidebarOrder),
     wallpaperEnabled: Boolean(obj.wallpaperEnabled && wallpaperFile),
@@ -212,6 +213,9 @@ class AppPrefsStore {
     }
     if (src.autoCheckUpdate !== undefined) {
       next.autoCheckUpdate = Boolean(src.autoCheckUpdate);
+    }
+    if (src.demoMode !== undefined) {
+      next.demoMode = Boolean(src.demoMode);
     }
     if (src.sidebarVisible && typeof src.sidebarVisible === 'object') {
       next.sidebarVisible = normalizeSidebarVisible({

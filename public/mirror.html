@@ -821,6 +821,24 @@
     const slot = String(params.get('slot') || '').trim() || 'phone';
     const isSubWindow = params.get('sub') === '1';
     const initialAppName = String(params.get('appName') || '').trim();
+    const isPadMirror = /^pad/i.test(slot);
+    let demoModeActive = false;
+    let lastRawDeviceName = '';
+    const applyMirrorDeviceTitle = (rawName) => {
+      if (rawName) lastRawDeviceName = rawName;
+      if (demoModeActive) {
+        const masked = isPadMirror ? '演示平板' : '演示手机';
+        deviceTitle.textContent = masked;
+        document.title = `${masked} · 投屏`;
+      } else if (lastRawDeviceName) {
+        deviceTitle.textContent = lastRawDeviceName;
+        document.title = `${lastRawDeviceName} · 投屏`;
+      }
+    };
+    fetch('/api/app/prefs').then((r) => r.json()).then((d) => {
+      demoModeActive = Boolean(d && d.prefs && d.prefs.demoMode);
+      applyMirrorDeviceTitle('');
+    }).catch(() => {});
     const canvas = document.getElementById('screenCanvas');
     const imeInput = document.getElementById('imeInput');
     const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
@@ -2512,8 +2530,7 @@
             const msg = JSON.parse(ev.data);
             if (msg.type === 'meta' || msg.type === 'device_info') {
               if (msg.deviceName) {
-                deviceTitle.textContent = msg.deviceName;
-                document.title = `${msg.deviceName} · 投屏`;
+                applyMirrorDeviceTitle(msg.deviceName);
               }
               if (msg.width && msg.height) {
                 deviceWidth = Number(msg.width);

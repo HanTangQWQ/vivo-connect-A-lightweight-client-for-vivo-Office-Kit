@@ -725,7 +725,7 @@
               <div class="head-left">
                 <div class="app-icon">📞</div>
                 <span class="kind-title">电话接力</span>
-                <span class="dev-pill">${esc(call.deviceName)}</span>
+                <span class="dev-pill">${esc(maskRelayDeviceName(call.deviceName))}</span>
               </div>
               <button class="close-btn" title="切换回手机" onclick="callAction('${esc(call.slot)}','switchToPhone')">×</button>
             </div>
@@ -761,7 +761,7 @@
                 <div class="head-left">
                   <div class="app-icon">💬</div>
                   <span class="kind-title">验证码接力</span>
-                  <span class="dev-pill">${esc(c.deviceName)}</span>
+                  <span class="dev-pill">${esc(maskRelayDeviceName(c.deviceName))}</span>
                 </div>
                 <button class="close-btn" onclick="dismissCard('${esc(c.id)}')">×</button>
               </div>
@@ -782,7 +782,7 @@
                 <div class="head-left">
                   <div class="app-icon">${c.iconUrl ? `<img src="${esc(c.iconUrl)}" onerror="this.remove()" />` : '🔔'}</div>
                   <span class="kind-title">${esc(c.appName)}</span>
-                  <span class="dev-pill">${esc(c.deviceName)}</span>
+                  <span class="dev-pill">${esc(maskRelayDeviceName(c.deviceName))}</span>
                 </div>
                 <button class="close-btn" onclick="dismissCard('${esc(c.id)}')">×</button>
               </div>
@@ -801,7 +801,7 @@
                 <div class="head-left">
                   <div class="app-icon">🖼️</div>
                   <span class="kind-title">${esc(c.kindLabel || '图片接力')}</span>
-                  <span class="dev-pill">${esc(c.deviceName)}</span>
+                  <span class="dev-pill">${esc(maskRelayDeviceName(c.deviceName))}</span>
                 </div>
                 <button class="close-btn" onclick="dismissCard('${esc(c.id)}')">×</button>
               </div>
@@ -840,6 +840,16 @@
 
       syncWindowSize();
     }
+
+    let demoModeActive = false;
+    function maskRelayDeviceName(raw) {
+      if (demoModeActive) return '演示设备';
+      return raw || '';
+    }
+    fetch('/api/app/prefs').then((r) => r.json()).then((d) => {
+      demoModeActive = Boolean(d && d.prefs && d.prefs.demoMode);
+      if (typeof render === 'function') render();
+    }).catch(() => {});
 
     const es = new EventSource('/api/events');
     es.addEventListener('relay-status', (ev) => {

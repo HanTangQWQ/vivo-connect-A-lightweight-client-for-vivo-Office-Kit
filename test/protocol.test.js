@@ -5633,7 +5633,7 @@ async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
     // UI guards: sidebar label cleanup, connected earbud container, tool order, multi-brand controls
     const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
     assert.ok(!indexHtml.includes('设备（可拖拽文件发送）'));
-    assert.ok(indexHtml.includes('<div class="nav-label">设备</div>'));
+    assert.ok(/<div class="nav-label"(?:\s+[^>]*)?>设备<\/div>/.test(indexHtml));
     assert.ok(indexHtml.includes('id="navEarbudList"'));
     assert.ok(indexHtml.includes('id="twsDemoSelect"'));
     assert.ok(indexHtml.includes('id="twsOtherBrandSelect"'));
@@ -5652,10 +5652,10 @@ async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
 
 async function testAppUpdaterAndPrefsEndpoints() {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.2.0');
+  assert.strictEqual(pkg.version, '1.2.5');
 
   const updater = require('../src/app-updater');
-  assert.strictEqual(updater.compareSemver('1.2.0', '1.1.0'), 1);
+  assert.strictEqual(updater.compareSemver('1.2.5', '1.1.0'), 1);
   assert.strictEqual(updater.compareSemver('v1.1.0', '1.1.0'), 0);
   assert.strictEqual(updater.compareSemver('1.1.0', '1.1.0-beta.1'), 1);
   assert.strictEqual(updater.compareSemver('1.0.9', '1.1.0'), -1);
@@ -5671,9 +5671,9 @@ async function testAppUpdaterAndPrefsEndpoints() {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          tag_name: mode === 'same' ? 'v1.2.0' : 'v1.3.0',
-          name: mode === 'same' ? 'v1.2.0' : 'v1.3.0 Release',
-          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.2.0' : 'v1.3.0'}`,
+          tag_name: mode === 'same' ? 'v1.2.5' : 'v1.3.0',
+          name: mode === 'same' ? 'v1.2.5' : 'v1.3.0 Release',
+          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.2.5' : 'v1.3.0'}`,
           published_at: '2026-12-18T12:00:00Z',
           body: 'Fix & polish',
         })
@@ -5682,7 +5682,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     }
     if (req.url.includes('/tags')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.2.1' }, { name: 'v1.0.0' }]));
+      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.2.6' }, { name: 'v1.0.0' }]));
       return;
     }
     res.writeHead(404);
@@ -5725,12 +5725,16 @@ async function testAppUpdaterAndPrefsEndpoints() {
     // 1. /api/app/info + /api/status version & links
     const infoRes = await reqJson('GET', '/api/app/info');
     assert.strictEqual(infoRes.status, 200);
-    assert.strictEqual(infoRes.data.version, '1.2.0');
+    assert.strictEqual(infoRes.data.version, '1.2.5');
     assert.strictEqual(infoRes.data.repoUrl, 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit');
     assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
 
     // 2. /api/app/prefs persistence & invalid normalization
+    const { DEFAULT_SIDEBAR_VISIBLE, normalizeSidebarOrder } = require('../src/app-prefs');
     const wpDefaults = {
+      autoCheckUpdate: true,
+      sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
+      sidebarOrder: normalizeSidebarOrder(),
       wallpaperEnabled: false,
       wallpaperFile: '',
       wallpaperMime: '',
@@ -5738,8 +5742,10 @@ async function testAppUpdaterAndPrefsEndpoints() {
       wallpaperBrightness: 75,
       wallpaperOpacity: 50,
       accentSource: 'manual',
+      manualAccent: '',
       wallpaperAccent: '',
       wallpaperPalette: [],
+      wallpaperPreset: null,
     };
     const p0 = await reqJson('GET', '/api/app/prefs');
     assert.deepStrictEqual(p0.data.prefs, { closeBehavior: 'exit', mirrorAlwaysOnTop: false, largeFileWarnEnabled: true, ...wpDefaults });
@@ -5772,7 +5778,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const uTag = await reqJson('GET', '/api/app/check-update');
     assert.strictEqual(uTag.data.ok, true);
     assert.strictEqual(uTag.data.source, 'tag');
-    assert.strictEqual(uTag.data.latestVersion, '1.2.1');
+    assert.strictEqual(uTag.data.latestVersion, '1.2.6');
     assert.strictEqual(uTag.data.hasUpdate, true);
 
     mode = '404-empty';
@@ -5821,7 +5827,7 @@ async function testV110UiAndElectronGuards() {
   assert.ok(indexHtml.includes('id="btnCheckUpdate"'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ'));
-  assert.ok(indexHtml.includes('v1.2.0'));
+  assert.ok(indexHtml.includes('v1.2.5'));
 
   // Earbud noise card symmetry & hover tooltip cleanup
   assert.ok(indexHtml.includes('.tws-grid > .card { margin: 0 !important; display: flex; flex-direction: column; }'));
@@ -6877,13 +6883,13 @@ async function testInnoInstallerAndLocalePruning() {
   }
 
   // 2. Verify Inno Setup script generation for public (nobin) and full installers
-  assert.strictEqual(toNumericVersion('v1.2.0'), '1.2.0.0');
+  assert.strictEqual(toNumericVersion('v1.2.5'), '1.2.5.0');
   const nobinIss = generateInnoScript({
-    appVersion: '1.2.0',
-    tag: 'v1.2.0',
+    appVersion: '1.2.5',
+    tag: 'v1.2.5',
     sourceDir: 'C:\\stage\\nobin',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.2.0-win32-x64-setup-nobin',
+    outputBaseName: 'vivo-connect-v1.2.5-win32-x64-setup-nobin',
     licenseFile: 'C:\\repo\\LICENSE',
     isFull: false,
   });
@@ -6891,7 +6897,7 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('Compression=lzma2/ultra64'));
   assert.ok(nobinIss.includes('SolidCompression=yes'));
   assert.ok(nobinIss.includes('PrivilegesRequired=lowest'));
-  assert.ok(nobinIss.includes('VersionInfoVersion=1.2.0.0'));
+  assert.ok(nobinIss.includes('VersionInfoVersion=1.2.5.0'));
   assert.ok(nobinIss.includes('Name: "syncpcsuite"'));
   assert.ok(nobinIss.includes('setup-components.ps1'));
   assert.ok(nobinIss.includes('-FromInstaller'));
@@ -6899,16 +6905,16 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('[Messages]'));
 
   const fullIss = generateInnoScript({
-    appVersion: '1.2.0',
-    tag: 'v1.2.0',
+    appVersion: '1.2.5',
+    tag: 'v1.2.5',
     sourceDir: 'C:\\dist\\full',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.2.0-win32-x64-setup-full',
+    outputBaseName: 'vivo-connect-v1.2.5-win32-x64-setup-full',
     isFull: true,
     chineseIslPath: 'C:\\Inno\\Languages\\ChineseSimplified.isl',
   });
   assert.ok(fullIss.includes('SolidCompression=yes'));
-  assert.ok(fullIss.includes('VersionInfoVersion=1.2.0.0'));
+  assert.ok(fullIss.includes('VersionInfoVersion=1.2.5.0'));
   assert.ok(fullIss.includes('ChineseSimplified.isl'));
   assert.ok(!fullIss.includes('syncpcsuite'));
   assert.ok(!fullIss.includes('setup-components.ps1'));
@@ -8692,7 +8698,13 @@ async function run() {
   console.log('[PASS] testCloudWsProxyConnectAndTlsRetry');
   await testWebDavDriveAndVdfsNativeOpenEndToEnd();
   console.log('[PASS] testWebDavDriveAndVdfsNativeOpenEndToEnd');
-  console.log('ALL TESTS PASSED (80/80)');
+  await testCloudServicesWebviewAndSsoFlow();
+  console.log('[PASS] testCloudServicesWebviewAndSsoFlow');
+  await testDocsRemotePcSidebarUpdateAndStorage();
+  console.log('[PASS] testDocsRemotePcSidebarUpdateAndStorage');
+  await testGlobalSearchEndToEnd();
+  console.log('[PASS] testGlobalSearchEndToEnd');
+  console.log('ALL TESTS PASSED (83/83)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -10392,8 +10404,16 @@ async function testCustomWallpaperAndWallpaperAccentExtraction() {
     const up2Data = JSON.parse(up2.buf.toString('utf8'));
     assert.ok(up2Data.prefs.wallpaperFile);
 
-    // Update blur, brightness, accentSource
-    const prefsBody = Buffer.from(JSON.stringify({ wallpaperBlur: 24, wallpaperBrightness: 110, accentSource: 'wallpaper' }), 'utf8');
+    // Update blur, brightness, opacity, wallpaper accent & manual accent
+    const prefsBody = Buffer.from(JSON.stringify({
+      wallpaperBlur: 24,
+      wallpaperBrightness: 110,
+      wallpaperOpacity: 42,
+      manualAccent: '#ec4899',
+      wallpaperAccent: '#e5c158',
+      wallpaperPalette: ['#e5c158', '#4f8cff'],
+      accentSource: 'wallpaper',
+    }), 'utf8');
     const prefsRes = await rawReq('POST', '/api/app/prefs', {
       headers: { 'Content-Type': 'application/json', 'Content-Length': prefsBody.length },
       body: prefsBody,
@@ -10402,14 +10422,63 @@ async function testCustomWallpaperAndWallpaperAccentExtraction() {
     const prefsData = JSON.parse(prefsRes.buf.toString('utf8'));
     assert.strictEqual(prefsData.prefs.wallpaperBlur, 24);
     assert.strictEqual(prefsData.prefs.wallpaperBrightness, 110);
+    assert.strictEqual(prefsData.prefs.wallpaperOpacity, 42);
     assert.strictEqual(prefsData.prefs.accentSource, 'wallpaper');
+    assert.ok(prefsData.prefs.wallpaperPreset);
+    assert.strictEqual(prefsData.prefs.wallpaperPreset.useWallpaperAccent, true);
 
-    // Delete removes file and resets prefs
+    // Disable wallpaper -> preserves file, snapshot preset & switches accentSource back to manual
+    const activeFile = up2Data.prefs.wallpaperFile;
+    const offBody = Buffer.from(JSON.stringify({ wallpaperEnabled: false }), 'utf8');
+    const offRes = await rawReq('POST', '/api/app/prefs', {
+      headers: { 'Content-Type': 'application/json', 'Content-Length': offBody.length },
+      body: offBody,
+    });
+    assert.strictEqual(offRes.status, 200);
+    const offData = JSON.parse(offRes.buf.toString('utf8'));
+    assert.strictEqual(offData.prefs.wallpaperEnabled, false);
+    assert.strictEqual(offData.prefs.wallpaperFile, activeFile);
+    assert.strictEqual(offData.prefs.accentSource, 'manual');
+    assert.strictEqual(offData.prefs.wallpaperPreset.file, activeFile);
+    assert.strictEqual(offData.prefs.wallpaperPreset.blur, 24);
+    assert.strictEqual(offData.prefs.wallpaperPreset.brightness, 110);
+    assert.strictEqual(offData.prefs.wallpaperPreset.opacity, 42);
+    assert.strictEqual(offData.prefs.wallpaperPreset.accent, '#e5c158');
+    assert.strictEqual(offData.prefs.wallpaperPreset.useWallpaperAccent, true);
+
+    const getWhileOff = await rawReq('GET', '/api/app/wallpaper');
+    assert.strictEqual(getWhileOff.status, 200);
+
+    // Change manual accent while wallpaper is off -> must not clobber wallpaperPreset
+    const manualBody = Buffer.from(JSON.stringify({ manualAccent: '#22c55e', accentSource: 'manual' }), 'utf8');
+    const manualRes = await rawReq('POST', '/api/app/prefs', {
+      headers: { 'Content-Type': 'application/json', 'Content-Length': manualBody.length },
+      body: manualBody,
+    });
+    assert.strictEqual(manualRes.status, 200);
+    const manualData = JSON.parse(manualRes.buf.toString('utf8'));
+    assert.strictEqual(manualData.prefs.wallpaperPreset.file, activeFile);
+    assert.strictEqual(manualData.prefs.wallpaperPreset.useWallpaperAccent, true);
+
+    // Simulate restart by reloading AppPrefsStore from disk, then re-enable wallpaper -> restores full preset
+    const reloadedStore = new AppPrefsStore({ configPath: prefsPath });
+    const restored = reloadedStore.update({ wallpaperEnabled: true });
+    assert.strictEqual(restored.wallpaperEnabled, true);
+    assert.strictEqual(restored.wallpaperFile, activeFile);
+    assert.strictEqual(restored.wallpaperBlur, 24);
+    assert.strictEqual(restored.wallpaperBrightness, 110);
+    assert.strictEqual(restored.wallpaperOpacity, 42);
+    assert.strictEqual(restored.wallpaperAccent, '#e5c158');
+    assert.deepStrictEqual(restored.wallpaperPalette, ['#e5c158', '#4f8cff']);
+    assert.strictEqual(restored.accentSource, 'wallpaper');
+
+    // Delete removes file and resets prefs including wallpaperPreset
     const delRes = await rawReq('DELETE', '/api/app/wallpaper');
     assert.strictEqual(delRes.status, 200);
     const delData = JSON.parse(delRes.buf.toString('utf8'));
     assert.strictEqual(delData.prefs.wallpaperEnabled, false);
     assert.strictEqual(delData.prefs.wallpaperFile, '');
+    assert.strictEqual(delData.prefs.wallpaperPreset, null);
     assert.strictEqual(delData.prefs.accentSource, 'manual');
 
     const getAfterDel = await rawReq('GET', '/api/app/wallpaper');
@@ -10439,9 +10508,11 @@ async function testCustomWallpaperAndWallpaperAccentExtraction() {
       ':root[data-has-wallpaper="1"] .note-card',
       '.relay-cfg-card .switch-row',
       ':root:not([data-theme="light"])[data-has-wallpaper="1"] .note-book-btn:not(.active):hover',
+      ':root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer button.nav',
       'id="wpExtractedPaletteRow"',
       'function extractWallpaperPalette(',
       'function useWallpaperAccent(',
+      'vivo_manual_accent',
       ':root[data-has-wallpaper="1"]',
       '以自定义背景取色',
       '背景模糊度',
@@ -10449,6 +10520,7 @@ async function testCustomWallpaperAndWallpaperAccentExtraction() {
     ]) {
       assert.ok(html.includes(marker), `missing wallpaper UI marker: ${marker}`);
     }
+    assert.ok(!html.includes('applyWallpaperUi(next'), 'setWallpaperEnabled must unwrap res.prefs before calling applyWallpaperUi');
   } finally {
     await app.callbackServer.stop();
     if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
@@ -11277,6 +11349,771 @@ async function testWebDavDriveAndVdfsNativeOpenEndToEnd() {
     await dav.stopAll();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+async function testCloudServicesWebviewAndSsoFlow() {
+  const { VivoAccountManager, CLOUD_SERVICE_PAGES } = require('../src/vivo-account');
+  assert.ok(CLOUD_SERVICE_PAGES.clouddisk && CLOUD_SERVICE_PAGES.clouddisk.url === 'https://yun.vivo.com.cn/clouddisk/all');
+  assert.ok(CLOUD_SERVICE_PAGES.findphone && CLOUD_SERVICE_PAGES.findphone.url === 'https://yun.vivo.com.cn/findphone/bound');
+
+  let gatewayMode = 'ok';
+  let lastAuthHeaders = null;
+  const mockGateway = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/vbusiness/account/getTokenByVivoTokenAndOpenid') {
+      lastAuthHeaders = req.headers;
+      if (gatewayMode === 'fail') {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 500, msg: 'boom' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 0, data: { token: 'XFER-TOK-123' } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const gwPort = await listenWithRetry(mockGateway, 0);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-cloud-svc-test-'));
+  const acctPath = path.join(tmpDir, 'account.json');
+  const acctMgr = new VivoAccountManager({
+    storePath: acctPath,
+    gatewayBaseUrl: `http://127.0.0.1:${gwPort}/vbusiness`,
+  });
+  acctMgr.account = {
+    openId: 'OPENID_SSO_TEST',
+    token: 'TOK_SSO_TEST',
+    nickName: 'SSO用户',
+    loggedInAt: Date.now(),
+  };
+
+  assert.strictEqual(acctMgr.buildCloudServiceUrl('unknown-page', { transferToken: 'T', openId: 'O' }), null);
+  assert.strictEqual(acctMgr.buildCloudServiceUrl('clouddisk'), CLOUD_SERVICE_PAGES.clouddisk.url);
+  const sampleSso = acctMgr.buildCloudServiceUrl('findphone', { transferToken: 'XFER-1', openId: 'OID-1' });
+  assert.ok(sampleSso.startsWith('https://passport.vivo.com.cn/thirdpart/productivity/transfer?'));
+  assert.ok(sampleSso.includes('clientId=130'));
+  assert.ok(sampleSso.includes('token=XFER-1'));
+  assert.ok(sampleSso.includes('openid=OID-1'));
+  assert.ok(sampleSso.includes(`redirectUri=${encodeURIComponent(CLOUD_SERVICE_PAGES.findphone.url)}`));
+
+  let logoutHookCalled = 0;
+  const app = createAppServer({
+    callbackPort: 0,
+    accountManager: acctMgr,
+    onAccountLogout: () => { logoutHookCalled += 1; },
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const callApi = (method, p, body) => new Promise((resolve, reject) => {
+    const data = body !== undefined ? Buffer.from(JSON.stringify(body), 'utf8') : null;
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: p,
+      method,
+      headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+
+  try {
+    const bad = await callApi('POST', '/api/account/cloud-sso-url', { service: 'hack' });
+    assert.strictEqual(bad.statusCode, 400);
+    assert.strictEqual(bad.data.ok, false);
+
+    const disk = await callApi('POST', '/api/account/cloud-sso-url', { service: 'clouddisk' });
+    assert.strictEqual(disk.statusCode, 200);
+    assert.strictEqual(disk.data.ok, true);
+    assert.strictEqual(disk.data.loggedIn, true);
+    assert.strictEqual(disk.data.sso, true);
+    assert.strictEqual(lastAuthHeaders.openid, 'OPENID_SSO_TEST');
+    assert.strictEqual(lastAuthHeaders.token, 'TOK_SSO_TEST');
+    assert.ok(disk.data.url.includes('token=XFER-TOK-123'));
+    assert.ok(disk.data.url.includes('clientId=130'));
+    assert.ok(disk.data.url.includes(encodeURIComponent('https://yun.vivo.com.cn/clouddisk/all')));
+
+    const find = await callApi('POST', '/api/account/cloud-sso-url', { service: 'findphone' });
+    assert.strictEqual(find.statusCode, 200);
+    assert.strictEqual(find.data.sso, true);
+    assert.ok(find.data.url.includes(encodeURIComponent('https://yun.vivo.com.cn/findphone/bound')));
+
+    gatewayMode = 'fail';
+    const fallback = await callApi('POST', '/api/account/cloud-sso-url', { service: 'clouddisk' });
+    assert.strictEqual(fallback.statusCode, 200);
+    assert.strictEqual(fallback.data.ok, true);
+    assert.strictEqual(fallback.data.sso, false);
+    assert.strictEqual(fallback.data.url, CLOUD_SERVICE_PAGES.clouddisk.url);
+
+    await callApi('POST', '/api/account/logout', {});
+    assert.strictEqual(logoutHookCalled, 1);
+
+    const loggedOut = await callApi('POST', '/api/account/cloud-sso-url', { service: 'findphone' });
+    assert.strictEqual(loggedOut.statusCode, 200);
+    assert.strictEqual(loggedOut.data.loggedIn, false);
+    assert.strictEqual(loggedOut.data.sso, false);
+    assert.strictEqual(loggedOut.data.url, CLOUD_SERVICE_PAGES.findphone.url);
+
+    const rootDir = path.join(__dirname, '..');
+    const preloadPath = path.join(rootDir, 'electron', 'cloud-webview-preload.js');
+    assert.ok(fs.existsSync(preloadPath), 'cloud-webview-preload.js must exist');
+    const preloadSrc = fs.readFileSync(preloadPath, 'utf8');
+    const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+    const mainPreload = fs.readFileSync(path.join(rootDir, 'electron', 'main-preload.js'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+
+    assert.ok(preloadSrc.includes('CloudSuiteServer'));
+    assert.ok(preloadSrc.includes('cloud-download'));
+    assert.ok(preloadSrc.includes('cloud-open-external'));
+    assert.ok(mainJs.includes('webviewTag: true'));
+    assert.ok(mainJs.includes('persist:vivo-cloud'));
+    assert.ok(mainJs.includes("ipcMain.handle('cloud-webview-preload-url'"));
+    assert.ok(mainJs.includes("ipcMain.handle('cloud-webview-download'"));
+    assert.ok(mainPreload.includes('vivoCloudWebview'));
+    for (const marker of [
+      '更多云服务',
+      'data-cloud-service="clouddisk"',
+      'data-cloud-service="findphone"',
+      'id="page-cloud-service"',
+      'function openCloudServicePage(',
+    ]) {
+      assert.ok(indexHtml.includes(marker), `missing cloud service UI marker: ${marker}`);
+    }
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    await new Promise((r) => mockGateway.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testDocsRemotePcSidebarUpdateAndStorage() {
+  const { AppPrefsStore, DEFAULT_SIDEBAR_VISIBLE } = require('../src/app-prefs');
+  const { parseStorageSizeToBytes, normalizeDeviceStorageInfo } = require('../src/vivo-connector');
+  const { VivoRemotePcDetector } = require('../src/remote-pc');
+  const { VivoNotesManager, classifyDocType } = require('../src/vivo-notes');
+
+  // 1. Storage normalization
+  assert.strictEqual(parseStorageSizeToBytes('512'), 512 * 1024 * 1024 * 1024);
+  assert.strictEqual(parseStorageSizeToBytes('256 GB'), 256 * 1024 * 1024 * 1024);
+  assert.strictEqual(parseStorageSizeToBytes('1 TB'), 1024 * 1024 * 1024 * 1024);
+  assert.strictEqual(parseStorageSizeToBytes('512 MB'), 512 * 1024 * 1024);
+  assert.strictEqual(parseStorageSizeToBytes(''), 0);
+  const devInfo = normalizeDeviceStorageInfo({ availableByte: 274555000000, totalStorage: '512' });
+  assert.strictEqual(devInfo.totalByte, 512 * 1024 * 1024 * 1024);
+  assert.strictEqual(devInfo.availableByte, 274555000000);
+
+  // 2. AppPrefsStore autoCheckUpdate & sidebarVisible
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-docs-rpc-'));
+  try {
+    const prefsPath = path.join(tmpDir, 'prefs.json');
+    const store = new AppPrefsStore({ configPath: prefsPath });
+    assert.strictEqual(store.get().autoCheckUpdate, true);
+    assert.strictEqual(store.get().sidebarVisible.logs, false);
+    assert.strictEqual(store.get().sidebarVisible.docs, true);
+    store.update({ autoCheckUpdate: false, sidebarVisible: { logs: true, docs: false } });
+    const reloaded = new AppPrefsStore({ configPath: prefsPath }).get();
+    assert.strictEqual(reloaded.autoCheckUpdate, false);
+    assert.strictEqual(reloaded.sidebarVisible.logs, true);
+    assert.strictEqual(reloaded.sidebarVisible.docs, false);
+    assert.strictEqual(reloaded.sidebarVisible.notes, DEFAULT_SIDEBAR_VISIBLE.notes);
+
+    // 3. VivoRemotePcDetector (not found vs registry/env found + launch)
+    const missingDet = new VivoRemotePcDetector({
+      env: {},
+      platform: 'win32',
+      existsSync: () => false,
+      queryRegistryFn: async () => [],
+    });
+    const stMiss = await missingDet.detect({ force: true });
+    assert.strictEqual(stMiss.installed, false);
+
+    const spawnedCalls = [];
+    const fakeExe = 'C:\\Fake\\vivoControl\\vivocontrol.exe';
+    const foundDet = new VivoRemotePcDetector({
+      env: { VIVO_REMOTE_PC_PATH: fakeExe },
+      platform: 'win32',
+      existsSync: (p) => p === fakeExe,
+      queryRegistryFn: async () => [],
+      spawnFn: (exe, args, opts) => {
+        spawnedCalls.push({ exe, args, opts });
+        return { pid: 4321, unref() {} };
+      },
+    });
+    const stFound = await foundDet.detect({ force: true });
+    assert.strictEqual(stFound.installed, true);
+    assert.strictEqual(stFound.exePath, fakeExe);
+    const launchRes = await foundDet.launch({ theme: 'light' });
+    assert.strictEqual(launchRes.ok, true);
+    assert.strictEqual(launchRes.pid, 4321);
+    assert.strictEqual(spawnedCalls[0].exe, fakeExe);
+    assert.deepStrictEqual(spawnedCalls[0].args, ['themeColor=light']);
+
+    // 3b. VivoRemotePcDetector shell.openPath (handles requireAdministrator UAC cleanly) & EventEmitter EACCES safety
+    const openedPaths = [];
+    const shellOpenDet = new VivoRemotePcDetector({
+      env: { VIVO_REMOTE_PC_PATH: fakeExe },
+      platform: 'win32',
+      existsSync: (p) => p === fakeExe,
+      openPathFn: async (p) => {
+        openedPaths.push(p);
+        return '';
+      },
+    });
+    const shellLaunchRes = await shellOpenDet.launch({ theme: 'dark' });
+    assert.strictEqual(shellLaunchRes.ok, true);
+    assert.strictEqual(shellLaunchRes.method, 'shell-open');
+    assert.deepStrictEqual(openedPaths, [fakeExe]);
+
+    const shellFailDet = new VivoRemotePcDetector({
+      env: { VIVO_REMOTE_PC_PATH: fakeExe },
+      platform: 'win32',
+      existsSync: (p) => p === fakeExe,
+      openPathFn: async () => 'Access is denied',
+    });
+    let shellFailMsg = '';
+    try {
+      await shellFailDet.launch({ theme: 'dark' });
+    } catch (err) {
+      shellFailMsg = err.message;
+    }
+    assert.strictEqual(shellFailMsg, 'Access is denied');
+
+    const eaccesDet = new VivoRemotePcDetector({
+      env: { VIVO_REMOTE_PC_PATH: fakeExe },
+      platform: 'win32',
+      existsSync: (p) => p === fakeExe,
+      spawnFn: () => {
+        const em = new EventEmitter();
+        em.pid = 0;
+        em.unref = () => {};
+        setImmediate(() => {
+          const e = new Error('spawn EACCES');
+          e.code = 'EACCES';
+          em.emit('error', e);
+        });
+        return em;
+      },
+    });
+    let caughtCode = '';
+    try {
+      await eaccesDet.launch({ theme: 'dark' });
+    } catch (err) {
+      caughtCode = err.code || '';
+    }
+    assert.strictEqual(caughtCode, 'EACCES');
+
+    // 3c. /remoteControl 9199 APPWSCommunication IPC responder & ipc-focus launch
+    const mockCb = new EventEmitter();
+    const ipcOpenCalls = [];
+    const ipcDet = new VivoRemotePcDetector({
+      env: { VIVO_REMOTE_PC_PATH: fakeExe },
+      platform: 'win32',
+      existsSync: (p) => p === fakeExe,
+      callbackServer: mockCb,
+      openPathFn: async (p) => {
+        ipcOpenCalls.push(p);
+        return '';
+      },
+    });
+    const mockPeer = new EventEmitter();
+    mockPeer.pathname = '/remoteControl';
+    mockPeer.hashId = 'remoteControl';
+    mockPeer.open = true;
+    mockPeer.sent = [];
+    mockPeer.sendText = (t) => { mockPeer.sent.push(t); return true; };
+    mockCb.emit('ws-connect', mockPeer);
+
+    assert.strictEqual((await ipcDet.detect({ force: true })).ipcConnected, true);
+    mockPeer.emit('message', 'heartbeat:{"msgId":"hb-1"}');
+    assert.ok(mockPeer.sent.includes('receipt:{"msgId":"hb-1","payload":""}'));
+    mockPeer.emit('message', 'command:{"name":"ok","msgId":"cmd-1","payload":""}');
+    const cmdReceipt = mockPeer.sent.find((s) => s.includes('"cmd-1"'));
+    assert.ok(cmdReceipt && cmdReceipt.startsWith('receipt:') && cmdReceipt.includes('errCode'));
+    mockPeer.emit('message', 'close:{"msgId":"cls-1"}');
+    assert.ok(mockPeer.sent.includes('receipt:{"msgId":"cls-1","payload":""}'));
+
+    const focusRes = await ipcDet.launch({ theme: 'light' });
+    assert.strictEqual(focusRes.ok, true);
+    assert.strictEqual(focusRes.method, 'ipc-focus');
+    assert.strictEqual(focusRes.ipcConnected, true);
+    assert.strictEqual(ipcOpenCalls.length, 0);
+    assert.ok(mockPeer.sent.some((s) => s.startsWith('msg:') && s.includes('"name":"open-clicked"')));
+    assert.ok(mockPeer.sent.some((s) => s.startsWith('msg:') && s.includes('"name":"system:theme-change"') && s.includes('light')));
+
+    mockPeer.open = false;
+    mockPeer.emit('close');
+    assert.strictEqual((await ipcDet.detect({ force: true })).ipcConnected, false);
+
+    // 4. classifyDocType
+    assert.strictEqual(classifyDocType('pdf'), 'pdf');
+    assert.strictEqual(classifyDocType('.DOCX'), 'word');
+    assert.strictEqual(classifyDocType('xlsx'), 'excel');
+    assert.strictEqual(classifyDocType('pptx'), 'ppt');
+    assert.strictEqual(classifyDocType('txt'), 'txt');
+    assert.strictEqual(classifyDocType('bin'), 'other');
+
+    // 5. VivoNotesManager Cloud Documents + HTTP routes
+    const docListData = [
+      { guid: 'd-pdf', name: 'cet4.pdf', mime: 'pdf', documentSize: 102400, documentKey: 'mk-1', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 5000, deleted: 1 },
+      { guid: 'd-word', name: 'report.docx', mime: 'docx', documentSize: 20480, documentKey: 'mk-2', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 4000, deleted: 1 },
+      { guid: 'd-xls', name: 'budget.xlsx', mime: 'xlsx', documentSize: 8192, documentKey: 'mk-3', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 3000, deleted: 1 },
+      { guid: 'd-ppt', name: 'deck.pptx', mime: 'pptx', documentSize: 40960, documentKey: 'mk-4', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 2000, deleted: 1 },
+      { guid: 'd-txt', name: 'memo.txt', mime: 'txt', documentSize: 512, documentKey: 'mk-5', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 1000, deleted: 1 },
+      { guid: 'd-del', name: 'gone.pdf', mime: 'pdf', documentSize: 100, documentKey: 'mk-0', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 900, deleted: 0 },
+    ];
+    const reqLog = [];
+    const mockNotes = new VivoNotesManager({
+      accountManager: {
+        getRawAccount: () => ({ openId: 'oid-doc', token: 'tok-doc' }),
+        buildCookieHeader: () => '',
+      },
+      requestFn: async ({ url, body }) => {
+        reqLog.push({ url, body });
+        if (url.endsWith('/sync/getSyncState')) return { code: 0, data: { updateCount: 77 } };
+        if (url.endsWith('/document/getTotalNum')) return { code: 0, data: 5 };
+        if (url.endsWith('/document/getList')) return { code: 0, data: docListData };
+        if (url.endsWith('/officeOnlineInner/getEditUrl')) return { code: 0, data: { url: 'https://office.vivo.com/edit/d-word' } };
+        if (url.endsWith('/vclouddisk/api/suite/web/meta/getStsToken.do')) return { code: 0, data: { stsToken: 'STS-DOC', stsRemaining: 600000 } };
+        if (url.endsWith('/vclouddisk/api/suite/web/meta/preUpload.do')) return { code: 0, data: { uploadUrl: 'https://yun-cdn.test', metaId: 'mk-new', domain: 'https://yun-cdn.test' } };
+        if (url.endsWith('/api/file/webdisk/upload.do')) return { code: 0 };
+        if (url.endsWith('/vclouddisk/api/suite/web/meta/confirmUpload.do')) return { code: 0 };
+        if (url.endsWith('/document/create')) {
+          docListData.push({ ...body.syncUp[0], deleted: 1 });
+          return { code: 0, data: [{ guid: body.syncUp[0].guid }] };
+        }
+        if (url.endsWith('/document/update')) {
+          const u = body.syncUp[0];
+          const found = docListData.find((x) => x.guid === u.guid);
+          if (found) found.name = u.name;
+          return { code: 0, data: [{ guid: u.guid }] };
+        }
+        if (url.endsWith('/document/expunge')) {
+          const rm = new Set(body.remove || []);
+          for (let i = docListData.length - 1; i >= 0; i -= 1) {
+            if (rm.has(docListData[i].guid)) docListData.splice(i, 1);
+          }
+          return { code: 0, data: body.remove };
+        }
+        return { code: 0, data: {} };
+      },
+      binaryFetchFn: async (fullUrl, hdrs) => {
+        if (fullUrl.includes('download.do') && hdrs && hdrs['x-yun-metaid'] === 'mk-1') {
+          return { statusCode: 200, headers: { 'content-type': 'application/pdf' }, buffer: Buffer.from('%PDF-1.4 mock') };
+        }
+        return { statusCode: 404, headers: {}, buffer: Buffer.alloc(0) };
+      },
+    });
+
+    const synced = await mockNotes.syncDocuments();
+    assert.strictEqual(synced.counts.all, 5);
+    assert.strictEqual(synced.counts.pdf, 1);
+    assert.strictEqual(synced.counts.word, 1);
+    assert.strictEqual(synced.counts.excel, 1);
+    assert.strictEqual(synced.counts.ppt, 1);
+    assert.strictEqual(synced.counts.txt, 1);
+    assert.strictEqual(synced.documents[0].guid, 'd-pdf');
+
+    const editInfo = await mockNotes.getDocumentEditUrl('d-word');
+    assert.strictEqual(editInfo.url, 'https://office.vivo.com/edit/d-word');
+    const editReq = reqLog.find((r) => r.url.endsWith('/officeOnlineInner/getEditUrl'));
+    assert.strictEqual(editReq.body.type, 'w');
+    assert.strictEqual(editReq.body.fileId, 'mk-2');
+
+    const dl = await mockNotes.downloadCloudDocument('d-pdf');
+    assert.strictEqual(dl.contentType, 'application/pdf');
+    assert.strictEqual(dl.buffer.toString('utf8'), '%PDF-1.4 mock');
+
+    const up = await mockNotes.uploadCloudDocument({ fileName: 'hello.txt', buffer: Buffer.from('hello world') });
+    assert.strictEqual(up.ok, true);
+    assert.strictEqual(up.counts.txt, 2);
+
+    const ren = await mockNotes.renameCloudDocument('d-txt', 'memo-renamed');
+    assert.strictEqual(ren.name, 'memo-renamed.txt');
+
+    const del = await mockNotes.deleteCloudDocument('d-txt');
+    assert.strictEqual(del.ok, true);
+    assert.ok(!del.documents.some((d) => d.guid === 'd-txt'));
+
+    // 6. Server routes integration
+    const app = createAppServer({
+      port: 0,
+      appPrefsPath: path.join(tmpDir, 'srv-prefs.json'),
+      savedDevicesPath: path.join(tmpDir, 'srv-devices.json'),
+      remotePcOptions: {
+        env: { VIVO_REMOTE_PC_PATH: fakeExe },
+        platform: 'win32',
+        existsSync: (p) => p === fakeExe,
+        queryRegistryFn: async () => [],
+        spawnFn: (exe, args, opts) => {
+          spawnedCalls.push({ exe, args, opts });
+          return { pid: 9999, unref() {} };
+        },
+      },
+    });
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const port = app.server.address().port;
+    const callApi = (method, p, body) =>
+      new Promise((resolve, reject) => {
+        const payload = body ? JSON.stringify(body) : '';
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: p,
+            method,
+            headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {},
+          },
+          (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              const txt = Buffer.concat(chunks).toString('utf8');
+              resolve({ statusCode: res.statusCode, data: JSON.parse(txt) });
+            });
+          }
+        );
+        req.on('error', reject);
+        if (payload) req.write(payload);
+        req.end();
+      });
+
+    try {
+      const stRes = await callApi('GET', '/api/status');
+      assert.strictEqual(stRes.statusCode, 200);
+      assert.strictEqual(stRes.data.remotePc.installed, true);
+      assert.strictEqual(stRes.data.appPrefs.autoCheckUpdate, true);
+      const launchApi = await callApi('POST', '/api/remote-pc/launch', { theme: 'dark' });
+      assert.strictEqual(launchApi.statusCode, 200);
+      assert.strictEqual(launchApi.data.pid, 9999);
+      const docsSt = await callApi('GET', '/api/docs/status');
+      assert.strictEqual(docsSt.statusCode, 200);
+      assert.strictEqual(Array.isArray(docsSt.data.documents), true);
+    } finally {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+
+    // 7. public/index.html layout & interaction guards
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const idxNotesNav = indexHtml.indexOf('data-sidebar-key="notes"');
+    const idxDocsNav = indexHtml.indexOf('data-sidebar-key="docs"');
+    const idxToolsLabel = indexHtml.indexOf('data-sidebar-group="tools"');
+    const idxCloudLabel = indexHtml.indexOf('data-sidebar-group="cloud"');
+    assert.ok(idxNotesNav > 0 && idxDocsNav > idxNotesNav, 'docs nav must appear directly below notes');
+    assert.ok(idxToolsLabel > 0 && idxCloudLabel > idxToolsLabel, '更多云服务 must appear below 工具');
+    assert.ok(indexHtml.includes('id="navRemotePcBtn"') && indexHtml.includes('onclick="launchVivoRemotePc()"'));
+    assert.ok(indexHtml.includes('id="page-docs"'));
+    assert.ok(indexHtml.includes('cloud-svc-active'));
+    assert.ok(indexHtml.includes('function fitCloudWebviewZoom('));
+    assert.ok(indexHtml.includes('id="autoCheckUpdateCheck"'));
+    assert.ok(indexHtml.includes('id="appUpdateModal"'));
+    assert.ok(indexHtml.includes('id="sidebarCustomizeModal"'));
+    assert.ok(indexHtml.includes('id="showLogsCheck" data-sidebar-toggle="logs"') || (indexHtml.includes('id="sidebarCustomizeModal"') && indexHtml.indexOf('id="showLogsCheck"') > indexHtml.indexOf('id="sidebarCustomizeModal"')));
+    assert.ok(indexHtml.includes('id="sidebarProfileBtn"') && indexHtml.includes('handleSidebarProfileClick()'));
+    assert.ok(indexHtml.includes('id="logoutConfirmModal"'));
+    assert.ok(indexHtml.includes('id="logoutBtn" class="sm" onclick="openLogoutConfirmModal()"'));
+    assert.ok(indexHtml.includes('function formatDeviceStorageText('));
+
+    // 8. Regression checks: no startup PowerShell, no -WindowStyle Hidden, modal .open class, STUN guard & cloud permissions
+    const { parseRegQueryUninstallOutput } = require('../src/remote-pc');
+    const regSample = [
+      'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\pcsuite',
+      '    DisplayName    REG_SZ    vivo办公套件',
+      '    UninstallString    REG_SZ    E:\\vivo\\pcsuite\\uninst.exe',
+      '    DisplayIcon    REG_SZ    E:\\vivo\\pcsuite\\pcsuite.exe',
+      '',
+      'End of search: 1 match(es) found.',
+    ].join('\r\n');
+    const parsedReg = parseRegQueryUninstallOutput(regSample);
+    assert.strictEqual(parsedReg.length, 1);
+    assert.strictEqual(parsedReg[0].DisplayName, 'vivo办公套件');
+    assert.strictEqual(parsedReg[0].DisplayIcon, 'E:\\vivo\\pcsuite\\pcsuite.exe');
+
+    const rootDir = path.join(__dirname, '..');
+    for (const rel of ['src/remote-pc.js', 'src/vivo-connector.js']) {
+      const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+      assert.ok(!/powershell/i.test(src), `${rel} must not invoke powershell`);
+    }
+    for (const rel of ['src/service-manager.js', 'src/webdav-drive.js', 'src/ext-screen.js', 'src/camera-share.js']) {
+      const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+      assert.ok(!/-WindowStyle['"\s,]+Hidden/i.test(src), `${rel} must not pass -WindowStyle Hidden`);
+    }
+
+    const extractFn = (name) => {
+      const start = indexHtml.indexOf(`function ${name}(`);
+      assert.ok(start > 0, `missing function ${name}`);
+      return indexHtml.slice(start, start + 1050);
+    };
+    assert.ok(extractFn('openModalEl').includes(".classList.add('open')"));
+    assert.ok(extractFn('closeModalEl').includes(".classList.remove('open')") && extractFn('closeModalEl').includes(".classList.add('closing')"));
+    assert.ok(extractFn('openSidebarCustomizeModal').includes('openModalEl('));
+    assert.ok(extractFn('closeSidebarCustomizeModal').includes('closeModalEl('));
+    assert.ok(extractFn('openLogoutConfirmModal').includes('openModalEl('));
+    assert.ok(extractFn('closeLogoutConfirmModal').includes('closeModalEl('));
+    assert.ok(extractFn('openAppUpdateModal').includes('openModalEl('));
+    assert.ok(extractFn('closeAppUpdateModal').includes('closeModalEl('));
+    assert.ok(extractFn('closeDocPreviewModal').includes('closeModalEl('));
+    assert.ok(indexHtml.includes('@keyframes cardFadeOutDown') && indexHtml.includes('@keyframes topbarFadeOutDown'));
+    assert.ok(indexHtml.includes('@keyframes modalFadeOut') && indexHtml.includes('.modal-back.closing'));
+    assert.ok(indexHtml.includes('function animatePageExit('));
+
+    const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+    assert.ok(mainJs.includes('cloudSession.setPermissionRequestHandler('));
+    assert.ok(mainJs.includes("setWebRTCIPHandlingPolicy('disable_non_proxied_udp')"));
+    assert.ok(mainJs.includes('remotePcOptions:') && mainJs.includes('shell.openPath('));
+    const cloudPreloadSrc = fs.readFileSync(path.join(rootDir, 'electron', 'cloud-webview-preload.js'), 'utf8');
+    assert.ok(cloudPreloadSrc.includes('webFrame.executeJavaScript') && cloudPreloadSrc.includes('__vivoStunGuard') && cloudPreloadSrc.includes('mozilla1.com'));
+    assert.ok(indexHtml.includes('__vivoStunGuard') && indexHtml.includes('mozilla1.com'));
+
+    // 9. Sidebar order normalization (no cross-group leakage), modal-head layout, device info 4-cell cleanup & DnD guards
+    const { normalizeSidebarOrder } = require('../src/app-prefs');
+    const customOrder = normalizeSidebarOrder({
+      groups: ['cloud', 'tools', 'apps', 'devices'],
+      items: {
+        apps: ['docs', 'connect', 'notes', 'recorder'],
+      },
+    });
+    assert.deepStrictEqual(customOrder.groups, ['cloud', 'tools', 'apps', 'devices']);
+    assert.deepStrictEqual(customOrder.items.apps, ['docs', 'notes', 'recorder', 'album', 'calendar']);
+    assert.ok(!customOrder.items.apps.includes('connect'), 'cross-group item must be stripped');
+    store.update({ sidebarOrder: customOrder });
+    const reloadedOrder = new AppPrefsStore({ configPath: prefsPath }).get().sidebarOrder;
+    assert.deepStrictEqual(reloadedOrder.groups, ['cloud', 'tools', 'apps', 'devices']);
+    assert.deepStrictEqual(reloadedOrder.items.apps, ['docs', 'notes', 'recorder', 'album', 'calendar']);
+
+    assert.ok(indexHtml.includes('.modal-head {') && indexHtml.includes('justify-content: space-between;'));
+    assert.ok(indexHtml.includes('function buildDeviceInfoCells('));
+    assert.ok(indexHtml.includes('品牌 / 代号 / 系统'));
+    assert.ok(indexHtml.includes('软件版本号'));
+    assert.ok(!indexHtml.includes('最近心跳:'));
+    assert.ok(!indexHtml.includes('Wi-Fi / P2P 频段'));
+    assert.ok(indexHtml.includes('function applySidebarOrder('));
+    assert.ok(indexHtml.includes('function persistSidebarOrder('));
+    assert.ok(indexHtml.includes('function initSidebarCustomizeDnD('));
+    assert.ok(indexHtml.includes('data-sidebar-group-wrap="apps"'));
+    assert.ok(indexHtml.includes('data-cust-group="apps"'));
+    assert.ok(indexHtml.includes('data-cust-item="docs"'));
+
+    // 10. Fast ES /version failover (2 attempts, unlock prompt) & file manager hint outside scroll table
+    const vcSrc = fs.readFileSync(path.join(rootDir, 'src', 'vivo-connector.js'), 'utf8');
+    assert.ok(vcSrc.includes('isEsMode ? 2'));
+    assert.ok(vcSrc.includes('请先解锁手机屏幕后重试'));
+    const fmHintIdx = indexHtml.indexOf('class="hint fm-usage-hint"');
+    const fmWrapIdx = indexHtml.indexOf('id="fmDropWrap"');
+    assert.ok(fmHintIdx > 0 && fmWrapIdx > fmHintIdx, 'fm-usage-hint must appear outside and above fmDropWrap');
+    assert.ok(indexHtml.includes('autoConnectPreconnectDevice(target, { maxAttempts: 3, retryDelayMs: 1000 })'));
+
+    // 11. Card spring transform-origin, docs table rounded glass style & cloud sub-service transition
+    const springOutBlock = indexHtml.slice(indexHtml.indexOf('.spring-card-out {'), indexHtml.indexOf('.topbar-fade-out {'));
+    const springInBlock = indexHtml.slice(indexHtml.indexOf('.spring-card-in {'), indexHtml.indexOf('.cal-anim-enter {'));
+    assert.ok(springOutBlock.includes('transform-origin: center top;'), '.spring-card-out must use transform-origin: center top');
+    assert.ok(springInBlock.includes('transform-origin: center top;'), '.spring-card-in must use transform-origin: center top');
+    assert.ok(indexHtml.includes('.docs-table-wrap {') && indexHtml.includes('border-radius: 18px;'));
+    assert.ok(indexHtml.includes('.docs-table-head {') && indexHtml.includes('.docs-table-scroll {'));
+    assert.ok(indexHtml.includes('.fm-table-head {') && indexHtml.includes('.fm-table-scroll {'));
+    assert.ok(indexHtml.includes('scrollbar-gutter: stable;'));
+    assert.ok(indexHtml.includes('table-layout: fixed;') && indexHtml.includes('border-collapse: separate;'));
+    assert.ok(indexHtml.includes(':root[data-has-wallpaper="1"] .docs-table-wrap,'));
+    assert.ok(indexHtml.includes(':root[data-has-wallpaper="1"] .docs-table-head {'));
+    assert.ok(indexHtml.includes(':root[data-theme="light"][data-has-wallpaper="1"] .docs-table-wrap,'));
+    assert.ok(indexHtml.includes('id="docsTableWrap" class="docs-table-wrap"'));
+    const drawerTopIdx = indexHtml.indexOf('class="drawer-top"');
+    const drawerCardIdx = indexHtml.indexOf('class="drawer-card"');
+    assert.ok(drawerTopIdx > 0 && drawerCardIdx > drawerTopIdx && indexHtml.includes('drawer-profile-pill'), 'drawer-profile-pill must live in .drawer-top above .drawer-card');
+    assert.ok(indexHtml.includes('id="drawerScrollHintUp"') && indexHtml.includes('id="drawerScrollHintDown"'));
+    assert.ok(indexHtml.includes('@keyframes drawerHintBobUp') && indexHtml.includes('@keyframes drawerHintBobDown'));
+    assert.ok(indexHtml.includes('function updateDrawerScrollHints('));
+    assert.ok(indexHtml.includes('function navTo(page, { force = false, onProceed = null, immediate = false, forceTransition = false, onCommit = null } = {})'));
+    assert.ok(indexHtml.includes('forceTransition: isSubServiceSwitch,'));
+
+    // 12. Graceful remoteControl WS close handshake (prevents vivocontrol ECONNRESET reconnect storm)
+    const rcMockCb = new EventEmitter();
+    const rcDetector = new VivoRemotePcDetector({ callbackServer: rcMockCb });
+    const rcMockPeer = new EventEmitter();
+    rcMockPeer.pathname = '/remoteControl';
+    rcMockPeer.hashId = 'remoteControl';
+    rcMockPeer.open = true;
+    const rcSentFrames = [];
+    const rcCloseCodes = [];
+    rcMockPeer.sendText = (txt) => {
+      rcSentFrames.push(txt);
+      if (txt.startsWith('close:')) {
+        const { msgId } = JSON.parse(txt.slice('close:'.length));
+        setImmediate(() => {
+          rcMockPeer.emit('message', `receipt:${JSON.stringify({ msgId })}`);
+        });
+      }
+      return true;
+    };
+    rcMockPeer.close = (code) => {
+      rcCloseCodes.push(code);
+      rcMockPeer.open = false;
+      rcMockPeer.emit('close', code, '');
+    };
+    rcMockCb.emit('ws-connect', rcMockPeer);
+    const rcCloseResult = await rcDetector.close({ timeoutMs: 500, closeWaitMs: 50 });
+    assert.strictEqual(rcCloseResult.ok, true);
+    assert.strictEqual(rcCloseResult.closed, true);
+    assert.strictEqual(rcCloseResult.acked, true);
+    assert.ok(rcSentFrames.some((f) => f.startsWith('close:')));
+    assert.deepStrictEqual(rcCloseCodes, [1000]);
+
+    const serverJsSrc = fs.readFileSync(path.join(rootDir, 'src', 'server.js'), 'utf8');
+    assert.ok(serverJsSrc.includes('remotePcDetector,') && serverJsSrc.includes('await remotePcDetector.close().catch(() => {});'));
+    assert.ok(
+      mainJs.includes('await runtime.remotePcDetector.close().catch(() => {});') &&
+      mainJs.indexOf('runtime.remotePcDetector.close()') < mainJs.indexOf('runtime.callbackServer.stop()'),
+      'main.js must call remotePcDetector.close() before callbackServer.stop()'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testGlobalSearchEndToEnd() {
+  const {
+    tokenizeQuery,
+    buildMatchSnippet,
+    searchLocalCaches,
+    performGlobalSearch,
+  } = require('../src/global-search');
+
+  // 1. Tokenize & snippet helpers
+  assert.deepStrictEqual(tokenizeQuery('  Alpha   alpha  Beta  '), ['alpha', 'beta']);
+  const snippet = buildMatchSnippet('前缀说明内容'.repeat(6) + ' 目标关键词在这里出现 ' + '尾部内容'.repeat(6), ['目标关键词'], 40);
+  assert.ok(snippet.includes('目标关键词'));
+
+  // 2. Local cache search (notes / docs / calendar / recorder)
+  const mockNotes = {
+    notes: [
+      { guid: 'n1', titleText: '周会纪要', previewText: '讨论了 vivo 轻连搜索方案', notebookGuid: 'nb1', updateTime: 1000 },
+      { guid: 'n2', titleText: '购物清单', previewText: '牛奶 面包', notebookGuid: 'nb1', updateTime: 900 },
+    ],
+    documents: [
+      { guid: 'd1', fileName: '季度报告.pdf', docType: 'pdf', displayExt: 'PDF', documentSize: 2048, sortTime: 2000 },
+      { guid: 'd2', fileName: '方案草稿.docx', docType: 'word', displayExt: 'DOCX', documentSize: 1024, sortTime: 1500 },
+    ],
+  };
+  const mockCal = {
+    events: [
+      { guid: 'c1', title: '产品方案评审', location: '3F 会议室', description: '评审全局搜索', startTime: 3000, friendlyName: '工作日历' },
+    ],
+  };
+  const mockRec = {
+    getList: () => [
+      { id: 'r1', title: '搜索方案录音', fileName: 'search_plan.m4a', filePath: '/Recordings/search_plan.m4a', category: 'record', source: 'device', slot: 'phone', deviceName: 'vivo X300', fileSize: 4096, modifiedAt: 4000 },
+    ],
+  };
+
+  const emptyLocal = searchLocalCaches({ query: '', notesManager: mockNotes, calendarManager: mockCal, recorderManager: mockRec });
+  assert.strictEqual(emptyLocal.notes.length, 0);
+  assert.strictEqual(emptyLocal.cachedCounts.notes, 2);
+  assert.strictEqual(emptyLocal.cachedCounts.docs, 2);
+
+  const hitLocal = searchLocalCaches({ query: '方案', notesManager: mockNotes, calendarManager: mockCal, recorderManager: mockRec });
+  assert.strictEqual(hitLocal.notes.length, 1);
+  assert.strictEqual(hitLocal.docs.length, 1);
+  assert.strictEqual(hitLocal.calendar.length, 1);
+  assert.strictEqual(hitLocal.recorder.length, 1);
+
+  // 3. Concurrent device file search + single device timeout/error resilience
+  const mockRegistry = new Map([
+    ['phone', { status: 'connected', serial: 's-phone', deviceInfo: { mobileDeviceName: 'vivo X300' } }],
+    ['pad', { status: 'connected', serial: 's-pad', deviceInfo: { mobileDeviceName: 'vivo Pad' } }],
+  ]);
+  const mockFileManager = {
+    searchFiles: async (conn) => {
+      if (conn.serial === 's-pad') {
+        await new Promise((r) => setTimeout(r, 120));
+        return { items: [{ name: 'late.txt', path: '/Download/late.txt', isDir: false, size: 10 }] };
+      }
+      return { items: [{ name: '方案汇总.pdf', path: '/Documents/方案汇总.pdf', isDir: false, size: 512, mtime: 5000 }] };
+    },
+  };
+  const gsRes = await performGlobalSearch({
+    query: '方案',
+    limit: 10,
+    deviceTimeoutMs: 40,
+    notesManager: mockNotes,
+    calendarManager: mockCal,
+    recorderManager: mockRec,
+    registry: mockRegistry,
+    fileManager: mockFileManager,
+  });
+  assert.strictEqual(gsRes.ok, true);
+  assert.strictEqual(gsRes.results.files.length, 1);
+  assert.strictEqual(gsRes.results.files[0].slot, 'phone');
+  assert.strictEqual(gsRes.results.files[0].dirPath, '/Documents');
+  assert.strictEqual(gsRes.meta.deviceWarnings.length, 1);
+  assert.strictEqual(gsRes.meta.deviceWarnings[0].slot, 'pad');
+  assert.strictEqual(gsRes.counts.all, 5);
+
+  // 3b. Real vivo device field shape (savePath / fileName / fileType / fileSize / date)
+  const realShapeRes = await performGlobalSearch({
+    query: '四级',
+    limit: 10,
+    notesManager: { notes: [], documents: [] },
+    calendarManager: { events: [] },
+    recorderManager: { getList: () => [] },
+    registry: new Map([['phone', { status: 'connected', deviceInfo: { mobileDeviceName: 'vivo X300 Pro' } }]]),
+    fileManager: {
+      searchFiles: async () => ({
+        items: [
+          { fileName: '四级资料', savePath: '/storage/emulated/0/Download/四级资料', fileType: 1, date: 6000 },
+          { fileName: '四级真题.zip', savePath: '/storage/emulated/0/Download/四级资料/四级真题.zip', fileType: 0, fileSize: 12345, date: 7000 },
+        ],
+      }),
+    },
+  });
+  assert.strictEqual(realShapeRes.results.files.length, 2);
+  const realDir = realShapeRes.results.files.find((f) => f.name === '四级资料');
+  const realFile = realShapeRes.results.files.find((f) => f.name === '四级真题.zip');
+  assert.ok(realDir && realDir.isDir === true && realDir.path === '/storage/emulated/0/Download/四级资料' && realDir.dirPath === '/storage/emulated/0/Download/四级资料');
+  assert.ok(realFile && realFile.isDir === false && realFile.size === 12345 && realFile.mtime === 7000 && realFile.dirPath === '/storage/emulated/0/Download/四级资料');
+
+  // 4. HTTP endpoint GET /api/search/global
+  const app = createAppServer({ callbackPort: 0 });
+  const port = await listenWithRetry(app.server, 0);
+  try {
+    const res = await new Promise((resolve, reject) => {
+      http.get({ hostname: '127.0.0.1', port, path: '/api/search/global?q=test&includeDevices=0' }, (resp) => {
+        const chunks = [];
+        resp.on('data', (c) => chunks.push(c));
+        resp.on('end', () => resolve({ status: resp.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      }).on('error', reject);
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.data.ok, true);
+    assert.strictEqual(res.data.query, 'test');
+    assert.strictEqual(res.data.counts.all, 0);
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+
+  // 5. UI guards in public/index.html
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const tbStart = html.indexOf('<div class="titlebar">');
+  const tbEnd = html.indexOf('<div class="tb-ctl" id="tbCtl">');
+  const gsInputIdx = html.indexOf('id="globalSearchInput"');
+  assert.ok(tbStart > 0 && gsInputIdx > tbStart && gsInputIdx < tbEnd, '#globalSearchInput must sit centered inside .titlebar');
+  const wrapCss = html.slice(html.indexOf('.tb-search-wrap {'), html.indexOf('.tb-search-box {'));
+  assert.ok(wrapCss.includes('-webkit-app-region: no-drag;'), '.tb-search-wrap must be no-drag');
+  assert.ok(html.includes('id="globalSearchPanel"') && html.includes('id="globalSearchTabs"'));
+  assert.ok(html.includes('function openGlobalSearch(') && html.includes('function runGlobalSearch('));
+  assert.ok(html.includes('Ctrl K'));
+  const quickBtnCss = html.slice(html.indexOf('.gs-quick-btn {'), html.indexOf('.gs-quick-btn:hover'));
+  assert.ok(quickBtnCss.includes('display: inline-flex;') && quickBtnCss.includes('align-items: center;'));
+  assert.ok(html.includes('>跳转到</button>'));
+  assert.ok(html.includes('async function switchActiveSlot(slot, { skipFmLoad = false } = {})'));
 }
 
 run().catch((err) => {

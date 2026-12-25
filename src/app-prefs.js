@@ -7,6 +7,78 @@ const VALID_CLOSE_BEHAVIORS = new Set(['exit', 'minimize']);
 const VALID_ACCENT_SOURCES = new Set(['manual', 'wallpaper']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+const DEFAULT_SIDEBAR_VISIBLE = Object.freeze({
+  devices: true,
+  notes: true,
+  docs: true,
+  album: true,
+  calendar: true,
+  recorder: true,
+  connect: true,
+  relay: true,
+  camera: true,
+  earbuds: true,
+  logs: false,
+  clouddisk: true,
+  findphone: true,
+  remotepc: true,
+});
+
+const DEFAULT_SIDEBAR_ORDER = Object.freeze({
+  groups: Object.freeze(['devices', 'apps', 'tools', 'cloud']),
+  items: Object.freeze({
+    devices: Object.freeze(['devices']),
+    apps: Object.freeze(['notes', 'docs', 'album', 'calendar', 'recorder']),
+    tools: Object.freeze(['connect', 'relay', 'camera', 'earbuds', 'logs']),
+    cloud: Object.freeze(['clouddisk', 'findphone', 'remotepc']),
+  }),
+});
+
+function normalizeOrderedList(input, defaults) {
+  const valid = new Set(defaults);
+  const out = [];
+  if (Array.isArray(input)) {
+    for (const k of input) {
+      if (typeof k === 'string' && valid.has(k) && !out.includes(k)) {
+        out.push(k);
+      }
+    }
+  }
+  for (const k of defaults) {
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+function normalizeSidebarOrder(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const srcItems = src.items && typeof src.items === 'object' ? src.items : {};
+  const groups = normalizeOrderedList(src.groups, DEFAULT_SIDEBAR_ORDER.groups);
+  const items = {};
+  for (const g of DEFAULT_SIDEBAR_ORDER.groups) {
+    items[g] = normalizeOrderedList(srcItems[g], DEFAULT_SIDEBAR_ORDER.items[g]);
+  }
+  return { groups, items };
+}
+
+function cloneSidebarOrder(order) {
+  const norm = normalizeSidebarOrder(order);
+  const items = {};
+  for (const g of DEFAULT_SIDEBAR_ORDER.groups) {
+    items[g] = [...norm.items[g]];
+  }
+  return { groups: [...norm.groups], items };
+}
+
+function normalizeSidebarVisible(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const out = {};
+  for (const [k, defVal] of Object.entries(DEFAULT_SIDEBAR_VISIBLE)) {
+    out[k] = src[k] !== undefined ? Boolean(src[k]) : defVal;
+  }
+  return out;
+}
+
 function clampNumber(val, min, max, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
@@ -30,6 +102,33 @@ function normalizePalette(raw) {
   return out;
 }
 
+function normalizeWallpaperPreset(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const file = typeof raw.file === 'string' && raw.file.trim()
+    ? path.basename(raw.file.trim())
+    : '';
+  if (!file) return null;
+  return {
+    file,
+    mime: typeof raw.mime === 'string' ? raw.mime.trim() : '',
+    blur: Math.round(clampNumber(raw.blur, 0, 40, 12)),
+    brightness: Math.round(clampNumber(raw.brightness, 20, 140, 75)),
+    opacity: Math.round(clampNumber(raw.opacity, 25, 90, 50)),
+    accent: normalizeHex(raw.accent, ''),
+    palette: normalizePalette(raw.palette),
+    useWallpaperAccent: Boolean(raw.useWallpaperAccent),
+  };
+}
+
+function cloneWallpaperPreset(preset) {
+  const norm = normalizeWallpaperPreset(preset);
+  if (!norm) return null;
+  return {
+    ...norm,
+    palette: [...norm.palette],
+  };
+}
+
 function normalizePrefs(raw) {
   const obj = raw && typeof raw === 'object' ? raw : {};
   const wallpaperFile = typeof obj.wallpaperFile === 'string' && obj.wallpaperFile.trim()
@@ -39,6 +138,9 @@ function normalizePrefs(raw) {
     closeBehavior: VALID_CLOSE_BEHAVIORS.has(obj.closeBehavior) ? obj.closeBehavior : 'exit',
     mirrorAlwaysOnTop: Boolean(obj.mirrorAlwaysOnTop),
     largeFileWarnEnabled: obj.largeFileWarnEnabled !== false,
+    autoCheckUpdate: obj.autoCheckUpdate !== false,
+    sidebarVisible: normalizeSidebarVisible(obj.sidebarVisible),
+    sidebarOrder: normalizeSidebarOrder(obj.sidebarOrder),
     wallpaperEnabled: Boolean(obj.wallpaperEnabled && wallpaperFile),
     wallpaperFile,
     wallpaperMime: typeof obj.wallpaperMime === 'string' ? obj.wallpaperMime.trim() : '',
@@ -46,8 +148,10 @@ function normalizePrefs(raw) {
     wallpaperBrightness: Math.round(clampNumber(obj.wallpaperBrightness, 20, 140, 75)),
     wallpaperOpacity: Math.round(clampNumber(obj.wallpaperOpacity, 25, 90, 50)),
     accentSource: VALID_ACCENT_SOURCES.has(obj.accentSource) ? obj.accentSource : 'manual',
+    manualAccent: normalizeHex(obj.manualAccent, ''),
     wallpaperAccent: normalizeHex(obj.wallpaperAccent, ''),
     wallpaperPalette: normalizePalette(obj.wallpaperPalette),
+    wallpaperPreset: normalizeWallpaperPreset(obj.wallpaperPreset),
   };
 }
 
@@ -78,12 +182,25 @@ class AppPrefsStore {
   }
 
   get() {
-    return { ...this.prefs, wallpaperPalette: [...(this.prefs.wallpaperPalette || [])] };
+    return {
+      ...this.prefs,
+      wallpaperPalette: [...(this.prefs.wallpaperPalette || [])],
+      wallpaperPreset: cloneWallpaperPreset(this.prefs.wallpaperPreset),
+      sidebarVisible: { ...(this.prefs.sidebarVisible || DEFAULT_SIDEBAR_VISIBLE) },
+      sidebarOrder: cloneSidebarOrder(this.prefs.sidebarOrder),
+    };
   }
 
   update(patch) {
     const src = patch && typeof patch === 'object' ? patch : {};
-    const next = { ...this.prefs };
+    const prev = this.prefs;
+    const wasEnabled = Boolean(prev.wallpaperEnabled && prev.wallpaperFile);
+    const clearingWallpaper = src.wallpaperFile === '' || src.wallpaperPreset === null;
+    const next = {
+      ...prev,
+      wallpaperPalette: [...(prev.wallpaperPalette || [])],
+      wallpaperPreset: cloneWallpaperPreset(prev.wallpaperPreset),
+    };
     if (src.closeBehavior !== undefined && VALID_CLOSE_BEHAVIORS.has(src.closeBehavior)) {
       next.closeBehavior = src.closeBehavior;
     }
@@ -92,6 +209,33 @@ class AppPrefsStore {
     }
     if (src.largeFileWarnEnabled !== undefined) {
       next.largeFileWarnEnabled = Boolean(src.largeFileWarnEnabled);
+    }
+    if (src.autoCheckUpdate !== undefined) {
+      next.autoCheckUpdate = Boolean(src.autoCheckUpdate);
+    }
+    if (src.sidebarVisible && typeof src.sidebarVisible === 'object') {
+      next.sidebarVisible = normalizeSidebarVisible({
+        ...(prev.sidebarVisible || DEFAULT_SIDEBAR_VISIBLE),
+        ...src.sidebarVisible,
+      });
+    }
+    if (src.sidebarOrder && typeof src.sidebarOrder === 'object') {
+      const curOrder = cloneSidebarOrder(prev.sidebarOrder);
+      const mergedItems = { ...curOrder.items };
+      if (src.sidebarOrder.items && typeof src.sidebarOrder.items === 'object') {
+        for (const g of DEFAULT_SIDEBAR_ORDER.groups) {
+          if (src.sidebarOrder.items[g] !== undefined) {
+            mergedItems[g] = src.sidebarOrder.items[g];
+          }
+        }
+      }
+      next.sidebarOrder = normalizeSidebarOrder({
+        groups: src.sidebarOrder.groups !== undefined ? src.sidebarOrder.groups : curOrder.groups,
+        items: mergedItems,
+      });
+    }
+    if (src.wallpaperPreset !== undefined) {
+      next.wallpaperPreset = src.wallpaperPreset === null ? null : normalizeWallpaperPreset(src.wallpaperPreset);
     }
     if (src.wallpaperFile !== undefined) {
       next.wallpaperFile = typeof src.wallpaperFile === 'string' && src.wallpaperFile.trim()
@@ -102,7 +246,7 @@ class AppPrefsStore {
       next.wallpaperMime = typeof src.wallpaperMime === 'string' ? src.wallpaperMime.trim() : '';
     }
     if (src.wallpaperEnabled !== undefined) {
-      next.wallpaperEnabled = Boolean(src.wallpaperEnabled && next.wallpaperFile);
+      next.wallpaperEnabled = Boolean(src.wallpaperEnabled);
     }
     if (src.wallpaperBlur !== undefined) {
       next.wallpaperBlur = Math.round(clampNumber(src.wallpaperBlur, 0, 40, next.wallpaperBlur));
@@ -116,12 +260,70 @@ class AppPrefsStore {
     if (src.accentSource !== undefined && VALID_ACCENT_SOURCES.has(src.accentSource)) {
       next.accentSource = src.accentSource;
     }
+    if (src.manualAccent !== undefined) {
+      next.manualAccent = normalizeHex(src.manualAccent, '');
+    }
     if (src.wallpaperAccent !== undefined) {
       next.wallpaperAccent = normalizeHex(src.wallpaperAccent, '');
     }
     if (src.wallpaperPalette !== undefined) {
       next.wallpaperPalette = normalizePalette(src.wallpaperPalette);
     }
+
+    if (wasEnabled && src.wallpaperEnabled === false && !clearingWallpaper) {
+      next.wallpaperPreset = normalizeWallpaperPreset({
+        file: prev.wallpaperFile,
+        mime: prev.wallpaperMime,
+        blur: prev.wallpaperBlur,
+        brightness: prev.wallpaperBrightness,
+        opacity: prev.wallpaperOpacity,
+        accent: prev.wallpaperAccent,
+        palette: prev.wallpaperPalette,
+        useWallpaperAccent: prev.accentSource === 'wallpaper',
+      });
+      if (prev.accentSource === 'wallpaper' && src.accentSource === undefined) {
+        next.accentSource = 'manual';
+      }
+    } else if (!wasEnabled && src.wallpaperEnabled === true && src.wallpaperFile === undefined && next.wallpaperPreset) {
+      const preset = next.wallpaperPreset;
+      next.wallpaperFile = preset.file;
+      if (src.wallpaperMime === undefined) next.wallpaperMime = preset.mime;
+      if (src.wallpaperBlur === undefined) next.wallpaperBlur = preset.blur;
+      if (src.wallpaperBrightness === undefined) next.wallpaperBrightness = preset.brightness;
+      if (src.wallpaperOpacity === undefined) next.wallpaperOpacity = preset.opacity;
+      if (src.wallpaperAccent === undefined) next.wallpaperAccent = preset.accent;
+      if (src.wallpaperPalette === undefined) next.wallpaperPalette = [...preset.palette];
+      if (preset.useWallpaperAccent && src.accentSource === undefined) {
+        next.accentSource = 'wallpaper';
+      }
+      next.wallpaperEnabled = Boolean(next.wallpaperFile);
+    }
+
+    if (next.wallpaperFile === '') {
+      next.wallpaperEnabled = false;
+      next.wallpaperPreset = null;
+    } else if (next.wallpaperEnabled && next.wallpaperFile && src.wallpaperPreset !== null) {
+      next.wallpaperPreset = normalizeWallpaperPreset({
+        file: next.wallpaperFile,
+        mime: next.wallpaperMime,
+        blur: next.wallpaperBlur,
+        brightness: next.wallpaperBrightness,
+        opacity: next.wallpaperOpacity,
+        accent: next.wallpaperAccent,
+        palette: next.wallpaperPalette,
+        useWallpaperAccent: next.accentSource === 'wallpaper',
+      });
+    } else if (!next.wallpaperEnabled && next.wallpaperPreset && src.wallpaperPreset !== null) {
+      if (src.wallpaperBlur !== undefined || src.wallpaperBrightness !== undefined || src.wallpaperOpacity !== undefined) {
+        next.wallpaperPreset = normalizeWallpaperPreset({
+          ...next.wallpaperPreset,
+          blur: next.wallpaperBlur,
+          brightness: next.wallpaperBrightness,
+          opacity: next.wallpaperOpacity,
+        });
+      }
+    }
+
     this.prefs = normalizePrefs(next);
     this._save();
     return this.get();
@@ -130,5 +332,10 @@ class AppPrefsStore {
 
 module.exports = {
   AppPrefsStore,
+  DEFAULT_SIDEBAR_VISIBLE,
+  DEFAULT_SIDEBAR_ORDER,
+  normalizeSidebarVisible,
+  normalizeSidebarOrder,
+  normalizeWallpaperPreset,
   normalizePrefs,
 };

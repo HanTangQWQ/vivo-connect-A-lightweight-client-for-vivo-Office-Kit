@@ -220,6 +220,43 @@ function parseZipEntries(buf) {
   return entries;
 }
 
+const DOC_WORD_EXTS = new Set(['doc', 'docx', 'dot', 'wps', 'dotx', 'docm', 'dotm', 'rtf']);
+const DOC_EXCEL_EXTS = new Set(['xls', 'xlsx', 'csv', 'et', 'ett', 'xlt', 'xltx', 'xlsm']);
+const DOC_PPT_EXTS = new Set(['ppt', 'pptx', 'pot', 'potx', 'pps', 'ppsx', 'dps', 'dpt', 'pptm', 'potm', 'ppsm']);
+const DOC_PDF_EXTS = new Set(['pdf']);
+const DOC_TXT_EXTS = new Set(['txt']);
+
+function classifyDocType(mimeOrExt) {
+  const clean = String(mimeOrExt || '').trim().toLowerCase().replace(/^\./, '');
+  if (DOC_PDF_EXTS.has(clean)) return 'pdf';
+  if (DOC_WORD_EXTS.has(clean)) return 'word';
+  if (DOC_EXCEL_EXTS.has(clean)) return 'excel';
+  if (DOC_PPT_EXTS.has(clean)) return 'ppt';
+  if (DOC_TXT_EXTS.has(clean)) return 'txt';
+  return 'other';
+}
+
+function inferDocContentType(ext) {
+  const clean = String(ext || '').trim().toLowerCase().replace(/^\./, '');
+  const map = {
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    dot: 'application/msword',
+    dotx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
+    rtf: 'application/rtf',
+    wps: 'application/vnd.ms-works',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+    csv: 'text/csv; charset=utf-8',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    txt: 'text/plain; charset=utf-8',
+  };
+  return map[clean] || 'application/octet-stream';
+}
+
 function inferImageContentType(headerCt, buf, fileName = '') {
   const cleanHeader = String(headerCt || '').split(';')[0].trim().toLowerCase();
   // Prefer magic bytes over CDN headers (vivo CDN sometimes labels FLAC payloads as audio/x-mpeg or images with ;charset=UTF-8)
@@ -339,6 +376,10 @@ class VivoNotesManager extends EventEmitter {
     this._resourceMetaCache = new Map(); // key (resGuid / filename) -> resource metadata
     this._cloudBlobCache = new Map(); // resourceKey -> { buffer, contentType, fileName }
     this._hdwPagesCache = new Map(); // noteGuid -> { orientation, isUnbounded, pages, cachedAt }
+    this.documents = [];
+    this.docLastUpdateCount = 0;
+    this.docLastSyncAt = null;
+    this._docBlobCache = new Map(); // documentKey -> { buffer, contentType, fileName }
     this._attachedConnectors = new WeakSet();
   }
 
@@ -741,9 +782,9 @@ class VivoNotesManager extends EventEmitter {
     return stsToken;
   }
 
-  async _fetchBinaryUrl(fullUrl) {
+  async _fetchBinaryUrl(fullUrl, extraHeaders = {}) {
     if (typeof this._binaryFetchFn === 'function') {
-      return this._binaryFetchFn(fullUrl);
+      return this._binaryFetchFn(fullUrl, extraHeaders);
     }
     return new Promise((resolve, reject) => {
       const target = new URL(fullUrl);
@@ -754,6 +795,7 @@ class VivoNotesManager extends EventEmitter {
           port: target.port || (target.protocol === 'http:' ? 80 : 443),
           path: target.pathname + target.search,
           method: 'GET',
+          headers: extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {},
           timeout: 30000,
         },
         (res) => {
@@ -1557,6 +1599,428 @@ class VivoNotesManager extends EventEmitter {
     });
   }
 
+  /* ===== Cloud Documents (官方 /document/* & /officeOnlineInner/getEditUrl) ===== */
+
+  _normalizeDocItem(d) {
+    const rawName = String((d && d.name) || '').trim() || '未命名文档';
+    const rawMime = String((d && d.mime) || '').trim().replace(/^\./, '').toLowerCase();
+    const extFromName = path.extname(rawName).replace(/^\./, '').toLowerCase();
+    const ext = rawMime || extFromName;
+    const docType = classifyDocType(ext);
+    const lowerName = rawName.toLowerCase();
+    const fileName = ext && !lowerName.endsWith(`.${ext}`) ? `${rawName}.${ext}` : rawName;
+    const createTime = Number(d && d.createTime) || 0;
+    const updateTime = Number(d && d.updateTime) || 0;
+    return {
+      guid: String((d && d.guid) || ''),
+      name: rawName,
+      fileName,
+      mime: ext,
+      displayExt: ext.toUpperCase(),
+      docType,
+      documentSize: Number(d && d.documentSize) || 0,
+      documentKey: String((d && d.documentKey) || ''),
+      domainAddr: String((d && d.domainAddr) || '').trim().replace(/\/+$/, ''),
+      createTime,
+      updateTime,
+      sortTime: updateTime || createTime,
+      updateSequenceNum: d ? d.updateSequenceNum : undefined,
+      status: d ? d.status : undefined,
+      ex1: String((d && d.ex1) || ''),
+    };
+  }
+
+  _computeDocCounts(list = this.documents) {
+    const counts = { all: 0, pdf: 0, word: 0, excel: 0, ppt: 0, txt: 0 };
+    for (const d of Array.isArray(list) ? list : []) {
+      counts.all += 1;
+      if (d && counts[d.docType] !== undefined) counts[d.docType] += 1;
+    }
+    return counts;
+  }
+
+  getDocumentsState() {
+    return {
+      documents: [...this.documents],
+      counts: this._computeDocCounts(this.documents),
+      lastSyncAt: this.docLastSyncAt,
+      lastUpdateCount: this.docLastUpdateCount,
+    };
+  }
+
+  clearDocumentsState() {
+    this.documents = [];
+    this.docLastUpdateCount = 0;
+    this.docLastSyncAt = null;
+    this._docBlobCache.clear();
+  }
+
+  async syncDocuments() {
+    const [stateRes, totalNumRaw] = await Promise.all([
+      this._cloudRequest('/sync/getSyncState', { type: 2 }, { encrypt: false }).catch(() => null),
+      this._cloudRequest('/document/getTotalNum', {}, { encrypt: false }).catch(() => 0),
+    ]);
+    if (stateRes && typeof stateRes === 'object' && stateRes.updateCount !== undefined) {
+      const n = Number(stateRes.updateCount);
+      if (Number.isFinite(n)) this.docLastUpdateCount = n;
+    }
+    const totalNum = typeof totalNumRaw === 'number'
+      ? totalNumRaw
+      : Number((totalNumRaw && (totalNumRaw.totalNum ?? totalNumRaw.total ?? totalNumRaw.count)) || 0);
+    const maxEntries = Math.max(Number.isFinite(totalNum) ? totalNum : 0, 10000);
+    const rawList = await this._cloudRequest('/document/getList', { maxEntries }, { encrypt: false });
+    const batch = Array.isArray(rawList)
+      ? rawList
+      : Array.isArray(rawList && rawList.documents)
+        ? rawList.documents
+        : Array.isArray(rawList && rawList.list)
+          ? rawList.list
+          : [];
+    const isAlive = (x) => x && Number(x.deleted) !== 0 && Number(x.deleted) !== -1 && x.deleted !== false;
+    const seen = new Set();
+    const next = [];
+    for (const item of batch) {
+      if (!isAlive(item) || !item.guid) continue;
+      const g = String(item.guid);
+      if (seen.has(g)) continue;
+      seen.add(g);
+      next.push(this._normalizeDocItem(item));
+    }
+    next.sort((a, b) => b.sortTime - a.sortTime || a.fileName.localeCompare(b.fileName));
+    this.documents = next;
+    this.docLastSyncAt = new Date().toISOString();
+    return this.getDocumentsState();
+  }
+
+  async getDocumentDetail(guid) {
+    const cleanGuid = String(guid || '').trim();
+    if (!cleanGuid) {
+      const err = new Error('缺少文档 guid');
+      err.statusCode = 400;
+      throw err;
+    }
+    let doc = this.documents.find((d) => d.guid === cleanGuid) || null;
+    if (!doc || !doc.documentKey) {
+      const remote = await this._cloudRequest('/document/get', { guid: cleanGuid }, { encrypt: false }).catch(() => null);
+      if (remote && typeof remote === 'object' && (remote.guid || remote.documentKey)) {
+        doc = this._normalizeDocItem({ ...(doc || {}), ...remote, guid: remote.guid || cleanGuid });
+      }
+    }
+    if (!doc) {
+      const err = new Error('未找到对应的云端文档');
+      err.statusCode = 404;
+      throw err;
+    }
+    return doc;
+  }
+
+  async getDocumentEditUrl(guid) {
+    const doc = await this.getDocumentDetail(guid);
+    const typeMap = { excel: 's', word: 'w', txt: 'w', ppt: 'p', pdf: 'f' };
+    const res = await this._cloudRequest(
+      '/officeOnlineInner/getEditUrl',
+      {
+        guid: doc.guid,
+        type: typeMap[doc.docType] || 'f',
+        fileId: doc.documentKey,
+      },
+      { encrypt: false }
+    );
+    const url = typeof res === 'string'
+      ? res
+      : String((res && (res.url || res.editUrl || res.previewUrl || res.link)) || '');
+    return { url, docType: doc.docType, doc };
+  }
+
+  async _resolveDocDomain(doc) {
+    let domainAddr = String((doc && doc.domainAddr) || '').trim().replace(/\/+$/, '');
+    if (!domainAddr && doc && doc.documentKey) {
+      try {
+        const fdUrl = `${this._gatewayOrigin()}/vclouddisk/api/suite/web/meta/fileDomain.do`;
+        const fd = await this._postCloudDiskJson(fdUrl, { metaIds: [doc.documentKey] });
+        const first = fd && fd.data && Array.isArray(fd.data.fileDomain) ? fd.data.fileDomain[0] : null;
+        if (first && first.domain) domainAddr = String(first.domain).trim().replace(/\/+$/, '');
+      } catch (_) {}
+    }
+    if (!domainAddr) {
+      const err = new Error('云端文档缺少下载域名信息');
+      err.statusCode = 404;
+      throw err;
+    }
+    return domainAddr;
+  }
+
+  async downloadCloudDocument(guid) {
+    const auth = this._requireAuth();
+    const doc = await this.getDocumentDetail(guid);
+    if (!doc.documentKey) {
+      const err = new Error('云端文档缺少 documentKey');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (this._docBlobCache.has(doc.documentKey)) {
+      const cached = this._docBlobCache.get(doc.documentKey);
+      return { ...cached, doc };
+    }
+    const domainAddr = await this._resolveDocDomain(doc);
+    const tryDownload = async (forceRefresh) => {
+      const stsToken = await this.getCloudDiskStsToken({ forceRefresh });
+      const dlUrl = `${domainAddr}/api/file/webdisk/download.do?_t=${Date.now()}`;
+      let resp = await this._fetchBinaryUrl(dlUrl, {
+        'x-yun-ststoken': stsToken,
+        'x-yun-openid': auth.openId || '',
+        'x-yun-metaid': doc.documentKey,
+      }).catch(() => null);
+      if (!resp || resp.statusCode === 404 || resp.statusCode === 405 || !Buffer.isBuffer(resp.buffer) || resp.buffer.length === 0) {
+        const srcUrl = `${domainAddr}/api/file/webdisk/source/${encodeURIComponent(doc.documentKey)}?stsToken=${encodeURIComponent(stsToken)}`;
+        resp = await this._fetchBinaryUrl(srcUrl);
+      }
+      return resp;
+    };
+
+    let res = await tryDownload(false);
+    if (res && (res.statusCode === 401 || res.statusCode === 403)) {
+      res = await tryDownload(true);
+    }
+    if (!res || res.statusCode >= 400 || !Buffer.isBuffer(res.buffer) || res.buffer.length === 0) {
+      const err = new Error(`下载云端文档失败 (HTTP ${(res && res.statusCode) || 502})`);
+      err.statusCode = (res && res.statusCode) || 502;
+      throw err;
+    }
+
+    const out = {
+      buffer: res.buffer,
+      contentType: inferDocContentType(doc.mime),
+      fileName: doc.fileName,
+    };
+    if (res.buffer.length <= 20 * 1024 * 1024) {
+      this._docBlobCache.set(doc.documentKey, out);
+      while (this._docBlobCache.size > 20) {
+        const oldestKey = this._docBlobCache.keys().next().value;
+        this._docBlobCache.delete(oldestKey);
+      }
+    }
+    return { ...out, doc };
+  }
+
+  async _uploadMultipartToCloudDisk(fullUrl, { fileName, buffer, contentType, headers }) {
+    const boundary = `----VivoConnectDoc${crypto.randomBytes(12).toString('hex')}`;
+    const safeName = String(fileName || 'document').replace(/["\r\n]/g, '_');
+    const head = Buffer.from(
+      `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="${safeName}"\r\n` +
+      `Content-Type: ${contentType || 'application/octet-stream'}\r\n\r\n`,
+      'utf8'
+    );
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+    const payload = Buffer.concat([head, buffer, tail]);
+    const reqHeaders = {
+      Accept: 'application/json, text/plain, */*',
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Content-Length': payload.length,
+      ...headers,
+    };
+
+    if (typeof this._requestFn === 'function') {
+      return this._requestFn({
+        url: fullUrl,
+        method: 'POST',
+        headers: reqHeaders,
+        body: null,
+        rawBody: payload,
+        fileName: safeName,
+        fileSize: buffer.length,
+      });
+    }
+
+    return new Promise((resolve, reject) => {
+      const target = new URL(fullUrl);
+      const lib = target.protocol === 'http:' ? http : https;
+      const req = lib.request(
+        {
+          hostname: target.hostname,
+          port: target.port || (target.protocol === 'http:' ? 80 : 443),
+          path: target.pathname + target.search,
+          method: 'POST',
+          headers: reqHeaders,
+          timeout: 120000,
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            if (res.statusCode >= 400) {
+              reject(new Error(`上传文档二进制失败 (HTTP ${res.statusCode}): ${text.slice(0, 120)}`));
+              return;
+            }
+            try {
+              resolve(text ? JSON.parse(text) : { code: 0 });
+            } catch (_) {
+              resolve({ code: 0, raw: text });
+            }
+          });
+        }
+      );
+      req.on('timeout', () => req.destroy(new Error('上传云端文档超时')));
+      req.on('error', reject);
+      req.write(payload);
+      req.end();
+    });
+  }
+
+  async uploadCloudDocument({ fileName, buffer, lastModified = Date.now() } = {}) {
+    const auth = this._requireAuth();
+    const cleanName = path.basename(String(fileName || '').trim());
+    if (!cleanName) throw new Error('缺少上传文件名');
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new Error('上传文档内容为空');
+    const ext = path.extname(cleanName).replace(/^\./, '').toLowerCase();
+    const checkSum = crypto.createHash('md5').update(buffer).digest('hex');
+
+    const preUrl = `${this._gatewayOrigin()}/vclouddisk/api/suite/web/meta/preUpload.do`;
+    const preRes = await this._postCloudDiskJson(preUrl, {
+      name: cleanName,
+      fileSize: buffer.length,
+      checkSum,
+      clientCreateTime: Number(lastModified) || Date.now(),
+      width: 0,
+      height: 0,
+      metaType: 99,
+      mimeType: ext,
+      rotate: 0,
+      source: 'SKETCH',
+      category: 'NOTES',
+      requestFrom: 'SKETCH_NOTES',
+      relateFlag: 1,
+      checkSumVersion: '2',
+    });
+    if (!preRes || Number(preRes.code) !== 0 || !preRes.data || !preRes.data.uploadUrl) {
+      throw new Error(`文档预上传失败: ${(preRes && (preRes.msg || preRes.message)) || '未知错误'}`);
+    }
+    const uploadBase = String(preRes.data.uploadUrl).trim().replace(/\/+$/, '');
+    const metaId = String(preRes.data.metaId || preRes.data.documentKey || '');
+    const domainAddr = String(preRes.data.domain || uploadBase).trim().replace(/\/+$/, '');
+    if (!metaId) throw new Error('文档预上传未返回 metaId');
+
+    const stsToken = await this.getCloudDiskStsToken();
+    await this._uploadMultipartToCloudDisk(`${uploadBase}/api/file/webdisk/upload.do`, {
+      fileName: cleanName,
+      buffer,
+      contentType: inferDocContentType(ext),
+      headers: {
+        'x-yun-ststoken': stsToken,
+        'x-yun-openid': auth.openId || '',
+        'x-yun-metaid': metaId,
+        'x-yun-checksum': checkSum,
+        'x-yun-checksumVersion': '2',
+      },
+    });
+
+    const confirmUrl = `${this._gatewayOrigin()}/vclouddisk/api/suite/web/meta/confirmUpload.do`;
+    await this._postCloudDiskJson(confirmUrl, {
+      metaId,
+      checkSum,
+      checkSumVersion: 2,
+      mode: 1,
+    });
+
+    const stateRes = await this._cloudRequest('/sync/getSyncState', { type: 2 }, { encrypt: false }).catch(() => null);
+    if (stateRes && typeof stateRes === 'object' && stateRes.updateCount !== undefined) {
+      const n = Number(stateRes.updateCount);
+      if (Number.isFinite(n)) this.docLastUpdateCount = n;
+    }
+
+    const now = Date.now();
+    const guid = crypto.randomUUID().replace(/-/g, '');
+    await this._cloudRequest(
+      '/document/create',
+      {
+        lastUpdateCount: this.docLastUpdateCount || 0,
+        syncUp: [
+          {
+            guid,
+            createTime: now,
+            updateTime: now,
+            name: cleanName,
+            mime: ext,
+            documentKey: metaId,
+            domainAddr,
+            documentSize: buffer.length,
+          },
+        ],
+      },
+      { encrypt: false }
+    );
+
+    await this.syncDocuments().catch(() => {});
+    return {
+      ok: true,
+      guid,
+      metaId,
+      ...this.getDocumentsState(),
+    };
+  }
+
+  async renameCloudDocument(guid, newName) {
+    const doc = await this.getDocumentDetail(guid);
+    const trimmed = String(newName || '').trim();
+    if (!trimmed) throw new Error('请输入新文档名称');
+    const finalName = doc.mime && !trimmed.toLowerCase().endsWith(`.${doc.mime}`) ? `${trimmed}.${doc.mime}` : trimmed;
+    const stateRes = await this._cloudRequest('/sync/getSyncState', { type: 2 }, { encrypt: false }).catch(() => null);
+    if (stateRes && typeof stateRes === 'object' && stateRes.updateCount !== undefined) {
+      const n = Number(stateRes.updateCount);
+      if (Number.isFinite(n)) this.docLastUpdateCount = n;
+    }
+    const now = Date.now();
+    await this._cloudRequest(
+      '/document/update',
+      {
+        lastUpdateCount: this.docLastUpdateCount || 0,
+        syncUp: [
+          {
+            guid: doc.guid,
+            name: finalName,
+            mime: doc.mime,
+            documentKey: doc.documentKey,
+            domainAddr: doc.domainAddr,
+            documentSize: doc.documentSize,
+            createTime: doc.createTime || now,
+            updateTime: now,
+            deleted: 1,
+          },
+        ],
+      },
+      { encrypt: false }
+    );
+    await this.syncDocuments().catch(() => {});
+    return { ok: true, guid: doc.guid, name: finalName, ...this.getDocumentsState() };
+  }
+
+  async deleteCloudDocument(guid) {
+    const cleanGuid = String(guid || '').trim();
+    if (!cleanGuid) throw new Error('缺少文档 guid');
+    const stateRes = await this._cloudRequest('/sync/getSyncState', { type: 2 }, { encrypt: false }).catch(() => null);
+    if (stateRes && typeof stateRes === 'object' && stateRes.updateCount !== undefined) {
+      const n = Number(stateRes.updateCount);
+      if (Number.isFinite(n)) this.docLastUpdateCount = n;
+    }
+    await this._cloudRequest(
+      '/document/expunge',
+      {
+        lastUpdateCount: this.docLastUpdateCount || 0,
+        remove: [cleanGuid],
+        delete: [],
+        updateTime: Date.now(),
+      },
+      { encrypt: false }
+    );
+    const prevDoc = this.documents.find((d) => d.guid === cleanGuid);
+    if (prevDoc && prevDoc.documentKey) this._docBlobCache.delete(prevDoc.documentKey);
+    this.documents = this.documents.filter((d) => d.guid !== cleanGuid);
+    await this.syncDocuments().catch(() => {});
+    return { ok: true, guid: cleanGuid, ...this.getDocumentsState() };
+  }
+
   getCachedMedia(mediaId) {
     return this._mediaCache.get(String(mediaId || '')) || null;
   }
@@ -1579,6 +2043,8 @@ module.exports = {
   extractNotePlainText,
   parseZipEntries,
   compareNotesForDisplay,
+  classifyDocType,
+  inferDocContentType,
   DEFAULT_NOTE_PUB_HEADER,
   NOTE_ACTION_CODE,
   NOTE_WS_CODE,

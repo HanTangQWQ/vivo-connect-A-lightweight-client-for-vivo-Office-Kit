@@ -417,9 +417,9 @@ class CameraShareManager extends EventEmitter {
     }
     const commands = targets.map((p) => `regsvr32.exe /s "${p}"`).join(' ; ');
     const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-WindowStyle','Hidden','-Command',${esc(commands)}) -Verb RunAs -Wait`;
+    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-Command',${esc(commands)}) -Verb RunAs -Wait`;
     await new Promise((resolve, reject) => {
-      execFile('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
+      execFile('powershell.exe', ['-NoProfile', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
         if (err) {
           reject(new Error(`虚拟摄像头组件注册失败或被取消: ${err.message}`));
           return;
@@ -475,9 +475,9 @@ class CameraShareManager extends EventEmitter {
     }
     const commands = targets.map((p) => `regsvr32.exe /u /s "${p}"`).join(' ; ');
     const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-WindowStyle','Hidden','-Command',${esc(commands)}) -Verb RunAs -Wait`;
+    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-Command',${esc(commands)}) -Verb RunAs -Wait`;
     await new Promise((resolve, reject) => {
-      execFile('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
+      execFile('powershell.exe', ['-NoProfile', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
         if (err) {
           reject(new Error(`取消注册虚拟摄像头组件失败或被取消: ${err.message}`));
           return;

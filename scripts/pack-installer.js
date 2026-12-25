@@ -125,7 +125,7 @@ function generateInnoScript({
   compression = DEFAULT_COMPRESSION,
   chineseIslPath = '',
 }) {
-  const version = String(appVersion || '1.2.0').trim().replace(/^v/i, '');
+  const version = String(appVersion || '1.2.5').trim().replace(/^v/i, '');
   const releaseTag = String(tag || `v${version}`).trim();
   const numericVersion = toNumericVersion(version);
   const lines = [

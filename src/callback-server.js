@@ -706,27 +706,58 @@ class PcsuiteCallbackServer extends EventEmitter {
       this.listening = false;
       for (const peer of this._wsPeers) {
         try {
-          peer.close(1001);
+          peer.close(1000);
         } catch (_) {
           // ignore
         }
       }
       this._wsPeers.clear();
-      for (const sock of this._wsSockets) {
-        if (!sock.destroyed) sock.destroy();
-      }
-      this._wsSockets.clear();
-      if (!this.server) {
-        resolve();
+      const openSockets = Array.from(this._wsSockets).filter((sock) => sock && !sock.destroyed);
+      const finishStop = () => {
+        for (const sock of this._wsSockets) {
+          if (sock && !sock.destroyed) sock.destroy();
+        }
+        this._wsSockets.clear();
+        if (!this.server) {
+          resolve();
+          return;
+        }
+        if (typeof this.server.closeAllConnections === 'function') {
+          this.server.closeAllConnections();
+        }
+        this.server.close(() => {
+          this.server = null;
+          resolve();
+        });
+      };
+      if (openSockets.length === 0) {
+        finishStop();
         return;
       }
-      if (typeof this.server.closeAllConnections === 'function') {
-        this.server.closeAllConnections();
+      let remaining = openSockets.length;
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        finishStop();
+      }, 80);
+      if (typeof timer.unref === 'function') timer.unref();
+      const onClose = () => {
+        if (done) return;
+        remaining -= 1;
+        if (remaining <= 0) {
+          done = true;
+          clearTimeout(timer);
+          finishStop();
+        }
+      };
+      for (const sock of openSockets) {
+        if (sock.destroyed) {
+          onClose();
+        } else {
+          sock.once('close', onClose);
+        }
       }
-      this.server.close(() => {
-        this.server = null;
-        resolve();
-      });
     });
   }
 }

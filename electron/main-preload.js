@@ -25,3 +25,9 @@ contextBridge.exposeInMainWorld('vivoFiles', {
 contextBridge.exposeInMainWorld('vivoExt', {
   getCaptureSources: () => ipcRenderer.invoke('ext-get-capture-sources'),
 });
+
+contextBridge.exposeInMainWorld('vivoCloudWebview', {
+  getPreloadUrl: () => ipcRenderer.invoke('cloud-webview-preload-url'),
+  downloadFile: (opts) => ipcRenderer.invoke('cloud-webview-download', opts || {}),
+  clearSession: () => ipcRenderer.invoke('cloud-webview-clear-session'),
+});

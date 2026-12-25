@@ -6,6 +6,23 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 
+const CLOUD_TRANSFER_URL = 'https://passport.vivo.com.cn/thirdpart/productivity/transfer';
+const PC_CLIENT_ID = '130';
+const CLOUD_SERVICE_PAGES = Object.freeze({
+  clouddisk: Object.freeze({
+    key: 'clouddisk',
+    title: 'vivo 云盘',
+    subtitle: '云端文件管理、在线预览与跨端下载',
+    url: 'https://yun.vivo.com.cn/clouddisk/all',
+  }),
+  findphone: Object.freeze({
+    key: 'findphone',
+    title: '查找设备',
+    subtitle: '远程定位、响铃、锁定与设备安全管理',
+    url: 'https://yun.vivo.com.cn/findphone/bound',
+  }),
+});
+
 /**
  * Manages vivo account OAuth/webView login state, profile lookup, persistence,
  * and synchronization with local vivoesService via accountChange.
@@ -259,6 +276,103 @@ class VivoAccountManager {
     return this.getPublicAccount();
   }
 
+  /**
+   * Request a one-time SSO transfer ticket for yun.vivo.com.cn web services.
+   * Official endpoint: POST /vbusiness/account/getTokenByVivoTokenAndOpenid
+   * @param {object} auth
+   * @returns {Promise<{ ok: boolean, token: string, error?: string }>}
+   */
+  fetchCloudTransferToken(auth) {
+    return new Promise((resolve) => {
+      if (!auth || !auth.openId || !auth.token) {
+        resolve({ ok: false, token: '', error: '未登录 vivo 账号' });
+        return;
+      }
+      try {
+        const target = new URL(`${this.gatewayBaseUrl}/account/getTokenByVivoTokenAndOpenid`);
+        const lib = target.protocol === 'http:' ? http : https;
+        const payload = '{}';
+        const headers = {
+          Accept: 'application/json, text/plain, */*',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          openId: auth.openId || '',
+          token: auth.token || '',
+        };
+        const cookieStr = this.buildCookieHeader(auth);
+        if (cookieStr) headers.Cookie = cookieStr;
+        if (auth.csrfToken && auth.csrfToken !== 'null' && auth.csrfToken !== 'undefined') {
+          headers.vivo_yun_csrftoken = auth.csrfToken;
+        }
+        const req = lib.request(
+          {
+            hostname: target.hostname,
+            port: target.port || (target.protocol === 'http:' ? 80 : 443),
+            path: target.pathname + target.search,
+            method: 'POST',
+            headers,
+            timeout: 8000,
+          },
+          (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              try {
+                const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                const d = (parsed && parsed.data && typeof parsed.data === 'object') ? parsed.data : {};
+                const transferToken = String(
+                  d.token ||
+                  (parsed && parsed.token) ||
+                  (d.data && typeof d.data === 'object' ? d.data.token : '') ||
+                  ''
+                ).trim();
+                if (res.statusCode >= 200 && res.statusCode < 300 && transferToken) {
+                  resolve({ ok: true, token: transferToken });
+                  return;
+                }
+                resolve({
+                  ok: false,
+                  token: '',
+                  error: String((parsed && (parsed.msg || parsed.message || parsed.error)) || `HTTP ${res.statusCode}`),
+                });
+              } catch (err) {
+                resolve({ ok: false, token: '', error: err && err.message ? err.message : 'Invalid JSON' });
+              }
+            });
+          }
+        );
+        req.on('timeout', () => {
+          req.destroy();
+          resolve({ ok: false, token: '', error: '请求 SSO 票据超时' });
+        });
+        req.on('error', (err) => {
+          resolve({ ok: false, token: '', error: err && err.message ? err.message : '网络错误' });
+        });
+        req.write(payload);
+        req.end();
+      } catch (err) {
+        resolve({ ok: false, token: '', error: err && err.message ? err.message : '请求失败' });
+      }
+    });
+  }
+
+  /**
+   * Build either an SSO transfer URL or direct target URL for an allowlisted yun.vivo.com.cn service page.
+   * @param {string} serviceKey
+   * @param {{ transferToken?: string, openId?: string }} [opts]
+   * @returns {string|null}
+   */
+  buildCloudServiceUrl(serviceKey, { transferToken = '', openId = '' } = {}) {
+    const page = CLOUD_SERVICE_PAGES[String(serviceKey || '').trim()];
+    if (!page) return null;
+    const tok = String(transferToken || '').trim();
+    const oid = String(openId || '').trim();
+    if (tok && oid) {
+      return `${CLOUD_TRANSFER_URL}?token=${encodeURIComponent(tok)}&clientId=${PC_CLIENT_ID}&openid=${encodeURIComponent(oid)}&redirectUri=${encodeURIComponent(page.url)}`;
+    }
+    return page.url;
+  }
+
   getRawAccount() {
     return this.account;
   }
@@ -289,4 +403,4 @@ class VivoAccountManager {
   }
 }
 
-module.exports = { VivoAccountManager };
+module.exports = { VivoAccountManager, CLOUD_SERVICE_PAGES };

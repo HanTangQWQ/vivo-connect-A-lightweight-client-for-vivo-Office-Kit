@@ -143,10 +143,323 @@
       animation: appShellEnter .32s var(--ease-emphasized) backwards;
     }
     .titlebar {
+      position: relative;
       height: 40px; display: flex; align-items: center; justify-content: space-between;
       background: var(--md-surface); -webkit-app-region: drag; user-select: none; padding-left: 16px;
     }
-    .tb-title { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; color: var(--md-on-surface-variant); }
+    .tb-title { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; color: var(--md-on-surface-variant); flex-shrink: 0; }
+    .tb-search-wrap {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: min(440px, calc(100vw - 320px));
+      min-width: 180px;
+      -webkit-app-region: no-drag;
+      z-index: 2;
+    }
+    .tb-search-box {
+      box-sizing: border-box;
+      height: 28px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 8px 0 12px;
+      background: color-mix(in srgb, var(--md-surface-high) 76%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 50%, transparent);
+      transition: border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
+    }
+    .tb-search-box:hover {
+      border-color: color-mix(in srgb, var(--md-outline) 65%, transparent);
+      background: color-mix(in srgb, var(--md-surface-high) 90%, transparent);
+    }
+    .tb-search-box:focus-within {
+      border-color: color-mix(in srgb, var(--md-primary) 72%, transparent);
+      background: color-mix(in srgb, var(--md-surface-high) 96%, transparent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 18%, transparent);
+    }
+    .tb-search-ic {
+      width: 15px;
+      height: 15px;
+      fill: var(--md-on-surface-variant);
+      flex-shrink: 0;
+      opacity: .85;
+    }
+    .tb-search-box input {
+      flex: 1;
+      min-width: 0;
+      height: 100% !important;
+      min-height: 0 !important;
+      line-height: normal !important;
+      border: none !important;
+      outline: none !important;
+      box-shadow: none !important;
+      background: transparent !important;
+      padding: 0 !important;
+      font-size: 12.5px;
+      color: var(--md-on-surface);
+      font-family: inherit;
+    }
+    .tb-search-box input::placeholder {
+      color: var(--md-on-surface-variant);
+      opacity: .78;
+    }
+    .tb-search-kbd {
+      font-family: Consolas, ui-monospace, monospace;
+      font-size: 10px;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 6px;
+      color: var(--md-on-surface-variant);
+      background: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+      flex-shrink: 0;
+      user-select: none;
+    }
+    .tb-search-clear {
+      width: 18px;
+      height: 18px;
+      min-width: 18px;
+      padding: 0;
+      border-radius: 50%;
+      border: none;
+      background: color-mix(in srgb, var(--md-on-surface) 14%, transparent);
+      color: var(--md-on-surface);
+      font-size: 13px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: none !important;
+    }
+    .tb-search-clear:hover {
+      background: color-mix(in srgb, var(--md-on-surface) 24%, transparent);
+    }
+    .gs-backdrop {
+      position: fixed;
+      inset: 40px 0 0 0;
+      z-index: 74;
+      display: none;
+      background: rgba(0, 0, 0, .14);
+    }
+    .gs-backdrop.open { display: block; }
+    .gs-panel {
+      position: fixed;
+      top: 46px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px) scale(0.985);
+      width: min(640px, calc(100vw - 32px));
+      max-height: min(72vh, 560px);
+      z-index: 75;
+      border-radius: 22px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: var(--md-surface-high);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+      box-shadow: 0 20px 54px rgba(0, 0, 0, .36), 0 4px 16px rgba(0, 0, 0, .2);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .16s ease, transform .18s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .gs-panel.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+    .gs-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 14px;
+      overflow-x: auto;
+      flex-shrink: 0;
+      border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 38%, transparent);
+      scrollbar-width: none;
+    }
+    .gs-tabs::-webkit-scrollbar { display: none; }
+    .gs-tab {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--md-on-surface-variant);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      box-shadow: none !important;
+      transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+    }
+    .gs-tab:hover {
+      background: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+      color: var(--md-on-surface);
+    }
+    .gs-tab.active {
+      background: color-mix(in srgb, var(--md-primary) 18%, transparent);
+      color: var(--md-primary);
+      border-color: color-mix(in srgb, var(--md-primary) 42%, transparent);
+      font-weight: 600;
+    }
+    .gs-tab-cnt { font-size: 10.5px; opacity: .78; }
+    .gs-results {
+      flex: 1;
+      min-height: 120px;
+      overflow-y: auto;
+      padding: 8px 10px 10px;
+    }
+    .gs-group-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--md-on-surface-variant);
+      padding: 8px 10px 4px;
+      letter-spacing: .03em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .gs-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: background-color .12s ease;
+    }
+    .gs-item:hover,
+    .gs-item.active {
+      background: color-mix(in srgb, var(--md-primary) 14%, transparent);
+    }
+    .gs-item-ic {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--md-surface-highest) 72%, transparent);
+      color: var(--md-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .gs-item-ic .ic { width: 17px; height: 17px; }
+    .gs-item-body { flex: 1; min-width: 0; }
+    .gs-item-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--md-on-surface);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .gs-item-sub {
+      font-size: 11.5px;
+      color: var(--md-on-surface-variant);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+    .gs-item-title mark,
+    .gs-item-sub mark {
+      background: color-mix(in srgb, var(--md-primary) 28%, transparent);
+      color: inherit;
+      border-radius: 4px;
+      padding: 0 2px;
+    }
+    .gs-item-meta {
+      font-size: 11px;
+      color: var(--md-on-surface-variant);
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .gs-quick-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      line-height: 1;
+      white-space: nowrap;
+      box-sizing: border-box;
+      text-decoration: none;
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+      background: color-mix(in srgb, var(--md-surface-low) 72%, transparent);
+      color: var(--md-on-surface);
+      cursor: pointer;
+    }
+    .gs-quick-btn:hover {
+      border-color: var(--md-primary);
+      color: var(--md-primary);
+    }
+    .gs-empty {
+      padding: 28px 18px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--md-on-surface-variant);
+      line-height: 1.6;
+    }
+    .gs-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      font-size: 11.5px;
+      color: var(--md-on-surface-variant);
+      background: color-mix(in srgb, var(--md-surface-low) 58%, transparent);
+      border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 34%, transparent);
+      flex-shrink: 0;
+    }
+    .gs-foot-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .tb-search-box {
+      background: rgba(18, 22, 32, .42);
+      border-color: rgba(255, 255, 255, .18);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .tb-search-box input {
+      color: rgba(255, 255, 255, .96);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .tb-search-box input::placeholder,
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .tb-search-ic,
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .tb-search-kbd {
+      color: rgba(255, 255, 255, .78);
+      fill: rgba(255, 255, 255, .78);
+    }
+    :root[data-has-wallpaper="1"] .gs-panel {
+      background: color-mix(in srgb, var(--md-surface-high) 84%, transparent);
+      backdrop-filter: blur(26px) saturate(1.35);
+      border-color: color-mix(in srgb, #ffffff 16%, var(--md-outline-variant) 36%);
+    }
+    :root[data-theme="light"][data-has-wallpaper="1"] .tb-search-box {
+      background: rgba(255, 255, 255, .58);
+      border-color: rgba(255, 255, 255, .72);
+    }
+    :root[data-theme="light"][data-has-wallpaper="1"] .gs-panel {
+      background: color-mix(in srgb, var(--md-surface-high) 88%, transparent);
+      border-color: rgba(255, 255, 255, .62);
+    }
+    @media (max-width: 860px) {
+      .tb-search-wrap { width: min(300px, calc(100vw - 260px)); min-width: 150px; }
+      .tb-search-kbd { display: none; }
+    }
     .tb-logo { width: 20px; height: 20px; border-radius: 6px; background: var(--md-primary); color: var(--md-on-primary); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
     .tb-ctl { display: none; height: 100%; -webkit-app-region: no-drag; }
     .tb-ctl.on { display: flex; }
@@ -231,6 +544,23 @@
     .help-wrap:hover .help-bubble, .help-wrap:focus-within .help-bubble { opacity: 1; visibility: visible; transform: translateY(0); }
     .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 50; }
     .modal-back.open { display: flex; animation: pagein .18s ease-out backwards; }
+    @keyframes modalBackdropOut {
+      from { opacity: 1; }
+      to { opacity: 0; }
+    }
+    @keyframes modalFadeOut {
+      from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      to { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.96); }
+    }
+    .modal-back.closing {
+      display: flex;
+      pointer-events: none;
+      animation: modalBackdropOut 180ms ease forwards;
+    }
+    .modal-back.closing .modal {
+      animation: modalFadeOut 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+      will-change: transform, opacity;
+    }
     .modal {
       width: 420px; max-width: 92vw; max-height: 88vh; overflow-y: auto;
       background: var(--md-surface-high); border-radius: 28px; padding: 24px;
@@ -239,6 +569,35 @@
       animation-timing-function: linear(0, 0.0653 4.2%, 0.2238 8.3%, 0.4256 12.5%, 0.6319 16.7%, 0.8159 20.8%, 0.9624 25%, 1.0657 29.2%, 1.1272 33.3%, 1.153 37.5%, 1.1517 41.7%, 1.1322 45.8%, 1.1029 50%, 1.0706 54.2%, 1.0401 58.3%, 1.0147 62.5%, 0.9958 66.7%, 0.9836 70.8%, 0.9773 75%, 0.9759 79.2%, 0.9779 83.3%, 0.982 87.5%, 0.9869 91.7%, 0.9918 95.8%, 1), cubic-bezier(0.16, 1, 0.3, 1);
     }
     .modal h2 { margin: 0 0 16px; font-size: 22px; font-weight: 500; }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .modal-head h2 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1.3;
+      min-width: 0;
+    }
+    .modal-head > button.text,
+    .modal-head .modal-close-btn {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .home-info-card { display: flex; flex-direction: column; }
+    .home-info-card #deviceInfoGrid { flex: 1; grid-auto-rows: 1fr; }
+    .home-info-card .info-cell { display: flex; flex-direction: column; justify-content: center; }
+    .home-info-card .info-v { word-break: break-word; overflow-wrap: anywhere; }
     .set-label { font-size: 12px; color: var(--md-on-surface-variant); margin: 14px 0 8px; }
     .drawer {
       background: transparent;
@@ -251,14 +610,47 @@
       overflow: visible;
       animation: drawerEnter .32s var(--ease-emphasized) backwards;
     }
+    .drawer-top {
+      flex-shrink: 0;
+    }
+    .profile.drawer-profile-pill {
+      border-radius: 999px;
+      padding: 8px 14px;
+      margin: 0 !important;
+      background: var(--md-surface-container);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
+      transition:
+        transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+        box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+        background-color 200ms var(--ease);
+    }
+    .profile.drawer-profile-pill:hover {
+      background: color-mix(in srgb, var(--md-surface-high) 85%, var(--md-surface-container));
+      transform: translateY(-2px);
+      box-shadow: 0 10px 22px -8px rgba(0, 0, 0, .42), 0 3px 8px -2px rgba(0, 0, 0, .24);
+    }
+    .drawer-profile-pill .avatar {
+      width: 40px;
+      height: 40px;
+      flex-shrink: 0;
+      font-size: 16px;
+    }
+    .drawer-profile-pill .profile-name,
+    .drawer-profile-pill .profile-sub {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .drawer-card {
+      position: relative;
       flex: 1;
       min-height: 0;
       display: flex;
       flex-direction: column;
       overflow: hidden;
       border-radius: 36px;
-      padding: 16px 10px 12px;
+      padding: 0 10px;
       background: var(--md-surface-container);
       border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
       box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
@@ -271,18 +663,66 @@
       overflow-x: hidden;
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 6px;
       margin: 0;
-      padding: 4px 4px 10px;
+      padding: 2px 4px;
       scrollbar-width: none;
     }
     .drawer-scroll::-webkit-scrollbar { width: 0; height: 0; display: none; }
+    .drawer-scroll-hint {
+      position: relative;
+      flex-shrink: 0;
+      width: 100%;
+      height: 26px;
+      margin: 0;
+      padding: 0;
+      border-radius: 0;
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--md-on-surface-variant);
+      opacity: 0;
+      pointer-events: none;
+      cursor: pointer;
+      transition: opacity .22s ease, color .18s ease;
+    }
+    .drawer-scroll-hint:hover {
+      color: var(--md-on-surface);
+      background: transparent !important;
+      box-shadow: none !important;
+      filter: none;
+    }
+    .drawer-scroll-hint svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .drawer-scroll-hint.show { opacity: 1; pointer-events: auto; }
+    .drawer-scroll-hint.up.show svg { animation: drawerHintBobUp 1.8s ease-in-out infinite; }
+    .drawer-scroll-hint.down.show svg { animation: drawerHintBobDown 1.8s ease-in-out infinite; }
+    @keyframes drawerHintBobUp {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-2.5px); }
+    }
+    @keyframes drawerHintBobDown {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(2.5px); }
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 6px; }
+    .nav-group-items { display: flex; flex-direction: column; gap: 7px; }
     .drawer-card .nav-label { padding: 10px 14px 4px; }
     .drawer-card button.nav { height: 46px; }
     #navDeviceList, #navEarbudList {
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      gap: 7px;
     }
     #navEarbudList:empty { display: none; }
     .drawer-bottom {
@@ -342,7 +782,7 @@
     button.nav:hover:not(:disabled) {
       background: color-mix(in srgb, var(--md-on-surface) 9%, transparent);
       color: var(--md-on-surface);
-      transform: translateY(-3px);
+      transform: translateY(-2px);
       box-shadow: 0 10px 20px -8px rgba(0, 0, 0, .48), 0 3px 8px -2px rgba(0, 0, 0, .28);
       filter: none;
     }
@@ -353,7 +793,7 @@
     button.nav.active:hover:not(:disabled) {
       background: color-mix(in srgb, var(--md-secondary-container) 88%, var(--md-on-secondary-container) 12%);
       color: var(--md-on-secondary-container);
-      transform: translateY(-3px);
+      transform: translateY(-2px);
       box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--md-primary) 34%, rgba(0, 0, 0, .52)), 0 3px 8px -2px rgba(0, 0, 0, .28);
       filter: none;
     }
@@ -396,7 +836,7 @@
       to { opacity: 1; transform: translate3d(0, 0, 0); }
     }
     @keyframes cardSpringUp {
-      from { transform: translate3d(0, 44px, 0) scale(0.975); }
+      from { transform: translate3d(0, 32px, 0) scale(0.985); }
       to { transform: translate3d(0, 0, 0) scale(1); }
     }
     @keyframes modalSpringUp {
@@ -404,7 +844,27 @@
       to { transform: translate3d(0, 0, 0) scale(1); }
     }
     .topbar-fade-in {
-      animation: topbarFadeUp 280ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+      animation: topbarFadeUp 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+    @keyframes cardFadeOutDown {
+      from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      to { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+    }
+    @keyframes topbarFadeOutDown {
+      from { opacity: 1; transform: translate3d(0, 0, 0); }
+      to { opacity: 0; transform: translate3d(0, 10px, 0); }
+    }
+    .page.page-leaving {
+      pointer-events: none;
+    }
+    .spring-card-out {
+      animation: cardFadeOutDown 150ms cubic-bezier(0.4, 0, 1, 1) forwards !important;
+      transform-origin: center top;
+      will-change: transform, opacity;
+    }
+    .topbar-fade-out {
+      animation: topbarFadeOutDown 130ms cubic-bezier(0.4, 0, 1, 1) forwards !important;
+      will-change: transform, opacity;
     }
     .spring-card-in {
       animation:
@@ -413,6 +873,7 @@
       animation-timing-function:
         linear(0, 0.0653 4.2%, 0.2238 8.3%, 0.4256 12.5%, 0.6319 16.7%, 0.8159 20.8%, 0.9624 25%, 1.0657 29.2%, 1.1272 33.3%, 1.153 37.5%, 1.1517 41.7%, 1.1322 45.8%, 1.1029 50%, 1.0706 54.2%, 1.0401 58.3%, 1.0147 62.5%, 0.9958 66.7%, 0.9836 70.8%, 0.9773 75%, 0.9759 79.2%, 0.9779 83.3%, 0.982 87.5%, 0.9869 91.7%, 0.9918 95.8%, 1),
         cubic-bezier(0.16, 1, 0.3, 1);
+      transform-origin: center top;
       will-change: transform, opacity;
     }
     .cal-anim-enter { animation: calViewEnter .28s var(--ease-emphasized) both; }
@@ -771,10 +1232,39 @@
     }
 
     /* files & logs */
-    .fm-table-wrap { max-height: calc(100vh - 380px); min-height: 220px; overflow-y: auto; border-radius: 18px; background: var(--md-surface-low); }
-    table.fm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    .fm-table th, .fm-table td { padding: 10px 14px; text-align: left; border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent); }
-    .fm-table th { color: var(--md-on-surface-variant); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--md-surface-low); z-index: 1; }
+    .fm-usage-hint {
+      margin: 0 0 10px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--md-surface-low) 65%, transparent);
+      line-height: 1.5;
+    }
+    .fm-table-wrap {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-radius: 18px;
+      background: var(--md-surface-low);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 38%, transparent);
+    }
+    .fm-table-head {
+      flex-shrink: 0;
+      padding-right: 8px;
+      background: color-mix(in srgb, var(--md-surface-high) 65%, var(--md-surface-low));
+      border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+    }
+    .fm-table-scroll {
+      max-height: calc(100vh - 420px);
+      min-height: 200px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-gutter: stable;
+    }
+    table.fm-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+    .fm-table th, .fm-table td { padding: 10px 14px; text-align: left; border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent); }
+    .fm-table th { color: var(--md-on-surface-variant); font-weight: 500; font-size: 12px; white-space: nowrap; background: transparent; border-bottom: none; }
+    .fm-table td { overflow: hidden; text-overflow: ellipsis; }
+    .fm-table tr:last-child td { border-bottom: none; }
     .fm-table tr:hover td { background: color-mix(in srgb, var(--md-primary) 7%, transparent); }
     .fm-table td button { height: 28px; padding: 0 12px; font-size: 12px; }
     .log-box {
@@ -2096,7 +2586,7 @@
     .album-detail-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
     .tws-dev-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
     @media (prefers-reduced-motion: reduce) {
-      .shell, .drawer, .page, .topbar-fade-in, .spring-card-in, .modal, .modal-back.open, .transfer-dock.open, .nav, .nav-dot, .cal-anim-enter, .cal-anim-next, .cal-anim-prev, .album-anim-forward, .album-anim-back, .album-folder-card.album-enter, .album-card.album-enter, #albumMediaLightbox.open .album-lightbox-media {
+      .shell, .drawer, .drawer-scroll-hint, .drawer-scroll-hint svg, .page, .topbar-fade-in, .spring-card-in, .spring-card-out, .topbar-fade-out, .modal, .modal-back.open, .modal-back.closing, .modal-back.closing .modal, .transfer-dock.open, .nav, .nav-dot, .cal-anim-enter, .cal-anim-next, .cal-anim-prev, .album-anim-forward, .album-anim-back, .album-folder-card.album-enter, .album-card.album-enter, #albumMediaLightbox.open .album-lightbox-media {
         animation: none !important;
       }
       .ui-select-menu, .ui-select-menu.open, .note-export-menu, .note-export-menu.open, details::details-content {
@@ -2143,6 +2633,7 @@
       border-right: none;
     }
     :root[data-has-wallpaper="1"] .drawer-card,
+    :root[data-has-wallpaper="1"] .drawer-profile-pill,
     :root[data-has-wallpaper="1"] button.nav.drawer-settings-pill {
       background-color: color-mix(in srgb, var(--md-surface-container) var(--wp-chrome-alpha, 40%), transparent);
       backdrop-filter: blur(24px) saturate(1.35);
@@ -2152,6 +2643,38 @@
     :root[data-has-wallpaper="1"] button.nav.drawer-settings-pill.active {
       background-color: color-mix(in srgb, var(--md-secondary-container) 72%, transparent);
       border-color: color-mix(in srgb, var(--md-primary) 50%, rgba(255,255,255,.18));
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer button.nav {
+      color: rgba(255, 255, 255, 0.94);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.50), 0 0 1px rgba(0, 0, 0, 0.36);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer button.nav .ic {
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer button.nav:hover:not(:disabled) {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.14);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer button.nav.active {
+      color: #ffffff;
+      background: color-mix(in srgb, var(--md-secondary-container) 80%, rgba(15, 20, 30, 0.34));
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer .nav-label {
+      color: rgba(255, 255, 255, 0.80);
+      font-weight: 600;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.48);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer .profile-name {
+      color: #ffffff;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.46);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer .profile-sub {
+      color: rgba(255, 255, 255, 0.86);
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.46);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] .drawer-scroll-hint {
+      color: rgba(255, 255, 255, 0.92);
+      filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
     }
     :root[data-has-wallpaper="1"] .card,
     :root[data-has-wallpaper="1"] .hero,
@@ -2203,6 +2726,7 @@
     :root[data-has-wallpaper="1"] .album-folder-card,
     :root[data-has-wallpaper="1"] .album-card,
     :root[data-has-wallpaper="1"] .fm-table-wrap,
+    :root[data-has-wallpaper="1"] .docs-table-wrap,
     :root[data-has-wallpaper="1"] .update-box,
     :root[data-has-wallpaper="1"] .note-item,
     :root[data-has-wallpaper="1"] .note-card:not(.active),
@@ -2305,9 +2829,16 @@
       background-color: color-mix(in srgb, var(--md-surface-high) 88%, transparent);
       border-color: rgba(255, 255, 255, .6);
     }
-    :root[data-has-wallpaper="1"] .fm-table th {
-      background-color: color-mix(in srgb, var(--md-surface-container) 72%, transparent);
+    :root[data-has-wallpaper="1"] .fm-table-head,
+    :root[data-has-wallpaper="1"] .docs-table-head {
+      background-color: color-mix(in srgb, var(--md-surface-container) calc(var(--wp-card-alpha, 50%) + 12%), transparent);
       backdrop-filter: blur(12px);
+      border-bottom-color: color-mix(in srgb, #ffffff 10%, var(--md-outline-variant) 32%);
+    }
+    :root[data-theme="light"][data-has-wallpaper="1"] .fm-table-head,
+    :root[data-theme="light"][data-has-wallpaper="1"] .docs-table-head {
+      background-color: color-mix(in srgb, var(--md-surface-container) calc(var(--wp-card-alpha, 62%) + 8%), transparent);
+      border-bottom-color: rgba(255, 255, 255, .45);
     }
     :root[data-has-wallpaper="1"] .modal {
       background-color: color-mix(in srgb, var(--md-surface-high) 82%, transparent);
@@ -2334,6 +2865,7 @@
       border-color: rgba(255,255,255,.48);
     }
     :root[data-theme="light"][data-has-wallpaper="1"] .drawer-card,
+    :root[data-theme="light"][data-has-wallpaper="1"] .drawer-profile-pill,
     :root[data-theme="light"][data-has-wallpaper="1"] button.nav.drawer-settings-pill {
       border: 1px solid rgba(255,255,255,.55);
       box-shadow: 0 8px 24px rgba(15,23,42,.10);
@@ -2377,6 +2909,7 @@
     :root[data-theme="light"][data-has-wallpaper="1"] .album-folder-card,
     :root[data-theme="light"][data-has-wallpaper="1"] .album-card,
     :root[data-theme="light"][data-has-wallpaper="1"] .fm-table-wrap,
+    :root[data-theme="light"][data-has-wallpaper="1"] .docs-table-wrap,
     :root[data-theme="light"][data-has-wallpaper="1"] .update-box,
     :root[data-theme="light"][data-has-wallpaper="1"] .note-item,
     :root[data-theme="light"][data-has-wallpaper="1"] .note-card:not(.active),
@@ -2449,6 +2982,328 @@
       background: var(--md-primary-container); color: var(--md-on-primary-container);
       border: 1px solid color-mix(in srgb, var(--md-primary) 55%, transparent);
     }
+
+    /* ===== More Cloud Services (Webview Embed) ===== */
+    .main.cloud-svc-active {
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      padding: 12px 18px 14px 10px;
+    }
+    #page-cloud-service {
+      max-width: none;
+      width: 100%;
+      margin: 0;
+    }
+    #page-cloud-service.active {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      height: 100%;
+    }
+    #page-cloud-service .topbar {
+      flex-shrink: 0;
+      margin-bottom: 10px;
+    }
+    .cloud-svc-shell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      padding: 0 !important;
+      overflow: hidden;
+      height: auto !important;
+      min-height: 0 !important;
+    }
+    .cloud-svc-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .cloud-svc-webview {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      flex: 1;
+      min-height: 0;
+      border: none;
+      background: transparent;
+    }
+    .profile-clickable {
+      cursor: pointer;
+      user-select: none;
+    }
+    .profile-clickable:active {
+      transform: scale(0.985);
+    }
+    .profile-clickable:focus-visible {
+      outline: 2px solid var(--md-primary);
+      outline-offset: 2px;
+    }
+    /* ===== Cloud Documents Page ===== */
+    .docs-filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .docs-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .docs-tab {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+      background: color-mix(in srgb, var(--md-surface-high) 65%, transparent);
+      color: var(--md-on-surface-variant);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all .16s ease;
+    }
+    .docs-tab:hover {
+      color: var(--md-on-surface);
+      border-color: color-mix(in srgb, var(--md-primary) 45%, transparent);
+    }
+    .docs-tab.active {
+      background: color-mix(in srgb, var(--md-primary) 20%, transparent);
+      color: var(--md-primary);
+      border-color: color-mix(in srgb, var(--md-primary) 55%, transparent);
+      font-weight: 600;
+    }
+    .docs-tab-cnt {
+      font-size: 11px;
+      opacity: .78;
+    }
+    .docs-table-card {
+      padding: 0;
+      overflow: hidden;
+    }
+    .docs-table-wrap {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-radius: 18px;
+      background: var(--md-surface-low);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 38%, transparent);
+    }
+    .docs-table-head {
+      flex-shrink: 0;
+      padding-right: 8px;
+      background: color-mix(in srgb, var(--md-surface-high) 65%, var(--md-surface-low));
+      border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+    }
+    .docs-table-scroll {
+      max-height: calc(100vh - 340px);
+      min-height: 200px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-gutter: stable;
+    }
+    .docs-table {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    .docs-table th,
+    .docs-table td {
+      padding: 11px 14px;
+      text-align: left;
+      border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 35%, transparent);
+      font-size: 13px;
+    }
+    .docs-table th {
+      white-space: nowrap;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--md-on-surface-variant);
+      background: transparent;
+      border-bottom: none;
+    }
+    .docs-table td {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .docs-table td button {
+      height: 28px;
+      padding: 0 10px;
+      font-size: 12px;
+    }
+    .docs-table tr.doc-row {
+      cursor: pointer;
+      transition: background .14s ease;
+    }
+    .docs-table tr.doc-row:hover td {
+      background: color-mix(in srgb, var(--md-primary) 7%, transparent);
+    }
+    .docs-table tr:last-child td {
+      border-bottom: none;
+    }
+    .doc-name-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .doc-type-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      flex-shrink: 0;
+      color: #fff;
+    }
+    .doc-type-badge.pdf { background: #e53935; }
+    .doc-type-badge.word { background: #2563eb; }
+    .doc-type-badge.excel { background: #16a34a; }
+    .doc-type-badge.ppt { background: #ea580c; }
+    .doc-type-badge.txt { background: #64748b; }
+    .doc-type-badge.other { background: #6366f1; }
+    .doc-title-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+      color: var(--md-on-surface);
+    }
+    .doc-ops-cell {
+      white-space: nowrap;
+      text-align: right !important;
+    }
+    /* ===== Sidebar Customization Modal ===== */
+    .sidebar-cust-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: 56vh;
+      overflow-y: auto;
+      padding-right: 4px;
+      margin: 12px 0 4px;
+    }
+    .sidebar-cust-group {
+      border-radius: 14px;
+      padding: 10px 12px;
+      background: color-mix(in srgb, var(--md-surface-low) 72%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+    }
+    .sidebar-cust-group-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--md-on-surface-variant);
+      margin-bottom: 6px;
+      letter-spacing: 0.03em;
+    }
+    .sidebar-cust-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 2px;
+      font-size: 13px;
+    }
+    .sidebar-cust-row + .sidebar-cust-row {
+      border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 28%, transparent);
+    }
+    .sidebar-cust-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--md-on-surface);
+    }
+    .sidebar-cust-label .ic {
+      width: 17px;
+      height: 17px;
+      color: var(--md-on-surface-variant);
+    }
+    .sidebar-cust-hint {
+      font-size: 11.5px;
+      color: var(--md-on-surface-variant);
+    }
+    .sidebar-cust-group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      cursor: grab;
+    }
+    .sidebar-cust-group-head:active { cursor: grabbing; }
+    .sidebar-cust-group-head .sidebar-cust-group-title { margin-bottom: 0; display: inline-flex; align-items: center; gap: 6px; }
+    .sidebar-cust-drag-badge {
+      font-size: 10.5px;
+      color: var(--md-on-surface-variant);
+      opacity: .72;
+    }
+    .sidebar-cust-items { display: flex; flex-direction: column; }
+    .sidebar-cust-row[draggable="true"] { cursor: grab; }
+    .sidebar-cust-row[draggable="true"]:active { cursor: grabbing; }
+    .drag-grip {
+      cursor: grab;
+      color: var(--md-on-surface-variant);
+      opacity: .6;
+      user-select: none;
+      font-size: 13px;
+      letter-spacing: -1px;
+      padding: 2px 3px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .sidebar-cust-group.dragging,
+    .sidebar-cust-row.dragging { opacity: .42; }
+    .sidebar-cust-group.drag-over-top,
+    .sidebar-cust-row.drag-over-top { box-shadow: inset 0 2px 0 0 var(--md-primary); }
+    .sidebar-cust-group.drag-over-bottom,
+    .sidebar-cust-row.drag-over-bottom { box-shadow: inset 0 -2px 0 0 var(--md-primary); }
+    .cloud-svc-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 28px;
+      text-align: center;
+      background: color-mix(in srgb, var(--md-surface-container) 90%, transparent);
+      backdrop-filter: blur(12px);
+      z-index: 5;
+    }
+    .cloud-svc-overlay.show { display: flex; }
+    .cloud-svc-empty-title { font-size: 17px; font-weight: 600; color: var(--md-on-surface); }
+    .cloud-svc-empty-sub { font-size: 13px; color: var(--md-on-surface-variant); max-width: 440px; line-height: 1.6; }
+    .cloud-svc-spinner {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 3px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+      border-top-color: var(--md-primary);
+      animation: cloudSvcSpin .85s linear infinite;
+    }
+    @keyframes cloudSvcSpin { to { transform: rotate(360deg); } }
+    :root[data-has-wallpaper="1"] .cloud-svc-overlay {
+      background: color-mix(in srgb, var(--md-surface-container) 78%, transparent);
+    }
   </style>
 </head>
 <body>
@@ -2457,10 +3312,30 @@
   <div class="toast" id="toast"><span id="toastIcon" class="toast-icon"><svg class="ic"><use href="#i-check"/></svg></span><span id="toastMsg"></span><button id="toastAction" class="sm primary"></button><button class="toast-close" type="button" onclick="hideToast()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
   <div class="titlebar">
     <div class="tb-title"><span class="tb-logo">V</span>vivo 轻连</div>
+    <div class="tb-search-wrap" id="globalSearchWrap">
+      <div class="tb-search-box" id="globalSearchBox">
+        <svg class="tb-search-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+        <input id="globalSearchInput" type="text" placeholder="搜索笔记、文档、日程、录音、设备文件..." autocomplete="off" spellcheck="false" />
+        <kbd class="tb-search-kbd" id="globalSearchKbd">Ctrl K</kbd>
+        <button type="button" class="tb-search-clear" id="globalSearchClearBtn" aria-label="清空搜索" onclick="clearGlobalSearch()" style="display:none;">×</button>
+      </div>
+    </div>
     <div class="tb-ctl" id="tbCtl">
       <button title="最小化" onclick="vivoWin.minimize()"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
       <button title="最大化" onclick="vivoWin.toggleMaximize()"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg></button>
       <button class="close" title="关闭" onclick="vivoWin.close()"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg></button>
+    </div>
+  </div>
+  <div id="globalSearchBackdrop" class="gs-backdrop" onclick="closeGlobalSearch()"></div>
+  <div id="globalSearchPanel" class="gs-panel" role="dialog" aria-label="全局搜索">
+    <div id="globalSearchTabs" class="gs-tabs"></div>
+    <div id="globalSearchResults" class="gs-results"></div>
+    <div class="gs-foot">
+      <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
+      <span class="gs-foot-right">
+        <span id="globalSearchStatus">本地缓存 + 已连接设备</span>
+        <button type="button" id="globalSearchSyncBtn" class="gs-quick-btn" onclick="syncGlobalSearchCloudIndex()" style="display:none;">同步云端索引</button>
+      </span>
     </div>
   </div>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -2493,40 +3368,68 @@
     <symbol id="i-earbuds" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h4v-8H5v-1c0-3.87 3.13-7 7-7s7 3.13 7 7v1h-4v8h4c1.1 0 2-.9 2-2v-7a9 9 0 0 0-9-9z"/></symbol>
     <symbol id="i-vdfs" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zm0 2v7h16V6H4zm0 9v3h16v-3H4zm2 1h2v1H6v-1zm4 0h4v1h-4v-1z"/></symbol>
     <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM19 18H6c-2.21 0-4-1.79-4-4 0-2.05 1.53-3.76 3.56-3.97l1.07-.11.5-.95A5.469 5.469 0 0 1 12 6c2.62 0 4.88 1.86 5.39 4.43l.3 1.5 1.53.11A2.98 2.98 0 0 1 22 15c0 1.65-1.35 3-3 3z"/></symbol>
+    <symbol id="i-finddevice" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5zm-9 8.5c0-1.1.9-2 2-2h1.5v2H5v2H3v-2zm16-2H21v2h-2v2h-2v-2h2v-2z"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13zm-5 4h8v1.8H8V13zm0 3.5h6v1.8H8v-1.8z"/></symbol>
+    <symbol id="i-remote" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zm-8.5-2.5l4-3.5-4-3.5v2.3H7v2.4h5.5v2.3z"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></symbol>
   </svg>
 
   <div class="shell">
     <!-- ===== Navigation drawer ===== -->
     <aside class="drawer">
-      <div class="drawer-card">
-        <div class="profile">
+      <div class="drawer-top">
+        <div class="profile profile-clickable drawer-profile-pill" id="sidebarProfileBtn" role="button" tabindex="0" data-tip="游客模式 · 点击登录 vivo 账号" onclick="handleSidebarProfileClick()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();handleSidebarProfileClick();}">
           <div class="avatar" id="avatarLetter">V</div>
-          <div>
+          <div style="min-width:0; overflow:hidden;">
             <div class="profile-name">vivo 轻连</div>
             <div class="profile-sub" id="profileSub">游客模式</div>
           </div>
         </div>
+      </div>
+      <div class="drawer-card">
+        <button type="button" id="drawerScrollHintUp" class="drawer-scroll-hint up" aria-label="向上滚动导航" tabindex="-1" onclick="scrollDrawerBy(-160)"><svg viewBox="0 0 24 24"><path d="M6.5 14.5 12 9l5.5 5.5"/></svg></button>
         <div class="drawer-scroll">
           <button class="nav active" data-page="home" data-tip="手机 / 平板互联概览" onclick="navTo('home')"><svg class="ic"><use href="#i-home"/></svg>首页</button>
-          <div class="nav-label">设备</div>
-          <div id="navDeviceList">
-            <button class="nav" data-page="files" data-slot="phone" data-drop-slot="phone" data-full-name="手机" data-tip="手机 · 文件与互联管理" onclick="navDevice('phone')"><svg class="ic"><use href="#i-phone"/></svg><span class="grow" id="navPhoneName">手机</span><span class="nav-dot" id="navPhoneDot"></span></button>
-            <button class="nav" data-page="files" data-slot="pad" data-drop-slot="pad" data-full-name="平板" data-tip="平板 · 文件与互联管理" onclick="navDevice('pad')"><svg class="ic"><use href="#i-tablet"/></svg><span class="grow" id="navPadName">平板</span><span class="nav-dot" id="navPadDot"></span></button>
+          <div class="nav-group" data-sidebar-group-wrap="devices">
+            <div class="nav-label" data-sidebar-group="devices">设备</div>
+            <div class="nav-group-items" data-sidebar-group-items="devices">
+              <div id="navDeviceList" data-sidebar-key="devices">
+                <button class="nav" data-page="files" data-slot="phone" data-drop-slot="phone" data-full-name="手机" data-tip="手机 · 文件与互联管理" onclick="navDevice('phone')"><svg class="ic"><use href="#i-phone"/></svg><span class="grow" id="navPhoneName">手机</span><span class="nav-dot" id="navPhoneDot"></span></button>
+                <button class="nav" data-page="files" data-slot="pad" data-drop-slot="pad" data-full-name="平板" data-tip="平板 · 文件与互联管理" onclick="navDevice('pad')"><svg class="ic"><use href="#i-tablet"/></svg><span class="grow" id="navPadName">平板</span><span class="nav-dot" id="navPadDot"></span></button>
+              </div>
+              <div id="navEarbudList" data-sidebar-key="devices"></div>
+            </div>
           </div>
-          <div id="navEarbudList"></div>
-          <div class="nav-label">软件</div>
-          <button class="nav" data-page="notes" data-tip="原子笔记连续互通" onclick="openAppPage('notes')"><svg class="ic"><use href="#i-note"/></svg>笔记</button>
-          <button class="nav" data-page="album" data-tip="设备相册浏览与拖出" onclick="openAppPage('album')"><svg class="ic"><use href="#i-photo"/></svg>相册</button>
-          <button class="nav" data-page="calendar" data-tip="云端日历双向同步" onclick="openAppPage('calendar')"><svg class="ic"><use href="#i-cal"/></svg>日历</button>
-          <button class="nav" data-page="recorder" data-tip="录音机文件同步与播放" onclick="openAppPage('recorder')"><svg class="ic"><use href="#i-mic"/></svg>录音</button>
-          <div class="nav-label">工具</div>
-          <button class="nav" data-page="connect" data-tip="近场唤醒 / USB / 局域网 / 云端跨网连接" onclick="navTo('connect')"><svg class="ic"><use href="#i-link"/></svg>连接中心</button>
-          <button class="nav" data-page="relay" data-tip="电话 / 验证码 / 通知 / 图片接力" onclick="openAppPage('relay')"><svg class="ic"><use href="#i-relay"/></svg>任务接力</button>
-          <button class="nav" data-page="camera" data-tip="将手机摄像头共享为电脑虚拟摄像头" onclick="openAppPage('camera')"><svg class="ic"><use href="#i-camera"/></svg><span class="grow">共享摄像头</span><span class="nav-dot" id="navCameraDot"></span></button>
-          <button class="nav" data-page="earbuds" data-tip="多品牌蓝牙耳机控制专区（vivo / 华为 / OPPO）" onclick="openAppPage('earbuds')"><svg class="ic"><use href="#i-earbuds"/></svg><span class="grow">耳机专区</span><span class="nav-dot" id="navEarbudsDot"></span></button>
-          <button id="navLogsBtn" class="nav" data-page="logs" onclick="navTo('logs')" style="display:none;" data-tip="协议日志与连通性调试"><svg class="ic"><use href="#i-log"/></svg>日志</button>
+          <div class="nav-group" data-sidebar-group-wrap="apps">
+            <div class="nav-label" data-sidebar-group="apps">软件</div>
+            <div class="nav-group-items" data-sidebar-group-items="apps">
+              <button class="nav" data-page="notes" data-sidebar-key="notes" data-tip="原子笔记连续互通" onclick="openAppPage('notes')"><svg class="ic"><use href="#i-note"/></svg>笔记</button>
+              <button class="nav" data-page="docs" data-sidebar-key="docs" data-tip="原子笔记云端同步文档" onclick="openAppPage('docs')"><svg class="ic"><use href="#i-doc"/></svg>文档</button>
+              <button class="nav" data-page="album" data-sidebar-key="album" data-tip="设备相册浏览与拖出" onclick="openAppPage('album')"><svg class="ic"><use href="#i-photo"/></svg>相册</button>
+              <button class="nav" data-page="calendar" data-sidebar-key="calendar" data-tip="云端日历双向同步" onclick="openAppPage('calendar')"><svg class="ic"><use href="#i-cal"/></svg>日历</button>
+              <button class="nav" data-page="recorder" data-sidebar-key="recorder" data-tip="录音机文件同步与播放" onclick="openAppPage('recorder')"><svg class="ic"><use href="#i-mic"/></svg>录音</button>
+            </div>
+          </div>
+          <div class="nav-group" data-sidebar-group-wrap="tools">
+            <div class="nav-label" data-sidebar-group="tools">工具</div>
+            <div class="nav-group-items" data-sidebar-group-items="tools">
+              <button class="nav" data-page="connect" data-sidebar-key="connect" data-tip="近场唤醒 / USB / 局域网 / 云端跨网连接" onclick="navTo('connect')"><svg class="ic"><use href="#i-link"/></svg>连接中心</button>
+              <button class="nav" data-page="relay" data-sidebar-key="relay" data-tip="电话 / 验证码 / 通知 / 图片接力" onclick="openAppPage('relay')"><svg class="ic"><use href="#i-relay"/></svg>任务接力</button>
+              <button class="nav" data-page="camera" data-sidebar-key="camera" data-tip="将手机摄像头共享为电脑虚拟摄像头" onclick="openAppPage('camera')"><svg class="ic"><use href="#i-camera"/></svg><span class="grow">共享摄像头</span><span class="nav-dot" id="navCameraDot"></span></button>
+              <button class="nav" data-page="earbuds" data-sidebar-key="earbuds" data-tip="多品牌蓝牙耳机控制专区（vivo / 华为 / OPPO）" onclick="openAppPage('earbuds')"><svg class="ic"><use href="#i-earbuds"/></svg><span class="grow">耳机专区</span><span class="nav-dot" id="navEarbudsDot"></span></button>
+              <button id="navLogsBtn" class="nav" data-page="logs" onclick="navTo('logs')" style="display:none;" data-sidebar-key="logs" data-tip="协议日志与连通性调试"><svg class="ic"><use href="#i-log"/></svg>日志</button>
+            </div>
+          </div>
+          <div class="nav-group" data-sidebar-group-wrap="cloud">
+            <div class="nav-label" data-sidebar-group="cloud">更多云服务</div>
+            <div class="nav-group-items" data-sidebar-group-items="cloud">
+              <button class="nav" data-page="cloud-service" data-cloud-service="clouddisk" data-sidebar-key="clouddisk" data-tip="vivo 云盘 · 云端文件管理与下载" onclick="openCloudServicePage('clouddisk')"><svg class="ic"><use href="#i-cloud"/></svg>云盘</button>
+              <button class="nav" data-page="cloud-service" data-cloud-service="findphone" data-sidebar-key="findphone" data-tip="查找设备 · 远程定位、响铃与锁定" onclick="openCloudServicePage('findphone')"><svg class="ic"><use href="#i-finddevice"/></svg>查找设备</button>
+              <button id="navRemotePcBtn" class="nav" data-page="remote-pc" data-sidebar-key="remotepc" data-tip="打开已安装的 vivo 远控 PC" onclick="launchVivoRemotePc()" style="display:none;"><svg class="ic"><use href="#i-remote"/></svg>远控 PC</button>
+            </div>
+          </div>
         </div>
+        <button type="button" id="drawerScrollHintDown" class="drawer-scroll-hint down" aria-label="向下滚动导航" tabindex="-1" onclick="scrollDrawerBy(160)"><svg viewBox="0 0 24 24"><path d="M6.5 9.5 12 15l5.5-5.5"/></svg></button>
       </div>
       <div class="drawer-bottom">
         <button class="nav drawer-settings-pill" data-page="settings" data-tip="主题、传输提醒、托盘与软件更新" onclick="openSettings()"><svg class="ic"><use href="#i-settings"/></svg>设置</button>
@@ -2547,7 +3450,7 @@
             <span id="serviceBadge" class="badge">服务: 检测中</span>
             <span id="accountBadge" class="badge">游客模式</span>
             <button id="loginBtn" class="sm" onclick="openAccountLogin()">登录 vivo 账号</button>
-            <button id="logoutBtn" class="sm" onclick="logoutAccount()" style="display:none;">退出登录</button>
+            <button id="logoutBtn" class="sm" onclick="openLogoutConfirmModal()" style="display:none;">退出登录</button>
           </div>
         </div>
 
@@ -2596,18 +3499,15 @@
 
         <div style="height:16px"></div>
         <div class="grid-2">
-          <div class="card">
+          <div class="card home-info-card">
             <div class="card-head">
               <h2 class="card-title"><svg class="ic"><use href="#i-phone"/></svg>设备信息</h2>
-              <span id="deviceSummaryHint" class="hint" style="margin:0;">连接成功后显示</span>
             </div>
             <div id="deviceInfoGrid" class="info-grid">
               <div class="info-cell"><div class="info-k">设备名称</div><div class="info-v">-</div></div>
-              <div class="info-cell"><div class="info-k">品牌 / 系统</div><div class="info-v">-</div></div>
-              <div class="info-cell"><div class="info-k">屏幕分辨率</div><div class="info-v">-</div></div>
+              <div class="info-cell"><div class="info-k">品牌 / 代号 / 系统</div><div class="info-v">-</div></div>
+              <div class="info-cell"><div class="info-k">软件版本号</div><div class="info-v">-</div></div>
               <div class="info-cell"><div class="info-k">可用 / 总存储</div><div class="info-v">-</div></div>
-              <div class="info-cell"><div class="info-k">设备 ID</div><div class="info-v">-</div></div>
-              <div class="info-cell"><div class="info-k">Wi-Fi / P2P</div><div class="info-v">-</div></div>
             </div>
           </div>
 
@@ -2723,14 +3623,34 @@
             <input id="fmSearchInput" type="text" placeholder="全局搜索文件名..." style="flex:1;" onkeydown="if(event.key==='Enter')fmSearch()" />
             <button id="btnFmSearch" class="sm" onclick="fmSearch()" disabled>搜索</button>
           </div>
+          <div class="hint fm-usage-hint">提示：拖拽电脑文件到下方列表将直接上传至当前浏览目录；按住列表中的文件/文件夹可<strong>直接拖出到电脑文件夹、聊天框或文档</strong>。支持勾选多个文件或文件夹打包下载。</div>
           <div class="fm-table-wrap" id="fmDropWrap" data-drop-slot="fm-current" title="拖拽电脑文件到此处将直接上传到当前浏览的目录">
-            <div class="hint" style="margin:0 0 8px;">提示：拖拽电脑文件到此列表将直接上传至当前浏览目录；按住列表中的文件/文件夹可<strong>直接拖出到电脑文件夹、聊天框或文档</strong>。支持勾选多个文件或文件夹打包下载。</div>
-            <table class="fm-table" id="fmTableEl">
-              <thead><tr><th style="width:32px; text-align:center;"><input type="checkbox" id="fmSelectAll" onchange="fmToggleSelectAll(this.checked)" title="全选" /></th><th>名称</th><th style="width:100px;">大小</th><th style="width:170px;">修改时间</th><th style="width:210px;">操作</th></tr></thead>
-              <tbody id="fmListBody">
-                <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:28px;">连接设备后可浏览、上传、下载和删除文件</td></tr>
-              </tbody>
-            </table>
+            <div class="fm-table-head">
+              <table class="fm-table">
+                <colgroup>
+                  <col style="width:40px;" />
+                  <col />
+                  <col style="width:100px;" />
+                  <col style="width:170px;" />
+                  <col style="width:210px;" />
+                </colgroup>
+                <thead><tr><th style="text-align:center;"><input type="checkbox" id="fmSelectAll" onchange="fmToggleSelectAll(this.checked)" title="全选" /></th><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+              </table>
+            </div>
+            <div class="fm-table-scroll">
+              <table class="fm-table" id="fmTableEl">
+                <colgroup>
+                  <col style="width:40px;" />
+                  <col />
+                  <col style="width:100px;" />
+                  <col style="width:170px;" />
+                  <col style="width:210px;" />
+                </colgroup>
+                <tbody id="fmListBody">
+                  <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:28px;">连接设备后可浏览、上传、下载和删除文件</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -3020,6 +3940,82 @@
         </div>
       </section>
 
+      <!-- ================= DOCS (原子笔记云端文档) ================= -->
+      <section class="page" id="page-docs">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">文档</h1>
+            <div class="page-sub" id="docsSummaryHint">原子笔记云端同步文档 · 支持 PDF / Word / Excel / PPT / TXT</div>
+          </div>
+          <div class="chips">
+            <input id="docUploadInput" type="file" accept=".pdf,.doc,.docx,.dot,.wps,.xls,.xlsx,.csv,.ppt,.pptx,.txt" multiple style="display:none;" onchange="handleDocUploadSelected(this)" />
+            <button id="btnDocsUpload" type="button" class="primary sm" onclick="triggerDocUpload()">+ 上传文档</button>
+            <button id="btnDocsSync" type="button" class="sm" onclick="syncDocs(true)">同步文档</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="docs-filter-bar">
+            <div class="docs-tabs" id="docsFilterTabs">
+              <button type="button" class="docs-tab active" data-doc-filter="all" onclick="setDocFilter('all')">全部 <span class="docs-tab-cnt" id="docCntAll">0</span></button>
+              <button type="button" class="docs-tab" data-doc-filter="pdf" onclick="setDocFilter('pdf')">PDF <span class="docs-tab-cnt" id="docCntPdf">0</span></button>
+              <button type="button" class="docs-tab" data-doc-filter="word" onclick="setDocFilter('word')">Word <span class="docs-tab-cnt" id="docCntWord">0</span></button>
+              <button type="button" class="docs-tab" data-doc-filter="excel" onclick="setDocFilter('excel')">Excel <span class="docs-tab-cnt" id="docCntExcel">0</span></button>
+              <button type="button" class="docs-tab" data-doc-filter="ppt" onclick="setDocFilter('ppt')">PPT <span class="docs-tab-cnt" id="docCntPpt">0</span></button>
+              <button type="button" class="docs-tab" data-doc-filter="txt" onclick="setDocFilter('txt')">TXT <span class="docs-tab-cnt" id="docCntTxt">0</span></button>
+            </div>
+            <div class="row" style="gap:8px; flex-wrap:nowrap; flex-shrink:0;">
+              <input id="docSearchInput" type="text" placeholder="搜索文档名称..." style="width:180px; min-width:140px;" oninput="renderDocsList()" />
+              <select id="docSortSelect" style="min-width:112px;" onchange="renderDocsList()">
+                <option value="time_desc">按修改时间</option>
+                <option value="name_asc">按名称</option>
+                <option value="size_desc">按大小</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="docsLoginPrompt" style="display:none; text-align:center; padding:38px 16px;">
+            <div style="font-size:15px; font-weight:600; margin-bottom:6px;">请先登录 vivo 账号</div>
+            <div class="hint" style="margin-bottom:14px;">登录后即可同步查看、上传与下载原子笔记云端文档。</div>
+            <button type="button" class="primary sm" onclick="openAccountLogin()">登录 vivo 账号</button>
+          </div>
+
+          <div id="docsTableWrap" class="docs-table-wrap">
+            <div class="docs-table-head">
+              <table class="docs-table">
+                <colgroup>
+                  <col />
+                  <col style="width:96px;" />
+                  <col style="width:144px;" />
+                  <col style="width:184px;" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>文档名称</th>
+                    <th>文档大小</th>
+                    <th>修改时间</th>
+                    <th style="text-align:right;">操作</th>
+                  </tr>
+                </thead>
+              </table>
+            </div>
+            <div class="docs-table-scroll">
+              <table class="docs-table">
+                <colgroup>
+                  <col />
+                  <col style="width:96px;" />
+                  <col style="width:144px;" />
+                  <col style="width:184px;" />
+                </colgroup>
+                <tbody id="docsTableBody">
+                  <tr><td colspan="4" style="text-align:center; color:var(--muted); padding:28px;">点击右上角「同步文档」加载云端文档</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ================= ALBUM (设备相册) ================= -->
       <section class="page" id="page-album">
         <div class="topbar">
@@ -3085,10 +4081,32 @@
             <div class="empty" style="grid-column:1/-1; padding:32px;">当前相册暂无图片或视频</div>
           </div>
           <div id="albumTableWrap" class="fm-table-wrap" style="display:none;">
-            <table class="fm-table">
-              <thead><tr><th style="width:34px; text-align:center;"></th><th>名称</th><th style="width:110px;">相册</th><th style="width:120px;">规格 / 大小</th><th style="width:165px;">修改时间</th><th style="width:170px;">操作</th></tr></thead>
-              <tbody id="albumListBody"></tbody>
-            </table>
+            <div class="fm-table-head">
+              <table class="fm-table">
+                <colgroup>
+                  <col style="width:36px;" />
+                  <col />
+                  <col style="width:110px;" />
+                  <col style="width:120px;" />
+                  <col style="width:165px;" />
+                  <col style="width:170px;" />
+                </colgroup>
+                <thead><tr><th style="text-align:center;"></th><th>名称</th><th>相册</th><th>规格 / 大小</th><th>修改时间</th><th>操作</th></tr></thead>
+              </table>
+            </div>
+            <div class="fm-table-scroll">
+              <table class="fm-table">
+                <colgroup>
+                  <col style="width:36px;" />
+                  <col />
+                  <col style="width:110px;" />
+                  <col style="width:120px;" />
+                  <col style="width:165px;" />
+                  <col style="width:170px;" />
+                </colgroup>
+                <tbody id="albumListBody"></tbody>
+              </table>
+            </div>
           </div>
           <div id="albumLoadMoreWrap" class="album-load-more-wrap" style="display:none;">
             <button id="btnAlbumLoadMore" class="sm" type="button" onclick="loadMoreAlbumItems()">加载更多</button>
@@ -3209,14 +4227,84 @@
             <button class="fm-tab" data-rec-cat="app" onclick="switchRecCat(this)">应用录音</button>
           </div>
           <div class="fm-table-wrap">
-            <table class="fm-table">
-              <thead><tr><th>标题 / 文件名</th><th style="width:150px;">来源</th><th style="width:95px;">大小</th><th style="width:165px;">修改时间</th><th style="width:185px;">操作</th></tr></thead>
-              <tbody id="recListBody">
-                <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">点击右上角「同步录音」加载设备本地录音与云端录音</td></tr>
-              </tbody>
-            </table>
+            <div class="fm-table-head">
+              <table class="fm-table">
+                <colgroup>
+                  <col />
+                  <col style="width:150px;" />
+                  <col style="width:95px;" />
+                  <col style="width:165px;" />
+                  <col style="width:185px;" />
+                </colgroup>
+                <thead><tr><th>标题 / 文件名</th><th>来源</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+              </table>
+            </div>
+            <div class="fm-table-scroll">
+              <table class="fm-table">
+                <colgroup>
+                  <col />
+                  <col style="width:150px;" />
+                  <col style="width:95px;" />
+                  <col style="width:165px;" />
+                  <col style="width:185px;" />
+                </colgroup>
+                <tbody id="recListBody">
+                  <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">点击右上角「同步录音」加载设备本地录音与云端录音</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
           <div id="recTranscriptBox" class="hint" style="margin-top:12px; display:none; white-space:pre-wrap; background:var(--md-surface-low); padding:12px; border-radius:14px;"></div>
+        </div>
+      </section>
+
+      <!-- ================= MORE CLOUD SERVICES (云盘 / 查找设备) ================= -->
+      <section class="page" id="page-cloud-service">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title" id="cloudSvcTitle">vivo 云盘</h1>
+            <div class="page-sub" id="cloudSvcSub">云端文件管理、在线预览与跨端下载</div>
+          </div>
+          <div class="chips">
+            <span class="badge" id="cloudSvcAuthBadge">等待加载</span>
+            <button id="btnCloudSvcBack" type="button" class="sm" onclick="cloudServiceGoBack()">后退</button>
+            <button id="btnCloudSvcReload" type="button" class="sm" onclick="openCloudServicePage(activeCloudService, { forceReload: true, bypassLoginPrompt: cloudSvcBypassLogin })">刷新</button>
+            <button id="btnCloudSvcExternal" type="button" class="sm" onclick="openCloudServiceExternal()">浏览器打开</button>
+          </div>
+        </div>
+
+        <div class="card cloud-svc-shell">
+          <div id="cloudSvcWebviewHost" class="cloud-svc-stage"></div>
+
+          <div id="cloudSvcLoading" class="cloud-svc-overlay">
+            <div class="cloud-svc-spinner"></div>
+            <div class="cloud-svc-empty-title" id="cloudSvcLoadingText">正在连接 vivo 云服务...</div>
+            <div class="cloud-svc-empty-sub">复用当前 vivo 账号自动免密登录并同步深/浅色外观</div>
+          </div>
+
+          <div id="cloudSvcError" class="cloud-svc-overlay">
+            <div class="cloud-svc-empty-title">页面加载失败</div>
+            <div class="cloud-svc-empty-sub" id="cloudSvcErrorText">网络异常或云服务暂不可用，请重试或在浏览器中打开。</div>
+            <div class="row" style="gap:10px;">
+              <button type="button" class="primary sm" onclick="openCloudServicePage(activeCloudService, { forceReload: true, bypassLoginPrompt: true })">重试加载</button>
+              <button type="button" class="sm" onclick="openCloudServiceExternal()">浏览器打开</button>
+            </div>
+          </div>
+
+          <div id="cloudSvcLoginPrompt" class="cloud-svc-overlay">
+            <div class="cloud-svc-empty-title" id="cloudSvcLoginTitle">请先登录 vivo 账号</div>
+            <div class="cloud-svc-empty-sub">登录后将通过官方单点登录自动进入云盘 / 查找设备，无需重复扫码。</div>
+            <div class="row" style="gap:10px;">
+              <button type="button" class="primary sm" onclick="openAccountLogin()">登录 vivo 账号</button>
+              <button type="button" class="sm" onclick="openCloudServicePage(activeCloudService, { bypassLoginPrompt: true })">直接访问网页</button>
+            </div>
+          </div>
+
+          <div id="cloudSvcBrowserFallback" class="cloud-svc-overlay">
+            <div class="cloud-svc-empty-title" id="cloudSvcFallbackTitle">当前为浏览器预览模式</div>
+            <div class="cloud-svc-empty-sub">内嵌免密云服务窗口仅在桌面客户端（Electron）中可用，你可以点击下方按钮在新标签页打开官方页面。</div>
+            <button type="button" class="primary sm" onclick="openCloudServiceExternal()">在新标签页打开</button>
+          </div>
         </div>
       </section>
 
@@ -3597,7 +4685,7 @@
             <div class="page-sub">外观配色、窗口行为、日历与跨端工具偏好</div>
           </div>
           <div class="chips">
-            <span class="tag ok" id="settingsTopVerBadge">v1.2.0</span>
+            <span class="tag ok" id="settingsTopVerBadge">v1.2.5</span>
           </div>
         </div>
 
@@ -3699,10 +4787,13 @@
             </div>
             <div class="settings-item-row">
               <div>
-                <div class="settings-item-title">显示日志</div>
-                <div class="settings-item-sub">默认隐藏左侧工具栏「日志」入口，开启后可随时查看通信与协议日志</div>
+                <div class="settings-item-title">自定义侧边栏功能</div>
+                <div class="settings-item-sub">打开小窗口自由勾选左侧导航栏显示的功能模块（含日志入口）</div>
               </div>
-              <label class="lead" style="gap:0;"><span class="switch"><input id="showLogsCheck" type="checkbox" onchange="setShowLogs(this.checked)" /><span class="track"></span></span></label>
+              <div class="row" style="gap:8px; flex-wrap:wrap;">
+                <span id="sidebarCustomizeSummary" class="tag">默认</span>
+                <button type="button" class="sm" onclick="openSidebarCustomizeModal()">自定义显示</button>
+              </div>
             </div>
             <div class="settings-item-row">
               <div>
@@ -3806,12 +4897,19 @@
                 <div style="min-width:0;">
                   <div class="row" style="gap:8px; flex-wrap:wrap;">
                     <span style="font-size:17px; font-weight:700;">vivo 轻连</span>
-                    <span class="tag ok" id="aboutVersionBadge">v1.2.0</span>
+                    <span class="tag ok" id="aboutVersionBadge">v1.2.5</span>
                   </div>
                   <div class="settings-item-sub">vivo 办公套件轻量化跨端桌面客户端 · 作者 HanTangQWQ</div>
                 </div>
               </div>
               <button id="btnCheckUpdate" type="button" class="primary" onclick="checkAppUpdate()">检测更新</button>
+            </div>
+            <div class="settings-item-row" style="margin-top:12px;">
+              <div>
+                <div class="settings-item-title">启动时自动检测更新</div>
+                <div class="settings-item-sub">开启后每次启动应用时静默检查 GitHub 新版本，发现更新时弹出提示</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="autoCheckUpdateCheck" type="checkbox" checked onchange="setAutoCheckUpdate(this.checked)" /><span class="track"></span></span></label>
             </div>
             <div class="about-links">
               <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit')">GitHub 项目仓库</button>
@@ -4069,6 +5167,157 @@
     </div>
   </div>
 
+  <!-- 退出账号确认弹窗 -->
+  <div class="modal-back" id="logoutConfirmModal" onclick="if(event.target===this)closeLogoutConfirmModal()">
+    <div class="modal" style="max-width:400px;">
+      <div class="modal-head">
+        <h2>退出 vivo 账号</h2>
+        <button type="button" class="sm text" onclick="closeLogoutConfirmModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="logoutConfirmAccountText" style="font-size:13.5px; color:var(--md-on-surface-variant); line-height:1.6; margin:10px 0 18px;">
+        确认退出当前登录的 vivo 账号吗？退出后云端同步、云盘与查找设备登录态将被清除。
+      </div>
+      <div class="row" style="justify-content:flex-end; gap:8px;">
+        <button type="button" class="sm" onclick="closeLogoutConfirmModal()">取消</button>
+        <button type="button" class="sm danger" onclick="confirmLogoutAccount()">确认退出</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 发现新版本弹窗 -->
+  <div class="modal-back" id="appUpdateModal" onclick="if(event.target===this)closeAppUpdateModal()">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-head">
+        <h2>发现新版本</h2>
+        <button type="button" class="sm text" onclick="closeAppUpdateModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="appUpdateModalBody" style="margin:10px 0 18px; font-size:13.5px; line-height:1.6;"></div>
+      <div class="row" style="justify-content:flex-end; gap:8px;">
+        <button type="button" class="sm" onclick="closeAppUpdateModal()">稍后提醒</button>
+        <button type="button" id="btnAppUpdateDownload" class="sm primary" onclick="openAppUpdateReleaseUrl()">前往 GitHub 下载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自定义侧边栏功能弹窗 -->
+  <div class="modal-back" id="sidebarCustomizeModal" onclick="if(event.target===this)closeSidebarCustomizeModal()">
+    <div class="modal" style="max-width:480px;">
+      <div class="modal-head">
+        <h2>自定义侧边栏显示</h2>
+        <button type="button" class="sm text" onclick="closeSidebarCustomizeModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="hint" style="margin:4px 0 0;">勾选显示/隐藏功能，按住左侧 ⋮⋮ 可拖动调整顺序（类别整体拖动排序，类别内各项独立排序，不可跨类拆开）。</div>
+      <div class="sidebar-cust-groups" id="sidebarCustomizeGroups">
+        <div class="sidebar-cust-group" data-cust-group="devices" draggable="true">
+          <div class="sidebar-cust-group-head">
+            <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>设备</span>
+            <span class="sidebar-cust-drag-badge">拖动整组</span>
+          </div>
+          <div class="sidebar-cust-items" data-cust-group-items="devices">
+            <label class="sidebar-cust-row" data-cust-item="devices" data-cust-parent="devices">
+              <span class="sidebar-cust-label"><svg class="ic"><use href="#i-phone"/></svg>设备列表（手机 / 平板 / 耳机）</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="devices" onchange="toggleSidebarItem('devices', this.checked)" /><span class="track"></span></span>
+            </label>
+          </div>
+        </div>
+        <div class="sidebar-cust-group" data-cust-group="apps" draggable="true">
+          <div class="sidebar-cust-group-head">
+            <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>软件</span>
+            <span class="sidebar-cust-drag-badge">拖动整组</span>
+          </div>
+          <div class="sidebar-cust-items" data-cust-group-items="apps">
+            <label class="sidebar-cust-row" data-cust-item="notes" data-cust-parent="apps" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-note"/></svg>笔记</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="notes" onchange="toggleSidebarItem('notes', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="docs" data-cust-parent="apps" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-doc"/></svg>文档</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="docs" onchange="toggleSidebarItem('docs', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="album" data-cust-parent="apps" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-photo"/></svg>相册</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="album" onchange="toggleSidebarItem('album', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="calendar" data-cust-parent="apps" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-cal"/></svg>日历</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="calendar" onchange="toggleSidebarItem('calendar', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="recorder" data-cust-parent="apps" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-mic"/></svg>录音</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="recorder" onchange="toggleSidebarItem('recorder', this.checked)" /><span class="track"></span></span>
+            </label>
+          </div>
+        </div>
+        <div class="sidebar-cust-group" data-cust-group="tools" draggable="true">
+          <div class="sidebar-cust-group-head">
+            <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>工具</span>
+            <span class="sidebar-cust-drag-badge">拖动整组</span>
+          </div>
+          <div class="sidebar-cust-items" data-cust-group-items="tools">
+            <label class="sidebar-cust-row" data-cust-item="connect" data-cust-parent="tools" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-link"/></svg>连接中心</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="connect" onchange="toggleSidebarItem('connect', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="relay" data-cust-parent="tools" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-relay"/></svg>任务接力</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="relay" onchange="toggleSidebarItem('relay', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="camera" data-cust-parent="tools" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-camera"/></svg>共享摄像头</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="camera" onchange="toggleSidebarItem('camera', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="earbuds" data-cust-parent="tools" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-earbuds"/></svg>耳机专区</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="earbuds" onchange="toggleSidebarItem('earbuds', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="logs" data-cust-parent="tools" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-log"/></svg><span>显示日志</span></span>
+              <span class="switch"><input id="showLogsCheck" type="checkbox" data-sidebar-toggle="logs" onchange="setShowLogs(this.checked)" /><span class="track"></span></span>
+            </label>
+          </div>
+        </div>
+        <div class="sidebar-cust-group" data-cust-group="cloud" draggable="true">
+          <div class="sidebar-cust-group-head">
+            <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>更多云服务</span>
+            <span class="sidebar-cust-drag-badge">拖动整组</span>
+          </div>
+          <div class="sidebar-cust-items" data-cust-group-items="cloud">
+            <label class="sidebar-cust-row" data-cust-item="clouddisk" data-cust-parent="cloud" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-cloud"/></svg>云盘</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="clouddisk" onchange="toggleSidebarItem('clouddisk', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="findphone" data-cust-parent="cloud" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-finddevice"/></svg>查找设备</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="findphone" onchange="toggleSidebarItem('findphone', this.checked)" /><span class="track"></span></span>
+            </label>
+            <label class="sidebar-cust-row" data-cust-item="remotepc" data-cust-parent="cloud" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-remote"/></svg>远控 PC <span id="sidebarRemotePcHint" class="sidebar-cust-hint">（未检测到安装）</span></span>
+              <span class="switch"><input id="sidebarToggleRemotePc" type="checkbox" data-sidebar-toggle="remotepc" onchange="toggleSidebarItem('remotepc', this.checked)" /><span class="track"></span></span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px; justify-content:space-between;">
+        <button type="button" class="sm" onclick="resetSidebarVisibility()">恢复默认</button>
+        <button type="button" class="sm primary" onclick="closeSidebarCustomizeModal()">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 云端文档预览弹窗 -->
+  <div class="modal-back" id="docPreviewModal" onclick="if(event.target===this)closeDocPreviewModal()">
+    <div class="modal" style="max-width:900px; width:92vw;">
+      <div class="modal-head">
+        <h2 id="docPreviewTitle" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">文档预览</h2>
+        <div class="row" style="gap:8px;">
+          <button type="button" id="docPreviewDownloadBtn" class="sm">下载</button>
+          <button type="button" class="sm text" onclick="closeDocPreviewModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+      <div id="docPreviewBody" style="margin-top:10px; height:70vh; overflow:auto; border-radius:12px; background:var(--md-surface-low);"></div>
+    </div>
+  </div>
+
   <script>
 
     let currentPage = 'home';
@@ -4122,6 +5371,19 @@
         lightboxIdx: -1,
         loading: false,
         loadedSlot: '',
+      },
+      docs: {
+        loaded: false,
+        loading: false,
+        filter: 'all',
+        documents: [],
+        counts: { all: 0, pdf: 0, word: 0, excel: 0, ppt: 0, txt: 0 },
+        lastSyncAt: null,
+      },
+      remotePc: {
+        installed: false,
+        exePath: '',
+        source: 'unknown',
       },
       serviceWarnDismissed: false,
       usbDevices: [],
@@ -4177,6 +5439,56 @@
       if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
       const gb = n / (1024 * 1024 * 1024);
       return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function parseStorageBytesClient(raw) {
+      if (raw === null || raw === undefined || raw === '') return 0;
+      if (typeof raw === 'number') {
+        return Number.isFinite(raw) && raw > 0 ? Math.round(raw * 1024 * 1024 * 1024) : 0;
+      }
+      const s = String(raw).trim();
+      const m = s.match(/^(\d+(?:\.\d+)?)\s*(tb|t|gb|g|mb|m|kb|k|b)?$/i);
+      if (!m) return 0;
+      const val = parseFloat(m[1]);
+      if (!Number.isFinite(val) || val <= 0) return 0;
+      const unit = (m[2] || 'gb').toLowerCase();
+      let mult = 1024 * 1024 * 1024;
+      if (unit === 'tb' || unit === 't') mult = 1024 * 1024 * 1024 * 1024;
+      else if (unit === 'mb' || unit === 'm') mult = 1024 * 1024;
+      else if (unit === 'kb' || unit === 'k') mult = 1024;
+      else if (unit === 'b') mult = 1;
+      return Math.round(val * mult);
+    }
+
+    function resolveDeviceStorageBytes(d) {
+      const obj = d && typeof d === 'object' ? d : {};
+      const availByte = Number(obj.availableByte) > 0 ? Number(obj.availableByte) : parseStorageBytesClient(obj.availableStorage);
+      const totalByte = Number(obj.totalByte) > 0 ? Number(obj.totalByte) : parseStorageBytesClient(obj.totalStorage);
+      return { availByte, totalByte };
+    }
+
+    function buildDeviceInfoCells(d, fallbackName = '') {
+      const obj = d && typeof d === 'object' ? d : {};
+      const brandPart = obj.mobileBrand || '';
+      const modelCode = obj.product || obj.model || '';
+      const osPart = obj.androidVersion ? `Android ${obj.androidVersion}` : '';
+      const brandSummary = [brandPart, modelCode, osPart].filter(Boolean).join(' / ') || '-';
+      const swVer = obj.systemVersionName || obj.osVersion || obj.romVersion || '-';
+      return [
+        ['设备名称', fallbackName || obj.mobileDeviceName || '-'],
+        ['品牌 / 代号 / 系统', brandSummary],
+        ['软件版本号', swVer],
+        ['可用 / 总存储', formatDeviceStorageText(obj)],
+      ];
+    }
+
+    function formatDeviceStorageText(d) {
+      const obj = d && typeof d === 'object' ? d : {};
+      const { availByte, totalByte } = resolveDeviceStorageBytes(obj);
+      const availText = availByte > 0 ? formatBytes(availByte) : (obj.availableStorage ? String(obj.availableStorage) : '');
+      const totalText = totalByte > 0 ? formatBytes(totalByte) : (obj.totalStorage ? String(obj.totalStorage) : '');
+      if (!availText && !totalText) return '-';
+      return `${availText || '-'} / ${totalText || '-'}`;
     }
 
     function isAdbOnlyConn(conn) {
@@ -4286,19 +5598,7 @@
 
       // Device info
       const d = conn.deviceInfo || {};
-      const hintEl = document.getElementById('deviceSummaryHint');
-      hintEl.textContent = isConnected
-        ? `最近心跳: ${conn.lastHeartbeatAt ? new Date(conn.lastHeartbeatAt).toLocaleTimeString() : '-'}`
-        : '连接成功后显示';
-
-      const cells = [
-        ['设备名称', d.mobileDeviceName || '-'],
-        ['品牌 / 系统', d.mobileBrand || d.androidVersion ? `${d.mobileBrand || '-'} / Android ${d.androidVersion || '-'}` : '-'],
-        ['屏幕分辨率', d.widthPixels && d.heightPixels ? `${d.widthPixels} × ${d.heightPixels}${d.isFoldScreen ? ' (折叠屏)' : ''}` : '-'],
-        ['可用 / 总存储', d.availableByte || d.totalByte ? `${formatBytes(d.availableByte)} / ${formatBytes(d.totalByte)}` : (d.availableStorage || '-')],
-        ['设备 ID', d.mobileDeviceId || d.phoneBleId || '-'],
-        ['Wi-Fi / P2P 频段', d.netWorkFrequency || d.p2Pfrequency ? `WLAN ${d.netWorkFrequency || '-'} MHz / P2P ${d.p2Pfrequency || '-'} MHz` : '-'],
-      ];
+      const cells = buildDeviceInfoCells(d);
       document.getElementById('deviceInfoGrid').innerHTML = cells.map(([k, v]) => `
         <div class="info-cell">
           <div class="info-k">${escapeHtml(k)}</div>
@@ -4548,10 +5848,15 @@
       const source = fromWallpaper ? 'wallpaper' : 'manual';
       localStorage.setItem('vivo_accent_color', norm);
       localStorage.setItem('vivo_accent_source', source);
+      if (!fromWallpaper) {
+        localStorage.setItem('vivo_manual_accent', norm);
+        if (state.appPrefs) state.appPrefs.manualAccent = norm;
+      }
       if (state.appPrefs) state.appPrefs.accentSource = source;
       applyAccentColor(norm);
       if (persistSource && typeof updateAppPrefs === 'function') {
-        updateAppPrefs({ accentSource: source }).catch(() => {});
+        const patch = fromWallpaper ? { accentSource: source } : { accentSource: source, manualAccent: norm };
+        updateAppPrefs(patch).catch(() => {});
       }
     }
 
@@ -4700,6 +6005,7 @@
       const prevEmpty = document.getElementById('wallpaperPreviewEmpty');
       if (prevImg) {
         prevImg.style.display = hasFile ? '' : 'none';
+        prevImg.style.opacity = enabled ? '1' : '0.55';
         prevImg.style.backgroundImage = hasFile && url ? `url("${url}")` : '';
       }
       if (prevEmpty) prevEmpty.style.display = hasFile ? 'none' : '';
@@ -4760,7 +6066,7 @@
         try {
           const { dominant, palette } = await extractWallpaperPalette(data.url);
           const next = await updateAppPrefs({ wallpaperAccent: dominant, wallpaperPalette: palette });
-          prefs = next || state.appPrefs;
+          prefs = (next && next.prefs) || state.appPrefs;
           if (state.appPrefs.accentSource === 'wallpaper') {
             setAccentColor(dominant, { fromWallpaper: true, persistSource: false });
           }
@@ -4815,9 +6121,10 @@
 
     async function setWallpaperEnabled(enabled) {
       try {
-        const next = await updateAppPrefs({ wallpaperEnabled: Boolean(enabled) });
-        applyWallpaperUi(next || state.appPrefs);
-        showToast(enabled ? '已开启自定义背景壁纸' : '已关闭自定义背景壁纸');
+        const res = await updateAppPrefs({ wallpaperEnabled: Boolean(enabled) });
+        const prefs = (res && res.prefs) || state.appPrefs;
+        applyWallpaperUi(prefs);
+        showToast(enabled ? '已开启自定义背景壁纸并恢复原预设' : '已关闭自定义背景壁纸（已保存当前壁纸与预设）');
       } catch (err) {
         showErrorToast('切换壁纸开关失败', err);
       }
@@ -4825,12 +6132,18 @@
 
     async function clearWallpaper() {
       try {
+        const wasWallpaperAccent = localStorage.getItem('vivo_accent_source') === 'wallpaper';
+        const restoreHex = normalizeHexColor(
+          (state.appPrefs && state.appPrefs.manualAccent) ||
+          localStorage.getItem('vivo_manual_accent') ||
+          DEFAULT_ACCENT_COLOR
+        );
         const res = await api('/api/app/wallpaper', 'DELETE');
         if (res.prefs) state.appPrefs = { ...(state.appPrefs || {}), ...res.prefs };
-        applyWallpaperUi(state.appPrefs);
-        if (localStorage.getItem('vivo_accent_source') === 'wallpaper') {
-          setAccentColor(DEFAULT_ACCENT_COLOR, { fromWallpaper: false, persistSource: false });
+        if (wasWallpaperAccent) {
+          setAccentColor(restoreHex, { fromWallpaper: false, persistSource: false });
         }
+        applyWallpaperUi(state.appPrefs);
         showToast('已清除自定义背景壁纸');
       } catch (err) {
         showErrorToast('清除壁纸失败', err);
@@ -4845,15 +6158,20 @@
         return;
       }
       try {
+        let manualHex = normalizeHexColor(p.manualAccent || localStorage.getItem('vivo_manual_accent') || '');
+        if ((p.accentSource || localStorage.getItem('vivo_accent_source')) !== 'wallpaper') {
+          manualHex = normalizeHexColor(localStorage.getItem('vivo_accent_color') || DEFAULT_ACCENT_COLOR);
+          localStorage.setItem('vivo_manual_accent', manualHex);
+        }
         let chosen = specificHex ? normalizeHexColor(specificHex) : normalizeHexColor(p.wallpaperAccent || '');
         let palette = Array.isArray(p.wallpaperPalette) ? p.wallpaperPalette : [];
         if (!specificHex && (!p.wallpaperAccent || palette.length === 0)) {
           const extracted = await extractWallpaperPalette(`/api/app/wallpaper?v=${encodeURIComponent(file)}`);
           chosen = extracted.dominant;
           palette = extracted.palette;
-          await updateAppPrefs({ wallpaperAccent: chosen, wallpaperPalette: palette, accentSource: 'wallpaper' });
+          await updateAppPrefs({ wallpaperAccent: chosen, wallpaperPalette: palette, accentSource: 'wallpaper', manualAccent: manualHex });
         } else {
-          await updateAppPrefs({ wallpaperAccent: chosen, accentSource: 'wallpaper' });
+          await updateAppPrefs({ wallpaperAccent: chosen, accentSource: 'wallpaper', manualAccent: manualHex });
         }
         setAccentColor(chosen, { fromWallpaper: true, persistSource: false });
         applyWallpaperUi(state.appPrefs);
@@ -4877,29 +6195,551 @@
           t
         );
       }
+      if (typeof syncCloudWebviewTheme === 'function') {
+        syncCloudWebviewTheme(t);
+      }
     }
     function setTheme(t) { localStorage.setItem('vivo_theme', t); applyTheme(t); }
 
-    function isShowLogsEnabled() {
-      return localStorage.getItem('vivo_show_logs') === '1';
+    var DEFAULT_SIDEBAR_VISIBLE = {
+      devices: true,
+      notes: true,
+      docs: true,
+      album: true,
+      calendar: true,
+      recorder: true,
+      connect: true,
+      relay: true,
+      camera: true,
+      earbuds: true,
+      logs: false,
+      clouddisk: true,
+      findphone: true,
+      remotepc: true,
+    };
+
+    function getEffectiveSidebarVisible() {
+      const base = { ...DEFAULT_SIDEBAR_VISIBLE };
+      if (state.appPrefs && state.appPrefs.sidebarVisible && typeof state.appPrefs.sidebarVisible === 'object') {
+        Object.keys(DEFAULT_SIDEBAR_VISIBLE).forEach((k) => {
+          if (state.appPrefs.sidebarVisible[k] !== undefined) {
+            base[k] = Boolean(state.appPrefs.sidebarVisible[k]);
+          }
+        });
+      } else {
+        try {
+          const raw = localStorage.getItem('vivo_sidebar_visible');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              Object.keys(DEFAULT_SIDEBAR_VISIBLE).forEach((k) => {
+                if (parsed[k] !== undefined) base[k] = Boolean(parsed[k]);
+              });
+            }
+          }
+        } catch (_) {}
+        if (localStorage.getItem('vivo_show_logs') === '1') {
+          base.logs = true;
+        }
+      }
+      return base;
     }
-    function applyLogsVisibility() {
-      const show = isShowLogsEnabled();
-      const navBtn = document.getElementById('navLogsBtn');
-      if (navBtn) navBtn.style.display = show ? '' : 'none';
-      const chk = document.getElementById('showLogsCheck');
-      if (chk) chk.checked = show;
-      if (!show && currentPage === 'logs' && typeof navTo === 'function') {
+
+    function applySidebarVisibility() {
+      const vis = getEffectiveSidebarVisible();
+      const remoteInstalled = Boolean(state.remotePc && state.remotePc.installed);
+      document.querySelectorAll('[data-sidebar-key]').forEach((el) => {
+        const key = el.getAttribute('data-sidebar-key');
+        if (!key) return;
+        let show = vis[key] !== false;
+        if (key === 'remotepc') show = show && remoteInstalled;
+        el.style.display = show ? '' : 'none';
+      });
+      const navLogs = document.getElementById('navLogsBtn');
+      if (navLogs) navLogs.style.display = vis.logs ? '' : 'none';
+      const remoteHint = document.getElementById('sidebarRemotePcHint');
+      const remoteToggle = document.getElementById('sidebarToggleRemotePc');
+      if (remoteHint) remoteHint.textContent = remoteInstalled ? '（已检测）' : '（未检测到安装）';
+      if (remoteToggle) remoteToggle.disabled = !remoteInstalled;
+
+      document.querySelectorAll('[data-sidebar-toggle]').forEach((inp) => {
+        const key = inp.getAttribute('data-sidebar-toggle');
+        if (key && inp.type === 'checkbox') {
+          inp.checked = vis[key] !== false;
+        }
+      });
+
+      const groupDefs = {
+        devices: ['devices'],
+        apps: ['notes', 'docs', 'album', 'calendar', 'recorder'],
+        tools: ['connect', 'relay', 'camera', 'earbuds', 'logs'],
+        cloud: ['clouddisk', 'findphone', 'remotepc'],
+      };
+      Object.entries(groupDefs).forEach(([group, keys]) => {
+        const anyVisible = keys.some((k) => {
+          if (k === 'remotepc') return remoteInstalled && vis[k] !== false;
+          return vis[k] !== false;
+        });
+        const label = document.querySelector(`[data-sidebar-group="${group}"]`);
+        if (label) label.style.display = anyVisible ? '' : 'none';
+        const wrap = document.querySelector(`[data-sidebar-group-wrap="${group}"]`);
+        if (wrap) wrap.style.display = anyVisible ? '' : 'none';
+      });
+      if (typeof applySidebarOrder === 'function') applySidebarOrder();
+
+      const summary = document.getElementById('sidebarCustomizeSummary');
+      if (summary) {
+        const keys = Object.keys(DEFAULT_SIDEBAR_VISIBLE);
+        const shown = keys.filter((k) => (k === 'remotepc' ? remoteInstalled && vis[k] !== false : vis[k] !== false)).length;
+        const total = remoteInstalled ? keys.length : keys.length - 1;
+        summary.textContent = `显示 ${shown} / ${total}`;
+      }
+
+      if (!vis.logs && currentPage === 'logs' && typeof navTo === 'function') {
         navTo('settings');
       }
+      if (currentPage === 'cloud-service' && !vis[activeCloudService] && typeof navTo === 'function') {
+        navTo('home');
+      } else if (vis[currentPage] === false && typeof navTo === 'function') {
+        navTo('home');
+      }
+      if (typeof updateDrawerScrollHints === 'function') updateDrawerScrollHints();
+    }
+
+    async function persistSidebarVisible(nextVis) {
+      const merged = { ...DEFAULT_SIDEBAR_VISIBLE, ...(nextVis || {}) };
+      if (!state.appPrefs) state.appPrefs = {};
+      state.appPrefs.sidebarVisible = merged;
+      localStorage.setItem('vivo_sidebar_visible', JSON.stringify(merged));
+      localStorage.setItem('vivo_show_logs', merged.logs ? '1' : '0');
+      applySidebarVisibility();
+      try {
+        const res = await api('/api/app/prefs', 'POST', { sidebarVisible: merged });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+      } catch (err) {
+        showErrorToast('保存侧边栏设置失败', err);
+      }
+    }
+
+    function toggleSidebarItem(key, on) {
+      const vis = getEffectiveSidebarVisible();
+      vis[key] = Boolean(on);
+      persistSidebarVisible(vis);
+    }
+
+    var DEFAULT_SIDEBAR_ORDER = {
+      groups: ['devices', 'apps', 'tools', 'cloud'],
+      items: {
+        devices: ['devices'],
+        apps: ['notes', 'docs', 'album', 'calendar', 'recorder'],
+        tools: ['connect', 'relay', 'camera', 'earbuds', 'logs'],
+        cloud: ['clouddisk', 'findphone', 'remotepc'],
+      },
+    };
+    var _sidebarDnDBound = false;
+    var _sidebarDragState = { kind: '', key: '', parent: '' };
+
+    function _normalizeOrderListClient(input, defaults) {
+      const valid = new Set(defaults);
+      const out = [];
+      if (Array.isArray(input)) {
+        input.forEach((k) => {
+          if (typeof k === 'string' && valid.has(k) && !out.includes(k)) out.push(k);
+        });
+      }
+      defaults.forEach((k) => {
+        if (!out.includes(k)) out.push(k);
+      });
+      return out;
+    }
+
+    function normalizeSidebarOrderClient(raw) {
+      const src = raw && typeof raw === 'object' ? raw : {};
+      const srcItems = src.items && typeof src.items === 'object' ? src.items : {};
+      const groups = _normalizeOrderListClient(src.groups, DEFAULT_SIDEBAR_ORDER.groups);
+      const items = {};
+      DEFAULT_SIDEBAR_ORDER.groups.forEach((g) => {
+        items[g] = _normalizeOrderListClient(srcItems[g], DEFAULT_SIDEBAR_ORDER.items[g]);
+      });
+      return { groups, items };
+    }
+
+    function getEffectiveSidebarOrder() {
+      if (state.appPrefs && state.appPrefs.sidebarOrder && typeof state.appPrefs.sidebarOrder === 'object') {
+        return normalizeSidebarOrderClient(state.appPrefs.sidebarOrder);
+      }
+      try {
+        const raw = localStorage.getItem('vivo_sidebar_order');
+        if (raw) return normalizeSidebarOrderClient(JSON.parse(raw));
+      } catch (_) {}
+      return normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER);
+    }
+
+    function applySidebarOrder() {
+      const order = getEffectiveSidebarOrder();
+      const drawerScroll = document.querySelector('.drawer-scroll');
+      if (drawerScroll && typeof drawerScroll.appendChild === 'function') {
+        order.groups.forEach((g) => {
+          const wrap = drawerScroll.querySelector(`[data-sidebar-group-wrap="${g}"]`);
+          if (wrap) drawerScroll.appendChild(wrap);
+        });
+      }
+      order.groups.forEach((g) => {
+        const container = document.querySelector(`[data-sidebar-group-items="${g}"]`);
+        if (container && typeof container.appendChild === 'function') {
+          (order.items[g] || []).forEach((k) => {
+            container.querySelectorAll(`[data-sidebar-key="${k}"]`).forEach((el) => container.appendChild(el));
+          });
+        }
+      });
+
+      const custGroups = document.getElementById('sidebarCustomizeGroups');
+      if (custGroups && typeof custGroups.appendChild === 'function') {
+        order.groups.forEach((g) => {
+          const grpEl = custGroups.querySelector(`.sidebar-cust-group[data-cust-group="${g}"]`);
+          if (grpEl) custGroups.appendChild(grpEl);
+        });
+      }
+      order.groups.forEach((g) => {
+        const custItems = document.querySelector(`[data-cust-group-items="${g}"]`);
+        if (custItems && typeof custItems.appendChild === 'function') {
+          (order.items[g] || []).forEach((k) => {
+            const row = custItems.querySelector(`.sidebar-cust-row[data-cust-item="${k}"]`);
+            if (row) custItems.appendChild(row);
+          });
+        }
+      });
+      if (typeof updateDrawerScrollHints === 'function') updateDrawerScrollHints();
+    }
+
+    var _drawerScrollHintsBound = false;
+
+    function updateDrawerScrollHints() {
+      const el = document.querySelector('.drawer-scroll');
+      const upBtn = document.getElementById('drawerScrollHintUp');
+      const downBtn = document.getElementById('drawerScrollHintDown');
+      if (!el) return;
+      const canUp = el.scrollTop > 4;
+      const canDown = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+      if (upBtn) upBtn.classList.toggle('show', canUp);
+      if (downBtn) downBtn.classList.toggle('show', canDown);
+    }
+
+    function scrollDrawerBy(deltaY) {
+      const el = document.querySelector('.drawer-scroll');
+      if (!el) return;
+      if (typeof el.scrollBy === 'function') {
+        el.scrollBy({ top: deltaY, behavior: 'smooth' });
+      } else {
+        el.scrollTop += deltaY;
+      }
+    }
+
+    function initDrawerScrollHints() {
+      if (_drawerScrollHintsBound) {
+        updateDrawerScrollHints();
+        return;
+      }
+      const el = document.querySelector('.drawer-scroll');
+      if (!el) return;
+      _drawerScrollHintsBound = true;
+      el.addEventListener('scroll', updateDrawerScrollHints, { passive: true });
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(() => updateDrawerScrollHints());
+        ro.observe(el);
+      }
+      if (typeof MutationObserver === 'function') {
+        const mo = new MutationObserver(() => updateDrawerScrollHints());
+        mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+      }
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('resize', updateDrawerScrollHints);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(updateDrawerScrollHints);
+      } else {
+        updateDrawerScrollHints();
+      }
+    }
+    initDrawerScrollHints();
+
+    async function persistSidebarOrder(nextOrder) {
+      const norm = normalizeSidebarOrderClient(nextOrder);
+      if (!state.appPrefs) state.appPrefs = {};
+      state.appPrefs.sidebarOrder = norm;
+      try {
+        localStorage.setItem('vivo_sidebar_order', JSON.stringify(norm));
+      } catch (_) {}
+      applySidebarOrder();
+      try {
+        const res = await api('/api/app/prefs', 'POST', { sidebarOrder: norm });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+      } catch (err) {
+        showErrorToast('保存侧边栏顺序失败', err);
+      }
+    }
+
+    function clearSidebarDragClasses() {
+      document.querySelectorAll('#sidebarCustomizeGroups .dragging, #sidebarCustomizeGroups .drag-over-top, #sidebarCustomizeGroups .drag-over-bottom').forEach((el) => {
+        el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+      });
+    }
+
+    function initSidebarCustomizeDnD() {
+      if (_sidebarDnDBound) return;
+      const root = document.getElementById('sidebarCustomizeGroups');
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      _sidebarDnDBound = true;
+
+      root.querySelectorAll('.sidebar-cust-row[draggable="true"]').forEach((row) => {
+        row.addEventListener('dragstart', (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('.switch, input')) {
+            ev.preventDefault();
+            return;
+          }
+          ev.stopPropagation();
+          const key = row.getAttribute('data-cust-item') || '';
+          const parent = row.getAttribute('data-cust-parent') || '';
+          if (!key || !parent) return;
+          _sidebarDragState = { kind: 'item', key, parent };
+          row.classList.add('dragging');
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = 'move';
+            try { ev.dataTransfer.setData('text/plain', `item:${parent}:${key}`); } catch (_) {}
+          }
+        });
+        row.addEventListener('dragover', (ev) => {
+          if (_sidebarDragState.kind !== 'item') return;
+          const targetKey = row.getAttribute('data-cust-item') || '';
+          const targetParent = row.getAttribute('data-cust-parent') || '';
+          if (targetParent !== _sidebarDragState.parent || targetKey === _sidebarDragState.key) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const rect = row.getBoundingClientRect();
+          const after = ev.clientY > rect.top + rect.height / 2;
+          row.classList.toggle('drag-over-top', !after);
+          row.classList.toggle('drag-over-bottom', after);
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+        });
+        row.addEventListener('dragleave', () => {
+          row.classList.remove('drag-over-top', 'drag-over-bottom');
+        });
+        row.addEventListener('drop', (ev) => {
+          if (_sidebarDragState.kind !== 'item') return;
+          const targetKey = row.getAttribute('data-cust-item') || '';
+          const targetParent = row.getAttribute('data-cust-parent') || '';
+          if (targetParent !== _sidebarDragState.parent || targetKey === _sidebarDragState.key) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const rect = row.getBoundingClientRect();
+          const after = ev.clientY > rect.top + rect.height / 2;
+          const order = getEffectiveSidebarOrder();
+          const list = (order.items[targetParent] || []).filter((k) => k !== _sidebarDragState.key);
+          const idx = list.indexOf(targetKey);
+          if (idx >= 0) {
+            list.splice(after ? idx + 1 : idx, 0, _sidebarDragState.key);
+            order.items[targetParent] = list;
+            persistSidebarOrder(order);
+          }
+          _sidebarDragState = { kind: '', key: '', parent: '' };
+          clearSidebarDragClasses();
+        });
+        row.addEventListener('dragend', () => {
+          _sidebarDragState = { kind: '', key: '', parent: '' };
+          clearSidebarDragClasses();
+        });
+      });
+
+      root.querySelectorAll('.sidebar-cust-group[draggable="true"]').forEach((grp) => {
+        grp.addEventListener('dragstart', (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('.sidebar-cust-row, .switch, input')) {
+            if (!_sidebarDragState.kind) ev.preventDefault();
+            return;
+          }
+          const groupKey = grp.getAttribute('data-cust-group') || '';
+          if (!groupKey) return;
+          _sidebarDragState = { kind: 'group', key: groupKey, parent: '' };
+          grp.classList.add('dragging');
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = 'move';
+            try { ev.dataTransfer.setData('text/plain', `group:${groupKey}`); } catch (_) {}
+          }
+        });
+        grp.addEventListener('dragover', (ev) => {
+          if (_sidebarDragState.kind !== 'group') return;
+          const targetGroup = grp.getAttribute('data-cust-group') || '';
+          if (!targetGroup || targetGroup === _sidebarDragState.key) return;
+          ev.preventDefault();
+          const rect = grp.getBoundingClientRect();
+          const after = ev.clientY > rect.top + rect.height / 2;
+          grp.classList.toggle('drag-over-top', !after);
+          grp.classList.toggle('drag-over-bottom', after);
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+        });
+        grp.addEventListener('dragleave', () => {
+          grp.classList.remove('drag-over-top', 'drag-over-bottom');
+        });
+        grp.addEventListener('drop', (ev) => {
+          if (_sidebarDragState.kind !== 'group') return;
+          const targetGroup = grp.getAttribute('data-cust-group') || '';
+          if (!targetGroup || targetGroup === _sidebarDragState.key) return;
+          ev.preventDefault();
+          const rect = grp.getBoundingClientRect();
+          const after = ev.clientY > rect.top + rect.height / 2;
+          const order = getEffectiveSidebarOrder();
+          const list = order.groups.filter((g) => g !== _sidebarDragState.key);
+          const idx = list.indexOf(targetGroup);
+          if (idx >= 0) {
+            list.splice(after ? idx + 1 : idx, 0, _sidebarDragState.key);
+            order.groups = list;
+            persistSidebarOrder(order);
+          }
+          _sidebarDragState = { kind: '', key: '', parent: '' };
+          clearSidebarDragClasses();
+        });
+        grp.addEventListener('dragend', () => {
+          _sidebarDragState = { kind: '', key: '', parent: '' };
+          clearSidebarDragClasses();
+        });
+      });
+    }
+
+    async function resetSidebarVisibility() {
+      const defVis = { ...DEFAULT_SIDEBAR_VISIBLE };
+      const defOrder = normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER);
+      if (!state.appPrefs) state.appPrefs = {};
+      state.appPrefs.sidebarVisible = defVis;
+      state.appPrefs.sidebarOrder = defOrder;
+      localStorage.setItem('vivo_sidebar_visible', JSON.stringify(defVis));
+      localStorage.setItem('vivo_show_logs', defVis.logs ? '1' : '0');
+      try { localStorage.setItem('vivo_sidebar_order', JSON.stringify(defOrder)); } catch (_) {}
+      applySidebarVisibility();
+      try {
+        const res = await api('/api/app/prefs', 'POST', { sidebarVisible: defVis, sidebarOrder: defOrder });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+      } catch (err) {
+        showErrorToast('恢复默认设置失败', err);
+      }
+      showToast('已恢复默认侧边栏显示与顺序', '', null, 'success');
+    }
+
+    function _resolveModalEl(target) {
+      return typeof target === 'string' ? document.getElementById(target) : target;
+    }
+    function openModalEl(target) {
+      const el = _resolveModalEl(target);
+      if (!el || !el.classList) return;
+      if (el._modalCloseTimer) {
+        clearTimeout(el._modalCloseTimer);
+        el._modalCloseTimer = null;
+      }
+      el.classList.remove('closing');
+      el.classList.add('open');
+    }
+    function closeModalEl(target, { onClosed = null } = {}) {
+      const el = _resolveModalEl(target);
+      if (!el || !el.classList) {
+        if (typeof onClosed === 'function') onClosed();
+        return;
+      }
+      if (el._modalCloseTimer) {
+        clearTimeout(el._modalCloseTimer);
+        el._modalCloseTimer = null;
+      }
+      const wasOpen = el.classList.contains('open');
+      el.classList.remove('open');
+      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!wasOpen || reduced || typeof window.requestAnimationFrame !== 'function') {
+        el.classList.remove('closing');
+        if (typeof onClosed === 'function') onClosed();
+        return;
+      }
+      el.classList.add('closing');
+      el._modalCloseTimer = setTimeout(() => {
+        el._modalCloseTimer = null;
+        el.classList.remove('closing');
+        if (typeof onClosed === 'function') onClosed();
+      }, 185);
+    }
+
+    function openSidebarCustomizeModal() {
+      initSidebarCustomizeDnD();
+      applySidebarVisibility();
+      openModalEl('sidebarCustomizeModal');
+    }
+
+    function closeSidebarCustomizeModal() {
+      closeModalEl('sidebarCustomizeModal');
+    }
+
+    function isShowLogsEnabled() {
+      const vis = getEffectiveSidebarVisible();
+      return Boolean(vis.logs);
+    }
+    function applyLogsVisibility() {
+      applySidebarVisibility();
     }
     function setShowLogs(on) {
       localStorage.setItem('vivo_show_logs', on ? '1' : '0');
-      applyLogsVisibility();
+      toggleSidebarItem('logs', Boolean(on));
+    }
+
+    function applyRemotePcStatus(info) {
+      if (info && typeof info === 'object') {
+        state.remotePc = {
+          installed: Boolean(info.installed),
+          exePath: String(info.exePath || ''),
+          source: String(info.source || 'unknown'),
+        };
+      }
+      applySidebarVisibility();
+    }
+
+    async function launchVivoRemotePc() {
+      try {
+        const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+        const res = await api('/api/remote-pc/launch', 'POST', { theme });
+        if (res && res.ok) {
+          showToast('已打开 vivo 远控 PC', '', null, 'success');
+        }
+      } catch (err) {
+        showErrorToast('启动远控 PC 失败', err);
+      }
+    }
+
+    var _pendingUpdateReleaseUrl = '';
+    function openAppUpdateModal(res) {
+      const modal = document.getElementById('appUpdateModal');
+      const body = document.getElementById('appUpdateModalBody');
+      if (!modal || !body || !res) return;
+      _pendingUpdateReleaseUrl = String(res.releaseUrl || (state.appInfo && state.appInfo.repoUrl + '/releases') || '');
+      const notesHtml = res.notes
+        ? `<div class="hint" style="margin:10px 0 0; padding:10px 12px; border-radius:10px; background:var(--md-surface-low); white-space:pre-wrap; max-height:180px; overflow-y:auto;">${escapeHtml(res.notes)}</div>`
+        : '';
+      body.innerHTML = `<div style="font-weight:700; color:var(--md-ok); font-size:15px;">发现新版本 v${escapeHtml(res.latestVersion)}</div><div class="hint" style="margin:4px 0 0;">当前版本：v${escapeHtml(res.currentVersion)} · 最新版本：v${escapeHtml(res.latestVersion)}</div>${notesHtml}`;
+      openModalEl(modal);
+    }
+    function closeAppUpdateModal() {
+      closeModalEl('appUpdateModal');
+    }
+    function openAppUpdateReleaseUrl() {
+      if (_pendingUpdateReleaseUrl) openExternalUrl(_pendingUpdateReleaseUrl);
+      closeAppUpdateModal();
+    }
+    async function setAutoCheckUpdate(enabled) {
+      const on = Boolean(enabled);
+      if (!state.appPrefs) state.appPrefs = {};
+      state.appPrefs.autoCheckUpdate = on;
+      try {
+        const res = await api('/api/app/prefs', 'POST', { autoCheckUpdate: on });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+      } catch (err) {
+        showErrorToast('保存更新设置失败', err);
+      }
     }
 
     state.appInfo = {
-      version: '1.2.0',
+      version: '1.2.5',
       author: 'HanTangQWQ',
       authorUrl: 'https://github.com/HanTangQWQ',
       repoUrl: 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit',
@@ -4908,6 +6748,9 @@
       closeBehavior: 'exit',
       mirrorAlwaysOnTop: false,
       largeFileWarnEnabled: true,
+      autoCheckUpdate: true,
+      sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
+      sidebarOrder: normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER),
     };
 
     const LARGE_FILE_WARN_BYTES = 5 * 1024 * 1024 * 1024;
@@ -4919,6 +6762,13 @@
         closeBehavior: prefs.closeBehavior === 'minimize' ? 'minimize' : 'exit',
         mirrorAlwaysOnTop: Boolean(prefs.mirrorAlwaysOnTop),
         largeFileWarnEnabled: prefs.largeFileWarnEnabled !== false,
+        autoCheckUpdate: prefs.autoCheckUpdate !== false,
+        sidebarVisible: prefs.sidebarVisible && typeof prefs.sidebarVisible === 'object'
+          ? { ...DEFAULT_SIDEBAR_VISIBLE, ...prefs.sidebarVisible }
+          : getEffectiveSidebarVisible(),
+        sidebarOrder: prefs.sidebarOrder && typeof prefs.sidebarOrder === 'object'
+          ? normalizeSidebarOrderClient(prefs.sidebarOrder)
+          : getEffectiveSidebarOrder(),
         wallpaperEnabled: Boolean(prefs.wallpaperEnabled),
         wallpaperFile: typeof prefs.wallpaperFile === 'string' ? prefs.wallpaperFile : '',
         wallpaperMime: typeof prefs.wallpaperMime === 'string' ? prefs.wallpaperMime : '',
@@ -4926,9 +6776,14 @@
         wallpaperBrightness: Number.isFinite(Number(prefs.wallpaperBrightness)) ? Math.round(Number(prefs.wallpaperBrightness)) : 75,
         wallpaperOpacity: Number.isFinite(Number(prefs.wallpaperOpacity)) ? Math.round(Number(prefs.wallpaperOpacity)) : 50,
         accentSource: prefs.accentSource === 'wallpaper' ? 'wallpaper' : 'manual',
+        manualAccent: typeof prefs.manualAccent === 'string' ? prefs.manualAccent : '',
         wallpaperAccent: typeof prefs.wallpaperAccent === 'string' ? prefs.wallpaperAccent : '',
         wallpaperPalette: Array.isArray(prefs.wallpaperPalette) ? prefs.wallpaperPalette : [],
+        wallpaperPreset: prefs.wallpaperPreset && typeof prefs.wallpaperPreset === 'object' ? prefs.wallpaperPreset : null,
       };
+      if (state.appPrefs.manualAccent) {
+        localStorage.setItem('vivo_manual_accent', state.appPrefs.manualAccent);
+      }
       const minBtn = document.getElementById('closeBehaviorMinimize');
       const exitBtn = document.getElementById('closeBehaviorExit');
       if (minBtn) minBtn.classList.toggle('active', state.appPrefs.closeBehavior === 'minimize');
@@ -4937,12 +6792,24 @@
       if (pinChk) pinChk.checked = Boolean(state.appPrefs.mirrorAlwaysOnTop);
       const warnChk = document.getElementById('largeFileWarnCheck');
       if (warnChk) warnChk.checked = state.appPrefs.largeFileWarnEnabled !== false;
+      const autoUpdChk = document.getElementById('autoCheckUpdateCheck');
+      if (autoUpdChk) autoUpdChk.checked = state.appPrefs.autoCheckUpdate !== false;
+      if (typeof applySidebarVisibility === 'function') applySidebarVisibility();
       const quitBtn = document.getElementById('btnQuitAppNow');
       if (quitBtn) quitBtn.style.display = window.vivoWin ? '' : 'none';
-      if (state.appPrefs.accentSource === 'wallpaper' && state.appPrefs.wallpaperAccent) {
+      if (state.appPrefs.wallpaperEnabled && state.appPrefs.accentSource === 'wallpaper' && state.appPrefs.wallpaperAccent) {
         localStorage.setItem('vivo_accent_color', state.appPrefs.wallpaperAccent);
         localStorage.setItem('vivo_accent_source', 'wallpaper');
         applyAccentColor(state.appPrefs.wallpaperAccent);
+      } else if (state.appPrefs.accentSource === 'manual' && localStorage.getItem('vivo_accent_source') === 'wallpaper') {
+        const restoreHex = normalizeHexColor(
+          state.appPrefs.manualAccent ||
+          localStorage.getItem('vivo_manual_accent') ||
+          DEFAULT_ACCENT_COLOR
+        );
+        localStorage.setItem('vivo_accent_color', restoreHex);
+        localStorage.setItem('vivo_accent_source', 'manual');
+        applyAccentColor(restoreHex);
       }
       if (typeof applyWallpaperUi === 'function') applyWallpaperUi(state.appPrefs);
     }
@@ -4957,11 +6824,10 @@
     }
 
     function resolveLargeFileConfirm(accepted) {
-      const modal = document.getElementById('largeFileConfirmModal');
       const noRemindEl = document.getElementById('largeFileNoRemindCheck');
       const disableFuture = Boolean(accepted && noRemindEl && noRemindEl.checked);
       if (noRemindEl) noRemindEl.checked = false;
-      if (modal) modal.classList.remove('open');
+      closeModalEl('largeFileConfirmModal');
       const fn = _largeFileConfirmResolver;
       _largeFileConfirmResolver = null;
       if (disableFuture) {
@@ -5006,7 +6872,7 @@
         listEl.innerHTML = preview.join('');
       }
       if (noRemindEl) noRemindEl.checked = false;
-      modal.classList.add('open');
+      openModalEl(modal);
       return new Promise((resolve) => {
         if (_largeFileConfirmResolver) {
           _largeFileConfirmResolver(false);
@@ -5059,7 +6925,7 @@
         state.appInfo = { ...state.appInfo, ...info };
         if (info.prefs) applyAppPrefs(info.prefs);
       }
-      const ver = `v${String(state.appInfo.version || '1.2.0').replace(/^v/i, '')}`;
+      const ver = `v${String(state.appInfo.version || '1.2.5').replace(/^v/i, '')}`;
       const b1 = document.getElementById('aboutVersionBadge');
       const b2 = document.getElementById('settingsTopVerBadge');
       if (b1) b1.textContent = ver;
@@ -5296,12 +7162,11 @@
         const prefix = targetLabel ? `${targetLabel}尚未连接 ADB，` : '';
         desc.textContent = `${prefix}请先连接 ADB（可前往「连接中心 → USB 有线互联 (ADB)」插入 USB 数据线或连接无线调试）后再开启投屏。`;
       }
-      if (modal) modal.classList.add('open');
+      if (modal) openModalEl(modal);
       else showToast('请先连接 ADB', '前往连接中心', () => navTo('connect'));
     }
     function closeAdbRequiredModal() {
-      const modal = document.getElementById('adbRequiredModal');
-      if (modal) modal.classList.remove('open');
+      closeModalEl('adbRequiredModal');
     }
 
     function findAdbForSlot(slot) {
@@ -5679,8 +7544,21 @@
     }
 
     function renderAccount(acc, canNativeLogin) {
+      const prevOpenId = (state.account && state.account.openId) || '';
       if (typeof canNativeLogin === 'boolean') state.canNativeLogin = canNativeLogin;
       if (acc) state.account = acc;
+      const nextOpenId = (state.account && state.account.openId) || '';
+      if (prevOpenId !== nextOpenId) {
+        if (typeof resetCloudWebviewCache === 'function') resetCloudWebviewCache();
+        if (state.docs) {
+          state.docs.loaded = false;
+          state.docs.documents = [];
+          state.docs.counts = { all: 0, pdf: 0, word: 0, excel: 0, ppt: 0, txt: 0 };
+          state.docs.lastSyncAt = null;
+          if (typeof renderDocsList === 'function') renderDocsList();
+        }
+      }
+      const profileBtn = document.getElementById('sidebarProfileBtn');
       const badge = document.getElementById('accountBadge');
       const loginBtn = document.getElementById('loginBtn');
       const logoutBtn = document.getElementById('logoutBtn');
@@ -5691,6 +7569,7 @@
         badge.className = 'badge connected';
         loginBtn.style.display = 'none';
         logoutBtn.style.display = 'inline-block';
+        if (profileBtn) profileBtn.setAttribute('data-tip', `已登录 (${label}) · 点击退出账号`);
         if (qrHint) qrHint.textContent = `当前模式: 已登录 (${label})，扫码或近场均可自动携带账号态`;
       } else {
         badge.textContent = '游客模式 (可扫码/USB)';
@@ -5699,6 +7578,7 @@
         loginBtn.disabled = !state.canNativeLogin;
         loginBtn.title = state.canNativeLogin ? '打开 vivo 官方登录窗口' : '请通过 vivo-connect.exe 桌面端使用内置账号登录';
         logoutBtn.style.display = 'none';
+        if (profileBtn) profileBtn.setAttribute('data-tip', '游客模式 · 点击登录 vivo 账号');
         if (qrHint) qrHint.textContent = '当前模式: 游客模式 (免登录也可扫码/USB直连；登录账号后支持控制中心同步)';
       }
     }
@@ -5747,6 +7627,37 @@
         btn.disabled = !state.canNativeLogin;
         btn.textContent = '登录 vivo 账号';
       }
+    }
+
+    function handleSidebarProfileClick() {
+      if (state.account && state.account.loggedIn) {
+        openLogoutConfirmModal();
+        return;
+      }
+      if (!state.canNativeLogin) {
+        showToast('请通过桌面客户端（vivo-connect.exe）登录 vivo 账号', '', null, 'warn');
+        return;
+      }
+      openAccountLogin();
+    }
+
+    function openLogoutConfirmModal() {
+      const modal = document.getElementById('logoutConfirmModal');
+      const txt = document.getElementById('logoutConfirmAccountText');
+      if (txt && state.account && state.account.loggedIn) {
+        const label = state.account.nickName || state.account.phone || state.account.openId || '';
+        txt.textContent = `确认退出当前登录的 vivo 账号「${label}」吗？退出后云端同步、云盘与查找设备登录态将被清除。`;
+      }
+      openModalEl(modal);
+    }
+
+    function closeLogoutConfirmModal() {
+      closeModalEl('logoutConfirmModal');
+    }
+
+    async function confirmLogoutAccount() {
+      closeLogoutConfirmModal();
+      await logoutAccount();
     }
 
     async function logoutAccount() {
@@ -5856,7 +7767,7 @@
       );
     }
 
-    async function autoConnectPreconnectDevice(target, { maxAttempts = 3, retryDelayMs = 1500 } = {}) {
+    async function autoConnectPreconnectDevice(target, { maxAttempts = 3, retryDelayMs = 1000 } = {}) {
       const typeLabel = target && target.deviceType === 'pad' ? '平板' : '手机';
       const devName = (target && target.deviceName) || (target && target.deviceId) || typeLabel;
       const deviceId = target && target.deviceId;
@@ -5968,18 +7879,20 @@
       }
     }
 
-    async function switchActiveSlot(slot) {
+    async function switchActiveSlot(slot, { skipFmLoad = false } = {}) {
       try {
         const res = await api('/api/active-slot', 'POST', { slot });
         if (res.connections) renderConnections(res.connections);
-        state.fm.path = '/';
-        state.fm.lastSignature = '';
-        state.fm.loadSeq = (state.fm.loadSeq || 0) + 1;
-        const fmPathInput = document.getElementById('fmPathInput');
-        if (fmPathInput) fmPathInput.value = '/';
-        const conn = state.connections[slot];
-        if (conn && conn.status === 'connected') {
-          loadFmFiles().catch(() => {});
+        if (!skipFmLoad) {
+          state.fm.path = '/';
+          state.fm.lastSignature = '';
+          state.fm.loadSeq = (state.fm.loadSeq || 0) + 1;
+          const fmPathInput = document.getElementById('fmPathInput');
+          if (fmPathInput) fmPathInput.value = '/';
+          const conn = state.connections[slot];
+          if (conn && conn.status === 'connected') {
+            loadFmFiles().catch(() => {});
+          }
         }
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'UI', message: err.message });
@@ -6598,12 +8511,11 @@
       const modal = document.getElementById('keyMouseSettingsModal');
       if (!modal) return;
       renderKeyMouseSettingsStage();
-      modal.classList.add('open');
+      openModalEl(modal);
     }
 
     function closeKeyMouseSettingsModal() {
-      const modal = document.getElementById('keyMouseSettingsModal');
-      if (modal) modal.classList.remove('open');
+      closeModalEl('keyMouseSettingsModal');
       _kmDragIndex = -1;
     }
 
@@ -6698,12 +8610,11 @@
       }
       btns.push(`<button class="primary" onclick="respondKeyMouseDialog('${escapeHtml(slot)}','${escapeHtml(dialog.dialogName)}','${escapeHtml(dialog.confirmMsg || 'iknow')}')">${escapeHtml(dialog.confirmText || '确定')}</button>`);
       actEl.innerHTML = btns.join('');
-      modal.classList.add('open');
+      openModalEl(modal);
     }
 
     function closeKeyMouseDialog(notifyCancel = false) {
-      const modal = document.getElementById('keyMouseDialogModal');
-      if (modal) modal.classList.remove('open');
+      closeModalEl('keyMouseDialogModal');
       if (notifyCancel && _kmDialogCtx && _kmDialogCtx.dialog && _kmDialogCtx.dialog.cancelMsg) {
         const { slot, dialog } = _kmDialogCtx;
         _kmDialogCtx = null;
@@ -7243,15 +9154,13 @@
       _webExtModalSlot = slot || 'pad';
       const lbl = document.getElementById('webExtTargetLabel');
       if (lbl) lbl.textContent = slotName(_webExtModalSlot);
-      const modal = document.getElementById('webExtScreenModal');
-      if (modal) modal.classList.add('open');
+      openModalEl('webExtScreenModal');
       await refreshWebExtSources();
       syncWebExtModalUi();
     }
 
     function closeWebExtScreenModal() {
-      const modal = document.getElementById('webExtScreenModal');
-      if (modal) modal.classList.remove('open');
+      closeModalEl('webExtScreenModal');
     }
 
     function syncWebExtModalUi() {
@@ -8136,7 +10045,7 @@
       const noteWindowGuid = urlParams.get('guid') || '';
       if (isNoteWindow) {
         document.body.classList.add('note-standalone');
-        navTo('notes');
+        navTo('notes', { immediate: true });
       } else {
         if (typeof requestAnimationFrame === 'function') {
           requestAnimationFrame(() => animatePageCards(currentPage));
@@ -8167,6 +10076,7 @@
         const status = await api('/api/status');
         if (status.appVersion) syncAboutUi({ version: status.appVersion, prefs: status.appPrefs });
         else if (status.appPrefs) applyAppPrefs(status.appPrefs);
+        if (status.remotePc) applyRemotePcStatus(status.remotePc);
         document.getElementById('adbPathHint').textContent = `ADB 路径: ${status.adbPath}`;
         if (status.features) state.features = status.features;
         if (status.vdfs) state.vdfs = status.vdfs;
@@ -8190,6 +10100,16 @@
         renderLanDevices(status.lanDevices);
         renderSavedDevices(status.savedDevices || []);
         refreshUsbDevices();
+        if (!isNoteWindow && state.appPrefs && state.appPrefs.autoCheckUpdate !== false) {
+          setTimeout(async () => {
+            try {
+              const upd = await api('/api/app/check-update');
+              if (upd && upd.ok && upd.hasUpdate) {
+                openAppUpdateModal(upd);
+              }
+            } catch (_) {}
+          }, 1800);
+        }
 
         if (isNoteWindow) {
           await syncNotes(true);
@@ -8222,11 +10142,11 @@
             const targets = devs.filter((d) => d.isConnected && !isPreconnectTargetConnected(d));
             const failedNames = [];
             for (const target of targets) {
-              const r = await autoConnectPreconnectDevice(target, { maxAttempts: 3, retryDelayMs: 1500 });
+              const r = await autoConnectPreconnectDevice(target, { maxAttempts: 3, retryDelayMs: 1000 });
               if (!r.ok) failedNames.push(r.name);
             }
             if (failedNames.length > 0) {
-              const summary = `${failedNames.join('、')} 自动连接失败（已尝试 3 次），请前往连接中心手动连接`;
+              const summary = `${failedNames.join('、')} 自动连接失败（已尝试 3 次，请先解锁手机屏幕后重试），请前往连接中心手动连接`;
               appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'AUTO', message: summary });
               showToast(summary, '前往连接中心', () => navTo('connect'), undefined, 12000);
             }
@@ -8314,9 +10234,62 @@
       });
     }
 
+    function collectPageAnimBoxes(pageEl) {
+      const selector = '.hero, .drop-zone, .card, .notes-col, .player-bar, .relay-banner.on, .cam-alert.show, #relayActiveCallsBox > *';
+      const candidates = Array.from(pageEl.querySelectorAll(selector));
+      return candidates.filter((el) => {
+        if (!el || !el.classList || !el.style) return false;
+        if (el.style.display === 'none') return false;
+        if (typeof el.closest === 'function') {
+          const hiddenParent = el.closest('[style*="display:none"], [style*="display: none"]');
+          if (hiddenParent && pageEl.contains(hiddenParent)) return false;
+          const outer = el.parentElement && el.parentElement.closest ? el.parentElement.closest(selector) : null;
+          if (outer && pageEl.contains(outer)) return false;
+        }
+        return true;
+      });
+    }
+
+    function clearPageExitClasses(pageEl) {
+      if (!pageEl || !pageEl.classList) return;
+      pageEl.classList.remove('page-leaving');
+      if (typeof pageEl.querySelectorAll === 'function') {
+        pageEl.querySelectorAll('.spring-card-out, .topbar-fade-out').forEach((el) => {
+          el.classList.remove('spring-card-out', 'topbar-fade-out');
+          el.style.animationDelay = '';
+        });
+      }
+    }
+
+    function animatePageExit(pageEl) {
+      if (!pageEl || !pageEl.classList) return 0;
+      pageEl.classList.add('page-leaving');
+      const topbar = pageEl.querySelector ? pageEl.querySelector('.topbar') : null;
+      if (topbar && topbar.classList) {
+        topbar.classList.remove('topbar-fade-in');
+        if (topbar._topbarCleanTimer) {
+          clearTimeout(topbar._topbarCleanTimer);
+          topbar._topbarCleanTimer = null;
+        }
+        topbar.classList.add('topbar-fade-out');
+      }
+      const boxes = pageEl.querySelectorAll ? collectPageAnimBoxes(pageEl) : [];
+      boxes.forEach((el, idx) => {
+        el.classList.remove('spring-card-in');
+        if (el._springCleanTimer) {
+          clearTimeout(el._springCleanTimer);
+          el._springCleanTimer = null;
+        }
+        el.style.animationDelay = `${Math.min(idx * 16, 48)}ms`;
+        el.classList.add('spring-card-out');
+      });
+      return boxes.length ? 155 : 130;
+    }
+
     function animatePageCards(page) {
       const pageEl = document.getElementById(`page-${page}`);
       if (!pageEl || typeof pageEl.querySelectorAll !== 'function') return;
+      clearPageExitClasses(pageEl);
       if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         return;
       }
@@ -8334,25 +10307,16 @@
           topbar._topbarCleanTimer = null;
         }, 340);
       }
-      const selector = '.hero, .drop-zone, .card, .notes-col, .player-bar, .relay-banner.on, .cam-alert.show, #relayActiveCallsBox > *';
-      const candidates = Array.from(pageEl.querySelectorAll(selector));
-      const boxes = candidates.filter((el) => {
-        if (!el || !el.classList || !el.style) return false;
-        if (el.style.display === 'none') return false;
-        if (typeof el.closest === 'function') {
-          const hiddenParent = el.closest('[style*="display:none"], [style*="display: none"]');
-          if (hiddenParent && pageEl.contains(hiddenParent)) return false;
-          const outer = el.parentElement && el.parentElement.closest ? el.parentElement.closest(selector) : null;
-          if (outer && pageEl.contains(outer)) return false;
-        }
-        return true;
-      });
+      const boxes = collectPageAnimBoxes(pageEl);
       if (!boxes.length) return;
       animateSpringElements(boxes);
     }
 
+    var _navTransitionTimer = null;
+    var _navTransitionSeq = 0;
+
     /* ===== Material You shell: navigation & hero ===== */
-    function navTo(page, { force = false, onProceed = null } = {}) {
+    function navTo(page, { force = false, onProceed = null, immediate = false, forceTransition = false, onCommit = null } = {}) {
       if (!force && currentPage === 'notes' && page !== 'notes' && isCurrentNoteDirty()) {
         guardNoteUnsaved('离开笔记页面前', () => {
           navTo(page, { force: true });
@@ -8360,10 +10324,11 @@
         });
         return false;
       }
+      const prevEl = Array.from(document.querySelectorAll('.page')).find((p) => p && p.classList && p.classList.contains('active')) || null;
+      const nextEl = document.getElementById(`page-${page}`);
       currentPage = page;
-      document.querySelectorAll('.page').forEach((p) => p.classList.toggle('active', p.id === `page-${page}`));
-      animatePageCards(page);
       syncNav();
+
       if (page === 'files') {
         const slot = (state.connections && state.connections.activeSlot) || 'phone';
         const conn = state.connections && state.connections[slot];
@@ -8372,6 +10337,57 @@
           loadFmFiles({ silent: true }).catch(() => {});
         }
       }
+
+      const commitSwitch = () => {
+        document.querySelectorAll('.page').forEach((p) => {
+          clearPageExitClasses(p);
+          p.classList.toggle('active', p.id === `page-${page}`);
+        });
+        const mainEl = document.querySelector('.main');
+        if (mainEl && mainEl.classList) {
+          mainEl.classList.toggle('cloud-svc-active', page === 'cloud-service');
+          if (typeof mainEl.scrollTop === 'number') mainEl.scrollTop = 0;
+        }
+        if (typeof onCommit === 'function') onCommit();
+        animatePageCards(page);
+        if (page === 'cloud-service' && typeof scheduleCloudWebviewFit === 'function') {
+          scheduleCloudWebviewFit();
+        }
+      };
+
+      if (!forceTransition && prevEl && nextEl && prevEl === nextEl && !_navTransitionTimer) {
+        const mainEl = document.querySelector('.main');
+        if (mainEl && mainEl.classList) {
+          mainEl.classList.toggle('cloud-svc-active', page === 'cloud-service');
+        }
+        if (typeof onCommit === 'function') onCommit();
+        if (page === 'cloud-service' && typeof scheduleCloudWebviewFit === 'function') {
+          scheduleCloudWebviewFit();
+        }
+        return true;
+      }
+
+      if (_navTransitionTimer) {
+        clearTimeout(_navTransitionTimer);
+        _navTransitionTimer = null;
+      }
+      const seq = ++_navTransitionSeq;
+      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!immediate && prevEl && (prevEl !== nextEl || forceTransition) && !reduced && typeof window.requestAnimationFrame === 'function') {
+        if (prevEl.classList.contains('page-leaving')) {
+          commitSwitch();
+          return true;
+        }
+        const waitMs = animatePageExit(prevEl);
+        _navTransitionTimer = setTimeout(() => {
+          _navTransitionTimer = null;
+          if (seq !== _navTransitionSeq) return;
+          commitSwitch();
+        }, waitMs);
+        return true;
+      }
+
+      commitSwitch();
       return true;
     }
 
@@ -8396,10 +10412,380 @@
       document.querySelectorAll('.nav').forEach((n) => {
         const pg = n.getAttribute('data-page');
         const s = n.getAttribute('data-slot');
-        n.classList.toggle('active', pg === currentPage && (!s || s === slot));
+        const cs = n.getAttribute('data-cloud-service');
+        n.classList.toggle('active', pg === currentPage && (!s || s === slot) && (!cs || cs === activeCloudService));
       });
       const t = document.getElementById('filesTitle');
       if (t) t.textContent = `${slotName(slot)} · 文件管理`;
+    }
+
+    const CLOUD_SERVICE_META = {
+      clouddisk: { title: 'vivo 云盘', subtitle: '云端文件管理、在线预览与跨端下载', url: 'https://yun.vivo.com.cn/clouddisk/all' },
+      findphone: { title: '查找设备', subtitle: '远程定位、响铃、锁定与设备安全管理', url: 'https://yun.vivo.com.cn/findphone/bound' },
+    };
+    var activeCloudService = 'clouddisk';
+    var cloudSvcBypassLogin = false;
+    var cloudSvcPreloadUrl = '';
+    var cloudWebviewCache = {};
+
+    function setCloudSvcOverlay(mode, detail = '') {
+      const map = {
+        loading: document.getElementById('cloudSvcLoading'),
+        error: document.getElementById('cloudSvcError'),
+        login: document.getElementById('cloudSvcLoginPrompt'),
+        fallback: document.getElementById('cloudSvcBrowserFallback'),
+      };
+      Object.entries(map).forEach(([k, el]) => {
+        if (el) el.classList.toggle('show', k === mode);
+      });
+      if (mode === 'loading' && detail) {
+        const t = document.getElementById('cloudSvcLoadingText');
+        if (t) t.textContent = detail;
+      }
+      if (mode === 'error' && detail) {
+        const t = document.getElementById('cloudSvcErrorText');
+        if (t) t.textContent = detail;
+      }
+    }
+
+    function sendCommonDataToCloudWebview(wv, themeMode) {
+      if (!wv || typeof wv.send !== 'function') return;
+      const mode = themeMode || document.documentElement.getAttribute('data-theme') || 'dark';
+      const isDark = mode !== 'light' ? 1 : 0;
+      const payload = {
+        isDark,
+        lang: 'zh_CN',
+        version: String((state.appInfo && state.appInfo.version) || '1.2.5'),
+      };
+      try {
+        wv.send('theme-change', { isDark });
+        wv.send('common-data-update', payload);
+        if (typeof wv.executeJavaScript === 'function') {
+          const msg = JSON.stringify({ type: 'themeChange', data: { isDark } });
+          wv.executeJavaScript(`window.postMessage(${msg}, '*')`).catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    function syncCloudWebviewTheme(themeMode) {
+      if (!cloudWebviewCache) return;
+      Object.values(cloudWebviewCache).forEach((entry) => {
+        if (entry && entry.el) sendCommonDataToCloudWebview(entry.el, themeMode);
+      });
+    }
+
+    function resetCloudWebviewCache() {
+      if (!cloudWebviewCache) return;
+      const host = document.getElementById('cloudSvcWebviewHost');
+      Object.keys(cloudWebviewCache).forEach((k) => {
+        const entry = cloudWebviewCache[k];
+        if (entry && entry.el && entry.el.parentNode) {
+          entry.el.parentNode.removeChild(entry.el);
+        }
+        delete cloudWebviewCache[k];
+      });
+      if (host) host.innerHTML = '';
+      if (window.vivoCloudWebview && typeof window.vivoCloudWebview.clearSession === 'function') {
+        window.vivoCloudWebview.clearSession().catch(() => {});
+      }
+      cloudSvcBypassLogin = false;
+    }
+
+    function cloudServiceGoBack() {
+      const entry = cloudWebviewCache[activeCloudService];
+      if (entry && entry.el && typeof entry.el.canGoBack === 'function' && entry.el.canGoBack()) {
+        entry.el.goBack();
+      }
+    }
+
+    function openCloudServiceExternal() {
+      const entry = cloudWebviewCache[activeCloudService];
+      const meta = CLOUD_SERVICE_META[activeCloudService] || CLOUD_SERVICE_META.clouddisk;
+      const url = (entry && entry.targetUrl) || meta.url;
+      if (typeof openExternalUrl === 'function') openExternalUrl(url);
+      else window.open(url, '_blank', 'noopener');
+    }
+
+    var _cloudResizeObserver = null;
+    var _cloudFitTimer = null;
+
+    function fitCloudWebviewZoom(wv, entry) {
+      if (!wv || !entry || typeof wv.executeJavaScript !== 'function' || typeof wv.setZoomFactor !== 'function') return;
+      const host = document.getElementById('cloudSvcWebviewHost');
+      const stageW = host ? Math.round(host.clientWidth || 0) : 0;
+      if (stageW < 100) return;
+      wv.executeJavaScript('({ scrollW: Math.max(document.documentElement.scrollWidth || 0, document.body ? document.body.scrollWidth || 0 : 0), clientW: document.documentElement.clientWidth || window.innerWidth || 0 })')
+        .then((metrics) => {
+          if (!metrics || !metrics.clientW) return;
+          const curZoom = Number(entry.lastZoom) > 0 ? Number(entry.lastZoom) : 1;
+          if (metrics.scrollW > metrics.clientW + 6) {
+            const detected = Math.round(metrics.scrollW * curZoom);
+            entry.naturalMinWidth = Math.max(960, Math.min(1360, Math.max(entry.naturalMinWidth || 0, detected)));
+          }
+          const targetNatural = entry.naturalMinWidth || 0;
+          const nextZoom = targetNatural > 0 && stageW < targetNatural
+            ? Math.max(0.72, Math.min(1, (stageW - 6) / targetNatural))
+            : 1;
+          if (Math.abs(nextZoom - curZoom) > 0.015) {
+            entry.lastZoom = nextZoom;
+            wv.setZoomFactor(nextZoom);
+          }
+        })
+        .catch(() => {});
+    }
+
+    function scheduleCloudWebviewFit() {
+      if (_cloudFitTimer) clearTimeout(_cloudFitTimer);
+      _cloudFitTimer = setTimeout(() => {
+        _cloudFitTimer = null;
+        if (currentPage !== 'cloud-service') return;
+        const entry = cloudWebviewCache && cloudWebviewCache[activeCloudService];
+        if (entry && entry.el) fitCloudWebviewZoom(entry.el, entry);
+      }, 120);
+    }
+
+    function ensureCloudResizeObserver() {
+      if (_cloudResizeObserver || typeof ResizeObserver === 'undefined') return;
+      const host = document.getElementById('cloudSvcWebviewHost');
+      if (!host) return;
+      _cloudResizeObserver = new ResizeObserver(() => scheduleCloudWebviewFit());
+      _cloudResizeObserver.observe(host);
+    }
+
+    async function ensureCloudWebviewEntry(serviceKey, targetUrl) {
+      const host = document.getElementById('cloudSvcWebviewHost');
+      if (!host) return null;
+      ensureCloudResizeObserver();
+      if (cloudWebviewCache[serviceKey] && cloudWebviewCache[serviceKey].el) {
+        return cloudWebviewCache[serviceKey];
+      }
+      if (!cloudSvcPreloadUrl && window.vivoCloudWebview && typeof window.vivoCloudWebview.getPreloadUrl === 'function') {
+        try {
+          cloudSvcPreloadUrl = await window.vivoCloudWebview.getPreloadUrl();
+        } catch (_) {}
+      }
+      const wv = document.createElement('webview');
+      wv.className = 'cloud-svc-webview';
+      wv.setAttribute('partition', 'persist:vivo-cloud');
+      wv.setAttribute('allowpopups', '');
+      wv.setAttribute('contextisolation', 'true');
+      wv.setAttribute('nodeintegration', 'false');
+      if (cloudSvcPreloadUrl) wv.setAttribute('preload', cloudSvcPreloadUrl);
+
+      const entry = { el: wv, loadedAccountId: '', lastUrl: '', targetUrl, loading: false, failed: false, lastZoom: 1, naturalMinWidth: 0 };
+      cloudWebviewCache[serviceKey] = entry;
+
+      wv.addEventListener('dom-ready', () => {
+        if (typeof wv.executeJavaScript === 'function') {
+          wv.executeJavaScript(`(function(){
+            if (window.__vivoStunGuard) return;
+            window.__vivoStunGuard = true;
+            var Orig = window.RTCPeerConnection;
+            if (!Orig) return;
+            function Wrapped(cfg, constraints) {
+              if (cfg && Array.isArray(cfg.iceServers)) {
+                var filtered = cfg.iceServers.map(function(s) {
+                  if (!s || !s.urls) return s;
+                  var urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+                  var kept = urls.filter(function(u) { return String(u || '').indexOf('mozilla1.com') === -1; });
+                  if (!kept.length) return null;
+                  return Object.assign({}, s, { urls: Array.isArray(s.urls) ? kept : kept[0] });
+                }).filter(Boolean);
+                cfg = Object.assign({}, cfg, { iceServers: filtered });
+              }
+              return arguments.length > 1 ? new Orig(cfg, constraints) : new Orig(cfg);
+            }
+            Wrapped.prototype = Orig.prototype;
+            Object.setPrototypeOf(Wrapped, Orig);
+            window.RTCPeerConnection = Wrapped;
+            if (window.webkitRTCPeerConnection === Orig) window.webkitRTCPeerConnection = Wrapped;
+          })();`).catch(() => {});
+        }
+        sendCommonDataToCloudWebview(wv);
+        fitCloudWebviewZoom(wv, entry);
+      });
+      wv.addEventListener('did-finish-load', () => {
+        entry.loading = false;
+        entry.failed = false;
+        sendCommonDataToCloudWebview(wv);
+        fitCloudWebviewZoom(wv, entry);
+        setTimeout(() => fitCloudWebviewZoom(wv, entry), 450);
+        if (activeCloudService === serviceKey && currentPage === 'cloud-service') {
+          setCloudSvcOverlay('');
+        }
+      });
+      wv.addEventListener('did-fail-load', (ev) => {
+        if (ev && Number(ev.errorCode) === -3) return;
+        entry.loading = false;
+        entry.failed = true;
+        if (activeCloudService === serviceKey && currentPage === 'cloud-service') {
+          setCloudSvcOverlay('error', `加载失败 (${ev && ev.errorDescription ? ev.errorDescription : ev && ev.errorCode ? ev.errorCode : '网络错误'})`);
+        }
+      });
+      wv.addEventListener('ipc-message', async (ev) => {
+        const ch = ev && ev.channel;
+        const payload = ev && Array.isArray(ev.args) ? ev.args[0] : null;
+        if (ch === 'cloud-open-external' && payload && payload.url) {
+          if (typeof openExternalUrl === 'function') openExternalUrl(payload.url);
+        } else if (ch === 'cloud-download' && payload && window.vivoCloudWebview && typeof window.vivoCloudWebview.downloadFile === 'function') {
+          try {
+            const dlRes = await window.vivoCloudWebview.downloadFile(payload);
+            if (dlRes && dlRes.ok) {
+              showToast(`已保存文件: ${payload.fileName || ''}`, '', null, 'success');
+            } else if (dlRes && !dlRes.canceled) {
+              showErrorToast('下载失败', new Error(dlRes.error || '未知错误'));
+            }
+          } catch (err) {
+            showErrorToast('下载失败', err);
+          }
+        }
+      });
+      host.appendChild(wv);
+      return entry;
+    }
+
+    async function openCloudServicePage(serviceKey, { forceReload = false, bypassLoginPrompt = false } = {}) {
+      const key = CLOUD_SERVICE_META[serviceKey] ? serviceKey : 'clouddisk';
+      const prevService = activeCloudService;
+      const isSubServiceSwitch = (currentPage === 'cloud-service' && prevService !== key && !forceReload && !bypassLoginPrompt);
+      activeCloudService = key;
+      if (bypassLoginPrompt) cloudSvcBypassLogin = true;
+      const meta = CLOUD_SERVICE_META[key];
+
+      const titleEl = document.getElementById('cloudSvcTitle');
+      const subEl = document.getElementById('cloudSvcSub');
+      const badgeEl = document.getElementById('cloudSvcAuthBadge');
+      const backBtn = document.getElementById('btnCloudSvcBack');
+      const hasNativeWebview = Boolean(window.vivoCloudWebview && typeof window.vivoCloudWebview.getPreloadUrl === 'function');
+
+      let committed = false;
+      let pendingStateApply = null;
+      const applyCloudViewOnCommit = () => {
+        if (activeCloudService !== key) return;
+        if (titleEl) titleEl.textContent = meta.title;
+        if (subEl) subEl.textContent = meta.subtitle;
+        if (backBtn) backBtn.style.display = hasNativeWebview ? '' : 'none';
+        Object.entries(cloudWebviewCache).forEach(([k, entry]) => {
+          if (entry && entry.el && entry.el.style) {
+            entry.el.style.display = k === key ? '' : 'none';
+          }
+        });
+        if (typeof pendingStateApply === 'function') {
+          const fn = pendingStateApply;
+          pendingStateApply = null;
+          fn();
+        }
+      };
+      const setOrDeferCloudState = (fn) => {
+        if (activeCloudService !== key) return;
+        if (committed) fn();
+        else pendingStateApply = fn;
+      };
+
+      if (navTo('cloud-service', {
+        forceTransition: isSubServiceSwitch,
+        onCommit: () => {
+          committed = true;
+          applyCloudViewOnCommit();
+        },
+      }) === false) return;
+      syncNav();
+
+      const existing = cloudWebviewCache[key];
+      const curOpenId = (state.account && state.account.loggedIn && state.account.openId) || '';
+      if (hasNativeWebview && existing && existing.lastUrl && !forceReload && !existing.failed && existing.loadedAccountId === curOpenId) {
+        setOrDeferCloudState(() => {
+          if (badgeEl) {
+            badgeEl.textContent = curOpenId ? '已复用登录态' : '网页登录态';
+            badgeEl.className = curOpenId ? 'badge connected' : 'badge';
+          }
+          setCloudSvcOverlay(existing.loading ? 'loading' : '');
+        });
+        return;
+      }
+
+      setOrDeferCloudState(() => {
+        if (badgeEl) {
+          badgeEl.textContent = '获取会话中...';
+          badgeEl.className = 'badge connecting';
+        }
+        if (hasNativeWebview) {
+          setCloudSvcOverlay('loading', `正在打开 ${meta.title}...`);
+        }
+      });
+
+      let res;
+      try {
+        res = await api('/api/account/cloud-sso-url', 'POST', { service: key });
+      } catch (err) {
+        setOrDeferCloudState(() => {
+          if (badgeEl) {
+            badgeEl.textContent = '请求失败';
+            badgeEl.className = 'badge error';
+          }
+          if (hasNativeWebview) setCloudSvcOverlay('error', err && err.message ? err.message : '无法获取云服务地址');
+          else setCloudSvcOverlay('fallback');
+        });
+        return;
+      }
+
+      if (activeCloudService !== key) return;
+      const updateBadge = () => {
+        if (!badgeEl) return;
+        if (res.sso) {
+          badgeEl.textContent = 'SSO 免密已就绪';
+          badgeEl.className = 'badge connected';
+        } else if (res.loggedIn) {
+          badgeEl.textContent = '已回退网页登录';
+          badgeEl.className = 'badge connecting';
+        } else {
+          badgeEl.textContent = '未登录';
+          badgeEl.className = 'badge';
+        }
+      };
+
+      if (!res.loggedIn && !cloudSvcBypassLogin) {
+        setOrDeferCloudState(() => {
+          updateBadge();
+          setCloudSvcOverlay('login');
+        });
+        return;
+      }
+
+      if (!hasNativeWebview) {
+        const entry = cloudWebviewCache[key] || { targetUrl: res.targetUrl || meta.url };
+        entry.targetUrl = res.url || res.targetUrl || meta.url;
+        cloudWebviewCache[key] = entry;
+        setOrDeferCloudState(() => {
+          updateBadge();
+          setCloudSvcOverlay('fallback');
+        });
+        return;
+      }
+
+      const entry = await ensureCloudWebviewEntry(key, res.targetUrl || meta.url);
+      if (!entry || !entry.el || activeCloudService !== key) return;
+      entry.targetUrl = res.targetUrl || meta.url;
+      entry.loadedAccountId = curOpenId;
+      entry.loading = true;
+      entry.failed = false;
+      if (!committed && entry.el.style) {
+        entry.el.style.display = 'none';
+      }
+      const nextUrl = res.url || res.targetUrl || meta.url;
+      if (forceReload && entry.lastUrl === nextUrl && typeof entry.el.reload === 'function') {
+        entry.el.reload();
+      } else {
+        entry.lastUrl = nextUrl;
+        entry.el.setAttribute('src', nextUrl);
+      }
+      setOrDeferCloudState(() => {
+        updateBadge();
+        Object.entries(cloudWebviewCache).forEach(([k, item]) => {
+          if (item && item.el && item.el.style) item.el.style.display = k === key ? '' : 'none';
+        });
+        setCloudSvcOverlay(entry.loading ? 'loading' : '', `正在加载 ${meta.title}...`);
+      });
     }
     async function navDevice(slot) {
       const proceed = async () => {
@@ -8865,17 +11251,8 @@
         }
         if (typeof renderFmControls === 'function') renderFmControls(true);
         const infoGrid = document.getElementById('deviceInfoGrid');
-        const infoHint = document.getElementById('deviceSummaryHint');
-        if (infoHint) infoHint.textContent = '云端跨网已连接';
         if (infoGrid) {
-          const cells = [
-            ['设备名称', cloudPeer.deviceName || d.mobileDeviceName || '-'],
-            ['品牌 / 系统', d.mobileBrand || d.androidVersion ? `${d.mobileBrand || 'vivo'} / Android ${d.androidVersion || '-'}` : 'vivo / 云端跨网'],
-            ['屏幕分辨率', d.widthPixels && d.heightPixels ? `${d.widthPixels} × ${d.heightPixels}` : '-'],
-            ['可用 / 总存储', d.availableByte || d.totalByte ? `${formatBytes(d.availableByte)} / ${formatBytes(d.totalByte)}` : (d.availableStorage || '-')],
-            ['设备 ID', cloudPeer.mobileDeviceId || cloudPeer.cloudDeviceId || '-'],
-            ['连接通道', `云端跨网 (x-trans)${driveSuffix}`],
-          ];
+          const cells = buildDeviceInfoCells(d, cloudPeer.deviceName || d.mobileDeviceName || '');
           infoGrid.innerHTML = cells.map(([k, v]) => `
             <div class="info-cell">
               <div class="info-k">${escapeHtml(k)}</div>
@@ -8903,7 +11280,7 @@
         const anyAlive = anyCloudAlive || getAllDeviceEntries().some((x) => x && (x.status === 'connected' || x.status === 'connecting'));
         dcAllBtn.disabled = !anyAlive;
       }
-      const total = Number(d.totalByte), avail = Number(d.availableByte);
+      const { availByte: avail, totalByte: total } = resolveDeviceStorageBytes(d);
       const stEl = document.getElementById('heroStorage');
       const bar = document.getElementById('heroStorageBar');
       const batTxt = d.batteryLevel !== null && d.batteryLevel !== undefined ? ` · 电量 ${d.batteryLevel}%${d.batteryCharging ? '⚡' : ''}` : '';
@@ -9199,10 +11576,279 @@
 
     function setAutoClip(on) { localStorage.setItem('vivo_auto_clip', on ? '1' : '0'); }
 
-    /* ===== 软件导航入口 (笔记 / 相册 / 日历 / 录音) ===== */
+    /* ===== Cloud Documents (原子笔记云端文档) ===== */
+    function formatDocTime(ts) {
+      const n = Number(ts) || 0;
+      if (n <= 0) return '-';
+      const dt = new Date(n);
+      if (Number.isNaN(dt.getTime())) return '-';
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      return `${y}-${m}-${d} ${hh}:${mm}`;
+    }
+
+    function setDocFilter(filterKey) {
+      if (!state.docs) return;
+      state.docs.filter = filterKey || 'all';
+      document.querySelectorAll('#docsFilterTabs .docs-tab').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-doc-filter') === state.docs.filter);
+      });
+      renderDocsList();
+    }
+
+    function renderDocsList() {
+      const body = document.getElementById('docsTableBody');
+      const loginPrompt = document.getElementById('docsLoginPrompt');
+      const tableWrap = document.getElementById('docsTableWrap');
+      const uploadBtn = document.getElementById('btnDocsUpload');
+      const loggedIn = Boolean(state.account && state.account.loggedIn);
+      if (loginPrompt) loginPrompt.style.display = loggedIn ? 'none' : '';
+      if (tableWrap) tableWrap.style.display = loggedIn ? '' : 'none';
+      if (uploadBtn) uploadBtn.disabled = !loggedIn;
+      if (!loggedIn) return;
+
+      const docsState = state.docs || { documents: [], counts: {}, filter: 'all' };
+      const cnts = docsState.counts || {};
+      const cntMap = {
+        docCntAll: cnts.all || 0,
+        docCntPdf: cnts.pdf || 0,
+        docCntWord: cnts.word || 0,
+        docCntExcel: cnts.excel || 0,
+        docCntPpt: cnts.ppt || 0,
+        docCntTxt: cnts.txt || 0,
+      };
+      Object.entries(cntMap).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(val);
+      });
+
+      if (!body) return;
+      if (docsState.loading) {
+        body.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--muted); padding:28px;">正在同步云端文档...</td></tr>';
+        return;
+      }
+
+      const query = String(document.getElementById('docSearchInput')?.value || '').trim().toLowerCase();
+      const sortMode = String(document.getElementById('docSortSelect')?.value || 'time_desc');
+      const filter = docsState.filter || 'all';
+
+      let items = (Array.isArray(docsState.documents) ? docsState.documents : []).filter((d) => {
+        if (filter !== 'all' && d.docType !== filter) return false;
+        if (query && !String(d.fileName || d.name || '').toLowerCase().includes(query)) return false;
+        return true;
+      });
+      items = items.slice().sort((a, b) => {
+        if (sortMode === 'name_asc') return String(a.fileName || '').localeCompare(String(b.fileName || ''));
+        if (sortMode === 'size_desc') return (Number(b.documentSize) || 0) - (Number(a.documentSize) || 0);
+        return (Number(b.sortTime) || 0) - (Number(a.sortTime) || 0);
+      });
+
+      if (!items.length) {
+        body.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--muted); padding:32px;">${docsState.loaded ? '当前分类暂无云端文档' : '点击右上角「同步文档」加载云端文档'}</td></tr>`;
+        return;
+      }
+
+      body.innerHTML = items.map((d) => {
+        const typeCls = ['pdf', 'word', 'excel', 'ppt', 'txt'].includes(d.docType) ? d.docType : 'other';
+        const badgeTxt = d.displayExt ? d.displayExt.slice(0, 4) : 'DOC';
+        const guidEsc = escapeHtml(d.guid);
+        const nameEsc = escapeHtml(d.fileName || d.name);
+        return `
+          <tr class="doc-row" onclick="openCloudDoc('${guidEsc}')">
+            <td>
+              <div class="doc-name-cell">
+                <span class="doc-type-badge ${typeCls}">${escapeHtml(badgeTxt)}</span>
+                <span class="doc-title-text" title="${nameEsc}">${nameEsc}</span>
+              </div>
+            </td>
+            <td style="color:var(--md-on-surface-variant);">${escapeHtml(formatBytes(d.documentSize))}</td>
+            <td style="color:var(--md-on-surface-variant);">${escapeHtml(formatDocTime(d.sortTime))}</td>
+            <td class="doc-ops-cell" onclick="event.stopPropagation()">
+              <button type="button" class="sm text" onclick="downloadCloudDoc('${guidEsc}')">下载</button>
+              <button type="button" class="sm text" onclick="renameCloudDoc('${guidEsc}')">重命名</button>
+              <button type="button" class="sm text" style="color:var(--md-error);" onclick="deleteCloudDoc('${guidEsc}')">删除</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function syncDocs(showFeedback = false) {
+      if (!state.account || !state.account.loggedIn) {
+        renderDocsList();
+        return;
+      }
+      const btn = document.getElementById('btnDocsSync');
+      if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
+      state.docs.loading = true;
+      renderDocsList();
+      try {
+        const res = await api('/api/docs/sync', 'POST', {});
+        state.docs.documents = Array.isArray(res.documents) ? res.documents : [];
+        state.docs.counts = res.counts || { all: 0, pdf: 0, word: 0, excel: 0, ppt: 0, txt: 0 };
+        state.docs.lastSyncAt = res.lastSyncAt || new Date().toISOString();
+        state.docs.loaded = true;
+        const hint = document.getElementById('docsSummaryHint');
+        if (hint) hint.textContent = `原子笔记云端同步文档 · 共 ${state.docs.counts.all || 0} 份 · 上次同步 ${new Date(state.docs.lastSyncAt).toLocaleTimeString()}`;
+        if (showFeedback) showToast(`已同步 ${state.docs.counts.all || 0} 份云端文档`, '', null, 'success');
+      } catch (err) {
+        showErrorToast('同步云端文档失败', err);
+      } finally {
+        state.docs.loading = false;
+        if (btn) { btn.disabled = false; btn.textContent = '同步文档'; }
+        renderDocsList();
+      }
+    }
+
+    function triggerDocUpload() {
+      if (!state.account || !state.account.loggedIn) {
+        showToast('请先登录 vivo 账号', '', null, 'warn');
+        return;
+      }
+      const inp = document.getElementById('docUploadInput');
+      if (inp) { inp.value = ''; inp.click(); }
+    }
+
+    async function handleDocUploadSelected(input) {
+      const files = Array.from((input && input.files) || []);
+      if (!files.length) return;
+      const btn = document.getElementById('btnDocsUpload');
+      if (btn) { btn.disabled = true; btn.textContent = '上传中...'; }
+      let okCount = 0;
+      try {
+        for (const f of files) {
+          const resp = await fetch('/api/docs/upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-File-Name': encodeURIComponent(f.name),
+              'X-Last-Modified': String(f.lastModified || Date.now()),
+            },
+            body: f,
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || data.ok === false) {
+            throw new Error(data.error || `上传 ${f.name} 失败`);
+          }
+          if (Array.isArray(data.documents)) state.docs.documents = data.documents;
+          if (data.counts) state.docs.counts = data.counts;
+          okCount += 1;
+        }
+        state.docs.loaded = true;
+        showToast(`已上传 ${okCount} 份文档到云端`, '', null, 'success');
+      } catch (err) {
+        showErrorToast('上传云端文档失败', err);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '+ 上传文档'; }
+        if (input) input.value = '';
+        renderDocsList();
+      }
+    }
+
+    function downloadCloudDoc(guid) {
+      if (!guid) return;
+      const url = `/api/docs/download?guid=${encodeURIComponent(guid)}&disposition=attachment`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    function closeDocPreviewModal() {
+      closeModalEl('docPreviewModal', {
+        onClosed: () => {
+          const body = document.getElementById('docPreviewBody');
+          if (body) body.innerHTML = '';
+        },
+      });
+    }
+
+    async function openCloudDoc(guid) {
+      const doc = (state.docs.documents || []).find((d) => d.guid === guid);
+      if (!doc) return;
+      if (doc.docType === 'pdf') {
+        const modal = document.getElementById('docPreviewModal');
+        const title = document.getElementById('docPreviewTitle');
+        const body = document.getElementById('docPreviewBody');
+        const dlBtn = document.getElementById('docPreviewDownloadBtn');
+        if (title) title.textContent = doc.fileName || doc.name;
+        if (dlBtn) dlBtn.onclick = () => downloadCloudDoc(guid);
+        if (body) body.innerHTML = `<iframe src="/api/docs/download?guid=${encodeURIComponent(guid)}&disposition=inline" style="width:100%;height:100%;border:none;border-radius:12px;"></iframe>`;
+        openModalEl(modal);
+        return;
+      }
+      if (doc.docType === 'txt') {
+        try {
+          const resp = await fetch(`/api/docs/download?guid=${encodeURIComponent(guid)}&disposition=inline`);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const text = await resp.text();
+          const modal = document.getElementById('docPreviewModal');
+          const title = document.getElementById('docPreviewTitle');
+          const body = document.getElementById('docPreviewBody');
+          const dlBtn = document.getElementById('docPreviewDownloadBtn');
+          if (title) title.textContent = doc.fileName || doc.name;
+          if (dlBtn) dlBtn.onclick = () => downloadCloudDoc(guid);
+          if (body) body.innerHTML = `<pre style="margin:0;padding:18px;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.65;color:var(--md-on-surface);">${escapeHtml(text)}</pre>`;
+          openModalEl(modal);
+        } catch (err) {
+          showErrorToast('预览文档失败', err);
+        }
+        return;
+      }
+      try {
+        const res = await api('/api/docs/open-url', 'POST', { guid });
+        if (res && res.editUrl) {
+          openExternalUrl(res.editUrl);
+          return;
+        }
+      } catch (_) {}
+      downloadCloudDoc(guid);
+    }
+
+    async function renameCloudDoc(guid) {
+      const doc = (state.docs.documents || []).find((d) => d.guid === guid);
+      if (!doc) return;
+      const next = prompt('请输入新的文档名称', doc.fileName || doc.name);
+      if (next === null || !next.trim()) return;
+      try {
+        const res = await api('/api/docs/rename', 'POST', { guid, name: next.trim() });
+        if (Array.isArray(res.documents)) state.docs.documents = res.documents;
+        if (res.counts) state.docs.counts = res.counts;
+        renderDocsList();
+        showToast('文档已重命名', '', null, 'success');
+      } catch (err) {
+        showErrorToast('重命名失败', err);
+      }
+    }
+
+    async function deleteCloudDoc(guid) {
+      const doc = (state.docs.documents || []).find((d) => d.guid === guid);
+      if (!doc) return;
+      if (!confirm(`确认从云端删除文档「${doc.fileName || doc.name}」吗？`)) return;
+      try {
+        const res = await api('/api/docs/delete', 'POST', { guid });
+        if (Array.isArray(res.documents)) state.docs.documents = res.documents;
+        if (res.counts) state.docs.counts = res.counts;
+        renderDocsList();
+        showToast('文档已删除', '', null, 'success');
+      } catch (err) {
+        showErrorToast('删除失败', err);
+      }
+    }
+
+    /* ===== 软件导航入口 (笔记 / 文档 / 相册 / 日历 / 录音) ===== */
     function openAppPage(page) {
       const loadPage = () => {
         if (page === 'notes' && !state.notes.loaded) syncNotes(false).catch(() => {});
+        if (page === 'docs') {
+          renderDocsList();
+          if (state.account && state.account.loggedIn && !state.docs.loaded) syncDocs(false).catch(() => {});
+        }
         if (page === 'album') {
           syncAlbumSlotSelect();
           const targetSlot = getAlbumTargetSlot();
@@ -11966,8 +14612,7 @@
     }
 
     function closeNoteMdExportModal() {
-      const modal = document.getElementById('noteMdExportModal');
-      if (modal) modal.classList.remove('open');
+      closeModalEl('noteMdExportModal');
     }
 
     async function copyNoteExportMarkdown() {
@@ -12183,8 +14828,7 @@
           }
           if (zipBtn) zipBtn.style.display = res.hasAttachments ? '' : 'none';
           switchNoteMdExportTab('render');
-          const modal = document.getElementById('noteMdExportModal');
-          if (modal) modal.classList.add('open');
+          openModalEl('noteMdExportModal');
         } catch (err) {
           showToast(`生成 Markdown 预览失败: ${err.message}`);
         }
@@ -12602,14 +15246,13 @@
         }
         if (typeof proceedFn === 'function') proceedFn();
       };
-      if (modal) modal.classList.add('open');
+      if (modal) openModalEl(modal);
       else if (confirm('当前笔记有未保存的改动，是否先保存并同步？')) _noteUnsavedResolver('save');
       else _noteUnsavedResolver('discard');
     }
 
     function resolveNoteUnsavedModal(choice) {
-      const modal = document.getElementById('noteUnsavedModal');
-      if (modal) modal.classList.remove('open');
+      closeModalEl('noteUnsavedModal');
       const fn = _noteUnsavedResolver;
       _noteUnsavedResolver = null;
       if (typeof fn === 'function') fn(choice);
@@ -14092,10 +16735,10 @@
       document.getElementById('calInputLoc').value = ev ? (ev.location || '') : '';
       document.getElementById('calInputDesc').value = ev ? (ev.description || '') : '';
       document.getElementById('calInputAllDay').checked = Boolean(ev && ev.allDay);
-      document.getElementById('calEventModal').classList.add('open');
+      openModalEl('calEventModal');
     }
 
-    function closeCalEventModal() { document.getElementById('calEventModal').classList.remove('open'); }
+    function closeCalEventModal() { closeModalEl('calEventModal'); }
 
     async function submitCalEvent() {
       const title = document.getElementById('calInputTitle').value.trim();
@@ -15979,6 +18622,596 @@
       }, true);
     }
 
+    /* ===== Global Search (Titlebar Center + Ctrl+K) ===== */
+    const GLOBAL_SEARCH_TABS = [
+      { key: 'all', label: '全部' },
+      { key: 'actions', label: '功能' },
+      { key: 'notes', label: '笔记' },
+      { key: 'docs', label: '文档' },
+      { key: 'files', label: '设备文件' },
+      { key: 'calendar', label: '日历' },
+      { key: 'recorder', label: '录音' },
+      { key: 'album', label: '相册' },
+    ];
+
+    const GLOBAL_SEARCH_ACTIONS = [
+      { key: 'home', title: '首页', sub: '设备概览与互联状态', icon: 'i-home', kw: 'home shouye 首页 概览', run: () => navTo('home') },
+      { key: 'connect', title: '连接中心', sub: '近场唤醒 / USB / 局域网 / 云端跨网连接', icon: 'i-link', kw: 'connect lianjie adb usb wifi 连接中心 跨网', run: () => navTo('connect') },
+      { key: 'notes', title: '原子笔记', sub: '同步查看与编辑云端笔记', icon: 'i-note', kw: 'notes biji 笔记 原子笔记', run: () => openAppPage('notes') },
+      { key: 'docs', title: '云端文档', sub: 'PDF / Word / Excel / PPT / TXT', icon: 'i-doc', kw: 'docs wendang 文档 pdf word excel ppt txt', run: () => openAppPage('docs') },
+      { key: 'album', title: '设备相册', sub: '分类浏览缩略图与拖拽导出', icon: 'i-photo', kw: 'album xiangce 相册 照片 视频 图片', run: () => openAppPage('album') },
+      { key: 'calendar', title: '日历', sub: '云端日程双向同步', icon: 'i-cal', kw: 'calendar rili 日历 日程 会议 提醒', run: () => openAppPage('calendar') },
+      { key: 'recorder', title: '录音机', sub: '设备与云端录音播放及转写', icon: 'i-mic', kw: 'recorder luyin 录音 转写 纪要', run: () => openAppPage('recorder') },
+      { key: 'relay', title: '任务接力', sub: '电话 / 验证码 / 通知 / 图片接力', icon: 'i-relay', kw: 'relay renwu 任务接力 验证码 通知 来电', run: () => openAppPage('relay') },
+      { key: 'camera', title: '共享摄像头', sub: '将手机摄像头共享给电脑', icon: 'i-camera', kw: 'camera shexiangtou 共享摄像头 相机', run: () => openAppPage('camera') },
+      { key: 'earbuds', title: '耳机专区', sub: 'vivo / 华为 / OPPO 蓝牙耳机控制', icon: 'i-earbuds', kw: 'earbuds erji tws 耳机 降噪 至臻大师', run: () => openAppPage('earbuds') },
+      { key: 'clouddisk', title: 'vivo 云盘', sub: '云端文件管理与下载', icon: 'i-cloud', kw: 'clouddisk yunpan 云盘 网盘', run: () => openCloudServicePage('clouddisk') },
+      { key: 'findphone', title: '查找设备', sub: '远程定位、响铃与锁定', icon: 'i-finddevice', kw: 'findphone chazhao 查找设备 定位 响铃', run: () => openCloudServicePage('findphone') },
+      { key: 'remotepc', title: '远控 PC', sub: '打开已安装的 vivo 远控 PC', icon: 'i-remote', kw: 'remotepc yuankong 远控 pc 远程桌面', check: () => Boolean(state.remotePc && state.remotePc.installed), run: () => launchVivoRemotePc() },
+      { key: 'settings', title: '设置', sub: '壁纸、主题色、托盘、更新与侧边栏', icon: 'i-settings', kw: 'settings shezhi 设置 壁纸 主题 暗色 亮色 更新 侧边栏', run: () => openSettings() },
+      { key: 'logs', title: '运行日志', sub: '协议日志与连通性调试', icon: 'i-log', kw: 'logs rizhi 日志 调试 报错', run: () => navTo('logs') },
+    ];
+
+    const globalSearchState = {
+      open: false,
+      query: '',
+      tab: 'all',
+      activeIndex: 0,
+      seq: 0,
+      debounceTimer: null,
+      loadingDevices: false,
+      syncing: false,
+      flatItems: [],
+      results: { actions: [], notes: [], docs: [], files: [], calendar: [], recorder: [], album: [] },
+      meta: { cachedCounts: { notes: 0, docs: 0, calendar: 0, recorder: 0 }, connectedSlots: [], deviceWarnings: [] },
+    };
+
+    function _gsTokens(q) {
+      return String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+    }
+
+    function _gsHighlight(text, q) {
+      const raw = String(text || '');
+      const tokens = _gsTokens(q);
+      if (!tokens.length || !raw) return escapeHtml(raw);
+      const escapedTokens = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length);
+      const re = new RegExp(`(${escapedTokens.join('|')})`, 'gi');
+      let out = '';
+      let last = 0;
+      let m;
+      while ((m = re.exec(raw)) !== null) {
+        if (m.index > last) out += escapeHtml(raw.slice(last, m.index));
+        out += `<mark>${escapeHtml(m[0])}</mark>`;
+        last = m.index + m[0].length;
+        if (m[0].length === 0) re.lastIndex += 1;
+      }
+      if (last < raw.length) out += escapeHtml(raw.slice(last));
+      return out;
+    }
+
+    function _gsMatchAll(haystack, tokens) {
+      if (!tokens.length) return true;
+      const lower = String(haystack || '').toLowerCase();
+      return tokens.every((t) => lower.includes(t));
+    }
+
+    function _gsFormatDateShort(ts) {
+      const n = Number(ts || 0);
+      if (!n) return '';
+      const d = new Date(n < 1e12 ? n * 1000 : n);
+      if (Number.isNaN(d.getTime())) return '';
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${d.getFullYear()}-${mm}-${dd}`;
+    }
+
+    function _gsComputeLocalInstant(q) {
+      const tokens = _gsTokens(q);
+      const availActions = GLOBAL_SEARCH_ACTIONS.filter((a) => !a.check || a.check());
+      const actions = tokens.length
+        ? availActions.filter((a) => _gsMatchAll(`${a.title} ${a.sub} ${a.kw}`, tokens)).slice(0, 8)
+        : availActions.slice(0, 6);
+
+      if (!tokens.length) {
+        return { actions, notes: [], docs: [], calendar: [], recorder: [], album: [] };
+      }
+
+      const notes = (state.notes && Array.isArray(state.notes.items) ? state.notes.items : [])
+        .filter((n) => n && _gsMatchAll(`${n.titleText || n.title || ''} ${n.previewText || ''}`, tokens))
+        .slice(0, 12)
+        .map((n) => ({
+          guid: String(n.guid || ''),
+          title: String(n.titleText || n.title || '无标题笔记'),
+          snippet: String(n.previewText || ''),
+          updateTime: Number(n.updateTime || n.contentUpdateTime || n.createTime || 0),
+        }));
+
+      const docs = (state.docs && Array.isArray(state.docs.documents) ? state.docs.documents : [])
+        .filter((d) => d && _gsMatchAll(`${d.fileName || d.name || ''} ${d.docType || ''} ${d.displayExt || ''}`, tokens))
+        .slice(0, 12)
+        .map((d) => ({
+          guid: String(d.guid || ''),
+          fileName: String(d.fileName || d.name || '未命名文档'),
+          docType: String(d.docType || 'other'),
+          displayExt: String(d.displayExt || ''),
+          documentSize: Number(d.documentSize || 0),
+          sortTime: Number(d.sortTime || 0),
+        }));
+
+      const calendar = (state.calendar && Array.isArray(state.calendar.events) ? state.calendar.events : [])
+        .filter((ev) => ev && _gsMatchAll(`${ev.title || ''} ${ev.location || ''} ${ev.description || ''}`, tokens))
+        .slice(0, 12)
+        .map((ev) => ({
+          guid: String(ev.guid || ''),
+          title: String(ev.title || '(无标题日程)'),
+          location: String(ev.location || ''),
+          snippet: String(ev.description || ev.location || ''),
+          startTime: Number(ev.startTime || ev.dtstart || 0),
+        }));
+
+      const recorder = (state.recorder && Array.isArray(state.recorder.items) ? state.recorder.items : [])
+        .filter((r) => r && _gsMatchAll(`${r.title || ''} ${r.fileName || ''} ${r.deviceName || ''}`, tokens))
+        .slice(0, 12)
+        .map((r) => ({
+          id: String(r.id || r.localId || r.filePath || r.fileName || ''),
+          title: String(r.title || r.fileName || '录音'),
+          fileName: String(r.fileName || ''),
+          filePath: String(r.filePath || ''),
+          slot: String(r.slot || ''),
+          source: String(r.source || 'device'),
+          fileSize: Number(r.fileSize || r.size || 0),
+          modifiedAt: Number(r.modifiedAt || 0),
+        }));
+
+      const album = (state.album && Array.isArray(state.album.items) ? state.album.items : [])
+        .filter((it) => it && _gsMatchAll(`${it.name || it.fileName || ''} ${it.folderName || it.bucket || ''} ${it.path || ''}`, tokens))
+        .slice(0, 10)
+        .map((it) => ({
+          name: String(it.name || it.fileName || ''),
+          path: String(it.path || it.filePath || ''),
+          folderName: String(it.folderName || it.bucket || ''),
+          folderKey: String(it.folderKey || 'all'),
+          slot: String(it.slot || (state.album && state.album.loadedSlot) || (state.connections && state.connections.activeSlot) || 'phone'),
+          size: Number(it.size || it.fileSize || 0),
+          mtime: Number(it.mtime || it.modifyTime || 0),
+        }));
+
+      return { actions, notes, docs, calendar, recorder, album };
+    }
+
+    function openGlobalSearch() {
+      const panel = document.getElementById('globalSearchPanel');
+      const backdrop = document.getElementById('globalSearchBackdrop');
+      const input = document.getElementById('globalSearchInput');
+      if (!panel || !backdrop) return;
+      globalSearchState.open = true;
+      panel.classList.add('open');
+      backdrop.classList.add('open');
+      const q = input ? String(input.value || '') : globalSearchState.query;
+      runGlobalSearch(q);
+    }
+
+    function closeGlobalSearch() {
+      const panel = document.getElementById('globalSearchPanel');
+      const backdrop = document.getElementById('globalSearchBackdrop');
+      globalSearchState.open = false;
+      if (panel) panel.classList.remove('open');
+      if (backdrop) backdrop.classList.remove('open');
+      if (globalSearchState.debounceTimer) {
+        clearTimeout(globalSearchState.debounceTimer);
+        globalSearchState.debounceTimer = null;
+      }
+    }
+
+    function clearGlobalSearch() {
+      const input = document.getElementById('globalSearchInput');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      globalSearchState.tab = 'all';
+      runGlobalSearch('');
+    }
+
+    function setGlobalSearchTab(tabKey) {
+      globalSearchState.tab = tabKey || 'all';
+      globalSearchState.activeIndex = 0;
+      renderGlobalSearchPanel();
+    }
+
+    function runGlobalSearch(rawQuery) {
+      const q = String(rawQuery || '');
+      globalSearchState.query = q;
+      const clearBtn = document.getElementById('globalSearchClearBtn');
+      const kbd = document.getElementById('globalSearchKbd');
+      const trimmed = q.trim();
+      if (clearBtn) clearBtn.style.display = trimmed ? 'inline-flex' : 'none';
+      if (kbd) kbd.style.display = trimmed ? 'none' : '';
+
+      const instant = _gsComputeLocalInstant(trimmed);
+      globalSearchState.results = {
+        actions: instant.actions,
+        notes: instant.notes,
+        docs: instant.docs,
+        files: trimmed ? (globalSearchState.results.files || []) : [],
+        calendar: instant.calendar,
+        recorder: instant.recorder,
+        album: instant.album,
+      };
+      globalSearchState.activeIndex = 0;
+      renderGlobalSearchPanel();
+
+      if (globalSearchState.debounceTimer) {
+        clearTimeout(globalSearchState.debounceTimer);
+        globalSearchState.debounceTimer = null;
+      }
+      if (!trimmed) {
+        globalSearchState.loadingDevices = false;
+        globalSearchState.results.files = [];
+        renderGlobalSearchPanel();
+        return;
+      }
+
+      const seq = ++globalSearchState.seq;
+      const hasConn = state.connections && (
+        (state.connections.phone && state.connections.phone.status === 'connected') ||
+        (state.connections.pad && state.connections.pad.status === 'connected')
+      );
+      globalSearchState.loadingDevices = Boolean(hasConn);
+      renderGlobalSearchPanel();
+
+      globalSearchState.debounceTimer = setTimeout(async () => {
+        globalSearchState.debounceTimer = null;
+        try {
+          const res = await api(`/api/search/global?q=${encodeURIComponent(trimmed)}&limit=12`);
+          if (seq !== globalSearchState.seq || !res || !res.ok) return;
+          const r = res.results || {};
+          globalSearchState.results = {
+            actions: instant.actions,
+            notes: Array.isArray(r.notes) && r.notes.length ? r.notes : instant.notes,
+            docs: Array.isArray(r.docs) && r.docs.length ? r.docs : instant.docs,
+            files: Array.isArray(r.files) ? r.files : [],
+            calendar: Array.isArray(r.calendar) && r.calendar.length ? r.calendar : instant.calendar,
+            recorder: Array.isArray(r.recorder) && r.recorder.length ? r.recorder : instant.recorder,
+            album: instant.album,
+          };
+          if (res.meta) globalSearchState.meta = res.meta;
+        } catch (_) {
+          // keep local instant results on transient failure
+        } finally {
+          if (seq === globalSearchState.seq) {
+            globalSearchState.loadingDevices = false;
+            renderGlobalSearchPanel();
+          }
+        }
+      }, 200);
+    }
+
+    function _gsBuildCounts() {
+      const r = globalSearchState.results || {};
+      const counts = {
+        actions: (r.actions || []).length,
+        notes: (r.notes || []).length,
+        docs: (r.docs || []).length,
+        files: (r.files || []).length,
+        calendar: (r.calendar || []).length,
+        recorder: (r.recorder || []).length,
+        album: (r.album || []).length,
+      };
+      counts.all = counts.actions + counts.notes + counts.docs + counts.files + counts.calendar + counts.recorder + counts.album;
+      return counts;
+    }
+
+    function renderGlobalSearchPanel() {
+      const tabsEl = document.getElementById('globalSearchTabs');
+      const resEl = document.getElementById('globalSearchResults');
+      const statusEl = document.getElementById('globalSearchStatus');
+      const syncBtn = document.getElementById('globalSearchSyncBtn');
+      if (!tabsEl || !resEl) return;
+
+      const q = globalSearchState.query.trim();
+      const counts = _gsBuildCounts();
+      const activeTab = globalSearchState.tab || 'all';
+      tabsEl.innerHTML = GLOBAL_SEARCH_TABS.map((t) => `
+        <button type="button" class="gs-tab ${activeTab === t.key ? 'active' : ''}" onclick="setGlobalSearchTab('${t.key}')">
+          <span>${t.label}</span>
+          ${q || t.key === 'actions' ? `<span class="gs-tab-cnt">${counts[t.key] || 0}</span>` : ''}
+        </button>
+      `).join('');
+
+      const flat = [];
+      const pushGroup = (key, title, list, renderRow) => {
+        if (activeTab !== 'all' && activeTab !== key) return '';
+        if (!list.length) return '';
+        const rows = list.map((item) => {
+          const idx = flat.length;
+          flat.push({ kind: key, item });
+          const isAct = idx === globalSearchState.activeIndex;
+          return renderRow(item, idx, isAct);
+        }).join('');
+        return `<div class="gs-group-title"><span>${title}</span><span>${list.length}</span></div>${rows}`;
+      };
+
+      const r = globalSearchState.results || {};
+      let html = '';
+      html += pushGroup('actions', '快捷功能', r.actions || [], (item, idx, isAct) => `
+        <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+          <span class="gs-item-ic"><svg class="ic"><use href="#${item.icon}"/></svg></span>
+          <div class="gs-item-body">
+            <div class="gs-item-title">${_gsHighlight(item.title, q)}</div>
+            <div class="gs-item-sub">${_gsHighlight(item.sub, q)}</div>
+          </div>
+          <span class="gs-item-meta">跳转</span>
+        </div>
+      `);
+      html += pushGroup('notes', '原子笔记', r.notes || [], (item, idx, isAct) => `
+        <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+          <span class="gs-item-ic"><svg class="ic"><use href="#i-note"/></svg></span>
+          <div class="gs-item-body">
+            <div class="gs-item-title">${_gsHighlight(item.title, q)}</div>
+            <div class="gs-item-sub">${_gsHighlight(item.snippet || '原子笔记条目', q)}</div>
+          </div>
+          <span class="gs-item-meta">${escapeHtml(_gsFormatDateShort(item.updateTime))}</span>
+        </div>
+      `);
+      html += pushGroup('docs', '云端文档', r.docs || [], (item, idx, isAct) => {
+        const typeCls = ['pdf', 'word', 'excel', 'ppt', 'txt'].includes(item.docType) ? item.docType : 'other';
+        const badgeTxt = item.displayExt ? item.displayExt.slice(0, 4) : String(item.docType || 'DOC').toUpperCase().slice(0, 4);
+        return `
+        <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+          <span class="doc-type-badge ${typeCls}">${escapeHtml(badgeTxt)}</span>
+          <div class="gs-item-body">
+            <div class="gs-item-title">${_gsHighlight(item.fileName, q)}</div>
+            <div class="gs-item-sub">${escapeHtml(formatBytes(item.documentSize || 0))}${item.sortTime ? ` · ${escapeHtml(_gsFormatDateShort(item.sortTime))}` : ''}</div>
+          </div>
+          <span class="gs-item-meta">打开</span>
+        </div>
+        `;
+      });
+      html += pushGroup('files', '设备文件', r.files || [], (item, idx, isAct) => {
+        const dlUrl = !item.isDir && item.path ? `/api/fm/download?slot=${encodeURIComponent(item.slot)}&path=${encodeURIComponent(item.path)}` : '';
+        const subPathHtml = item.path ? ` · ${_gsHighlight(item.path, q)}` : '';
+        return `
+        <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+          <span class="gs-item-ic"><svg class="ic"><use href="#${item.slot === 'pad' ? 'i-tablet' : 'i-phone'}"/></svg></span>
+          <div class="gs-item-body">
+            <div class="gs-item-title">${_gsHighlight(item.name, q)}</div>
+            <div class="gs-item-sub">${escapeHtml(item.deviceName || slotName(item.slot))}${subPathHtml}</div>
+          </div>
+          <span class="gs-item-meta">
+            ${item.isDir
+              ? `<span>文件夹</span><button type="button" class="gs-quick-btn" onclick="event.stopPropagation();activateGlobalSearchItem(${idx})">进入</button>`
+              : `<span>${escapeHtml(formatBytes(item.size || 0))}</span><button type="button" class="gs-quick-btn" onclick="event.stopPropagation();activateGlobalSearchItem(${idx})">跳转到</button>${dlUrl ? `<a class="gs-quick-btn" href="${dlUrl}" download onclick="event.stopPropagation()">下载</a>` : ''}`}
+          </span>
+        </div>
+        `;
+      });
+      html += pushGroup('calendar', '日历日程', r.calendar || [], (item, idx, isAct) => `
+        <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+          <span class="gs-item-ic"><svg class="ic"><use href="#i-cal"/></svg></span>
+          <div class="gs-item-body">
+            <div class="gs-item-title">${_gsHighlight(item.title, q)}</div>
+            <div class="gs-item-sub">${_gsHighlight(item.snippet || item.location || '日历日程', q)}</div>
+          </div>
+          <span class="gs-item-meta">${escapeHtml(_gsFormatDateShort(item.startTime))}</span>
+        </div>
+      `);
+      html += pushGroup('recorder', '录音机', r.recorder || [], (item, idx, isAct) => `
+        <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+          <span class="gs-item-ic"><svg class="ic"><use href="#i-mic"/></svg></span>
+          <div class="gs-item-body">
+            <div class="gs-item-title">${_gsHighlight(item.title, q)}</div>
+            <div class="gs-item-sub">${escapeHtml(item.source === 'cloud' ? '云端录音' : slotName(item.slot || 'phone'))} · ${_gsHighlight(item.fileName || '', q)}</div>
+          </div>
+          <span class="gs-item-meta">${escapeHtml(formatBytes(item.fileSize || 0))}</span>
+        </div>
+      `);
+      html += pushGroup('album', '设备相册', r.album || [], (item, idx, isAct) => `
+        <div class="gs-item ${isAct ? 'active' : ''}" data-gs-idx="${idx}" onclick="activateGlobalSearchItem(${idx})">
+          <span class="gs-item-ic"><svg class="ic"><use href="#i-photo"/></svg></span>
+          <div class="gs-item-body">
+            <div class="gs-item-title">${_gsHighlight(item.name, q)}</div>
+            <div class="gs-item-sub">${escapeHtml(item.folderName || '相册')} · ${escapeHtml(slotName(item.slot || 'phone'))}</div>
+          </div>
+          <span class="gs-item-meta">${escapeHtml(formatBytes(item.size || 0))}</span>
+        </div>
+      `);
+
+      globalSearchState.flatItems = flat;
+      if (globalSearchState.activeIndex >= flat.length) globalSearchState.activeIndex = Math.max(0, flat.length - 1);
+
+      if (!html) {
+        if (q) {
+          html = `<div class="gs-empty">${globalSearchState.loadingDevices ? '正在搜索已连接设备文件...' : `未找到与「${escapeHtml(q)}」匹配的结果`}<br/><span style="font-size:11.5px; opacity:.78;">提示：云端笔记/文档/日程需先同步一次；设备文件需保持手机或平板在线。</span></div>`;
+        } else {
+          html = `<div class="gs-empty">输入关键词即可跨模块搜索笔记、文档、日程、录音、相册与已连接设备文件。</div>`;
+        }
+      }
+      resEl.innerHTML = html;
+
+      if (statusEl) {
+        if (globalSearchState.loadingDevices) {
+          statusEl.textContent = '正在搜索已连接设备文件...';
+        } else if (globalSearchState.syncing) {
+          statusEl.textContent = '正在同步云端索引...';
+        } else if (q) {
+          const warnCount = (globalSearchState.meta && Array.isArray(globalSearchState.meta.deviceWarnings)) ? globalSearchState.meta.deviceWarnings.length : 0;
+          statusEl.textContent = warnCount ? `共 ${counts.all} 项（${warnCount} 台设备搜索超时或失败）` : `共找到 ${counts.all} 项`;
+        } else {
+          statusEl.textContent = '本地缓存 + 已连接设备';
+        }
+      }
+
+      if (syncBtn) {
+        const loggedIn = Boolean(state.account && state.account.loggedIn);
+        const cc = (globalSearchState.meta && globalSearchState.meta.cachedCounts) || {};
+        const localEmpty = (
+          !(state.notes && state.notes.items && state.notes.items.length) &&
+          !(state.docs && state.docs.documents && state.docs.documents.length) &&
+          !(state.calendar && state.calendar.events && state.calendar.events.length) &&
+          !cc.notes && !cc.docs && !cc.calendar
+        );
+        syncBtn.style.display = loggedIn && localEmpty ? '' : 'none';
+        syncBtn.disabled = globalSearchState.syncing;
+      }
+    }
+
+    async function syncGlobalSearchCloudIndex() {
+      if (globalSearchState.syncing || !state.account || !state.account.loggedIn) return;
+      globalSearchState.syncing = true;
+      renderGlobalSearchPanel();
+      try {
+        await Promise.allSettled([
+          typeof syncNotes === 'function' ? syncNotes(true) : Promise.resolve(),
+          typeof syncDocs === 'function' ? syncDocs(false) : Promise.resolve(),
+          typeof syncCalendar === 'function' ? syncCalendar(true) : Promise.resolve(),
+        ]);
+        showToast('云端搜索索引已同步', '', null, 'success');
+      } finally {
+        globalSearchState.syncing = false;
+        runGlobalSearch(globalSearchState.query);
+      }
+    }
+
+    async function activateGlobalSearchItem(idx) {
+      const entry = globalSearchState.flatItems[idx];
+      if (!entry) return;
+      const { kind, item } = entry;
+      closeGlobalSearch();
+      const input = document.getElementById('globalSearchInput');
+      if (input) input.blur();
+
+      if (kind === 'actions') {
+        if (item && typeof item.run === 'function') item.run();
+        return;
+      }
+      if (kind === 'notes') {
+        if (navTo('notes') === false) return;
+        if (typeof openNoteDetail === 'function') await openNoteDetail(item.guid);
+        return;
+      }
+      if (kind === 'docs') {
+        if (state.docs && Array.isArray(state.docs.documents) && !state.docs.documents.some((d) => d.guid === item.guid)) {
+          state.docs.documents.push(item);
+        }
+        openAppPage('docs');
+        if (typeof openCloudDoc === 'function') await openCloudDoc(item.guid);
+        return;
+      }
+      if (kind === 'files') {
+        const slot = item.slot || 'phone';
+        const targetDir = item.isDir ? (item.path || '/') : (item.dirPath || '/');
+        const go = async () => {
+          await switchActiveSlot(slot, { skipFmLoad: true });
+          syncNav();
+          state.fm.type = 'REQUEST_POSTS_FILELIST';
+          state.fm.path = targetDir;
+          state.fm.lastSignature = '';
+          const searchInput = document.getElementById('fmSearchInput');
+          if (searchInput) searchInput.value = '';
+          const pathInput = document.getElementById('fmPathInput');
+          if (pathInput) pathInput.value = targetDir;
+          if (typeof fmOpenDir === 'function') {
+            fmOpenDir(targetDir);
+          } else {
+            await loadFmFiles({ silent: false });
+          }
+          if (!item.isDir && item.name) {
+            showToast(`已定位到目录 ${targetDir}：${item.name}`, '', null, 'info', 4000);
+          }
+        };
+        if (navTo('files', { onProceed: go }) === false) return;
+        await go();
+        return;
+      }
+      if (kind === 'calendar') {
+        openAppPage('calendar');
+        const ymd = _gsFormatDateShort(item.startTime);
+        if (ymd && typeof selectCalDay === 'function') selectCalDay(ymd);
+        if (state.calendar && Array.isArray(state.calendar.events) && state.calendar.events.some((e) => String(e.guid) === String(item.guid))) {
+          if (typeof openCalEventModal === 'function') openCalEventModal(item.guid);
+        }
+        return;
+      }
+      if (kind === 'recorder') {
+        openAppPage('recorder');
+        const list = (state.recorder && Array.isArray(state.recorder.filtered) && state.recorder.filtered.length)
+          ? state.recorder.filtered
+          : ((state.recorder && Array.isArray(state.recorder.items)) ? state.recorder.items : []);
+        const recIdx = list.findIndex((x) => (item.filePath && x.filePath === item.filePath) || (item.fileName && x.fileName === item.fileName) || (item.title && x.title === item.title));
+        if (recIdx >= 0 && typeof playRecording === 'function') {
+          playRecording(recIdx);
+        } else {
+          showToast(`已打开录音机，请同步后查看「${item.title}」`);
+        }
+        return;
+      }
+      if (kind === 'album') {
+        openAppPage('album');
+        if (typeof openAlbumFolder === 'function') openAlbumFolder(item.folderKey || 'all');
+        const filtered = (state.album && Array.isArray(state.album.filtered)) ? state.album.filtered : [];
+        const fIdx = filtered.findIndex((x) => (item.path && (x.path === item.path || x.filePath === item.path)) || x.name === item.name);
+        if (fIdx >= 0 && typeof openAlbumLightbox === 'function') {
+          openAlbumLightbox(fIdx);
+        }
+      }
+    }
+
+    function initGlobalSearch() {
+      const input = document.getElementById('globalSearchInput');
+      if (!input || input._gsBound) return;
+      input._gsBound = true;
+      input.addEventListener('focus', () => {
+        openGlobalSearch();
+      });
+      input.addEventListener('input', () => {
+        if (!globalSearchState.open) openGlobalSearch();
+        runGlobalSearch(input.value);
+      });
+      input.addEventListener('keydown', (ev) => {
+        if (!globalSearchState.open && (ev.key === 'ArrowDown' || ev.key === 'Enter')) {
+          openGlobalSearch();
+        }
+        if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          const n = globalSearchState.flatItems.length;
+          if (n > 0) {
+            globalSearchState.activeIndex = (globalSearchState.activeIndex + 1) % n;
+            renderGlobalSearchPanel();
+            const act = document.querySelector(`#globalSearchResults .gs-item[data-gs-idx="${globalSearchState.activeIndex}"]`);
+            if (act && typeof act.scrollIntoView === 'function') act.scrollIntoView({ block: 'nearest' });
+          }
+        } else if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          const n = globalSearchState.flatItems.length;
+          if (n > 0) {
+            globalSearchState.activeIndex = (globalSearchState.activeIndex - 1 + n) % n;
+            renderGlobalSearchPanel();
+            const act = document.querySelector(`#globalSearchResults .gs-item[data-gs-idx="${globalSearchState.activeIndex}"]`);
+            if (act && typeof act.scrollIntoView === 'function') act.scrollIntoView({ block: 'nearest' });
+          }
+        } else if (ev.key === 'Enter') {
+          ev.preventDefault();
+          if (globalSearchState.flatItems.length > 0) {
+            activateGlobalSearchItem(globalSearchState.activeIndex);
+          }
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeGlobalSearch();
+          input.blur();
+        }
+      });
+      document.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && String(ev.key || '').toLowerCase() === 'k') {
+          ev.preventDefault();
+          input.focus();
+          if (typeof input.select === 'function') input.select();
+          openGlobalSearch();
+        }
+      });
+    }
+
+    initGlobalSearch();
     initAnimatedSelects();
     boot();
   </script>

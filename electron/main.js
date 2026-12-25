@@ -1,8 +1,11 @@
 'use strict';
 
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const zlib = require('zlib');
 const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session, desktopCapturer, Tray, Menu } = require('electron');
 const { resolveOfficialPcDeviceId } = require('../src/vivo-connector');
@@ -1518,6 +1521,102 @@ ipcMain.handle('shell-open-external', async (_event, url) => {
   return true;
 });
 
+function downloadCloudUrlToFile(urlStr, destPath, cookieHeader = '', redirectsLeft = 3) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(urlStr);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      reject(new Error('仅支持 http/https 下载链接'));
+      return;
+    }
+    const lib = parsed.protocol === 'https:' ? https : http;
+    const headers = {};
+    if (cookieHeader) headers.Cookie = cookieHeader;
+    const req = lib.get(parsed, { headers, timeout: 60000 }, (res) => {
+      const code = Number(res.statusCode || 0);
+      if ([301, 302, 303, 307, 308].includes(code) && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, parsed).toString();
+        downloadCloudUrlToFile(nextUrl, destPath, cookieHeader, redirectsLeft - 1).then(resolve, reject);
+        return;
+      }
+      if (code < 200 || code >= 300) {
+        res.resume();
+        reject(new Error(`下载失败: HTTP ${code}`));
+        return;
+      }
+      const ws = fs.createWriteStream(destPath);
+      ws.on('finish', () => {
+        ws.close(() => resolve());
+      });
+      ws.on('error', (err) => {
+        fs.unlink(destPath, () => {});
+        reject(err);
+      });
+      res.on('error', (err) => {
+        ws.destroy();
+        fs.unlink(destPath, () => {});
+        reject(err);
+      });
+      res.pipe(ws);
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('下载超时'));
+    });
+    req.on('error', reject);
+  });
+}
+
+ipcMain.handle('cloud-webview-preload-url', () => (
+  pathToFileURL(path.join(__dirname, 'cloud-webview-preload.js')).href
+));
+
+ipcMain.handle('cloud-webview-clear-session', async () => {
+  try {
+    await session.fromPartition('persist:vivo-cloud').clearStorageData({
+      storages: ['cookies', 'localstorage', 'sessionstorage'],
+    });
+  } catch (_) {}
+  return true;
+});
+
+ipcMain.handle('cloud-webview-download', async (_event, { fileName = 'download', url = '', data = '' } = {}) => {
+  const safeName = path.basename(String(fileName || 'download')).replace(/[<>:"/\\|?*]+/g, '_') || 'download';
+  const dlg = await dialog.showSaveDialog(mainWindow || undefined, {
+    title: '保存云服务文件',
+    defaultPath: safeName,
+  });
+  if (dlg.canceled || !dlg.filePath) {
+    return { ok: false, canceled: true };
+  }
+  try {
+    if (data) {
+      fs.writeFileSync(dlg.filePath, Buffer.from(String(data), 'base64'));
+      return { ok: true, filePath: dlg.filePath };
+    }
+    const target = String(url || '').trim();
+    if (!EXTERNAL_URL_SCHEMES.test(target)) {
+      return { ok: false, error: '无效的下载链接' };
+    }
+    let cookieHeader = '';
+    try {
+      const cookies = await session.fromPartition('persist:vivo-cloud').cookies.get({ url: target });
+      if (Array.isArray(cookies) && cookies.length) {
+        cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+      }
+    } catch (_) {}
+    await downloadCloudUrlToFile(target, dlg.filePath, cookieHeader);
+    return { ok: true, filePath: dlg.filePath };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : '下载失败' };
+  }
+});
+
 ipcMain.handle('ext-get-capture-sources', async () => {
   const displays = screen.getAllDisplays().map((d, idx) => ({
     id: String(d.id),
@@ -1661,6 +1760,9 @@ app.whenReady().then(async () => {
       },
     },
     onOpenLoginWindow: () => openVivoLoginWindow(mainWindow, accountManager),
+    onAccountLogout: () => session.fromPartition('persist:vivo-cloud').clearStorageData({
+      storages: ['cookies', 'localstorage', 'sessionstorage'],
+    }).catch(() => {}),
     onOpenMirrorWindow: (opts) => openMirrorWindow(opts),
     onCloseMirrorWindow: (slot) => closeMirrorWindow(slot),
     onSaveFileDialog: async (defaultPath) => {
@@ -1681,6 +1783,9 @@ app.whenReady().then(async () => {
       }
     },
     onOpenNoteWindow: (opts) => openNoteEditorWindow(opts),
+    remotePcOptions: {
+      openPathFn: (exePath) => shell.openPath(String(exePath || '')),
+    },
   });
   try {
     await appServer.callbackServer.start();
@@ -1718,6 +1823,45 @@ app.whenReady().then(async () => {
   const defaultWidth = Math.min(1320, Math.max(1000, (Number(workArea.width) || 1440) - 40));
   const defaultHeight = Math.min(960, Math.max(760, (Number(workArea.height) || 960) - 24));
 
+  const cloudSession = session.fromPartition('persist:vivo-cloud');
+  const ALLOWED_CLOUD_PERMISSIONS = new Set(['geolocation', 'notifications', 'clipboard-read', 'clipboard-sanitized-write']);
+  cloudSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    try {
+      const rawUrl = webContents ? webContents.getURL() : '';
+      const host = rawUrl ? new URL(rawUrl).hostname.toLowerCase() : '';
+      const isVivoHost = host === 'vivo.com.cn' || host.endsWith('.vivo.com.cn');
+      if (isVivoHost && ALLOWED_CLOUD_PERMISSIONS.has(permission)) {
+        callback(true);
+        return;
+      }
+    } catch (_) {}
+    callback(false);
+  });
+  cloudSession.on('will-download', (_event, item) => {
+    try {
+      const rawName = path.basename(String((item && item.getFilename && item.getFilename()) || 'download'));
+      item.setSaveDialogOptions({
+        title: '保存云服务文件',
+        defaultPath: rawName || 'download',
+      });
+    } catch (_) {}
+  });
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents && typeof contents.getType === 'function' && contents.getType() === 'webview') {
+      if (typeof contents.setWebRTCIPHandlingPolicy === 'function') {
+        try {
+          contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+        } catch (_) {}
+      }
+      contents.setWindowOpenHandler(({ url }) => {
+        if (EXTERNAL_URL_SCHEMES.test(String(url || ''))) {
+          shell.openExternal(String(url)).catch(() => {});
+        }
+        return { action: 'deny' };
+      });
+    }
+  });
+
   mainWindow = new BrowserWindow({
     width: defaultWidth,
     height: defaultHeight,
@@ -1733,6 +1877,7 @@ app.whenReady().then(async () => {
       preload: path.join(__dirname, 'main-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      webviewTag: true,
     },
   });
   const revealMainWin = () => {
@@ -1809,6 +1954,7 @@ app.on('before-quit', async (event) => {
       } else {
         await runtime.connector.disconnect(true);
       }
+      if (runtime.remotePcDetector) await runtime.remotePcDetector.close().catch(() => {});
       await runtime.callbackServer.stop();
       if (typeof runtime.server.closeAllConnections === 'function') {
         runtime.server.closeAllConnections();

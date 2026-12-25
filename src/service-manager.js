@@ -98,7 +98,7 @@ class VivoEsServiceManager {
       const cmdInner = setAutoStart
         ? 'sc config vivoesService start= auto & sc start vivoesService'
         : 'sc start vivoesService';
-      psCmd = `Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','${escPs(cmdInner)}' -Verb RunAs -WindowStyle Hidden -Wait`;
+      psCmd = `Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','${escPs(cmdInner)}' -Verb RunAs -Wait`;
       onLog('info', '正在请求管理员授权启动系统服务 vivoesService...');
     } else if (this.exePath) {
       if (setAutoStart) {
@@ -107,10 +107,10 @@ class VivoEsServiceManager {
           `sc create vivoesService binPath= "${exeQuoted}" type= own start= auto displayname= vivoesService` +
           ' & sc failure vivoesService reset= 86400 actions= restart/1000/restart/1000/restart/1000' +
           ' & sc start vivoesService';
-        psCmd = `Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','${escPs(cmdInner)}' -Verb RunAs -WindowStyle Hidden -Wait`;
+        psCmd = `Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','${escPs(cmdInner)}' -Verb RunAs -Wait`;
         onLog('info', '正在请求管理员授权注册并启动 vivoesService 系统服务...');
       } else {
-        psCmd = `Start-Process -FilePath '${escPs(this.exePath)}' -WorkingDirectory '${escPs(path.dirname(this.exePath))}' -Verb RunAs -WindowStyle Hidden`;
+        psCmd = `Start-Process -FilePath '${escPs(this.exePath)}' -WorkingDirectory '${escPs(path.dirname(this.exePath))}' -Verb RunAs`;
         onLog('info', '正在请求管理员授权启动 vivoesService_x64.exe...');
       }
     } else {
@@ -120,7 +120,7 @@ class VivoEsServiceManager {
     return new Promise((resolve) => {
       execFile(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCmd],
+        ['-NoProfile', '-NonInteractive', '-Command', psCmd],
         { windowsHide: true, timeout: 30000 },
         (err, stdout, stderr) => {
           if (!err) {

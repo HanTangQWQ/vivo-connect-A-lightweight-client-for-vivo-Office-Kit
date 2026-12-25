@@ -912,10 +912,10 @@ class WebDavDriveManager extends EventEmitter {
 
   async _startWebClientElevated() {
     const psCmd =
-      "Start-Process -FilePath 'cmd.exe' -ArgumentList '/c sc config WebClient start= auto & sc start WebClient' -Verb RunAs -Wait -WindowStyle Hidden";
+      "Start-Process -FilePath 'cmd.exe' -ArgumentList '/c sc config WebClient start= auto & sc start WebClient' -Verb RunAs -Wait";
     const res = await this._execCmdFn(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCmd],
+      ['-NoProfile', '-NonInteractive', '-Command', psCmd],
       30000
     );
     if (!res.ok) {

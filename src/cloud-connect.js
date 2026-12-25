@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const tls = require('tls');
 const { SimpleWebSocket, parseProxyUrl } = require('./ws-client');
-const { resolveOfficialPcDeviceId } = require('./vivo-connector');
+const { resolveOfficialPcDeviceId, normalizeDeviceStorageInfo } = require('./vivo-connector');
 const proto = require('./cloud-proto');
 
 const DEFAULT_CLOUD_WS_URL = 'wss://x-trans.vivo.com/trans/v2/ws';
@@ -1206,13 +1206,7 @@ class CloudConnectManager extends EventEmitter {
               ? (biResp.data.data && typeof biResp.data.data === 'object' ? biResp.data.data : biResp.data)
               : null;
           if (rawBi) {
-            pendingPeer.deviceInfo = { ...pendingPeer.deviceInfo, ...rawBi };
-            if (!pendingPeer.deviceInfo.totalByte && pendingPeer.deviceInfo.totalStorage) {
-              const gb = parseFloat(String(pendingPeer.deviceInfo.totalStorage));
-              if (Number.isFinite(gb) && gb > 0) {
-                pendingPeer.deviceInfo.totalByte = Math.round(gb * 1024 * 1024 * 1024);
-              }
-            }
+            pendingPeer.deviceInfo = normalizeDeviceStorageInfo({ ...pendingPeer.deviceInfo, ...rawBi });
             const biName = String(rawBi.mobileDeviceName || rawBi.deviceName || '').trim();
             if (biName && (!hsDeviceName || biName.length >= hsDeviceName.length)) {
               pendingPeer.deviceName = biName;

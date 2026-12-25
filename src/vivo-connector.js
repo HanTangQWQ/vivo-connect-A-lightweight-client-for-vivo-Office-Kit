@@ -84,13 +84,13 @@ function resolveOfficialPcDeviceId() {
         const uuidPattern = /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/i;
         let uuid = '';
         try {
-          const psOut = execFileSync(
-            'powershell.exe',
-            ['-NoProfile', '-Command', '(Get-CimInstance Win32_ComputerSystemProduct).UUID'],
-            { encoding: 'utf8', timeout: 3500, windowsHide: true }
+          const hwOut = execFileSync(
+            'REG.exe',
+            ['QUERY', 'HKEY_LOCAL_MACHINE\\SYSTEM\\HardwareConfig', '/v', 'LastConfig'],
+            { encoding: 'utf8', timeout: 2500, windowsHide: true }
           );
-          const m = psOut.match(uuidPattern);
-          if (m) uuid = m[0].trim();
+          const m = hwOut.match(uuidPattern);
+          if (m) uuid = m[0].trim().toUpperCase();
         } catch (_) {
           // fallback to wmic below
         }
@@ -102,7 +102,7 @@ function resolveOfficialPcDeviceId() {
               windowsHide: true,
             });
             const m = wmicOut.match(uuidPattern);
-            if (m) uuid = m[0].trim();
+            if (m) uuid = m[0].trim().toUpperCase();
           } catch (_) {
             // ignore wmic failure
           }
@@ -127,6 +127,42 @@ function resolveOfficialPcDeviceId() {
 /**
  * Implements the unified port 10380 handshake (/version -> /base-info -> /ws/heart-beat).
  */
+function parseStorageSizeToBytes(raw) {
+  if (raw === null || raw === undefined || raw === '') return 0;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw * 1024 * 1024 * 1024) : 0;
+  }
+  const s = String(raw).trim();
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*(tb|t|gb|g|mb|m|kb|k|b)?$/i);
+  if (!m) return 0;
+  const val = parseFloat(m[1]);
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  const unit = (m[2] || 'gb').toLowerCase();
+  let mult = 1024 * 1024 * 1024;
+  if (unit === 'tb' || unit === 't') mult = 1024 * 1024 * 1024 * 1024;
+  else if (unit === 'mb' || unit === 'm') mult = 1024 * 1024;
+  else if (unit === 'kb' || unit === 'k') mult = 1024;
+  else if (unit === 'b') mult = 1;
+  return Math.round(val * mult);
+}
+
+function normalizeDeviceStorageInfo(deviceInfo) {
+  if (!deviceInfo || typeof deviceInfo !== 'object') return deviceInfo;
+  if (!(Number(deviceInfo.totalByte) > 0)) {
+    const rawTotal =
+      deviceInfo.totalStorage ?? deviceInfo.romTotal ?? deviceInfo.storageTotal ?? deviceInfo.totalSpace;
+    const totalBytes = parseStorageSizeToBytes(rawTotal);
+    if (totalBytes > 0) deviceInfo.totalByte = totalBytes;
+  }
+  if (!(Number(deviceInfo.availableByte) > 0)) {
+    const rawAvail =
+      deviceInfo.availableStorage ?? deviceInfo.availStorage ?? deviceInfo.freeSpace;
+    const availBytes = parseStorageSizeToBytes(rawAvail);
+    if (availBytes > 0) deviceInfo.availableByte = availBytes;
+  }
+  return deviceInfo;
+}
+
 class VivoConnector extends EventEmitter {
   constructor() {
     super();
@@ -538,8 +574,9 @@ class VivoConnector extends EventEmitter {
 
       let versionOut = null;
       let lastVersionErr = null;
-      const maxAttempts = ['passive', 'es-preconnect', 'es-ssdp', 'es-ble'].includes(mode) ? 5 : 3;
-      const retryDelayMs = mode === 'passive' ? 1000 : 1200;
+      const isEsMode = ['es-preconnect', 'es-ssdp', 'es-ble'].includes(mode);
+      const maxAttempts = isEsMode ? 2 : mode === 'passive' ? 5 : 3;
+      const retryDelayMs = isEsMode || mode === 'passive' ? 1000 : 1200;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         ensureActive();
         try {
@@ -571,6 +608,12 @@ class VivoConnector extends EventEmitter {
           throw new Error(
             `连接被拒绝 (ECONNREFUSED ${this.ip}:${this.port})：手机端 10380 服务平时处于休眠状态，请优先使用上方「近场无线发现与唤醒 (vivoesService)」或「USB ADB」拉起手机服务后再连接。`
           );
+        }
+        if (isEsMode) {
+          const detail = (lastVersionErr && lastVersionErr.message) || '设备未响应 10380 端口';
+          const err = new Error(`请先解锁手机屏幕后重试（/version 未通过：${detail}）`);
+          if (lastVersionErr && lastVersionErr.code) err.code = lastVersionErr.code;
+          throw err;
         }
         throw lastVersionErr || new Error('/version 请求失败');
       }
@@ -654,7 +697,7 @@ class VivoConnector extends EventEmitter {
         throw this._mapBusinessError(bData, '/base-info');
       }
 
-      this.deviceInfo = bData.data || {};
+      this.deviceInfo = normalizeDeviceStorageInfo(bData.data || {});
       this._setStep(
         'baseinfo',
         'ok',
@@ -878,7 +921,7 @@ class VivoConnector extends EventEmitter {
     });
     this._log('info', 'PROBE', `${method.toUpperCase()} ${safePath} -> [${res.statusCode}] ${JSON.stringify(res.data)}`);
     if (safePath === '/base-info' && res.data && res.data.code === '0000' && res.data.data) {
-      this.deviceInfo = res.data.data;
+      this.deviceInfo = normalizeDeviceStorageInfo(res.data.data);
       this._emitState();
     }
     return res;
@@ -936,4 +979,12 @@ class VivoConnector extends EventEmitter {
   }
 }
 
-module.exports = { VivoConnector, resolveOfficialPcDeviceId, generateToken, getLocalIpv4s, ERROR_CODE_MAP };
+module.exports = {
+  VivoConnector,
+  resolveOfficialPcDeviceId,
+  generateToken,
+  getLocalIpv4s,
+  parseStorageSizeToBytes,
+  normalizeDeviceStorageInfo,
+  ERROR_CODE_MAP,
+};

@@ -216,9 +216,10 @@ class ExtScreenManager {
     const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
     const psArgArray = args.map(esc).join(', ');
     const psCmd = `Start-Process -FilePath ${esc(this.exePath)} -ArgumentList @(${psArgArray}) -WorkingDirectory ${esc(path.dirname(this.exePath))} -Verb RunAs`;
-    const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
+    const child = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
       cwd: path.dirname(this.exePath),
       stdio: 'ignore',
+      windowsHide: true,
     });
     this.sessions.set(effectiveSlot, {
       child,

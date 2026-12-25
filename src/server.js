@@ -6,15 +6,15 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { AdbManager, isPadModelHint } = require('./adb-manager');
+const { AdbManager, isPadModelHint, parseDfStorageOutput } = require('./adb-manager');
 const { SsdpScanner } = require('./ssdp-scanner');
 const { VivoEsBridge } = require('./vivoes-bridge');
 const { VivoEsAuthServer } = require('./vivoes-auth');
 const { VivoEsServiceManager } = require('./service-manager');
 const { PcsuiteCallbackServer } = require('./callback-server');
-const { VivoConnector, getLocalIpv4s } = require('./vivo-connector');
+const { VivoConnector, getLocalIpv4s, normalizeDeviceStorageInfo } = require('./vivo-connector');
 const { DeviceRegistry } = require('./device-registry');
-const { VivoAccountManager } = require('./vivo-account');
+const { VivoAccountManager, CLOUD_SERVICE_PAGES } = require('./vivo-account');
 const { QrConnectManager } = require('./qr-connect');
 const { ScreenMirrorManager } = require('./screen-mirror');
 const { WebMirrorManager } = require('./web-mirror');
@@ -51,8 +51,10 @@ const { VivoTwsManager } = require('./vivo-tws-manager');
 const { AppPrefsStore } = require('./app-prefs');
 const { SavedDevicesStore } = require('./device-history');
 const { REPO_URL, AUTHOR_URL, checkForUpdates } = require('./app-updater');
+const { VivoRemotePcDetector } = require('./remote-pc');
+const { performGlobalSearch } = require('./global-search');
 
-const APP_VERSION = String((require('../package.json') || {}).version || '1.2.0');
+const APP_VERSION = String((require('../package.json') || {}).version || '1.2.5');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
@@ -365,14 +367,20 @@ function createAppServer({
   vivoesBridge: injectedBridge = null,
   vivoesAuthServer: injectedAuthServer = null,
   onOpenLoginWindow = null,
+  onAccountLogout = null,
   onOpenMirrorWindow = null,
   onCloseMirrorWindow = null,
   onSaveFileDialog = null,
   onShowItemInFolder = null,
   onFocusMainWindow = null,
   onOpenNoteWindow = null,
+  remotePcOptions = null,
 } = {}) {
   const adbManager = new AdbManager();
+  const remotePcDetector = new VivoRemotePcDetector({
+    ...(remotePcOptions || {}),
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'REMOTE-PC', message }),
+  });
   adbManager.on('offline-wireless-cleaned', (serial) => {
     pushLog({
       time: new Date().toISOString(),
@@ -586,6 +594,41 @@ function createAppServer({
 
   const clipReadyId = {};
   const attachedConnectors = new WeakSet();
+  async function backfillStorageFromAdb(slot, conn) {
+    try {
+      if (!conn || conn.status !== 'connected') return;
+      if (!conn.deviceInfo || typeof conn.deviceInfo !== 'object') return;
+      normalizeDeviceStorageInfo(conn.deviceInfo);
+      if (Number(conn.deviceInfo.totalByte) > 0) return;
+      const binding = adbBindings.get(slot);
+      const serial = String(
+        conn.serial ||
+        (binding && binding.serial) ||
+        ''
+      ).trim();
+      let targetSerial = serial;
+      if (!targetSerial) {
+        const matched = adbManager.findMatchingDevice(lastUsbDevices, {
+          slot,
+          hardwareId: conn.hardwareId || (conn.deviceInfo && conn.deviceInfo.mobileDeviceId) || '',
+        });
+        targetSerial = matched && matched.state === 'device' ? String(matched.serial || '') : '';
+      }
+      if (!targetSerial) return;
+      const dfOut = await adbManager.shell(targetSerial, 'df -k /data 2>/dev/null || df -k /storage/emulated/0 2>/dev/null');
+      const parsed = parseDfStorageOutput(dfOut);
+      if (parsed && parsed.totalByte > 0) {
+        conn.deviceInfo.totalByte = parsed.totalByte;
+        if (!(Number(conn.deviceInfo.availableByte) > 0) && parsed.availableByte > 0) {
+          conn.deviceInfo.availableByte = parsed.availableByte;
+        }
+        broadcastConnections();
+      }
+    } catch (_) {
+      // best-effort storage backfill
+    }
+  }
+
   function attachConnectorListeners(slot, conn) {
     if (!conn || attachedConnectors.has(conn)) return;
     attachedConnectors.add(conn);
@@ -654,6 +697,12 @@ function createAppServer({
               deviceName: String(dInfo.mobileDeviceName || slot),
               deviceType: String(dInfo.deviceType || conn.deviceType || (String(slot).startsWith('pad') ? 'pad' : 'phone')),
             });
+          }
+        }
+        if (conn.deviceInfo) {
+          normalizeDeviceStorageInfo(conn.deviceInfo);
+          if (!(Number(conn.deviceInfo.totalByte) > 0)) {
+            backfillStorageFromAdb(slot, conn).catch(() => {});
           }
         }
       }
@@ -855,6 +904,7 @@ function createAppServer({
     });
 
   vdfsManager.attachCallbackServer(callbackServer);
+  remotePcDetector.attachCallbackServer(callbackServer);
   vdfsManager.setCloudManager(cloudManager);
   keyMouse.setVdfsManager(vdfsManager);
   cloudManager.on('vdfs-forward', ({ role, msgData, raw }) => {
@@ -1420,6 +1470,7 @@ function createAppServer({
             targetConn.deviceInfo[k] = payload[k];
           }
         }
+        normalizeDeviceStorageInfo(targetConn.deviceInfo);
         broadcastConnections();
       }
       broadcastFmChanged(slot, 'storage-update');
@@ -1908,10 +1959,12 @@ function createAppServer({
           ]);
         }
         const esStatus = await vivoesBridge.queryAdapter();
+        const remotePcStatus = await remotePcDetector.detect().catch(() => ({ installed: false, exePath: '', source: 'error', checkedAt: Date.now() }));
         sendJson(res, 200, {
           ok: true,
           appVersion: APP_VERSION,
           appPrefs: appPrefs.get(),
+          remotePc: remotePcStatus,
           adbPath: adbManager.adbPath,
           localIps: getLocalIpv4s(),
           es: esStatus,
@@ -2077,6 +2130,7 @@ function createAppServer({
           wallpaperMime: '',
           wallpaperAccent: '',
           wallpaperPalette: [],
+          wallpaperPreset: null,
           accentSource: 'manual',
         });
         sendJson(res, 200, { ok: true, prefs });
@@ -2089,6 +2143,30 @@ function createAppServer({
           apiBaseUrl: updateApiBaseUrl,
         });
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/remote-pc/status') {
+        const force = urlObj.searchParams.get('refresh') === '1';
+        const status = await remotePcDetector.detect({ force });
+        sendJson(res, 200, { ok: true, ...status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/remote-pc/launch') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        try {
+          const result = await remotePcDetector.launch({ theme: body.theme || 'dark' });
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'info',
+            tag: 'REMOTE-PC',
+            message: `已启动 vivo 远控 PC: ${result.exePath}`,
+          });
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, err.statusCode === 404 ? 404 : 500, { ok: false, error: err.message });
+        }
         return;
       }
 
@@ -2124,6 +2202,12 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/account/logout') {
         const pub = await activeAccountMgr.logout({ vivoesBridge });
+        notesManager.clearDocumentsState();
+        if (typeof onAccountLogout === 'function') {
+          try {
+            Promise.resolve(onAccountLogout()).catch(() => {});
+          } catch (_) {}
+        }
         broadcastSse('account', pub);
         pushLog({
           time: new Date().toISOString(),
@@ -2132,6 +2216,47 @@ function createAppServer({
           message: '已退出 vivo 账号登录',
         });
         sendJson(res, 200, { ok: true, account: pub });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/account/cloud-sso-url') {
+        const body = await readJsonBody(req);
+        const serviceKey = String((body && body.service) || '').trim();
+        const page = CLOUD_SERVICE_PAGES[serviceKey];
+        if (!page) {
+          sendJson(res, 400, { ok: false, error: '不支持的云服务页面' });
+          return;
+        }
+        const raw = activeAccountMgr.getRawAccount();
+        const loggedIn = Boolean(raw && raw.openId && raw.token);
+        let transferToken = '';
+        if (loggedIn) {
+          const tokRes = await activeAccountMgr.fetchCloudTransferToken(raw);
+          if (tokRes && tokRes.ok && tokRes.token) {
+            transferToken = tokRes.token;
+          } else if (tokRes && tokRes.error) {
+            pushLog({
+              time: new Date().toISOString(),
+              level: 'warn',
+              tag: 'CLOUD-SVC',
+              message: `获取 ${page.title} SSO 票据失败，回退直开网页: ${tokRes.error}`,
+            });
+          }
+        }
+        const url = activeAccountMgr.buildCloudServiceUrl(page.key, {
+          transferToken,
+          openId: loggedIn ? raw.openId : '',
+        });
+        sendJson(res, 200, {
+          ok: true,
+          service: page.key,
+          title: page.title,
+          subtitle: page.subtitle,
+          loggedIn,
+          sso: Boolean(transferToken),
+          url,
+          targetUrl: page.url,
+        });
         return;
       }
 
@@ -3191,6 +3316,27 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/search/global') {
+        const q = urlObj.searchParams.get('q') || '';
+        const rawLimit = Number(urlObj.searchParams.get('limit'));
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(50, Math.round(rawLimit)) : 12;
+        const includeDevices = urlObj.searchParams.get('includeDevices') !== '0';
+        const searchRes = await performGlobalSearch({
+          query: q,
+          limit,
+          includeDevices,
+          notesManager,
+          calendarManager,
+          recorderManager,
+          registry,
+          fileManager,
+          adbManager,
+          resolveSlotAdbSerial,
+        });
+        sendJson(res, 200, searchRes);
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/fm/mkdir') {
         const body = await readJsonBody(req);
         const targetSlot = body.slot || activeSlot;
@@ -3867,6 +4013,106 @@ function createAppServer({
         const guid = urlObj.searchParams.get('guid') || '';
         const hdw = await notesManager.getHandwritingPages(guid);
         sendJson(res, 200, { ok: true, ...hdw });
+        return;
+      }
+
+      /* ===== Cloud Documents API (原子笔记云端文档) ===== */
+      if (req.method === 'GET' && pathname === '/api/docs/status') {
+        sendJson(res, 200, {
+          ok: true,
+          loggedIn: Boolean(activeAccountMgr.getRawAccount()),
+          ...notesManager.getDocumentsState(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/docs/sync') {
+        const data = await notesManager.syncDocuments();
+        sendJson(res, 200, { ok: true, ...data });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/docs/download') {
+        const guid = urlObj.searchParams.get('guid') || '';
+        const disposition = urlObj.searchParams.get('disposition') === 'inline' ? 'inline' : 'attachment';
+        try {
+          const item = await notesManager.downloadCloudDocument(guid);
+          const safeName = sanitizeExportFileName(item.fileName, 'document');
+          res.writeHead(200, {
+            'Content-Type': item.contentType || 'application/octet-stream',
+            'Content-Length': item.buffer.length,
+            'Content-Disposition': buildContentDisposition(safeName, disposition),
+            'Cache-Control': 'private, max-age=120',
+          });
+          res.end(item.buffer);
+        } catch (err) {
+          sendJson(res, err.statusCode === 404 ? 404 : err.statusCode === 400 ? 400 : 500, {
+            ok: false,
+            error: err.message,
+          });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/docs/open-url') {
+        const body = await readJsonBody(req);
+        const guid = String(body.guid || '').trim();
+        if (!guid) {
+          sendJson(res, 400, { ok: false, error: '缺少文档 guid' });
+          return;
+        }
+        let editUrl = '';
+        let doc = null;
+        let docType = 'other';
+        try {
+          const resUrl = await notesManager.getDocumentEditUrl(guid);
+          editUrl = resUrl.url || '';
+          doc = resUrl.doc || null;
+          docType = resUrl.docType || 'other';
+        } catch (_) {
+          doc = await notesManager.getDocumentDetail(guid).catch(() => null);
+          docType = (doc && doc.docType) || 'other';
+        }
+        if (!doc) {
+          sendJson(res, 404, { ok: false, error: '未找到对应的云端文档' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          editUrl,
+          downloadUrl: `/api/docs/download?guid=${encodeURIComponent(guid)}&disposition=inline`,
+          docType,
+          doc,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/docs/upload') {
+        const rawFileName = req.headers['x-file-name'] || urlObj.searchParams.get('name') || '';
+        let fileName = '';
+        try {
+          fileName = decodeURIComponent(String(rawFileName));
+        } catch (_) {
+          fileName = String(rawFileName);
+        }
+        const lastModified = Number(req.headers['x-last-modified']) || Date.now();
+        const buffer = await readBinaryBody(req, 100 * 1024 * 1024);
+        const result = await notesManager.uploadCloudDocument({ fileName, buffer, lastModified });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/docs/rename') {
+        const body = await readJsonBody(req);
+        const result = await notesManager.renameCloudDocument(body.guid, body.name);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/docs/delete') {
+        const body = await readJsonBody(req);
+        const result = await notesManager.deleteCloudDocument(body.guid);
+        sendJson(res, 200, result);
         return;
       }
 
@@ -5119,6 +5365,7 @@ function createAppServer({
     cameraShare,
     pcMode,
     vivoTws,
+    remotePcDetector,
     vdfsManager,
     webdavDrive,
     cloudManager,
@@ -5155,7 +5402,7 @@ function listenWithRetry(server, startPort = 18380, maxRetries = 20) {
 
 async function main() {
   const serviceManager = new VivoEsServiceManager();
-  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager } = createAppServer({
+  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, remotePcDetector, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager } = createAppServer({
     serviceManager,
     savedDevicesPath: path.join(__dirname, '..', 'data', 'saved-devices.json'),
   });
@@ -5188,6 +5435,7 @@ async function main() {
       if (webExtScreen) webExtScreen.stop('all');
       if (taskRelay) taskRelay.stop();
       await Promise.all(registry.values().map((c) => c.disconnect(true)));
+      if (remotePcDetector) await remotePcDetector.close().catch(() => {});
       await callbackServer.stop();
       if (vivoesAuthServer) await vivoesAuthServer.stop();
       serviceManager.stop();

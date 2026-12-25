@@ -1,6 +1,6 @@
 <img width="1315" height="955" alt="屏幕截图 2026-12-19 140152" src="https://github.com/user-attachments/assets/ac51450d-9a3a-435b-9022-b7d5b5aa141a" />
 
-# vivo 轻连（vivo-connect-v1） — v1.2.0
+# vivo 轻连（vivo-connect-v1） — v1.2.5
 
 基于 vivo 办公套件（`pcsuite` v7.0.6 / v7.2.1）协议研究实现的轻量桌面客户端：**Electron + 本地 Node.js HTTP/WS 服务**，支持多台手机 / 平板与通用 Android ADB 设备并发互联，把投屏、手机端电脑模式、扩展屏、共享摄像头、键鼠协同、任务接力、剪贴板、文件互传、独立相册、云端跨网远程互联、虚拟磁盘（VDFS + WebDAV `V:\`）与原子笔记 / 日历 / 录音同步集中在一个 Material You 风格的磨砂玻璃界面里。相比官方套件，不再强制后台常驻与开机自启，实现了双端分设备剪贴板同步、ADB 低延迟并发投屏、LCD 熄屏背光恢复、手机屏幕扩展、v7.2.1 系统服务鉴权兼容与跨网远程互联。
 
@@ -11,6 +11,17 @@
 > 本项目仍处于持续完善阶段，可作为 vivo 办公套件跨端互联协议与桌面端实现的参考。
 
 ---
+
+## v1.2.5 更新亮点
+
+- **顶部标题栏居中全局搜索（`Ctrl+K`）**：在标题栏中央集成胶囊搜索框（支持 `Ctrl+K` / `Meta+K` 呼出与 `↑↓`/`Enter`/`Esc` 键盘导航），两段式零延迟聚合检索 **快捷功能 + 原子笔记 + 云端文档 + 已连接手机/平板文件 + 日历日程 + 录音机 + 设备相册**。多设备文件并发搜索带 `4500ms` 超时保护与单机降级；支持关键词高亮 `<mark>`、设备文件行内「跳转到」/「进入」/「下载」按钮，以及空缓存时一键「同步云端索引」。
+- **原子笔记云端「文档」模块**：侧边栏「笔记」下方新增独立「文档」入口，接入官方云端同步文档接口（`/document/*` + `/officeOnlineInner/getEditUrl` + `vclouddisk` STS 读写），支持 **全部 / PDF / Word / Excel / PPT / TXT** 分类筛选、搜索、排序、上传、下载、PDF/TXT 内嵌预览、重命名与删除。
+- **「更多云服务」（vivo 云盘 / 查找设备 / 远控 PC）**：移至「工具」分类下方。vivo 云盘与查找设备通过官方 SSO `transferToken` 免密内嵌 `persist:vivo-cloud` Webview（自适应缩放、下载与权限桥接，并过滤官方页面无效 STUN 域名 `stun.services.mozilla1.com` 消除 `-105` 报错）；本机检测到 `vivocontrol.exe` 时自动显示「远控 PC」，通过 `shell.openPath`（合规 UAC 提权）与 `:9199` `/remoteControl` WS IPC 心跳及 `close:` 优雅关闭握手联动，消除关闭本软件时的 `ECONNRESET` / `code=1006` 重连风暴。
+- **三段式胶囊侧边栏与自定义排序**：顶部账号区独立为横向胶囊（游客态点击登录、已登录点击弹退出确认框），中间卡片新增独立上下留白带与带微动效的 `^`/`v` 滚动提示箭头（避免与功能项重叠），暗色壁纸低不透明度下大幅提亮侧边栏文字与图标对比度；设置中提供独立小窗口自定义显示模块（含「日志」入口）并支持整组拖拽排序与组内项目拖拽排序（禁止跨组拆分）。
+- **自定义壁纸预设持久化与启动更新检测**：关闭自定义壁纸时自动保存当前壁纸文件、模糊度、亮度、不透明度、调色板及取色状态至 `wallpaperPreset`，切回手动主题色，重新开启或重启应用后完整恢复；设置中新增「启动时自动检测更新」开关（默认开启）。
+- **过渡动画、表格对齐与设备信息精简**：实现双阶段页面切换过渡（含「云盘 ↔ 查找设备」，长卡片 `transform-origin: center top` 防上冲盖入标题框）与弹窗淡出动画；统一 **文档 / 文件管理 / 录音 / 相册列表** 四大表格为 `18px` 圆角满宽固定表头 + `scrollbar-gutter: stable` 独立滚动条；首页设备信息精简为等高 4 格（`设备名称`、`品牌 / 代号 / 系统`、`软件版本号`、`可用 / 总存储`）并修复总存储容量换算显示。
+- **零启动 PowerShell 与快速唤醒重连**：启动与设备检测移除 PowerShell（改用 `HKLM\SYSTEM\HardwareConfig\LastConfig` 与 `reg.exe query`），规避杀毒软件「隐藏执行 PowerShell」误报；ES 预连接 `/version` 失败重连收敛为 2 次 × 1s 并提示用户先解锁手机。
+- **版本升级**：应用版本号由 `v1.2.0` 升级至 `v1.2.5`。
 
 ## v1.2.0 更新亮点
 
@@ -44,10 +55,12 @@
 | 独立相册 | 独立相册分类卡片入口、按需懒加载缩略图与视频封面、灯箱预览与过渡动效、原生拖出至电脑目录或第三方应用、三层本机应用直开（VDFS → WebDAV → 临时缓存） |
 | 剪贴板 | 每台设备独立开关（含 ADB 常驻双向）、多设备之间跨端转发、手动推送，带防回环去重 |
 | 文件管理与互传 | 目录浏览/实时刷新（`UPDATE_STORAGE:` + ADB `stat -L` 直读真实文件系统）/上传/下载/新建目录/重命名/删除/全局搜索；**取消文件大小上限**（>5 GB 弹窗确认，设置可关）；支持拖拽双向互传及原生拖出到 Windows 应用；监听 `FILE_TRANS_TAG:` 自动接收并回传 `TRANS_FILE_SUCCESS` |
-| 原子笔记 | 官方云端分类、OriginOS 富文本渲染与编辑（图标/分隔线/高亮/颜色/涂鸦/手写 `.hdw`/`206 Range` 音频试听）、Markdown 双向编辑与实时预览、多格式导出（`.png`/`.docx`/`.txt`/`.md`/`.zip`）、独立窗口编辑及「调用设备」连续互通 |
+| 原子笔记与云端文档 | 官方云端分类、OriginOS 富文本渲染与编辑（图标/分隔线/高亮/颜色/涂鸦/手写 `.hdw`/`206 Range` 音频试听）、Markdown 双向编辑与实时预览、多格式导出（`.png`/`.docx`/`.txt`/`.md`/`.zip`）、独立窗口编辑及「调用设备」连续互通；独立「文档」页支持 PDF/Word/Excel/PPT/TXT 云端筛选、上传下载与内嵌预览 |
+| 更多云服务与远控联动 | 侧边栏「工具」下方集成 **vivo 云盘** 与 **查找设备**（官方 SSO 免密内嵌 Webview、自适应缩放与 STUN 过滤去噪）；检测到本机安装 `vivocontrol.exe` 时自动显示 **远控 PC**（原生启动 + `:9199` `/remoteControl` 心跳与 `close:` 优雅关闭握手） |
+| 全局搜索 | 顶部标题栏居中胶囊搜索框（`Ctrl+K`），聚合快捷功能、笔记、文档、已连接手机/平板文件（含「跳转到」/「进入」/「下载」）、日历、录音与相册 |
 | 日历同步 | 年/月/周/日程列表四视图、中国农历/节日/二十四节气、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
 | 录音机同步 | 整合 vivo 云端录音（含转写/纪要）与已连接设备 `/Recordings/Record` 直读扫描，支持 HTTP `206 Range` 在线试听与删除 |
-| 外观、壁纸与设置 | vivo 账号登录与昵称/头像展示、深/浅色模式 + 自定义主题色 + **自定义背景壁纸（模糊/亮度/透明度/壁纸主色提取）**、磨砂玻璃悬浮长椭圆侧边栏与独立设置按钮、关闭窗口最小化到**系统托盘**或退出、全局错误 Toast、`v1.2.0` 关于页及 GitHub Releases 更新检测 |
+| 外观、壁纸与设置 | vivo 账号登录与昵称/头像展示、深/浅色模式 + 自定义主题色 + **自定义背景壁纸预设持久化（模糊/亮度/透明度/壁纸主色提取/开关无损恢复）**、三段式磨砂玻璃胶囊侧边栏（独立账号胶囊、微动效滚动箭头、自定义显示与拖拽排序）、关闭窗口最小化到**系统托盘**或退出、启动自动检测更新、全局错误 Toast 与 `v1.2.5` 关于页 |
 
 ---
 
@@ -104,6 +117,7 @@ vivo-connect-v1/
 │  ├─ mirror-topbar-preload.js 投屏贴边悬浮顶栏窗口 preload
 │  ├─ mirror-navbar-preload.js 投屏贴边悬浮虚拟导航栏窗口 preload
 │  ├─ relay-preload.js         任务接力悬浮弹窗 preload
+│  ├─ cloud-webview-preload.js 云盘 / 查找设备 Webview preload（`CloudSuiteServer` 桥接、下载与 STUN 过滤）
 │  └─ login-preload.js         登录窗口 preload（提取登录态）
 ├─ public/
 │  ├─ index.html               主界面（含独立相册、悬浮长椭圆侧边栏、自定义壁纸与磨砂玻璃 UI、全部业务页）
@@ -152,7 +166,9 @@ vivo-connect-v1/
 │  ├─ vivo-notes.js            原子笔记云端读写、OriginOS 富文本与连续互通
 │  ├─ vivo-calendar.js         日历四视图数据源、云端同步与 ICS 导出
 │  ├─ vivo-recorder.js         录音双源同步与在线试听
-│  ├─ app-prefs.js             桌面偏好持久化（托盘/退出、壁纸与取色、>5 GB 提醒、投屏置顶）
+│  ├─ global-search.js         全局搜索聚合引擎（本地缓存检索 + 多设备文件并发搜索与超时降级）
+│  ├─ remote-pc.js             vivo 远控 PC 零 PowerShell 检测、合规启动与 `:9199` `/remoteControl` IPC 优雅关闭
+│  ├─ app-prefs.js             桌面偏好持久化（托盘/退出、壁纸与预设快照、手动主题色、侧边栏显示与排序、>5 GB 提醒、自动检测更新）
 │  ├─ app-updater.js           版本比较与 GitHub Releases 更新检测
 │  └─ ws-client.js             轻量原生 WS 客户端（含 HTTP CONNECT 代理隧道与 ALPN http/1.1）
 ├─ scripts/
@@ -161,7 +177,7 @@ vivo-connect-v1/
 │  ├─ pack-release.js          GitHub 公开无官方二进制版 / 完整版 Release .zip 一键打包脚本
 │  ├─ pack-installer.js        Inno Setup 6 单文件安装程序打包脚本（LZMA2 固实压缩）
 │  └─ bt-helper/               自研零依赖 C# Windows 蓝牙 P/Invoke 桥接源码（vivo-bt-helper.exe）
-├─ test/protocol.test.js       协议与模块回归测试（80 项）
+├─ test/protocol.test.js       协议与模块回归测试（83 项）
 ├─ vendor/adb/                 scrcpy-server.jar（Apache-2.0）
 └─ start.bat                   免安装启动（node src/server.js --open）
 ```
@@ -243,9 +259,11 @@ start.bat
 | 任务接力 | `GET /api/relay/status`、`POST /api/relay/config`、`/device-toggle`、`/call/action`、`GET /api/relay/call/audio`、`POST /api/relay/history/clear`、`/history/delete` |
 | 剪贴板 | `GET /api/clipboard/status`、`POST /api/clipboard/toggle`、`/push` |
 | 文件与相册 | `POST /api/fm/list`、`/upload`、`/download-batch`、`/save-to-pc`、`/mkdir`、`/rename`、`/delete`、`/auth`、`/drop-send`、`/open-native`、`/prepare-drag`、`/incoming-decision`、`GET /api/fm/download`、`/search`、`/thumb`、`GET|POST /api/fm/receive-config`、`/open-folder` |
-| 笔记 / 日历 / 录音 | `GET|POST /api/notes/*`、`GET|POST /api/calendar/*`、`GET|POST /api/recorder/*` |
+| 全局搜索 | `GET /api/search/global?q=&limit=&includeDevices=` |
+| 笔记 / 文档 / 日历 / 录音 | `GET|POST /api/notes/*`、`GET|POST /api/docs/*`、`GET|POST /api/calendar/*`、`GET|POST /api/recorder/*` |
+| 远控 PC 联动 | `GET /api/remote-pc/status`、`POST /api/remote-pc/launch` |
 | ADB | `POST /api/adb/connect`、`/wireless-connect`、`/wireless-disconnect`、`/wireless-pair`、`/tcpip`、`/transport` |
-| 账号 | `GET /api/account`、`POST /api/account/login`、`/logout`、`POST /api/qr/create`、`/cancel` |
+| 账号与云服务 SSO | `GET /api/account`、`POST /api/account/login`、`/logout`、`/cloud-sso-url`、`POST /api/qr/create`、`/cancel` |
 | 应用、壁纸与更新 | `GET /api/app/info`、`GET|POST /api/app/prefs`、`GET|POST|DELETE /api/app/wallpaper`、`GET /api/app/check-update` |
 | 调试 | `POST /api/ws/send`、`POST /api/http/probe` |
 
@@ -254,7 +272,7 @@ start.bat
 ## 测试与打包
 
 ```bash
-# 回归测试（80 项：连接握手、v7.2.1 鉴权、云端 Protobuf 跨网与代理回退、VDFS IPC 与 WebDAV 盘符挂载、投屏/多应用子窗、ADB 熄屏 EvdevGrab 与多品牌适配、独立相册与无限传输、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、原子笔记/日历/录音、壁纸偏好与更新检测、安装脚本生成等）
+# 回归测试（83 项：连接握手、v7.2.1 鉴权、云端 Protobuf 跨网与代理回退、VDFS IPC 与 WebDAV 盘符挂载、云盘/查找设备 SSO、原子笔记云端文档、远控 PC 检测与优雅关闭握手、全局搜索聚合与实机字段兼容、投屏/多应用子窗、ADB 熄屏 EvdevGrab 与多品牌适配、独立相册与无限传输、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、原子笔记/日历/录音、壁纸预设持久化与更新检测、自定义侧边栏与排序、安装脚本生成等）
 npm test
 
 # 打包 Windows x64 免安装运行目录
@@ -271,10 +289,10 @@ npm run pack:installer
 npm run pack:installer:full
 
 # 可选参数：跳过重新编译直接使用现有 dist/，或自定义发布版本号
-npm run pack:release -- --skip-build --tag=v1.2.0
-npm run pack:release:full -- --skip-build --tag=v1.2.0
-npm run pack:installer -- --skip-build --tag=v1.2.0
-npm run pack:installer:full -- --skip-build --tag=v1.2.0
+npm run pack:release -- --skip-build --tag=v1.2.5
+npm run pack:release:full -- --skip-build --tag=v1.2.5
+npm run pack:installer -- --skip-build --tag=v1.2.5
+npm run pack:installer:full -- --skip-build --tag=v1.2.5
 ```
 
 产物：

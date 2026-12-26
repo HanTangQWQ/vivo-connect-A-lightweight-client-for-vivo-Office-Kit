@@ -2825,7 +2825,7 @@
     .fm-table-head {
       flex-shrink: 0;
       padding-right: 8px;
-      background: color-mix(in srgb, var(--md-surface-high) 65%, var(--md-surface-low));
+      background: color-mix(in srgb, var(--md-on-surface) 5%, transparent);
       border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
     }
     .fm-table-scroll {
@@ -3527,7 +3527,7 @@
     }
     .cal-week-head {
       display: grid; grid-template-columns: 52px repeat(7, minmax(0, 1fr));
-      background: var(--md-surface-container);
+      background: color-mix(in srgb, var(--md-on-surface) 5%, transparent);
       border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
     }
     .cal-week-corner {
@@ -4743,7 +4743,6 @@
     :root[data-has-wallpaper="1"] .note-editor .vnote-audio-card,
     :root[data-has-wallpaper="1"] .cal-cell:not(.selected),
     :root[data-has-wallpaper="1"] .cal-week-wrap,
-    :root[data-has-wallpaper="1"] .cal-week-head,
     :root[data-has-wallpaper="1"] .cal-week-allday,
     :root[data-has-wallpaper="1"] .cal-week-hours,
     :root[data-has-wallpaper="1"] .cal-list-group,
@@ -4836,14 +4835,15 @@
       border-color: rgba(255, 255, 255, .6);
     }
     :root[data-has-wallpaper="1"] .fm-table-head,
+    :root[data-has-wallpaper="1"] .cal-week-head,
     :root[data-has-wallpaper="1"] .docs-table-head {
-      background-color: color-mix(in srgb, var(--md-surface-container) calc(var(--wp-card-alpha, 50%) + 12%), transparent);
-      backdrop-filter: blur(12px);
+      background-color: color-mix(in srgb, var(--md-on-surface) 6%, transparent);
       border-bottom-color: color-mix(in srgb, #ffffff 10%, var(--md-outline-variant) 32%);
     }
     :root[data-theme="light"][data-has-wallpaper="1"] .fm-table-head,
+    :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-head,
     :root[data-theme="light"][data-has-wallpaper="1"] .docs-table-head {
-      background-color: color-mix(in srgb, var(--md-surface-container) calc(var(--wp-card-alpha, 62%) + 8%), transparent);
+      background-color: color-mix(in srgb, var(--md-on-surface) 4%, transparent);
       border-bottom-color: rgba(255, 255, 255, .45);
     }
     :root[data-has-wallpaper="1"] .modal {
@@ -4932,7 +4932,6 @@
     :root[data-theme="light"][data-has-wallpaper="1"] .note-editor .vnote-audio-card,
     :root[data-theme="light"][data-has-wallpaper="1"] .cal-cell:not(.selected),
     :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-wrap,
-    :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-head,
     :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-allday,
     :root[data-theme="light"][data-has-wallpaper="1"] .cal-week-hours,
     :root[data-theme="light"][data-has-wallpaper="1"] .cal-list-group,
@@ -5119,8 +5118,13 @@
     .docs-table-head {
       flex-shrink: 0;
       padding-right: 8px;
-      background: color-mix(in srgb, var(--md-surface-high) 65%, var(--md-surface-low));
+      background: color-mix(in srgb, var(--md-on-surface) 5%, transparent);
       border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+    }
+    :root[data-theme="light"] .fm-table-head,
+    :root[data-theme="light"] .docs-table-head,
+    :root[data-theme="light"] .cal-week-head {
+      background: color-mix(in srgb, var(--md-on-surface) 3.5%, transparent);
     }
     .docs-table-scroll {
       max-height: calc(100vh - 340px);
@@ -5425,7 +5429,7 @@
     }
 
     /* Shared inner glow layer (above panel background, below content) */
-    :is(
+    :where(
       .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel, .mi-panel,
       .modal,
       .drawer-profile-pill, button.nav.drawer-settings-pill, .mi-pill, .tb-search-box, .fm-tabs button, .docs-tab, .seg, .relay-banner, .service-warn-banner, .player-bar, .ui-select-menu, .note-export-menu,
@@ -5434,8 +5438,9 @@
       .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
       .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
       .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
-      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card, #webExtActivePanel
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card
     )::before,
+    :where(#webExtActivePanel)::before,
     :root[data-has-wallpaper="1"] .topbar::before {
       content: "";
       position: absolute;
@@ -5482,8 +5487,9 @@
       .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
       .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
       .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
-      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card, #webExtActivePanel
-    )::before {
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card
+    )::before,
+    #webExtActivePanel::before {
       box-shadow:
         inset 0 0 0 1px var(--tg-hairline),
         inset 0 0 0 2px var(--tg-ring),
@@ -5494,11 +5500,6 @@
         var(--tg-spot),
         transparent 70%
       );
-    }
-
-    /* Keep table/timeline glow border visible over opaque sticky header bars */
-    :is(.docs-table-wrap, .fm-table-wrap, .cal-week-wrap)::before {
-      z-index: 3;
     }
 
     /* Compact bars & pills (120px spotlight) */
@@ -5534,8 +5535,9 @@
       .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
       .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
       .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
-      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card, #webExtActivePanel
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card
     ):active::before,
+    #webExtActivePanel:active::before,
     :root[data-has-wallpaper="1"] .topbar:active::before {
       opacity: 1;
     }
@@ -5550,8 +5552,9 @@
         .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
         .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
         .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
-        .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card, #webExtActivePanel
+        .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card
       ):hover::before,
+      #webExtActivePanel:hover::before,
       :root[data-has-wallpaper="1"] .topbar:hover::before {
         opacity: 1;
       }
@@ -5567,8 +5570,9 @@
         .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
         .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
         .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
-        .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card, #webExtActivePanel
+        .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card
       )::before,
+      #webExtActivePanel::before,
       :root[data-has-wallpaper="1"] .topbar::before {
         transition-duration: 0.15s;
       }
@@ -5674,9 +5678,10 @@
       .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
       .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
       .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
-      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card, #webExtActivePanel,
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, .settings-cat-card,
       .topbar
-    )::before {
+    )::before,
+    :root[data-touch-glow-off="1"] #webExtActivePanel::before {
       display: none !important;
       opacity: 0 !important;
     }

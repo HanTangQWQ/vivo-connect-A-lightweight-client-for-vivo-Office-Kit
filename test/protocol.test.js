@@ -15672,9 +15672,20 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
   assert.ok(indexHtml.includes("'.mi-pill', '.tb-search-box'"), '.mi-pill must be registered in TOUCH_GLOW_SELECTOR');
   assert.ok(indexHtml.includes("'.fm-tabs button', '.docs-tab', '.seg'"), 'filter/tab/seg buttons must be registered in TOUCH_GLOW_SELECTOR');
   assert.ok(indexHtml.includes('.fm-tabs button:hover:not(:disabled)'), '.fm-tabs buttons must define smooth hover styling');
+  for (const headCls of ['.fm-table-head', '.docs-table-head', '.cal-week-head']) {
+    const headMatch = indexHtml.match(new RegExp(`\\${headCls}\\s*\\{([^}]*)\\}`));
+    assert.ok(
+      headMatch && headMatch[1].includes('transparent') && !headMatch[1].includes('var(--md-surface-low)') && !headMatch[1].includes('var(--md-surface-container)'),
+      `${headCls} must use translucent background so parent z-index: -1 top glow border shows through without hazing text`
+    );
+  }
   assert.ok(
-    /:is\(\.docs-table-wrap,\s*\.fm-table-wrap,\s*\.cal-week-wrap\)::before\s*\{[^}]*z-index:\s*3;/.test(indexHtml),
-    'table/timeline glow ::before must sit at z-index: 3 above opaque sticky headers'
+    indexHtml.includes('/* Shared inner glow layer (above panel background, below content) */\n    :where('),
+    'shared Touch Glow base rule must use :where(...) so compound selectors cannot inflate its specificity'
+  );
+  assert.ok(
+    !/:is\([^)]*#webExtActivePanel[^)]*\)/.test(indexHtml),
+    '#webExtActivePanel must not be placed inside :is(...) or its ID specificity overrides class-level ::before rules'
   );
   const stageMainMatch = indexHtml.match(/\.mi-stage-main\s*\{([^}]*)\}/);
   assert.ok(stageMainMatch && !stageMainMatch[1].includes('overflow: hidden'), '.mi-stage-main must not clip with overflow: hidden');

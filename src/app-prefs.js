@@ -27,6 +27,15 @@ const DEFAULT_MUSIC_STAGE_LYRICS_V_INSET = 0;
 const MIN_MUSIC_STAGE_LYRICS_V_INSET = 0;
 const MAX_MUSIC_STAGE_LYRICS_V_INSET = 100;
 const VALID_MUSIC_STAGE_LYRICS_WRAPS = new Set(['wrap', 'nowrap']);
+const DEFAULT_MUSIC_LYRICS_OFFSET_MS = 0;
+const MIN_MUSIC_LYRICS_OFFSET_MS = -5000;
+const MAX_MUSIC_LYRICS_OFFSET_MS = 5000;
+
+function normalizeMusicLyricsOffsetMs(val, fallback = DEFAULT_MUSIC_LYRICS_OFFSET_MS) {
+  const n = clampNumber(val, MIN_MUSIC_LYRICS_OFFSET_MS, MAX_MUSIC_LYRICS_OFFSET_MS, fallback);
+  const snapped = Math.round(n / 100) * 100;
+  return snapped === 0 ? 0 : snapped;
+}
 const MIN_MAIN_WINDOW_WIDTH = 1000;
 const MAX_MAIN_WINDOW_WIDTH = 7680;
 const MIN_MAIN_WINDOW_HEIGHT = 680;
@@ -209,9 +218,11 @@ function normalizePrefs(raw) {
     musicStageLyricsInset: Math.round(clampNumber(obj.musicStageLyricsInset, MIN_MUSIC_STAGE_LYRICS_INSET, MAX_MUSIC_STAGE_LYRICS_INSET, DEFAULT_MUSIC_STAGE_LYRICS_INSET)),
     musicStageLyricsVInset: Math.round(clampNumber(obj.musicStageLyricsVInset, MIN_MUSIC_STAGE_LYRICS_V_INSET, MAX_MUSIC_STAGE_LYRICS_V_INSET, DEFAULT_MUSIC_STAGE_LYRICS_V_INSET)),
     musicStageLyricsWrap: VALID_MUSIC_STAGE_LYRICS_WRAPS.has(obj.musicStageLyricsWrap) ? obj.musicStageLyricsWrap : 'wrap',
+    musicLyricsOffsetMs: normalizeMusicLyricsOffsetMs(obj.musicLyricsOffsetMs, DEFAULT_MUSIC_LYRICS_OFFSET_MS),
     mainWindowWidth: normalizeMainWindowDim(obj.mainWindowWidth, MIN_MAIN_WINDOW_WIDTH, MAX_MAIN_WINDOW_WIDTH),
     mainWindowHeight: normalizeMainWindowDim(obj.mainWindowHeight, MIN_MAIN_WINDOW_HEIGHT, MAX_MAIN_WINDOW_HEIGHT),
     mainWindowMaximized: Boolean(obj.mainWindowMaximized),
+    mainWindowAlwaysOnTop: Boolean(obj.mainWindowAlwaysOnTop),
     titlebarSearchVisible: obj.titlebarSearchVisible !== false,
     titlebarSearchWidth: Math.round(clampNumber(obj.titlebarSearchWidth, MIN_TITLEBAR_SEARCH_WIDTH, MAX_TITLEBAR_SEARCH_WIDTH, DEFAULT_TITLEBAR_SEARCH_WIDTH)),
     titlebarAiVisible: obj.titlebarAiVisible !== false,
@@ -428,6 +439,9 @@ class AppPrefsStore {
     if (src.musicStageLyricsWrap !== undefined && VALID_MUSIC_STAGE_LYRICS_WRAPS.has(src.musicStageLyricsWrap)) {
       next.musicStageLyricsWrap = src.musicStageLyricsWrap;
     }
+    if (src.musicLyricsOffsetMs !== undefined) {
+      next.musicLyricsOffsetMs = normalizeMusicLyricsOffsetMs(src.musicLyricsOffsetMs, next.musicLyricsOffsetMs);
+    }
     if (src.mainWindowWidth !== undefined) {
       next.mainWindowWidth = normalizeMainWindowDim(src.mainWindowWidth, MIN_MAIN_WINDOW_WIDTH, MAX_MAIN_WINDOW_WIDTH);
     }
@@ -436,6 +450,9 @@ class AppPrefsStore {
     }
     if (src.mainWindowMaximized !== undefined) {
       next.mainWindowMaximized = Boolean(src.mainWindowMaximized);
+    }
+    if (src.mainWindowAlwaysOnTop !== undefined) {
+      next.mainWindowAlwaysOnTop = Boolean(src.mainWindowAlwaysOnTop);
     }
     if (src.titlebarSearchVisible !== undefined) {
       next.titlebarSearchVisible = Boolean(src.titlebarSearchVisible);

@@ -780,6 +780,9 @@
     .mi-stage-line.is-previous .mi-stage-meteor {
       opacity: 0;
     }
+    .mi-stage-line.is-current .mi-stage-scale.is-scale-capped {
+      animation-play-state: paused;
+    }
     .mi-stage-lyrics.is-paused .mi-stage-meteor-trail i,
     .mi-stage-lyrics.is-paused .mi-stage-meteor-head,
     .mi-stage-lyrics.is-paused .mi-stage-scale {
@@ -844,7 +847,7 @@
     }
     @keyframes miStageGrow {
       0% { transform: scale(0.86); }
-      100% { transform: scale(1.16); }
+      100% { transform: scale(1.10); }
     }
     .mi-panel {
       position: fixed;
@@ -1909,6 +1912,9 @@
     .tb-ctl button:focus:not(:focus-visible) { outline: none; }
     .tb-ctl button:hover { background: color-mix(in srgb, var(--md-on-surface) 10%, transparent); }
     .tb-ctl button.close:hover { background: #e5484d; color: #fff; }
+    .tb-ctl button.tb-pin svg { width: 14px; height: 14px; transition: transform .2s ease; }
+    .tb-ctl button.tb-pin.active { color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 16%, transparent); }
+    .tb-ctl button.tb-pin.active svg { transform: rotate(-35deg); }
     .tb-ctl svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.2; }
     .app-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 0 4px; }
     .nav.app-btn { flex-direction: column; height: auto; padding: 10px 0 8px; gap: 4px; border-radius: 16px; font-size: 11px; justify-content: center; }
@@ -2841,7 +2847,12 @@
     .fm-table td { overflow: hidden; text-overflow: ellipsis; }
     .fm-table tr:last-child td { border-bottom: none; }
     .fm-table tr:hover td { background: color-mix(in srgb, var(--md-primary) 7%, transparent); }
-    .fm-table td button { height: 28px; padding: 0 12px; font-size: 12px; }
+    .fm-table td button { height: 28px; padding: 0 9px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+    .fm-table th.fm-check-col,
+    .fm-table td.fm-check-col { padding-left: 8px; padding-right: 8px; text-align: center; overflow: visible; text-overflow: clip; }
+    .fm-table th.fm-actions-col,
+    .fm-table td.fm-actions-col { padding-left: 8px; padding-right: 12px; text-align: right; overflow: visible; text-overflow: clip; }
+    .fm-table td.fm-actions-col .fm-actions-row { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: nowrap; }
     .log-box {
       background: var(--md-surface-low); border-radius: 18px; padding: 14px;
       height: calc(100vh - 320px); min-height: 280px; overflow-y: auto;
@@ -4496,6 +4507,30 @@
     }
     .album-folder-count { font-size: 12px; color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums; }
     .album-folder-name { font-size: 15px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .album-folder-subpath { font-size: 11px; color: rgba(255, 255, 255, 0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, var(--app-font-family), monospace; }
+    .album-folder-path {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-family: Consolas, var(--app-font-family), monospace;
+      color: var(--md-on-surface-variant);
+      background: color-mix(in srgb, var(--md-surface-highest) 75%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+      max-width: min(44vw, 420px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: background-color .18s ease, color .18s ease, border-color .18s ease;
+    }
+    .album-folder-path.is-clickable { cursor: pointer; }
+    .album-folder-path.is-clickable:hover {
+      background: color-mix(in srgb, var(--md-primary-container) 70%, transparent);
+      color: var(--md-on-primary-container);
+      border-color: color-mix(in srgb, var(--md-primary) 50%, transparent);
+    }
     .album-video-tile {
       width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 6px; background: linear-gradient(145deg, #1e293b, #0f172a); color: rgba(255, 255, 255, 0.88);
@@ -6057,6 +6092,7 @@
       </button>
     </div>
     <div class="tb-ctl" id="tbCtl">
+      <button id="tbPinBtn" class="tb-pin" title="固定窗口置顶（已关闭）" aria-pressed="false" onclick="toggleMainWindowAlwaysOnTop()"><svg viewBox="0 0 16 16"><path d="M5.5 2.5h5l-.8 3.6 1.8 1.9v1H8.7v4.5L8 14.5l-.7-1V9H4.5v-1l1.8-1.9z" stroke-linejoin="round"/></svg></button>
       <button title="最小化" onclick="vivoWin.minimize()"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
       <button title="最大化" onclick="vivoWin.toggleMaximize()"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg></button>
       <button class="close" title="关闭" onclick="vivoWin.close()"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg></button>
@@ -6425,23 +6461,23 @@
             <div class="fm-table-head">
               <table class="fm-table">
                 <colgroup>
-                  <col style="width:40px;" />
+                  <col style="width:44px;" />
                   <col />
-                  <col style="width:100px;" />
-                  <col style="width:170px;" />
-                  <col style="width:210px;" />
+                  <col style="width:96px;" />
+                  <col style="width:164px;" />
+                  <col style="width:clamp(272px, calc(280px * var(--app-font-scale, 1)), 360px);" />
                 </colgroup>
-                <thead><tr><th style="text-align:center;"><input type="checkbox" id="fmSelectAll" onchange="fmToggleSelectAll(this.checked)" title="全选" /></th><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+                <thead><tr><th class="fm-check-col"><input type="checkbox" id="fmSelectAll" onchange="fmToggleSelectAll(this.checked)" title="全选" /></th><th>名称</th><th>大小</th><th>修改时间</th><th class="fm-actions-col">操作</th></tr></thead>
               </table>
             </div>
             <div class="fm-table-scroll">
               <table class="fm-table" id="fmTableEl">
                 <colgroup>
-                  <col style="width:40px;" />
+                  <col style="width:44px;" />
                   <col />
-                  <col style="width:100px;" />
-                  <col style="width:170px;" />
-                  <col style="width:210px;" />
+                  <col style="width:96px;" />
+                  <col style="width:164px;" />
+                  <col style="width:clamp(272px, calc(280px * var(--app-font-scale, 1)), 360px);" />
                 </colgroup>
                 <tbody id="fmListBody">
                   <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:28px;">连接设备后可浏览、上传、下载和删除文件</td></tr>
@@ -6817,15 +6853,15 @@
         </div>
       </section>
 
-      <!-- ================= ALBUM (设备相册) ================= -->
+      <!-- ================= ALBUM (设备相册 / 云相册) ================= -->
       <section class="page" id="page-album">
         <div class="topbar">
           <div>
-            <h1 class="page-title">设备相册</h1>
-            <div class="page-sub" id="albumSummaryHint">先选择相册分类进入浏览，采用缩略图与分页懒加载，支持直接拖出到电脑文件夹 / 聊天框 / 文档</div>
+            <h1 class="page-title">相册</h1>
+            <div class="page-sub" id="albumSummaryHint">支持设备全部本地/迁移相册与 vivo 云相册，采用缩略图与分页懒加载</div>
           </div>
           <div class="chips">
-            <select id="albumSlotSelect" onchange="onAlbumSlotChange()" title="选择设备" style="min-width:130px;"></select>
+            <select id="albumSlotSelect" onchange="onAlbumSlotChange()" title="选择设备或云相册" style="min-width:140px;"></select>
             <button id="btnAlbumUpload" class="primary sm" type="button" onclick="triggerAlbumUpload()" disabled>上传</button>
             <button id="btnAlbumRefresh" class="sm" type="button" onclick="loadAlbumMedia({ silent: false })">刷新</button>
             <input id="albumFileInput" type="file" accept="image/*,video/*" multiple style="display:none;" onchange="handleAlbumFileSelected(this)" />
@@ -6843,6 +6879,7 @@
             <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap;">
               <button class="sm" type="button" onclick="backToAlbumFolders()">‹ 返回相册</button>
               <strong id="albumCurrentFolderTitle" style="font-size:15px;">全部项目</strong>
+              <span id="albumFolderPathBadge" class="album-folder-path" style="display:none;" onclick="openCurrentAlbumPathInFm()" title=""></span>
               <span id="albumFolderMeta" class="hint" style="margin:0;"></span>
             </div>
             <div class="row" style="gap:8px; flex-wrap:wrap;">
@@ -6885,25 +6922,25 @@
             <div class="fm-table-head">
               <table class="fm-table">
                 <colgroup>
-                  <col style="width:36px;" />
+                  <col style="width:44px;" />
                   <col />
-                  <col style="width:110px;" />
-                  <col style="width:120px;" />
-                  <col style="width:165px;" />
-                  <col style="width:170px;" />
+                  <col style="width:104px;" />
+                  <col style="width:118px;" />
+                  <col style="width:160px;" />
+                  <col style="width:clamp(238px, calc(246px * var(--app-font-scale, 1)), 316px);" />
                 </colgroup>
-                <thead><tr><th style="text-align:center;"></th><th>名称</th><th>相册</th><th>规格 / 大小</th><th>修改时间</th><th>操作</th></tr></thead>
+                <thead><tr><th class="fm-check-col"></th><th>名称</th><th>相册</th><th>规格 / 大小</th><th>修改时间</th><th class="fm-actions-col">操作</th></tr></thead>
               </table>
             </div>
             <div class="fm-table-scroll">
               <table class="fm-table">
                 <colgroup>
-                  <col style="width:36px;" />
+                  <col style="width:44px;" />
                   <col />
-                  <col style="width:110px;" />
-                  <col style="width:120px;" />
-                  <col style="width:165px;" />
-                  <col style="width:170px;" />
+                  <col style="width:104px;" />
+                  <col style="width:118px;" />
+                  <col style="width:160px;" />
+                  <col style="width:clamp(238px, calc(246px * var(--app-font-scale, 1)), 316px);" />
                 </colgroup>
                 <tbody id="albumListBody"></tbody>
               </table>
@@ -7033,22 +7070,22 @@
               <table class="fm-table">
                 <colgroup>
                   <col />
-                  <col style="width:150px;" />
-                  <col style="width:95px;" />
-                  <col style="width:165px;" />
-                  <col style="width:185px;" />
+                  <col style="width:142px;" />
+                  <col style="width:90px;" />
+                  <col style="width:160px;" />
+                  <col style="width:clamp(262px, calc(270px * var(--app-font-scale, 1)), 348px);" />
                 </colgroup>
-                <thead><tr><th>标题 / 文件名</th><th>来源</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+                <thead><tr><th>标题 / 文件名</th><th>来源</th><th>大小</th><th>修改时间</th><th class="fm-actions-col">操作</th></tr></thead>
               </table>
             </div>
             <div class="fm-table-scroll">
               <table class="fm-table">
                 <colgroup>
                   <col />
-                  <col style="width:150px;" />
-                  <col style="width:95px;" />
-                  <col style="width:165px;" />
-                  <col style="width:185px;" />
+                  <col style="width:142px;" />
+                  <col style="width:90px;" />
+                  <col style="width:160px;" />
+                  <col style="width:clamp(262px, calc(270px * var(--app-font-scale, 1)), 348px);" />
                 </colgroup>
                 <tbody id="recListBody">
                   <tr><td colspan="5" style="text-align:center; color:var(--muted); padding:24px;">点击右上角「同步录音」加载设备本地录音与云端录音</td></tr>
@@ -7791,6 +7828,15 @@
                     <option value="nowrap">单行横向显示全部</option>
                   </select>
                 </div>
+                <div class="music-size-slider-row">
+                  <span>歌词延迟调节</span>
+                  <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                    <button type="button" class="sm" style="height:26px; padding:0 8px; flex-shrink:0;" onclick="stepMusicLyricsOffset(-100)" title="歌词提前 0.1 秒">-0.1s</button>
+                    <input id="musicLyricsOffsetRange" type="range" min="-5000" max="5000" step="100" value="0" style="flex:1; min-width:0;" oninput="onMusicLyricsOffsetInput()" onchange="commitMusicLyricsOffset()" />
+                    <button type="button" class="sm" style="height:26px; padding:0 8px; flex-shrink:0;" onclick="stepMusicLyricsOffset(100)" title="歌词延后 0.1 秒">+0.1s</button>
+                  </div>
+                  <span id="musicLyricsOffsetVal" class="music-size-slider-val" style="cursor:pointer;" title="点击恢复默认 0.0 s" onclick="resetMusicLyricsOffset()">0.0 s (默认)</span>
+                </div>
               </div>
             </div>
           </div>
@@ -7920,6 +7966,13 @@
                 <div class="settings-item-sub">开启投屏后熄灭设备物理屏幕</div>
               </div>
               <label class="lead" style="gap:0;"><span class="switch"><input id="mirrorScreenOffCheck" type="checkbox" onchange="localStorage.setItem('vivo_mirror_screen_off', this.checked ? '1' : '0')" /><span class="track"></span></span></label>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">主窗口固定置顶</div>
+                <div class="settings-item-sub">将软件主窗口固定在屏幕最前端（默认关闭，也可点击右上角标题栏图钉按钮快速切换）</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="mainWindowAlwaysOnTopCheck" type="checkbox" onchange="setMainWindowAlwaysOnTop(this.checked)" /><span class="track"></span></span></label>
             </div>
             <div class="settings-item-row">
               <div>
@@ -8297,6 +8350,22 @@
     </div>
   </div>
 
+  <!-- 通用输入弹窗（替代 Electron 不支持的 window.prompt） -->
+  <div class="modal-back" id="appInputModal" onclick="if(event.target===this)resolveAppInputModal(null)">
+    <div class="modal" style="max-width:440px;">
+      <div class="modal-head">
+        <h2 id="appInputModalTitle">请输入</h2>
+        <button type="button" class="sm text" onclick="resolveAppInputModal(null)" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="appInputModalHint" class="hint" style="margin:6px 0 10px; display:none;"></div>
+      <input id="appInputModalField" type="text" style="width:100%; margin:4px 0 18px;" onkeydown="if(event.key==='Enter'){event.preventDefault();resolveAppInputModal(this.value);}else if(event.key==='Escape'){event.preventDefault();resolveAppInputModal(null);}" />
+      <div class="row" style="justify-content:flex-end; gap:8px;">
+        <button type="button" class="sm" onclick="resolveAppInputModal(null)">取消</button>
+        <button type="button" id="appInputModalConfirmBtn" class="sm primary" onclick="resolveAppInputModal(document.getElementById('appInputModalField').value)">确定</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 发现新版本弹窗 -->
   <div class="modal-back" id="appUpdateModal" onclick="if(event.target===this)closeAppUpdateModal()">
     <div class="modal" style="max-width:460px;">
@@ -8602,6 +8671,7 @@
         lightboxIdx: -1,
         loading: false,
         loadedSlot: '',
+        userSelectedCloud: false,
       },
       docs: {
         loaded: false,
@@ -10581,6 +10651,7 @@
     state.appPrefs = {
       closeBehavior: 'exit',
       mirrorAlwaysOnTop: false,
+      mainWindowAlwaysOnTop: false,
       largeFileWarnEnabled: true,
       autoCheckUpdate: true,
       autoLaunch: false,
@@ -10677,6 +10748,9 @@
       state.appPrefs = {
         closeBehavior: prefs.closeBehavior === 'minimize' ? 'minimize' : 'exit',
         mirrorAlwaysOnTop: Boolean(prefs.mirrorAlwaysOnTop),
+        mainWindowAlwaysOnTop: prefs.mainWindowAlwaysOnTop !== undefined
+          ? Boolean(prefs.mainWindowAlwaysOnTop)
+          : Boolean(state.appPrefs && state.appPrefs.mainWindowAlwaysOnTop),
         largeFileWarnEnabled: prefs.largeFileWarnEnabled !== false,
         autoCheckUpdate: prefs.autoCheckUpdate !== false,
         autoLaunch: prefs.autoLaunch !== undefined ? Boolean(prefs.autoLaunch) : Boolean(state.appPrefs && state.appPrefs.autoLaunch),
@@ -10718,6 +10792,9 @@
         musicStageLyricsWrap: prefs.musicStageLyricsWrap === 'nowrap' || prefs.musicStageLyricsWrap === 'wrap'
           ? prefs.musicStageLyricsWrap
           : ((state.appPrefs && state.appPrefs.musicStageLyricsWrap) || 'wrap'),
+        musicLyricsOffsetMs: Number.isFinite(Number(prefs.musicLyricsOffsetMs))
+          ? (Math.round(Math.max(-5000, Math.min(5000, Number(prefs.musicLyricsOffsetMs))) / 100) * 100 || 0)
+          : (state.appPrefs && Number.isFinite(Number(state.appPrefs.musicLyricsOffsetMs)) ? Number(state.appPrefs.musicLyricsOffsetMs) : 0),
         titlebarSearchVisible: prefs.titlebarSearchVisible !== undefined
           ? Boolean(prefs.titlebarSearchVisible)
           : (state.appPrefs ? state.appPrefs.titlebarSearchVisible !== false : true),
@@ -10763,6 +10840,7 @@
       if (exitBtn) exitBtn.classList.toggle('active', state.appPrefs.closeBehavior === 'exit');
       const pinChk = document.getElementById('mirrorAlwaysOnTopCheck');
       if (pinChk) pinChk.checked = Boolean(state.appPrefs.mirrorAlwaysOnTop);
+      if (typeof syncMainWindowAlwaysOnTopUi === 'function') syncMainWindowAlwaysOnTopUi(Boolean(state.appPrefs.mainWindowAlwaysOnTop));
       const warnChk = document.getElementById('largeFileWarnCheck');
       if (warnChk) warnChk.checked = state.appPrefs.largeFileWarnEnabled !== false;
       const autoUpdChk = document.getElementById('autoCheckUpdateCheck');
@@ -10863,6 +10941,7 @@
       if (typeof applyTitlebarDisplayUi === 'function') applyTitlebarDisplayUi(state.appPrefs);
       if (typeof applyMusicPillStyleUi === 'function') applyMusicPillStyleUi(state.appPrefs);
       if (typeof applyMusicDisplaySizeUi === 'function') applyMusicDisplaySizeUi(state.appPrefs);
+      if (typeof applyMusicLyricsOffsetUi === 'function') applyMusicLyricsOffsetUi(state.appPrefs.musicLyricsOffsetMs);
       if (typeof syncMusicVisualizer === 'function') syncMusicVisualizer();
       if (typeof updateSettingsCategorySummaries === 'function') updateSettingsCategorySummaries();
     }
@@ -11090,6 +11169,81 @@
       } catch (err) {
         showErrorToast('恢复默认大小失败', err);
       }
+    }
+
+    function getMusicLyricsOffsetMs() {
+      let raw = 0;
+      if (state.appPrefs && state.appPrefs.musicLyricsOffsetMs !== undefined && Number.isFinite(Number(state.appPrefs.musicLyricsOffsetMs))) {
+        raw = Number(state.appPrefs.musicLyricsOffsetMs);
+      } else {
+        try {
+          const saved = Number(localStorage.getItem('vivo_mi_lyrics_offset_ms'));
+          if (Number.isFinite(saved)) raw = saved;
+        } catch (_) {}
+      }
+      const clamped = Math.max(-5000, Math.min(5000, raw));
+      const snapped = Math.round(clamped / 100) * 100;
+      return snapped === 0 ? 0 : snapped;
+    }
+
+    function getLyricSyncedPosMs(rawPosMs) {
+      return Math.max(0, (Number(rawPosMs) || 0) - getMusicLyricsOffsetMs());
+    }
+
+    function formatMusicLyricsOffsetLabel(ms) {
+      const snapped = Math.round(Math.max(-5000, Math.min(5000, Number(ms) || 0)) / 100) * 100 || 0;
+      if (snapped === 0) return '0.0 s (默认)';
+      const sec = (snapped / 1000).toFixed(1);
+      return snapped > 0 ? `+${sec} s (延后)` : `${sec} s (提前)`;
+    }
+
+    function applyMusicLyricsOffsetUi(offsetMs) {
+      const raw = offsetMs !== undefined && Number.isFinite(Number(offsetMs))
+        ? Number(offsetMs)
+        : getMusicLyricsOffsetMs();
+      const snapped = Math.round(Math.max(-5000, Math.min(5000, raw)) / 100) * 100 || 0;
+      if (state.appPrefs) state.appPrefs.musicLyricsOffsetMs = snapped;
+      try { localStorage.setItem('vivo_mi_lyrics_offset_ms', String(snapped)); } catch (_) {}
+      const rng = document.getElementById('musicLyricsOffsetRange');
+      const valEl = document.getElementById('musicLyricsOffsetVal');
+      if (rng) rng.value = String(snapped);
+      if (valEl) valEl.textContent = formatMusicLyricsOffsetLabel(snapped);
+      if (typeof window !== 'undefined' && window.__miReady) {
+        const curPos = getInterpolatedMusicPosMs();
+        if (typeof renderMusicLyrics === 'function') renderMusicLyrics(curPos, { instant: true });
+        if (typeof syncMusicStageLyrics === 'function') syncMusicStageLyrics(curPos, { force: true });
+        if (typeof updateMusicProgressUi === 'function') updateMusicProgressUi();
+      }
+    }
+
+    function onMusicLyricsOffsetInput() {
+      const val = Number(document.getElementById('musicLyricsOffsetRange')?.value ?? 0);
+      applyMusicLyricsOffsetUi(val);
+    }
+
+    async function commitMusicLyricsOffset(explicitMs = undefined) {
+      const raw = explicitMs !== undefined
+        ? Number(explicitMs)
+        : Number(document.getElementById('musicLyricsOffsetRange')?.value ?? 0);
+      const snapped = Math.round(Math.max(-5000, Math.min(5000, Number.isFinite(raw) ? raw : 0)) / 100) * 100 || 0;
+      try {
+        const res = await updateAppPrefs({ musicLyricsOffsetMs: snapped });
+        applyMusicLyricsOffsetUi((res && res.prefs && res.prefs.musicLyricsOffsetMs !== undefined) ? res.prefs.musicLyricsOffsetMs : snapped);
+      } catch (err) {
+        showErrorToast('保存歌词延迟设置失败', err);
+      }
+    }
+
+    async function stepMusicLyricsOffset(deltaMs) {
+      const next = Math.max(-5000, Math.min(5000, getMusicLyricsOffsetMs() + (Number(deltaMs) || 0)));
+      applyMusicLyricsOffsetUi(next);
+      await commitMusicLyricsOffset(next);
+    }
+
+    async function resetMusicLyricsOffset() {
+      applyMusicLyricsOffsetUi(0);
+      await commitMusicLyricsOffset(0);
+      showToast('已恢复默认歌词延迟 (0.0 s)');
     }
 
     async function setMusicStageLyricsWrap(mode) {
@@ -11327,6 +11481,38 @@
       } catch (err) {
         showToast(`保存失败: ${err.message}`);
       }
+    }
+
+    function syncMainWindowAlwaysOnTopUi(pinned) {
+      const flag = Boolean(pinned);
+      if (state.appPrefs) state.appPrefs.mainWindowAlwaysOnTop = flag;
+      const chk = document.getElementById('mainWindowAlwaysOnTopCheck');
+      if (chk) chk.checked = flag;
+      const btn = document.getElementById('tbPinBtn');
+      if (btn) {
+        btn.classList.toggle('active', flag);
+        btn.setAttribute('aria-pressed', flag ? 'true' : 'false');
+        btn.title = flag ? '取消固定窗口置顶（已开启）' : '固定窗口置顶（已关闭）';
+      }
+    }
+
+    async function setMainWindowAlwaysOnTop(enabled) {
+      const flag = Boolean(enabled);
+      syncMainWindowAlwaysOnTopUi(flag);
+      try {
+        if (window.vivoWin && typeof window.vivoWin.setAlwaysOnTop === 'function') {
+          await window.vivoWin.setAlwaysOnTop(flag);
+        }
+        await updateAppPrefs({ mainWindowAlwaysOnTop: flag });
+        showToast(flag ? '主窗口已固定置顶' : '已取消主窗口置顶', '', null, 'info', 1800);
+      } catch (err) {
+        showToast(`设置置顶失败: ${err.message}`);
+      }
+    }
+
+    function toggleMainWindowAlwaysOnTop() {
+      const cur = Boolean(state.appPrefs && state.appPrefs.mainWindowAlwaysOnTop);
+      setMainWindowAlwaysOnTop(!cur);
     }
 
     async function setMirrorDefaultAlwaysOnTop(enabled) {
@@ -11607,6 +11793,9 @@
     applyAppPrefs(state.appPrefs);
     if (window.vivoWin) {
       document.getElementById('tbCtl').classList.add('on');
+      if (typeof window.vivoWin.onAlwaysOnTopChange === 'function') {
+        window.vivoWin.onAlwaysOnTopChange((flag) => syncMainWindowAlwaysOnTopUi(flag));
+      }
       if (typeof window.vivoWin.onWindowsAccentColorChange === 'function') {
         window.vivoWin.onWindowsAccentColorChange((hex) => {
           const m = String(hex || '').trim().match(/^#?([0-9a-f]{6})/i);
@@ -14397,11 +14586,11 @@
           : `<button class="sm" onclick="fmOpenNativeByIdx(${idx})">打开</button><button class="sm primary" onclick="fmDownloadByIdx(${idx})">下载</button>`;
         return `
           <tr draggable="true" onmousedown="prefetchFmDragIdx(${idx})" ondragstart="onFmRowDragStart(event, ${idx})" style="cursor:grab;">
-            <td style="text-align:center;"><input type="checkbox" class="fm-row-check" data-idx="${idx}" /></td>
+            <td class="fm-check-col"><input type="checkbox" class="fm-row-check" data-idx="${idx}" /></td>
             <td>${isDir ? '📁' : '📄'} ${escapeHtml(name)}</td>
             <td>${escapeHtml(sizeText)}</td>
             <td>${escapeHtml(timeText)}</td>
-            <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
+            <td class="fm-actions-col"><div class="row fm-actions-row">
               ${actionHtml}
               <button class="sm" onclick="fmRenameByIdx(${idx})">重命名</button>
               <button class="sm danger" onclick="fmDeleteByIdx(${idx})">删除</button>
@@ -14497,16 +14686,69 @@
       }
     }
 
+    let _appInputModalResolver = null;
+
+    function resolveAppInputModal(value) {
+      const modal = document.getElementById('appInputModal');
+      if (modal) modal.classList.remove('open');
+      const r = _appInputModalResolver;
+      _appInputModalResolver = null;
+      if (typeof r === 'function') r(value === null || value === undefined ? null : String(value));
+    }
+
+    function showInputModal({ title = '请输入', hint = '', placeholder = '', defaultValue = '', confirmText = '确定', selectStem = false } = {}) {
+      if (_appInputModalResolver) resolveAppInputModal(null);
+      return new Promise((resolve) => {
+        const modal = document.getElementById('appInputModal');
+        const titleEl = document.getElementById('appInputModalTitle');
+        const hintEl = document.getElementById('appInputModalHint');
+        const field = document.getElementById('appInputModalField');
+        const confirmBtn = document.getElementById('appInputModalConfirmBtn');
+        if (!modal || !field) {
+          resolve(null);
+          return;
+        }
+        _appInputModalResolver = resolve;
+        if (titleEl) titleEl.textContent = title;
+        if (hintEl) {
+          hintEl.textContent = hint || '';
+          hintEl.style.display = hint ? '' : 'none';
+        }
+        if (confirmBtn) confirmBtn.textContent = confirmText || '确定';
+        field.placeholder = placeholder || '';
+        field.value = defaultValue || '';
+        modal.classList.add('open');
+        requestAnimationFrame(() => {
+          field.focus();
+          const val = field.value;
+          const dotIdx = selectStem ? val.lastIndexOf('.') : -1;
+          if (dotIdx > 0) {
+            try { field.setSelectionRange(0, dotIdx); } catch (_) { field.select(); }
+          } else {
+            field.select();
+          }
+        });
+      });
+    }
+
     async function fmRenameByIdx(idx) {
       const item = (state.fm.items || [])[idx];
       const fullPath = getFmItemFullPath(item);
       if (!fullPath) return;
+      const isDir = Boolean(item && (item.isDirectory || item.isDir || item.fileType === 1 || item.type === 'dir'));
       const oldName = (item && (item.fileName || item.name)) || '';
-      const newName = prompt('请输入新名称:', oldName);
+      const newName = await showInputModal({
+        title: isDir ? '重命名文件夹' : '重命名文件',
+        defaultValue: oldName,
+        placeholder: '输入新名称',
+        confirmText: '重命名',
+        selectStem: !isDir,
+      });
       if (!newName || !newName.trim() || newName.trim() === oldName) return;
       const slot = (state.connections && state.connections.activeSlot) || 'phone';
       try {
         await api('/api/fm/rename', 'POST', { slot, oldPath: fullPath, newName: newName.trim() });
+        showToast(`已重命名为「${newName.trim()}」`, '', null, 'success');
         scheduleFmMutationRefresh({ slot, expectedNames: [newName.trim()] });
       } catch (err) {
         showToast(`重命名失败: ${err.message}`);
@@ -14754,7 +14996,11 @@
     }
 
     async function fmMkdir() {
-      const name = prompt('请输入新建文件夹名称:');
+      const name = await showInputModal({
+        title: '新建文件夹',
+        placeholder: '请输入文件夹名称',
+        confirmText: '创建',
+      });
       if (!name || !name.trim()) return;
       const folderName = name.trim();
       const slot = (state.connections && state.connections.activeSlot) || 'phone';
@@ -16966,7 +17212,13 @@
     async function renameCloudDoc(guid) {
       const doc = (state.docs.documents || []).find((d) => d.guid === guid);
       if (!doc) return;
-      const next = prompt('请输入新的文档名称', doc.fileName || doc.name);
+      const next = await showInputModal({
+        title: '重命名文档',
+        defaultValue: doc.fileName || doc.name || '',
+        placeholder: '请输入新的文档名称',
+        confirmText: '重命名',
+        selectStem: true,
+      });
       if (next === null || !next.trim()) return;
       if (isDemoMode()) {
         doc.fileName = next.trim();
@@ -17796,7 +18048,7 @@
     }
 
     function prefetchAlbumDragIdx(idx) {
-      if (isDemoMode()) return;
+      if (isDemoMode() || isCloudAlbumSlot(getAlbumTargetSlot())) return;
       const slot = getAlbumTargetSlot();
       const items = collectAlbumDragItems(idx);
       if (items.length && items.length <= 10) prefetchDragOutItems(slot, items).catch(() => {});
@@ -17806,6 +18058,11 @@
       if (isDemoMode()) {
         if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
         showToast('演示模式：模拟相册暂不支持拖出到外部', '', null, 'warn');
+        return;
+      }
+      if (isCloudAlbumSlot(getAlbumTargetSlot())) {
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        showToast('云相册暂不支持直接拖出，请使用「保存到电脑」或「下载」', '', null, 'info');
         return;
       }
       const slot = getAlbumTargetSlot();
@@ -17842,6 +18099,10 @@
     }
 
     function getAlbumVideoInlineUrl(slot, item) {
+      if (item && (item.source === 'cloud' || isCloudAlbumSlot(slot)) && item.metaId) {
+        const name = item.fileName || item.name || `${item.metaId}.mp4`;
+        return `/api/album/cloud/file?metaId=${encodeURIComponent(item.metaId)}&inline=1&name=${encodeURIComponent(name)}`;
+      }
       const p = getAlbumItemPath(item);
       return `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&inline=1`;
     }
@@ -18077,12 +18338,17 @@
       return ALBUM_BUCKET_LABELS[key] || key;
     }
 
+    function isCloudAlbumSlot(slot) {
+      return slot === '__cloud__';
+    }
+
     function getAlbumConnectedEntries() {
       return getAllDeviceEntries().filter((d) => d && d.status === 'connected');
     }
 
     function getAlbumTargetSlot() {
       if (isDemoMode()) return 'demo-phone';
+      if (isCloudAlbumSlot(state.album.slot) && state.album.userSelectedCloud) return '__cloud__';
       const connected = getAlbumConnectedEntries();
       if (!connected.length) return '';
       if (state.album.slot && connected.some((d) => d.slot === state.album.slot)) return state.album.slot;
@@ -18105,22 +18371,37 @@
       const connected = getAlbumConnectedEntries();
       const target = getAlbumTargetSlot();
       state.album.slot = target;
-      sel.innerHTML = connected.length
-        ? connected.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))}</option>`).join('')
-        : '<option value="">未连接设备</option>';
+      const opts = connected.length
+        ? connected.map((d) => `<option value="${escapeHtml(d.slot)}">${escapeHtml(slotName(d.slot))}</option>`)
+        : ['<option value="">未连接设备</option>'];
+      opts.push('<option value="__cloud__">☁️ vivo 云相册</option>');
+      sel.innerHTML = opts.join('');
       sel.value = target || '';
-      sel.disabled = !connected.length;
+      sel.disabled = false;
       updateAlbumActionButtons();
     }
 
     function onAlbumSlotChange() {
       const sel = document.getElementById('albumSlotSelect');
       state.album.slot = sel ? String(sel.value || '') : '';
+      state.album.userSelectedCloud = isCloudAlbumSlot(state.album.slot);
       state.album.bucket = '__all__';
       state.album.mode = 'folders';
       state.album.renderLimit = ALBUM_PAGE_SIZE;
       state.album.selectedPaths.clear();
       resetAlbumVideoPosterQueue();
+      loadAlbumMedia({ silent: false }).catch(() => {});
+    }
+
+    function switchToCloudAlbum() {
+      state.album.slot = '__cloud__';
+      state.album.userSelectedCloud = true;
+      state.album.bucket = '__all__';
+      state.album.mode = 'folders';
+      state.album.renderLimit = ALBUM_PAGE_SIZE;
+      state.album.selectedPaths.clear();
+      resetAlbumVideoPosterQueue();
+      syncAlbumSlotSelect();
       loadAlbumMedia({ silent: false }).catch(() => {});
     }
 
@@ -18145,14 +18426,83 @@
       return '其他';
     }
 
+    function normalizeAlbumDirPath(raw) {
+      let s = String(raw || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+      if (!s) return '';
+      s = s.replace(/^\/storage\/emulated\/\d+(?=\/|$)/i, '');
+      s = s.replace(/^\/sdcard(?=\/|$)/i, '');
+      if (!s) return '/';
+      return s.startsWith('/') ? s : `/${s}`;
+    }
+
+    function getAlbumItemDirPath(item) {
+      if (!item) return '';
+      const rawPath = getAlbumItemPath(item);
+      if (rawPath && /^(\/storage\/|\/sdcard(\/|$)|\/)/i.test(rawPath)) {
+        const clean = rawPath.replace(/\\/g, '/').replace(/\/+$/, '');
+        const lastSlash = clean.lastIndexOf('/');
+        if (lastSlash >= 0) {
+          return normalizeAlbumDirPath(clean.slice(0, lastSlash) || '/');
+        }
+      }
+      if (item.clientPath) {
+        return normalizeAlbumDirPath(item.clientPath);
+      }
+      return '';
+    }
+
+    function getAlbumFolderKey(item) {
+      const dirPath = getAlbumItemDirPath(item);
+      if (dirPath) return `dir:${dirPath.toLowerCase()}`;
+      return `bucket:${getAlbumBucket(item)}`;
+    }
+
+    function getAlbumFolderInfo(folderKey) {
+      const key = String(folderKey || '__all__');
+      if (key === '__all__' || key === 'all') return { key: '__all__', name: '全部项目', dirPath: '' };
+      if (key === '__videos__') return { key: '__videos__', name: '视频', dirPath: '' };
+      const cached = state.album.folderMap && state.album.folderMap[key];
+      if (cached) return cached;
+      if (key.startsWith('dir:')) {
+        const dirPath = key.slice(4);
+        const leaf = dirPath.split('/').filter(Boolean).pop() || dirPath;
+        return { key, name: formatAlbumBucketLabel(leaf), dirPath };
+      }
+      if (key.startsWith('bucket:')) {
+        const b = key.slice(7);
+        return { key, name: formatAlbumBucketLabel(b), dirPath: '' };
+      }
+      return { key, name: formatAlbumBucketLabel(key), dirPath: '' };
+    }
+
+    function openCurrentAlbumPathInFm() {
+      const slot = getAlbumTargetSlot();
+      if (!slot || isCloudAlbumSlot(slot) || isDemoMode()) return;
+      const info = getAlbumFolderInfo(state.album.bucket);
+      if (!info || !info.dirPath) return;
+      const targetDir = info.dirPath;
+      if (state.connections && state.connections.activeSlot !== slot && typeof switchActiveSlot === 'function') {
+        try { switchActiveSlot(slot); } catch (_) {}
+      }
+      navTo('files');
+      setTimeout(() => {
+        if (typeof fmOpenDir === 'function') fmOpenDir(targetDir);
+      }, 60);
+    }
+
     function getAlbumThumbUrl(slot, item, w = 320) {
       if (item && item._demoThumbUrl) return item._demoThumbUrl;
+      if (item && (item.source === 'cloud' || isCloudAlbumSlot(slot)) && item.metaId) {
+        return `/api/album/cloud/thumb?metaId=${encodeURIComponent(item.metaId)}&w=${w}`;
+      }
       const p = getAlbumItemPath(item);
       return `/api/fm/thumb?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&w=${w}`;
     }
 
     function updateAlbumActionButtons() {
-      const hasDev = Boolean(getAlbumTargetSlot());
+      const slot = getAlbumTargetSlot();
+      const isCloud = isCloudAlbumSlot(slot);
+      const hasSource = Boolean(slot);
       const selCount = state.album.selectedPaths.size;
       const upBtn = document.getElementById('btnAlbumUpload');
       const zipBtn = document.getElementById('btnAlbumBatchZip');
@@ -18160,11 +18510,11 @@
       const delBtn = document.getElementById('btnAlbumDeleteSel');
       const refBtn = document.getElementById('btnAlbumRefresh');
       const hint = document.getElementById('albumSelectionHint');
-      if (upBtn) upBtn.disabled = !hasDev;
-      if (refBtn) refBtn.disabled = !hasDev || state.album.loading;
-      if (zipBtn) zipBtn.disabled = !hasDev || selCount === 0;
-      if (saveBtn) saveBtn.disabled = !hasDev || selCount === 0;
-      if (delBtn) delBtn.disabled = !hasDev || selCount === 0;
+      if (upBtn) upBtn.disabled = !hasSource || isCloud;
+      if (refBtn) refBtn.disabled = !hasSource || state.album.loading;
+      if (zipBtn) zipBtn.disabled = !hasSource || isCloud || selCount === 0;
+      if (saveBtn) saveBtn.disabled = !hasSource || selCount === 0;
+      if (delBtn) delBtn.disabled = !hasSource || selCount === 0;
       if (hint) {
         hint.textContent = selCount > 0 ? `· 已选择 ${selCount} 项` : '';
       }
@@ -18226,43 +18576,106 @@
       const slot = getAlbumTargetSlot();
       const items = state.album.items || [];
       if (!slot) {
-        grid.innerHTML = '<div class="empty" style="grid-column:1/-1; padding:36px;">请先在「连接中心」连接手机或平板</div>';
+        grid.innerHTML = '<div class="empty" style="grid-column:1/-1; padding:36px;"><div style="margin-bottom:12px;">请先在「连接中心」连接手机或平板，或切换至云相册</div><button class="sm" type="button" onclick="switchToCloudAlbum()">查看 ☁️ vivo 云相册</button></div>';
         return;
       }
       if (!items.length) {
-        grid.innerHTML = `<div class="empty" style="grid-column:1/-1; padding:36px;">${state.album.loading ? '正在读取设备相册索引...' : '暂未发现图片或视频'}</div>`;
+        if (state.album.loading) {
+          grid.innerHTML = `<div class="empty" style="grid-column:1/-1; padding:36px;">${isCloudAlbumSlot(slot) ? '正在读取 vivo 云相册...' : '正在读取设备相册索引...'}</div>`;
+        } else if (isCloudAlbumSlot(slot)) {
+          const meta = state.album.cloudMeta || {};
+          if (meta.loggedIn === false) {
+            grid.innerHTML = '<div class="empty" style="grid-column:1/-1; padding:36px;"><div style="margin-bottom:12px;">请先登录 vivo 账号以查看云相册</div><button class="primary sm" type="button" onclick="openAccountLogin()">登录 vivo 账号</button></div>';
+          } else {
+            grid.innerHTML = '<div class="empty" style="grid-column:1/-1; padding:36px;">vivo 云相册暂无照片（若旧手机照片在云端，请在手机「设置 → 云服务 → 相册」开启云同步）</div>';
+          }
+        } else {
+          grid.innerHTML = '<div class="empty" style="grid-column:1/-1; padding:36px;">暂未发现图片或视频</div>';
+        }
         return;
       }
       const newestFirst = items.slice().sort((a, b) => (Number(b.date || 0) - Number(a.date || 0)));
       const findCoverImg = (arr) => arr.find((x) => !isAlbumVideoItem(x)) || null;
       const findCoverVid = (arr) => arr.find(isAlbumVideoItem) || null;
       const videos = newestFirst.filter(isAlbumVideoItem);
-      const bucketMap = new Map();
+      const folderMap = new Map();
       for (const it of newestFirst) {
-        const b = getAlbumBucket(it);
-        if (!bucketMap.has(b)) bucketMap.set(b, []);
-        bucketMap.get(b).push(it);
+        const fKey = getAlbumFolderKey(it);
+        const dirPath = getAlbumItemDirPath(it);
+        const bucket = getAlbumBucket(it);
+        const leaf = dirPath ? (dirPath.split('/').filter(Boolean).pop() || dirPath) : bucket;
+        if (!folderMap.has(fKey)) {
+          folderMap.set(fKey, {
+            key: fKey,
+            dirPath,
+            leaf,
+            name: formatAlbumBucketLabel(leaf),
+            items: [],
+          });
+        }
+        const entry = folderMap.get(fKey);
+        if (!entry.dirPath && dirPath) entry.dirPath = dirPath;
+        if (entry.dirPath && /^\/[a-z]/.test(entry.dirPath) && /^\/[A-Z]/.test(dirPath)) {
+          entry.dirPath = dirPath;
+        }
+        entry.items.push(it);
       }
 
+      const nameCounts = new Map();
+      for (const entry of folderMap.values()) {
+        nameCounts.set(entry.name, (nameCounts.get(entry.name) || 0) + 1);
+      }
+
+      const stateFolderMap = {};
+      for (const [k, entry] of folderMap.entries()) {
+        stateFolderMap[k] = { key: k, name: entry.name, dirPath: entry.dirPath };
+      }
+      state.album.folderMap = stateFolderMap;
+
       const cards = [];
-      cards.push({ key: '__all__', name: '全部项目', count: newestFirst.length, cover: findCoverImg(newestFirst), videoCover: findCoverVid(newestFirst), isVideoOnly: false });
-      const priority = ['Camera', 'Screenshots', 'ScreenRecorder'];
-      for (const pk of priority) {
-        if (bucketMap.has(pk)) {
-          const list = bucketMap.get(pk);
-          const imgCover = findCoverImg(list);
-          cards.push({ key: pk, name: formatAlbumBucketLabel(pk), count: list.length, cover: imgCover, videoCover: imgCover ? null : findCoverVid(list), isVideoOnly: !imgCover });
-        }
+      cards.push({ key: '__all__', name: '全部项目', dirPath: '', showPath: false, count: newestFirst.length, cover: findCoverImg(newestFirst), videoCover: findCoverVid(newestFirst), isVideoOnly: false });
+      const priorityMatch = (entry) => {
+        const dl = (entry.dirPath || '').toLowerCase();
+        if (dl === '/dcim/camera' || entry.leaf === 'Camera') return 0;
+        if (dl === '/pictures/screenshots' || entry.leaf === 'Screenshots') return 1;
+        if (dl.endsWith('/screenrecorder') || entry.leaf === 'ScreenRecorder') return 2;
+        return -1;
+      };
+      const priorityEntries = Array.from(folderMap.values())
+        .filter((e) => priorityMatch(e) >= 0)
+        .sort((a, b) => priorityMatch(a) - priorityMatch(b));
+      const priorityKeys = new Set(priorityEntries.map((e) => e.key));
+      for (const entry of priorityEntries) {
+        const imgCover = findCoverImg(entry.items);
+        cards.push({
+          key: entry.key,
+          name: entry.name,
+          dirPath: entry.dirPath,
+          showPath: Boolean(entry.dirPath && (nameCounts.get(entry.name) || 0) > 1),
+          count: entry.items.length,
+          cover: imgCover,
+          videoCover: imgCover ? null : findCoverVid(entry.items),
+          isVideoOnly: !imgCover,
+        });
       }
       if (videos.length) {
-        cards.push({ key: '__videos__', name: '视频', count: videos.length, cover: null, videoCover: videos[0], isVideoOnly: true });
+        cards.push({ key: '__videos__', name: '视频', dirPath: '', showPath: false, count: videos.length, cover: null, videoCover: videos[0], isVideoOnly: true });
       }
-      const others = Array.from(bucketMap.entries())
-        .filter(([k]) => !priority.includes(k))
-        .sort((a, b) => b[1].length - a[1].length);
-      for (const [k, list] of others) {
-        const imgCover = findCoverImg(list);
-        cards.push({ key: k, name: formatAlbumBucketLabel(k), count: list.length, cover: imgCover, videoCover: imgCover ? null : findCoverVid(list), isVideoOnly: !imgCover });
+      const others = Array.from(folderMap.values())
+        .filter((e) => !priorityKeys.has(e.key))
+        .sort((a, b) => b.items.length - a.items.length);
+      for (const entry of others) {
+        const imgCover = findCoverImg(entry.items);
+        cards.push({
+          key: entry.key,
+          name: entry.name,
+          dirPath: entry.dirPath,
+          showPath: Boolean(entry.dirPath && (nameCounts.get(entry.name) || 0) > 1),
+          count: entry.items.length,
+          cover: imgCover,
+          videoCover: imgCover ? null : findCoverVid(entry.items),
+          isVideoOnly: !imgCover,
+        });
       }
 
       grid.innerHTML = cards.map((c, idx) => {
@@ -18281,12 +18694,15 @@
         } else {
           coverHtml = `<div class="album-folder-placeholder"><span>${c.isVideoOnly ? '🎬' : '🖼️'}</span></div>`;
         }
+        const tip = c.dirPath ? `${c.name} · ${c.dirPath} (${c.count})` : `${c.name} (${c.count})`;
+        const subPathHtml = c.showPath ? `<div class="album-folder-subpath">${escapeHtml(c.dirPath)}</div>` : '';
         return `
-          <div class="album-folder-card album-enter" style="--stagger-i:${idx};" onclick="openAlbumFolder('${safeKey}')" title="${escapeHtml(c.name)} (${c.count})">
+          <div class="album-folder-card album-enter" style="--stagger-i:${idx};" onclick="openAlbumFolder('${safeKey}')" title="${escapeHtml(tip)}">
             ${coverHtml}
             <div class="album-folder-overlay">
               <div class="album-folder-count">${c.count.toLocaleString()}</div>
               <div class="album-folder-name">${escapeHtml(c.name)}</div>
+              ${subPathHtml}
             </div>
           </div>
         `;
@@ -18323,9 +18739,26 @@
       updateAlbumActionButtons();
       if (!silent && !state.album.items.length) renderAlbumViewMode();
       try {
+        if (isCloudAlbumSlot(slot)) {
+          const res = await api('/api/album/cloud/list', 'GET');
+          state.album.cloudMeta = { loggedIn: res.loggedIn !== false, storage: res.storage || null };
+          state.album.items = Array.isArray(res.items) ? res.items : [];
+          state.album.loadedSlot = slot;
+          state.album.selectedPaths.clear();
+          const imgCount = state.album.items.filter((x) => !isAlbumVideoItem(x)).length;
+          const vidCount = state.album.items.filter((x) => isAlbumVideoItem(x)).length;
+          const usedBytes = Number(res.storage && res.storage.albumUsedSize) || 0;
+          if (sumEl) {
+            sumEl.textContent = res.loggedIn === false
+              ? 'vivo 云相册 · 未登录账号'
+              : `vivo 云相册 · 共 ${state.album.items.length} 项（图片 ${imgCount} / 视频 ${vidCount}）${usedBytes > 0 ? ` · 已用 ${formatBytes(usedBytes)}` : ''}`;
+          }
+          renderAlbumViewMode();
+          return;
+        }
         const results = await Promise.all(
           ['REQUEST_POSTS_IMAGELIST', 'REQUEST_POSTS_VIDEOLIST'].map((type) =>
-            api('/api/fm/list', 'POST', { slot, type, pageIndex: 0, pageNumber: 300 }).then((res) => ({
+            api('/api/fm/list', 'POST', { slot, type, pageIndex: 0, pageNumber: 500, fetchAll: true }).then((res) => ({
               type,
               items: Array.isArray(res.items) ? res.items : [],
             }))
@@ -18344,6 +18777,7 @@
             });
           }
         }
+        state.album.cloudMeta = null;
         state.album.items = Array.from(dedup.values());
         state.album.loadedSlot = slot;
         state.album.selectedPaths.clear();
@@ -18354,7 +18788,7 @@
         }
         renderAlbumViewMode();
       } catch (err) {
-        if (!silent) showToast(`读取设备相册失败: ${err.message}`);
+        if (!silent) showToast(`读取${isCloudAlbumSlot(slot) ? '云' : '设备'}相册失败: ${err.message}`);
         const foldersGrid = document.getElementById('albumFoldersGrid');
         if (foldersGrid && state.album.mode !== 'detail') {
           foldersGrid.innerHTML = `<div class="empty" style="grid-column:1/-1; padding:32px;">读取失败：${escapeHtml(err.message)}</div>`;
@@ -18406,13 +18840,20 @@
       const list = (state.album.items || []).filter((it) => {
         const isVid = isAlbumVideoItem(it);
         if (bucket === '__videos__' && !isVid) return false;
-        if (bucket !== '__all__' && bucket !== '__videos__' && getAlbumBucket(it) !== bucket) return false;
+        if (bucket !== '__all__' && bucket !== 'all' && bucket !== '__videos__') {
+          if (bucket.startsWith('dir:') || bucket.startsWith('bucket:')) {
+            if (getAlbumFolderKey(it) !== bucket) return false;
+          } else if (getAlbumBucket(it) !== bucket) {
+            return false;
+          }
+        }
         if (mType === 'image' && isVid) return false;
         if (mType === 'video' && !isVid) return false;
         if (!q) return true;
         const name = String(it.fileName || it.name || getAlbumItemPath(it)).toLowerCase();
         const b = formatAlbumBucketLabel(getAlbumBucket(it)).toLowerCase();
-        return name.includes(q) || b.includes(q);
+        const dir = getAlbumItemDirPath(it).toLowerCase();
+        return name.includes(q) || b.includes(q) || dir.includes(q);
       });
       list.sort((a, b) => {
         const da = Number(a.date || a.modifyTime || 0) || 0;
@@ -18467,7 +18908,25 @@
       state.album.displayItems = displayItems;
       const visibleItems = displayItems.slice(0, state.album.renderLimit || ALBUM_PAGE_SIZE);
       const slot = getAlbumTargetSlot();
-      if (titleEl) titleEl.textContent = formatAlbumBucketLabel(state.album.bucket);
+      const folderInfo = getAlbumFolderInfo(state.album.bucket);
+      if (titleEl) titleEl.textContent = folderInfo.name;
+      const pathBadge = document.getElementById('albumFolderPathBadge');
+      if (pathBadge) {
+        if (folderInfo.dirPath) {
+          const canJump = Boolean(slot && !isCloudAlbumSlot(slot) && !isDemoMode());
+          pathBadge.textContent = `📁 ${folderInfo.dirPath}`;
+          pathBadge.style.display = 'inline-flex';
+          pathBadge.classList.toggle('is-clickable', canJump);
+          pathBadge.title = canJump
+            ? `当前路径：${folderInfo.dirPath}（点击在文件管理中打开）`
+            : `当前路径：${folderInfo.dirPath}`;
+        } else {
+          pathBadge.textContent = '';
+          pathBadge.style.display = 'none';
+          pathBadge.classList.remove('is-clickable');
+          pathBadge.title = '';
+        }
+      }
       if (metaEl) metaEl.textContent = `已加载 ${visibleItems.length} / ${displayItems.length} 项`;
       const selAll = document.getElementById('albumSelectAll');
       if (selAll) {
@@ -18517,9 +18976,10 @@
           } else {
             thumbHtml = `<img class="album-thumb-mini album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, item, 120))}" loading="lazy" decoding="async" onload="this.classList.add('loaded')" alt="${escapeHtml(name)}" />`;
           }
+          const isCloudItem = item.source === 'cloud' || isCloudAlbumSlot(slot);
           return `
-            <tr draggable="true" onmousedown="prefetchAlbumDragIdx(${idx})" ondragstart="onAlbumItemDragStart(event, ${idx})" style="cursor:grab;">
-              <td style="text-align:center;"><input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleAlbumSelectIdx(${idx}, this.checked)" /></td>
+            <tr ${isCloudItem ? 'draggable="false"' : `draggable="true" onmousedown="prefetchAlbumDragIdx(${idx})" ondragstart="onAlbumItemDragStart(event, ${idx})" style="cursor:grab;"`}>
+              <td class="fm-check-col"><input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleAlbumSelectIdx(${idx}, this.checked)" /></td>
               <td><div class="row" style="gap:10px; align-items:center; flex-wrap:nowrap; cursor:pointer;" onclick="openAlbumLightbox(${idx})">
                 ${thumbHtml}
                 <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(name)}</span>
@@ -18527,7 +18987,7 @@
               <td>${escapeHtml(formatAlbumBucketLabel(getAlbumBucket(item)))}</td>
               <td>${escapeHtml(specParts.join(' · '))}</td>
               <td>${escapeHtml(ts ? new Date(ts).toLocaleString() : '-')}</td>
-              <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
+              <td class="fm-actions-col"><div class="row fm-actions-row">
                 <button class="sm" type="button" onclick="openAlbumLightbox(${idx})">预览</button>
                 <button class="sm" type="button" onclick="albumOpenNativeByIdx(${idx})">打开</button>
                 <button class="sm primary" type="button" onclick="albumDownloadSingleIdx(${idx})">下载</button>
@@ -18562,8 +19022,9 @@
           } else {
             mediaHtml = `<img class="album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, item, 320))}" loading="lazy" decoding="async" onload="this.classList.add('loaded')" alt="${escapeHtml(name)}" />`;
           }
+          const isCloudItem = item.source === 'cloud' || isCloudAlbumSlot(slot);
           return `
-            <div class="album-card${enterCls} ${checked ? 'selected' : ''}" style="--stagger-i:${idx % 18};" draggable="true" onmousedown="prefetchAlbumDragIdx(${idx})" ondragstart="onAlbumItemDragStart(event, ${idx})" onclick="openAlbumLightbox(${idx})" title="${escapeHtml(name)}">
+            <div class="album-card${enterCls} ${checked ? 'selected' : ''}" style="--stagger-i:${idx % 18};" ${isCloudItem ? 'draggable="false"' : `draggable="true" onmousedown="prefetchAlbumDragIdx(${idx})" ondragstart="onAlbumItemDragStart(event, ${idx})"`} onclick="openAlbumLightbox(${idx})" title="${escapeHtml(name)}">
               <input type="checkbox" class="album-check" ${checked ? 'checked' : ''} onclick="event.stopPropagation();" onchange="toggleAlbumSelectIdx(${idx}, this.checked)" />
               <span class="album-badge">${escapeHtml(badgeTxt)}</span>
               ${mediaHtml}
@@ -18611,10 +19072,13 @@
       if (!item || !slot) return;
       const p = getAlbumItemPath(item);
       const name = item.fileName || item.name || p.split('/').pop() || 'media';
+      const isCloud = item.source === 'cloud' || isCloudAlbumSlot(slot);
       const sizeNum = Number(item.fileSize || item.size || 0) || 0;
-      if (!(await confirmLargeFileTransfer({ direction: 'receive', targetLabel: slotName(slot), items: [{ name, size: sizeNum }] }))) return;
+      if (!(await confirmLargeFileTransfer({ direction: 'receive', targetLabel: isCloud ? 'vivo 云相册' : slotName(slot), items: [{ name, size: sizeNum }] }))) return;
       const a = document.createElement('a');
-      a.href = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}`;
+      a.href = isCloud && item.metaId
+        ? `/api/album/cloud/file?metaId=${encodeURIComponent(item.metaId)}&name=${encodeURIComponent(name)}`
+        : `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}`;
       a.download = name;
       document.body.appendChild(a);
       a.click();
@@ -18627,7 +19091,8 @@
       if (!item || !slot) return;
       const p = getAlbumItemPath(item);
       const name = item.fileName || item.name || p.split('/').pop() || '媒体';
-      if (!confirm(`确认从设备删除「${name}」？`)) return;
+      const isCloud = item.source === 'cloud' || isCloudAlbumSlot(slot);
+      if (!confirm(`确认从${isCloud ? ' vivo 云相册' : '设备'}删除「${name}」？`)) return;
       if (isDemoMode()) {
         state.album.items = state.album.items.filter((x) => getAlbumItemPath(x) !== p);
         state.album.selectedPaths.delete(p);
@@ -18636,7 +19101,11 @@
         return;
       }
       try {
-        await api('/api/fm/delete', 'POST', { slot, paths: [p] });
+        if (isCloud && item.metaId) {
+          await api('/api/album/cloud/delete', 'POST', { items: [{ metaId: item.metaId, version: item.version }] });
+        } else {
+          await api('/api/fm/delete', 'POST', { slot, paths: [p] });
+        }
         state.album.items = state.album.items.filter((x) => getAlbumItemPath(x) !== p);
         state.album.selectedPaths.delete(p);
         renderAlbumItems({ animate: false });
@@ -18691,14 +19160,24 @@
       const slot = getAlbumTargetSlot();
       const paths = Array.isArray(explicitPaths) ? explicitPaths : Array.from(state.album.selectedPaths);
       if (!slot || !paths.length) return;
+      const isCloud = isCloudAlbumSlot(slot);
       const items = paths.map((p) => {
         const hit = (state.album.items || []).find((x) => getAlbumItemPath(x) === p);
         return { name: (hit && (hit.fileName || hit.name)) || p.split('/').pop() || 'media', size: Number(hit && (hit.fileSize || hit.size)) || 0 };
       });
-      if (!(await confirmLargeFileTransfer({ direction: 'receive', targetLabel: slotName(slot), items }))) return;
+      if (!(await confirmLargeFileTransfer({ direction: 'receive', targetLabel: isCloud ? 'vivo 云相册' : slotName(slot), items }))) return;
       try {
+        if (isCloud) {
+          const metaIds = paths.map((p) => {
+            const hit = (state.album.items || []).find((x) => getAlbumItemPath(x) === p);
+            return (hit && hit.metaId) || p.replace(/^cloud:\/\//, '');
+          }).filter(Boolean);
+          const res = await api('/api/album/cloud/save-to-pc', 'POST', { metaIds });
+          showToast(`已保存 ${metaIds.length} 项到 ${res.targetDir || res.saveDir || '电脑接收目录'}`, '', null, 'success');
+          return;
+        }
         const res = await api('/api/fm/save-to-pc', 'POST', { slot, paths });
-        showToast(`已保存 ${paths.length} 项到 ${res.targetDir || '电脑接收目录'}`, '', null, 'success');
+        showToast(`已保存 ${paths.length} 项到 ${res.targetDir || res.saveDir || '电脑接收目录'}`, '', null, 'success');
       } catch (err) {
         showToast(`保存到电脑失败: ${err.message}`);
       }
@@ -18708,7 +19187,8 @@
       const slot = getAlbumTargetSlot();
       const paths = Array.from(state.album.selectedPaths);
       if (!slot || !paths.length) return;
-      if (!confirm(`确认从设备删除选中的 ${paths.length} 个媒体文件？`)) return;
+      const isCloud = isCloudAlbumSlot(slot);
+      if (!confirm(`确认从${isCloud ? ' vivo 云相册' : '设备'}删除选中的 ${paths.length} 个媒体文件？`)) return;
       if (isDemoMode()) {
         const delSet = new Set(paths);
         state.album.items = state.album.items.filter((x) => !delSet.has(getAlbumItemPath(x)));
@@ -18718,7 +19198,15 @@
         return;
       }
       try {
-        await api('/api/fm/delete', 'POST', { slot, paths });
+        if (isCloud) {
+          const items = paths.map((p) => {
+            const hit = (state.album.items || []).find((x) => getAlbumItemPath(x) === p);
+            return { metaId: (hit && hit.metaId) || p.replace(/^cloud:\/\//, ''), version: hit && hit.version };
+          }).filter((x) => x.metaId);
+          await api('/api/album/cloud/delete', 'POST', { items });
+        } else {
+          await api('/api/fm/delete', 'POST', { slot, paths });
+        }
         const delSet = new Set(paths);
         state.album.items = state.album.items.filter((x) => !delSet.has(getAlbumItemPath(x)));
         state.album.selectedPaths.clear();
@@ -18785,7 +19273,10 @@
       const item = list[idx];
       const slot = getAlbumTargetSlot();
       const fullPath = getAlbumItemPath(item);
-      const inlineUrl = `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(fullPath)}&inline=1`;
+      const isCloud = item.source === 'cloud' || isCloudAlbumSlot(slot);
+      const inlineUrl = isCloud && item.metaId
+        ? `/api/album/cloud/file?metaId=${encodeURIComponent(item.metaId)}&inline=1&name=${encodeURIComponent(item.fileName || item.name || item.metaId)}`
+        : `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(fullPath)}&inline=1`;
       const isVideo = isAlbumVideoItem(item);
 
       const modal = document.getElementById('albumMediaLightbox');
@@ -18851,6 +19342,10 @@
       const item = (state.album.displayItems || [])[idx];
       const slot = getAlbumTargetSlot();
       if (!item || !slot) return;
+      if (item.source === 'cloud' || isCloudAlbumSlot(slot)) {
+        openAlbumLightbox(idx);
+        return;
+      }
       const p = getAlbumItemPath(item);
       const name = item.fileName || item.name || p.split('/').pop() || '';
       openRemoteFileNative(slot, p, name);
@@ -21218,7 +21713,11 @@
     }
 
     async function createNewNoteBook() {
-      const name = prompt('请输入新建笔记本名称：');
+      const name = await showInputModal({
+        title: '新建笔记本',
+        placeholder: '请输入笔记本名称',
+        confirmText: '创建',
+      });
       if (!name || !name.trim()) return;
       if (isDemoMode()) {
         const newBook = { guid: `demo-nb-${Date.now()}`, name: name.trim(), nameNew: name.trim(), count: 0 };
@@ -22909,7 +23408,7 @@
             <td>${srcBadge}</td>
             <td>${escapeHtml(formatBytes(sz))}</td>
             <td>${escapeHtml(t)}</td>
-            <td><div class="row" style="gap:6px; flex-wrap:nowrap;">
+            <td class="fm-actions-col"><div class="row fm-actions-row">
               <button class="sm primary" onclick="playRecording(${idx})" ${!canPlay ? 'disabled' : ''}>播放</button>
               ${hasCloudText ? `<button class="sm" onclick="openCloudRecorderTranscript(${idx})">查看纪要</button>` : ''}
               ${dlUrl ? `<button class="sm" onclick="downloadRecording(${idx})">下载</button>` : ''}
@@ -26168,7 +26667,8 @@
         rebuilt = true;
       }
 
-      const activeIdx = findActiveLyricIndex(lines, posMs);
+      const lyricPosMs = getLyricSyncedPosMs(posMs);
+      const activeIdx = findActiveLyricIndex(lines, lyricPosMs);
       const changed = rebuilt || activeIdx !== musicIslandUi.activeLyricIdx;
       musicIslandUi.activeLyricIdx = activeIdx;
       if (changed) {
@@ -26185,8 +26685,25 @@
       }
     }
 
-    const STAGE_PREV_VANISH_SCALE = 1.10;
-    const musicStageUi = { tlKey: '', brKey: '', tlDismissedKey: '', brDismissedKey: '', clearTimer: null };
+    const STAGE_CUR_MAX_SCALE = 1.04;
+    const STAGE_PREV_VANISH_SCALE = 1.075;
+    const STAGE_PREV_FADE_OUT_MS = 460;
+    const STAGE_PREV_MAX_TOTAL_MS = 3500;
+    const STAGE_PREV_MAX_FADE_START_MS = STAGE_PREV_MAX_TOTAL_MS - STAGE_PREV_FADE_OUT_MS;
+    const musicStageUi = {
+      tlKey: '',
+      brKey: '',
+      tlDismissedKey: '',
+      brDismissedKey: '',
+      tlPrevMeta: null,
+      brPrevMeta: null,
+      clearTimer: null,
+    };
+
+    function calcPrevFadeStartMs(nextLineDurMs) {
+      const adaptive = Math.round(Math.max(1200, Math.min(2200, (Number(nextLineDurMs) || 3200) * 0.55)));
+      return Math.min(STAGE_PREV_MAX_FADE_START_MS, adaptive);
+    }
 
     function readElementVisualScale(el) {
       if (!el || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 1;
@@ -26199,22 +26716,45 @@
       return Math.hypot(parts[0], parts[1]);
     }
 
-    function checkPreviousStageLyricAutoFade() {
+    function checkPreviousStageLyricAutoFade(lyricPosMs) {
       if (!musicIslandUi.open || !isMusicStageLyricsEnabled()) return;
       if (typeof isMotionReduced === 'function' && isMotionReduced()) return;
-      if (!(state.music && state.music.isPlaying)) return;
+      const now = Date.now();
       const slots = [
-        ['miStageSlotTL', 'tlKey', 'tlDismissedKey'],
-        ['miStageSlotBR', 'brKey', 'brDismissedKey'],
+        ['miStageSlotTL', 'tlKey', 'tlDismissedKey', 'tlPrevMeta'],
+        ['miStageSlotBR', 'brKey', 'brDismissedKey', 'brPrevMeta'],
       ];
-      for (const [id, sideKey, dismissKey] of slots) {
+      const playing = Boolean(state.music && state.music.isPlaying);
+      for (const [id, sideKey, dismissKey, prevMetaKey] of slots) {
+        const meta = musicStageUi[prevMetaKey];
+        if (!playing) {
+          if (meta) meta.lastTickTs = now;
+          continue;
+        }
         const slot = document.getElementById(id);
         if (!slot) continue;
+        const curScaleEl = slot.querySelector('.mi-stage-line.is-current:not(.is-leaving) .mi-stage-scale:not(.is-scale-capped)');
+        if (curScaleEl && readElementVisualScale(curScaleEl) >= STAGE_CUR_MAX_SCALE) {
+          curScaleEl.classList.add('is-scale-capped');
+        }
         const prevEl = slot.querySelector('.mi-stage-line.is-previous:not(.is-leaving)');
         if (!prevEl) continue;
         const scaleEl = prevEl.querySelector('.mi-stage-scale');
-        if (readElementVisualScale(scaleEl) >= STAGE_PREV_VANISH_SCALE) {
+        let shouldFade = readElementVisualScale(scaleEl) >= STAGE_PREV_VANISH_SCALE;
+        if (meta && meta.key === musicStageUi[sideKey]) {
+          meta.elapsedMs += Math.min(250, Math.max(0, now - (meta.lastTickTs || now)));
+          meta.lastTickTs = now;
+          const clockElapsed = (Number.isFinite(meta.endedAtPosMs) && Number.isFinite(lyricPosMs))
+            ? Math.max(0, lyricPosMs - meta.endedAtPosMs)
+            : 0;
+          const effectiveElapsed = Math.max(meta.elapsedMs, clockElapsed);
+          if (effectiveElapsed >= meta.fadeStartMs || effectiveElapsed >= STAGE_PREV_MAX_FADE_START_MS) {
+            shouldFade = true;
+          }
+        }
+        if (shouldFade) {
           musicStageUi[dismissKey] = musicStageUi[sideKey];
+          musicStageUi[prevMetaKey] = null;
           fadeOutStageSlot(slot);
         }
       }
@@ -26351,20 +26891,52 @@
       musicStageUi.brKey = '';
       musicStageUi.tlDismissedKey = '';
       musicStageUi.brDismissedKey = '';
+      musicStageUi.tlPrevMeta = null;
+      musicStageUi.brPrevMeta = null;
       fadeOutStageSlot(document.getElementById('miStageSlotTL'), { immediate });
       fadeOutStageSlot(document.getElementById('miStageSlotBR'), { immediate });
     }
 
-    function setStageSlotLine(slotEl, sideKey, item, { isCurrent, growDurSec, lineDurMs, remainingMs, reduced }) {
+    function setStageSlotLine(slotEl, sideKey, item, { isCurrent, growDurSec, lineDurMs, remainingMs, prevFadeStartMs, prevEndedAtPosMs, lyricPosMs, reduced }) {
       if (!slotEl) return;
       const dismissKey = sideKey === 'tlKey' ? 'tlDismissedKey' : 'brDismissedKey';
+      const prevMetaKey = sideKey === 'tlKey' ? 'tlPrevMeta' : 'brPrevMeta';
       if (!item) {
         if (musicStageUi[sideKey]) {
           fadeOutStageSlot(slotEl, { immediate: reduced });
           musicStageUi[sideKey] = '';
         }
         musicStageUi[dismissKey] = '';
+        musicStageUi[prevMetaKey] = null;
         return;
+      }
+      if (isCurrent) {
+        musicStageUi[prevMetaKey] = null;
+      } else {
+        const clockElapsed = (Number.isFinite(prevEndedAtPosMs) && Number.isFinite(lyricPosMs))
+          ? Math.max(0, lyricPosMs - prevEndedAtPosMs)
+          : 0;
+        const clampedFadeStart = Math.min(STAGE_PREV_MAX_FADE_START_MS, Number(prevFadeStartMs) || 2000);
+        const existingMeta = musicStageUi[prevMetaKey];
+        if (!existingMeta || existingMeta.key !== item.key) {
+          musicStageUi[prevMetaKey] = {
+            key: item.key,
+            elapsedMs: clockElapsed,
+            fadeStartMs: clampedFadeStart,
+            endedAtPosMs: prevEndedAtPosMs,
+            lastTickTs: Date.now(),
+          };
+        } else {
+          existingMeta.fadeStartMs = clampedFadeStart;
+          existingMeta.endedAtPosMs = prevEndedAtPosMs;
+        }
+        if (musicStageUi[sideKey] !== item.key && clockElapsed >= clampedFadeStart) {
+          fadeOutStageSlot(slotEl, { immediate: reduced });
+          musicStageUi[sideKey] = item.key;
+          musicStageUi[dismissKey] = item.key;
+          musicStageUi[prevMetaKey] = null;
+          return;
+        }
       }
       if (musicStageUi[sideKey] === item.key) {
         if (!isCurrent && musicStageUi[dismissKey] === item.key) {
@@ -26374,6 +26946,10 @@
         if (existing) {
           existing.classList.toggle('is-current', Boolean(isCurrent));
           existing.classList.toggle('is-previous', !isCurrent);
+          if (!isCurrent) {
+            const scaleEl = existing.querySelector('.mi-stage-scale');
+            if (scaleEl) scaleEl.classList.remove('is-scale-capped');
+          }
           return;
         }
       }
@@ -26440,6 +27016,8 @@
         musicStageUi.brKey = '';
         musicStageUi.tlDismissedKey = '';
         musicStageUi.brDismissedKey = '';
+        musicStageUi.tlPrevMeta = null;
+        musicStageUi.brPrevMeta = null;
         if (reduced) {
           clearMusicStageLyrics({ immediate: true });
         } else if (!musicStageUi.clearTimer) {
@@ -26482,6 +27060,8 @@
         musicStageUi.brKey = '';
         musicStageUi.tlDismissedKey = '';
         musicStageUi.brDismissedKey = '';
+        musicStageUi.tlPrevMeta = null;
+        musicStageUi.brPrevMeta = null;
         return;
       }
 
@@ -26489,7 +27069,8 @@
       stage.classList.toggle('is-paused', !m.isPlaying);
       syncMusicStageLayout();
 
-      const activeIdx = findActiveLyricIndex(lines, posMs);
+      const lyricPosMs = getLyricSyncedPosMs(posMs);
+      const activeIdx = findActiveLyricIndex(lines, lyricPosMs);
       const curEntry = activeIdx >= 0 ? displayLines.find((d) => d.origIdx === activeIdx) : null;
       if (!curEntry) {
         setStageSlotLine(tlSlot, 'tlKey', null, { isCurrent: false, growDurSec: 9.5, reduced });
@@ -26525,7 +27106,7 @@
           endMs = entry.timeMs + 3400;
         }
         const lineDurMs = Math.max(650, endMs - entry.timeMs);
-        const nowPosMs = Math.max(entry.timeMs, Number(posMs) || entry.timeMs);
+        const nowPosMs = Math.max(entry.timeMs, Number(lyricPosMs) || entry.timeMs);
         const remainingMs = Math.max(650, endMs - nowPosMs);
         return { lineDurMs, remainingMs };
       };
@@ -26537,6 +27118,9 @@
       const brIsCurrent = !isEven;
       const tlTiming = calcLineTiming(tlTarget);
       const brTiming = calcLineTiming(brTarget);
+      const curTiming = calcLineTiming(curEntry);
+      const prevFadeStartMs = calcPrevFadeStartMs(curTiming.lineDurMs);
+      const prevEndedAtPosMs = curEntry.timeMs;
 
       if (force) {
         if (!tlSlot || !tlSlot.querySelector('.mi-stage-line:not(.is-leaving)')) musicStageUi.tlKey = '';
@@ -26548,6 +27132,9 @@
         growDurSec: tlTarget ? calcGrowDurSec(tlTarget.dispIdx) : 9.5,
         lineDurMs: tlTiming.lineDurMs,
         remainingMs: tlTiming.remainingMs,
+        prevFadeStartMs,
+        prevEndedAtPosMs,
+        lyricPosMs,
         reduced,
       });
       setStageSlotLine(brSlot, 'brKey', brTarget, {
@@ -26555,6 +27142,9 @@
         growDurSec: brTarget ? calcGrowDurSec(brTarget.dispIdx) : 9.5,
         lineDurMs: brTiming.lineDurMs,
         remainingMs: brTiming.remainingMs,
+        prevFadeStartMs,
+        prevEndedAtPosMs,
+        lyricPosMs,
         reduced,
       });
     }
@@ -26640,7 +27230,8 @@
       }
 
       const lines = Array.isArray(m.lyrics) ? m.lyrics : [];
-      const activeIdx = findActiveLyricIndex(lines, posMs);
+      const lyricPosMs = getLyricSyncedPosMs(posMs);
+      const activeIdx = findActiveLyricIndex(lines, lyricPosMs);
       const pillText = document.getElementById('miPillText');
       const pillInner = document.getElementById('miPillTextInner') || pillText;
       if (pillInner) {
@@ -26666,7 +27257,7 @@
       if (musicIslandUi.open) {
         const stageEl = document.getElementById('musicStageLyrics');
         if (stageEl) stageEl.classList.toggle('is-paused', !m.isPlaying);
-        checkPreviousStageLyricAutoFade();
+        checkPreviousStageLyricAutoFade(lyricPosMs);
         if (activeIdx !== musicIslandUi.activeLyricIdx) {
           renderMusicLyrics(posMs);
         }
@@ -27280,7 +27871,7 @@
       const m = state.music;
       const needTick = Boolean(m && m.hasTrack && m.isPlaying);
       if (needTick && !musicIslandUi.ticker) {
-        musicIslandUi.ticker = setInterval(updateMusicProgressUi, 200);
+        musicIslandUi.ticker = setInterval(updateMusicProgressUi, 50);
       } else if (!needTick && musicIslandUi.ticker) {
         clearInterval(musicIslandUi.ticker);
         musicIslandUi.ticker = null;

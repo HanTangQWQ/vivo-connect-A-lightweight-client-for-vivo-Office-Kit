@@ -5808,9 +5808,11 @@ async function testAppUpdaterAndPrefsEndpoints() {
       musicStageLyricsInset: 0,
       musicStageLyricsVInset: 0,
       musicStageLyricsWrap: 'wrap',
+      musicLyricsOffsetMs: 0,
       mainWindowWidth: 0,
       mainWindowHeight: 0,
       mainWindowMaximized: false,
+      mainWindowAlwaysOnTop: false,
       titlebarSearchVisible: true,
       titlebarSearchWidth: 380,
       titlebarAiVisible: true,
@@ -8842,7 +8844,13 @@ async function run() {
   console.log('[PASS] testAdbMusicAppFunctionsAndDynamicIsland');
   await testAppIconAssetsSplashAndPackaging();
   console.log('[PASS] testAppIconAssetsSplashAndPackaging');
-  console.log('ALL TESTS PASSED (99/99)');
+  await testFmTableActionAndCheckboxColumns();
+  console.log('[PASS] testFmTableActionAndCheckboxColumns');
+  await testRenameModalAndOfficialProtocol();
+  console.log('[PASS] testRenameModalAndOfficialProtocol');
+  await testFullAlbumPaginationAndCloudAlbum();
+  console.log('[PASS] testFullAlbumPaginationAndCloudAlbum');
+  console.log('ALL TESTS PASSED (101/101)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -15161,6 +15169,22 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
     const pWrapReset = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsWrap: 'wrap' });
     assert.strictEqual(JSON.parse(pWrapReset.buf.toString('utf8')).prefs.musicStageLyricsWrap, 'wrap');
 
+    const pOffset1 = await httpJson('/api/app/prefs', 'POST', { musicLyricsOffsetMs: 340 });
+    assert.strictEqual(JSON.parse(pOffset1.buf.toString('utf8')).prefs.musicLyricsOffsetMs, 300, 'offset must snap to 100ms step');
+    const pOffsetNeg = await httpJson('/api/app/prefs', 'POST', { musicLyricsOffsetMs: -1260 });
+    assert.strictEqual(JSON.parse(pOffsetNeg.buf.toString('utf8')).prefs.musicLyricsOffsetMs, -1300);
+    const pOffsetHi = await httpJson('/api/app/prefs', 'POST', { musicLyricsOffsetMs: 9000 });
+    assert.strictEqual(JSON.parse(pOffsetHi.buf.toString('utf8')).prefs.musicLyricsOffsetMs, 5000);
+    const pOffsetLo = await httpJson('/api/app/prefs', 'POST', { musicLyricsOffsetMs: -9000 });
+    assert.strictEqual(JSON.parse(pOffsetLo.buf.toString('utf8')).prefs.musicLyricsOffsetMs, -5000);
+    const pOffsetZero = await httpJson('/api/app/prefs', 'POST', { musicLyricsOffsetMs: -20 });
+    assert.strictEqual(Object.is(JSON.parse(pOffsetZero.buf.toString('utf8')).prefs.musicLyricsOffsetMs, 0), true, 'zero offset must normalize to +0');
+
+    const pPinOn = await httpJson('/api/app/prefs', 'POST', { mainWindowAlwaysOnTop: true });
+    assert.strictEqual(JSON.parse(pPinOn.buf.toString('utf8')).prefs.mainWindowAlwaysOnTop, true);
+    const pPinOff = await httpJson('/api/app/prefs', 'POST', { mainWindowAlwaysOnTop: false });
+    assert.strictEqual(JSON.parse(pPinOff.buf.toString('utf8')).prefs.mainWindowAlwaysOnTop, false);
+
     const pText1 = await httpJson('/api/app/prefs', 'POST', { musicPillTextMode: 'title' });
     assert.strictEqual(pText1.statusCode, 200);
     assert.strictEqual(JSON.parse(pText1.buf.toString('utf8')).prefs.musicPillTextMode, 'title');
@@ -15668,6 +15692,25 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
     'previous stage lyric must auto-fade once magnification reaches threshold without remounting'
   );
   assert.ok(indexHtml.includes('musicStageLyricsScale'), 'stage lyrics layout must apply musicStageLyricsScale');
+  assert.ok(indexHtml.includes('STAGE_CUR_MAX_SCALE = 1.04'), 'currently playing stage lyric must cap magnification scale');
+  assert.ok(indexHtml.includes('.mi-stage-line.is-current .mi-stage-scale.is-scale-capped'), 'CSS must pause growth once current stage lyric hits scale cap');
+  assert.ok(indexHtml.includes("curScaleEl.classList.add('is-scale-capped')") && indexHtml.includes("scaleEl.classList.remove('is-scale-capped')"), 'scale cap class must be applied for current line and cleared when demoted to previous');
+  assert.ok(indexHtml.includes('STAGE_PREV_MAX_TOTAL_MS = 3500'), 'previous stage lyric must enforce 3.5s hard vanish ceiling');
+  assert.ok(indexHtml.includes('STAGE_PREV_FADE_OUT_MS = 460'), 'previous stage lyric fade-out duration constant must exist');
+  assert.ok(indexHtml.includes('function calcPrevFadeStartMs('), 'adaptive previous lyric fade timing helper must exist');
+  assert.ok(/@keyframes miStageGrow\s*\{[\s\S]*?scale\(1\.10\)/.test(indexHtml), 'miStageGrow max scale must be tightened to 1.10');
+  assert.ok(indexHtml.includes('setInterval(updateMusicProgressUi, 50)'), 'music progress ticker must run at 50ms for 0.1s lyric offset precision');
+  assert.ok(indexHtml.includes('id="musicLyricsOffsetRange"'), 'settings must expose lyric offset slider');
+  assert.ok(indexHtml.includes('stepMusicLyricsOffset'), 'settings must expose ±0.1s offset step buttons');
+  assert.ok(indexHtml.includes('function getLyricSyncedPosMs('), 'lyric offset sync helper must exist');
+  const fadeFnMatch = indexHtml.match(/function calcPrevFadeStartMs\(nextLineDurMs\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(fadeFnMatch, 'calcPrevFadeStartMs definition must exist');
+  const fadeCtx = vm.createContext({ STAGE_PREV_MAX_FADE_START_MS: 3040 });
+  vm.runInContext(`${fadeFnMatch[0]}; this.fast = calcPrevFadeStartMs(1000); this.mid = calcPrevFadeStartMs(3000); this.slow = calcPrevFadeStartMs(9000);`, fadeCtx);
+  assert.strictEqual(fadeCtx.fast, 1200, 'fast line must clamp previous lyric fade start to 1200ms');
+  assert.strictEqual(fadeCtx.mid, 1650, 'medium line must scale fade start proportionally (55%)');
+  assert.strictEqual(fadeCtx.slow, 2200, 'slow line must cap adaptive fade start at 2200ms');
+  assert.ok(fadeCtx.slow + 460 <= 3500, 'fade start plus fade-out must always finish within 3.5s');
   assert.ok(indexHtml.includes('.mi-pill, .mi-panel {'), '.mi-pill must share music-accent touch glow tokens with .mi-panel');
   assert.ok(indexHtml.includes("'.mi-pill', '.tb-search-box'"), '.mi-pill must be registered in TOUCH_GLOW_SELECTOR');
   assert.ok(indexHtml.includes("'.fm-tabs button', '.docs-tab', '.seg'"), 'filter/tab/seg buttons must be registered in TOUCH_GLOW_SELECTOR');
@@ -15818,6 +15861,385 @@ async function testAppIconAssetsSplashAndPackaging() {
   for (const subHtmlName of ['ai-assistant.html', 'mirror.html', 'ext-client.html']) {
     const subHtml = fs.readFileSync(path.join(rootDir, 'public', subHtmlName), 'utf8');
     assert.ok(subHtml.includes('href="/icon.svg"'), `${subHtmlName} must link /icon.svg favicon`);
+  }
+}
+
+async function testFmTableActionAndCheckboxColumns() {
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+
+  assert.ok(
+    /\.fm-table td button\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/.test(indexHtml),
+    '.fm-table td button must prevent wrapping and shrinking'
+  );
+  for (const needle of [
+    '.fm-table th.fm-check-col,',
+    '.fm-table td.fm-check-col {',
+    '.fm-table th.fm-actions-col,',
+    '.fm-table td.fm-actions-col {',
+    '.fm-table td.fm-actions-col .fm-actions-row {',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing .fm-table column rule: ${needle}`);
+  }
+
+  for (const widthExpr of [
+    'clamp(272px, calc(280px * var(--app-font-scale, 1)), 360px)',
+    'clamp(238px, calc(246px * var(--app-font-scale, 1)), 316px)',
+    'clamp(262px, calc(270px * var(--app-font-scale, 1)), 348px)',
+  ]) {
+    const matches = indexHtml.split(widthExpr).length - 1;
+    assert.strictEqual(matches, 2, `both header and body <colgroup> must use ${widthExpr}`);
+  }
+
+  assert.ok(
+    indexHtml.includes('<th class="fm-check-col"><input type="checkbox" id="fmSelectAll"') &&
+    indexHtml.includes('<td class="fm-check-col"><input type="checkbox" class="fm-row-check"'),
+    'File Manager checkbox column must use fm-check-col'
+  );
+  assert.ok(
+    indexHtml.includes('<th class="fm-check-col"></th><th>名称</th><th>相册</th>') &&
+    indexHtml.includes('<td class="fm-check-col"><input type="checkbox" ${checked ?'),
+    'Album List checkbox column must use fm-check-col'
+  );
+  assert.strictEqual(
+    (indexHtml.match(/<td class="fm-actions-col"><div class="row fm-actions-row">/g) || []).length,
+    3,
+    'File Manager, Album List, and Recorder row renderers must use fm-actions-col and fm-actions-row'
+  );
+  assert.strictEqual(
+    (indexHtml.match(/<th class="fm-actions-col">操作<\/th>/g) || []).length,
+    3,
+    'File Manager, Album List, and Recorder headers must use fm-actions-col'
+  );
+}
+
+async function testRenameModalAndOfficialProtocol() {
+  const rootDir = path.join(__dirname, '..');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  assert.ok(!/\bprompt\s*\(/.test(indexHtml), 'index.html must not use Electron-unsupported window.prompt()');
+  for (const needle of [
+    'id="appInputModal"',
+    'id="appInputModalField"',
+    'function showInputModal(',
+    'function resolveAppInputModal(',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing reusable input modal hook: ${needle}`);
+  }
+  for (const fnName of ['fmRenameByIdx', 'fmMkdir', 'renameCloudDoc', 'createNewNoteBook']) {
+    const start = indexHtml.indexOf(`async function ${fnName}(`);
+    assert.ok(start > 0, `missing ${fnName}`);
+    const body = indexHtml.slice(start, start + 900);
+    assert.ok(body.includes('await showInputModal('), `${fnName} must use await showInputModal(...)`);
+  }
+
+  // Verify FileManagerClient.renameFile sends official { srcPath, newPath, newName }
+  const fm = new FileManagerClient();
+  const calls = [];
+  const mockConn = {
+    status: 'connected',
+    connectMode: 'WLAN',
+    deviceInfo: { innerRoot: '/storage/emulated/0' },
+    probeEndpoint: async (endpoint, method, body) => {
+      calls.push({ endpoint, method, body });
+      if (body.newName === 'exists.txt') {
+        return { data: { code: '0014', data: false, msg: 'exists' } };
+      }
+      if (body.newName === 'fallback.txt') {
+        return { data: { code: '0015', data: false, msg: 'missing' } };
+      }
+      return { data: { code: '0000', data: true } };
+    },
+  };
+  await fm.renameFile(mockConn, '/storage/emulated/0/Download/a.txt', 'b.txt');
+  assert.strictEqual(calls[0].endpoint, '/pc_file_manager/file_rename');
+  assert.deepStrictEqual(calls[0].body, {
+    srcPath: '/storage/emulated/0/Download/a.txt',
+    newPath: '/storage/emulated/0/Download/b.txt',
+    newName: 'b.txt',
+  });
+
+  // Rejects 0014 without invoking ADB mv fallback
+  let adbRenamed = false;
+  const mockAdb = {
+    renamePath: async (_ser, oldP, newP) => {
+      adbRenamed = true;
+      return { ok: true, oldPath: oldP, newPath: newP };
+    },
+    scanMediaPath: async () => {},
+  };
+  await assert.rejects(
+    () => fm.renameFile(mockConn, '/storage/emulated/0/Download/a.txt', 'exists.txt', { adbManager: mockAdb, adbSerial: 'SER1' }),
+    /已存在/
+  );
+  assert.strictEqual(adbRenamed, false, '0014 conflict must not fall back to ADB mv');
+
+  // Falls back to ADB renamePath on non-0014 failure when ADB is bound
+  const fbRes = await fm.renameFile(mockConn, '/storage/emulated/0/Download/a.txt', 'fallback.txt', { adbManager: mockAdb, adbSerial: 'SER1' });
+  assert.strictEqual(adbRenamed, true, 'non-0014 failure should fall back to ADB renamePath');
+  assert.strictEqual(fbRes.newPath, '/storage/emulated/0/Download/fallback.txt');
+
+  // Rejects leading dot filename
+  await assert.rejects(
+    () => fm.renameFile(mockConn, '/storage/emulated/0/Download/a.txt', '.hidden'),
+    /不能以/
+  );
+
+  // Verify webdav-drive cloud MOVE uses official payload
+  const webdavSrc = fs.readFileSync(path.join(rootDir, 'src', 'webdav-drive.js'), 'utf8');
+  assert.ok(
+    webdavSrc.includes('{ srcPath: remotePath, newPath: dstRemotePath, newName: dstBaseName }'),
+    'webdav-drive.js cloud MOVE must send { srcPath, newPath, newName }'
+  );
+}
+
+async function testFullAlbumPaginationAndCloudAlbum() {
+  const { PassThrough } = require('stream');
+  const { VivoAlbumManager, assertAllowedAlbumDomain } = require('../src/vivo-album');
+  const rootDir = path.join(__dirname, '..');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+
+  // 1. UI hooks for full album loading & cloud source
+  assert.ok(indexHtml.includes('value="__cloud__"'), 'albumSlotSelect must include __cloud__ option');
+  assert.ok(indexHtml.includes("fetchAll: true"), 'loadAlbumMedia must request fetchAll: true');
+  assert.ok(indexHtml.includes("api('/api/album/cloud/list', 'GET')"), 'loadAlbumMedia must fetch /api/album/cloud/list for cloud slot');
+
+  // 2. FileManager.listFiles with fetchAll paginates beyond 4 pages and stops on repeated page
+  const fm = new FileManagerClient();
+  const pagedPages = [];
+  const pagedConn = {
+    status: 'connected',
+    connectMode: 'WLAN',
+    deviceInfo: { innerRoot: '/storage/emulated/0' },
+    probeEndpoint: async (_ep, _m, body) => {
+      pagedPages.push(body.pageIndex);
+      const totalPages = 6;
+      const count = body.pageIndex < totalPages ? body.pageNumber : 12;
+      const list = Array.from({ length: count }, (_, i) => ({
+        fileName: `img_${body.pageIndex}_${i}.jpg`,
+        savePath: `/storage/emulated/0/DCIM/Camera/img_${body.pageIndex}_${i}.jpg`,
+        fileSize: 1000,
+        date: 1700000000000 + body.pageIndex * 1000 + i,
+      }));
+      return { data: { code: '0000', data: { fileList: list, totalCount: totalPages * body.pageNumber + 12 } } };
+    },
+  };
+  const allRes = await fm.listFiles(pagedConn, { type: 'REQUEST_POSTS_IMAGELIST', pageIndex: 0, pageNumber: 50, fetchAll: true });
+  assert.strictEqual(pagedPages.length, 7, 'fetchAll must paginate past the old 4-page cap');
+  assert.strictEqual(allRes.items.length, 6 * 50 + 12);
+
+  // Stop early if device ignores pageIndex and repeats items
+  const dupPages = [];
+  const dupConn = {
+    status: 'connected',
+    connectMode: 'WLAN',
+    deviceInfo: { innerRoot: '/storage/emulated/0' },
+    probeEndpoint: async (_ep, _m, body) => {
+      dupPages.push(body.pageIndex);
+      const list = Array.from({ length: 50 }, (_, i) => ({
+        fileName: `dup_${i}.jpg`,
+        savePath: `/storage/emulated/0/DCIM/Camera/dup_${i}.jpg`,
+        fileSize: 500,
+        date: 1700000000000 + i,
+      }));
+      return { data: { code: '0000', data: { fileList: list, totalCount: 999 } } };
+    },
+  };
+  const dupRes = await fm.listFiles(dupConn, { type: 'REQUEST_POSTS_IMAGELIST', pageIndex: 0, pageNumber: 50, fetchAll: true });
+  assert.strictEqual(dupPages.length, 2, 'must stop immediately when next page yields zero new items');
+  assert.strictEqual(dupRes.items.length, 50);
+
+  // 2b. Live vivo 10380 bug: isGroup header rows + totalCount === currentPageCount must NOT stop at page 0
+  const groupConn = {
+    status: 'connected',
+    connectMode: 'WLAN',
+    deviceInfo: { innerRoot: '/storage/emulated/0' },
+    probeEndpoint: async (_ep, _m, body) => {
+      const count = body.pageIndex < 2 ? body.pageNumber : 15;
+      const rows = [
+        { groupCount: count, groupName: '12月26日', isGroup: true, date: -1, fileName: '', savePath: '' },
+        ...Array.from({ length: count }, (_, i) => ({
+          fileName: `p${body.pageIndex}_${i}.jpg`,
+          savePath: `/storage/emulated/0/DCIM/Camera/p${body.pageIndex}_${i}.jpg`,
+          fileSize: 100,
+          date: 1700000000000 + body.pageIndex * 100 + i,
+        })),
+      ];
+      return { data: { dataList: rows, totalCount: count } };
+    },
+  };
+  const mockFsAdb = {
+    scanAlbumFilesystemDirs: async () => [
+      { fileName: 'p0_0.jpg', savePath: '/sdcard/dcim/camera/p0_0.jpg', fileSize: 100, date: 1700000000000, mediaType: 'image', source: 'adb-fs' },
+      { fileName: 'unindexed.png', savePath: '/storage/emulated/0/Pictures/SubDir/unindexed.png', fileSize: 222, date: 1700000099999, mediaType: 'image', source: 'adb-fs' },
+    ],
+  };
+  const groupRes = await fm.listFiles(groupConn, {
+    type: 'REQUEST_POSTS_IMAGELIST',
+    pageIndex: 0,
+    pageNumber: 50,
+    fetchAll: true,
+    adbManager: mockFsAdb,
+    adbSerial: 'SER_FS',
+  });
+  assert.strictEqual(groupRes.items.length, 50 + 50 + 15 + 1, 'must strip isGroup headers, paginate past totalCount===perPage, merge unindexed fs items, and dedup /sdcard vs /storage/emulated/0');
+  assert.ok(!groupRes.items.some((x) => x.isGroup), 'isGroup rows must be excluded');
+  assert.ok(groupRes.items.some((x) => x.fileName === 'unindexed.png'), 'unindexed DCIM/Pictures files must be merged');
+  for (const needle of [
+    'id="albumFolderPathBadge"',
+    'function getAlbumItemDirPath(',
+    'function getAlbumFolderKey(',
+    'function openCurrentAlbumPathInFm(',
+    'userSelectedCloud',
+    'function switchToCloudAlbum(',
+    'id="tbPinBtn"',
+    'id="mainWindowAlwaysOnTopCheck"',
+    'function toggleMainWindowAlwaysOnTop(',
+    'async function setMainWindowAlwaysOnTop(',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing album/pin hook: ${needle}`);
+  }
+  const mainJsSrc = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  const preloadJsSrc = fs.readFileSync(path.join(rootDir, 'electron', 'main-preload.js'), 'utf8');
+  assert.ok(mainJsSrc.includes('function applyMainWindowAlwaysOnTop(') && mainJsSrc.includes("'win-set-always-on-top'") && mainJsSrc.includes("'win-get-always-on-top'"), 'main.js must wire main window always-on-top IPC');
+  assert.ok(preloadJsSrc.includes("ipcRenderer.invoke('win-set-always-on-top'") && preloadJsSrc.includes("ipcRenderer.invoke('win-get-always-on-top'"), 'main-preload.js must expose always-on-top bridge');
+
+  // 3. AdbManager.listCategoryFiles supports limit > 800
+  const adb = new AdbManager();
+  let seenCmd = '';
+  let seenBuf = 0;
+  adb.runAdb = async (args, _t, maxBuf) => {
+    seenCmd = args[args.length - 1];
+    seenBuf = maxBuf;
+    return {
+      stdout: 'Row: 0 _id=1, _display_name=a.jpg, bucket_display_name=vivo互传, _data=/storage/emulated/0/Pictures/vivo互传/a.jpg, _size=123, date_modified=1700000000, width=100, height=100, mime_type=image/jpeg\n',
+      stderr: '',
+    };
+  };
+  const adbItems = await adb.listCategoryFiles('SER1', 'REQUEST_POSTS_IMAGELIST', '/storage/emulated/0', 20000);
+  assert.strictEqual(adbItems.length, 1);
+  assert.strictEqual(adbItems[0].bucketName, 'vivo互传');
+  assert.ok(seenCmd.includes('head -n 20020'), `expected expanded limit in command, got: ${seenCmd}`);
+  assert.ok(seenBuf >= 16 * 1024 * 1024, `expected larger maxBuffer, got: ${seenBuf}`);
+
+  // 4. SSRF domain allowlist check
+  assert.strictEqual(assertAllowedAlbumDomain('https://album-cdn.vivo.com.cn/foo'), 'https://album-cdn.vivo.com.cn');
+  assert.throws(() => assertAllowedAlbumDomain('https://evil.example.com'), /白名单/);
+
+  // 5. VivoAlbumManager + HTTP routes end-to-end with mocked requestFn
+  let stsCalls = 0;
+  const deletedBodies = [];
+  const fakeAccountMgr = {
+    getRawAccount: () => ({ openId: 'oid-test', token: 'tok-test' }),
+    getPublicAccount: () => ({ loggedIn: true, openId: 'oid-test', nickName: 'Tester' }),
+    refreshProfile: async () => ({ updated: false }),
+  };
+  const albumMgr = new VivoAlbumManager({
+    accountManager: fakeAccountMgr,
+    requestFn: async (opts) => {
+      if (opts.stream) {
+        const s = new PassThrough();
+        s.statusCode = 200;
+        s.headers = { 'content-type': 'image/jpeg' };
+        process.nextTick(() => {
+          s.end(opts.url.includes('/thumb/') ? Buffer.from('THUMB_BYTES') : Buffer.from('ORIG_BYTES'));
+        });
+        return s;
+      }
+      if (opts.url.endsWith('/folder/folderList.do')) {
+        return { statusCode: 200, json: { code: 0, data: { folderList: [{ folderId: 'f1', folderName: '旧手机相册', count: 2 }] } } };
+      }
+      if (opts.url.endsWith('/storage/storageDetailNew.do')) {
+        return { statusCode: 200, json: { code: 0, data: { usedSize: 999, totalSize: 5000, available: 4001, usedDetails: [{ key: '01', usedSize: 456 }] } } };
+      }
+      if (opts.url.endsWith('/meta/getStsToken.do')) {
+        stsCalls += 1;
+        return { statusCode: 200, json: { code: 0, data: { stsToken: `sts-${stsCalls}`, stsRemaining: 1800000 } } };
+      }
+      if (opts.url.endsWith('/meta/list.do')) {
+        if (!opts.body.preMetaId) {
+          return {
+            statusCode: 200,
+            json: {
+              code: 0,
+              data: {
+                count: 2,
+                hasMore: true,
+                preMetaId: 'm1',
+                preCreateTime: 1700000001000,
+                fileList: [{ metaId: 'm1', fileName: 'old1.jpg', mediaType: 1, folderId: 'f1', size: 100, width: 10, height: 10, createTime: 1700000001000, version: 3, domain: 'https://cdn.vivo.com.cn' }],
+              },
+            },
+          };
+        }
+        return {
+          statusCode: 200,
+          json: {
+            code: 0,
+            data: {
+              count: 2,
+              hasMore: false,
+              fileList: [{ metaId: 'm2', fileName: 'clip.mp4', mediaType: 3, folderId: 'f1', size: 500, duration: 4000, createTime: 1700000002000, version: 4, domain: 'https://cdn.vivo.com.cn' }],
+            },
+          },
+        };
+      }
+      if (opts.url.endsWith('/meta/removeMetas.do')) {
+        deletedBodies.push(opts.body);
+        return { statusCode: 200, json: { code: 0, data: { taskId: 't1' } } };
+      }
+      throw new Error(`Unexpected URL: ${opts.url}`);
+    },
+  });
+
+  const app = createAppServer({ callbackPort: 0, accountManager: fakeAccountMgr, albumManager: albumMgr });
+  const port = await listenWithRetry(app.server, 0);
+  const reqRaw = (reqPath, method = 'GET', bodyObj = null) =>
+    new Promise((resolve, reject) => {
+      const data = bodyObj ? JSON.stringify(bodyObj) : null;
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: reqPath,
+          method,
+          headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {},
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }));
+        }
+      );
+      req.on('error', reject);
+      if (data) req.end(data);
+      else req.end();
+    });
+
+  try {
+    const listRes = await reqRaw('/api/album/cloud/list');
+    assert.strictEqual(listRes.statusCode, 200);
+    const listJson = JSON.parse(listRes.buf.toString('utf8'));
+    assert.strictEqual(listJson.loggedIn, true);
+    assert.strictEqual(listJson.items.length, 2);
+    assert.strictEqual(listJson.items[0].bucketName, '旧手机相册');
+    assert.strictEqual(listJson.items[1].mediaType, 'video');
+    assert.strictEqual(listJson.storage.albumUsedSize, 456);
+
+    const thumbRes = await reqRaw('/api/album/cloud/thumb?metaId=m1&w=320');
+    assert.strictEqual(thumbRes.statusCode, 200);
+    assert.strictEqual(thumbRes.buf.toString('utf8'), 'THUMB_BYTES');
+
+    const fileRes = await reqRaw('/api/album/cloud/file?metaId=m1&inline=1');
+    assert.strictEqual(fileRes.statusCode, 200);
+    assert.strictEqual(fileRes.buf.toString('utf8'), 'ORIG_BYTES');
+    assert.strictEqual(stsCalls, 1, 'STS token must be cached across thumb and file requests');
+
+    const delRes = await reqRaw('/api/album/cloud/delete', 'POST', { items: [{ metaId: 'm1', version: 3 }] });
+    assert.strictEqual(delRes.statusCode, 200);
+    assert.deepStrictEqual(deletedBodies[0], { metaIds: [{ metaId: 'm1', version: 3 }], forever: 0 });
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
   }
 }
 

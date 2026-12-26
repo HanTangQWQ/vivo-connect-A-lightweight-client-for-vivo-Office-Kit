@@ -41,6 +41,7 @@ const {
 } = require('./note-export');
 const { VivoCalendarManager } = require('./vivo-calendar');
 const { VivoRecorderManager } = require('./vivo-recorder');
+const { VivoAlbumManager } = require('./vivo-album');
 const { TaskRelayManager, DEFAULT_RELAY_CONFIG } = require('./task-relay');
 const { KeyMouseManager } = require('./keymouse-manager');
 const { CameraShareManager } = require('./camera-share');
@@ -477,6 +478,7 @@ function createAppServer({
   remotePcOptions = null,
   adbMusicOptions = null,
   adbMusicVisualizerOptions = null,
+  albumManager: injectedAlbumManager = null,
 } = {}) {
   const adbManager = new AdbManager();
   const remotePcDetector = new VivoRemotePcDetector({
@@ -568,6 +570,7 @@ function createAppServer({
   const notesManager = new VivoNotesManager({ accountManager: activeAccountMgr });
   const calendarManager = new VivoCalendarManager({ accountManager: activeAccountMgr });
   const recorderManager = new VivoRecorderManager({ accountManager: activeAccountMgr, fileManager });
+  const albumManager = injectedAlbumManager || new VivoAlbumManager({ accountManager: activeAccountMgr });
 
   const logs = [];
   const sseClients = new Set();
@@ -2049,6 +2052,7 @@ function createAppServer({
     notesManager,
     calendarManager,
     recorderManager,
+    albumManager,
     fileManager,
     adbManager,
     getTargetConnector,
@@ -5846,6 +5850,110 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/album/cloud/list') {
+        const mediaType = urlObj.searchParams.get('mediaType') || '';
+        const rawMaxPages = Number(urlObj.searchParams.get('maxPages'));
+        const maxPages = Number.isFinite(rawMaxPages) && rawMaxPages > 0 ? Math.min(60, Math.round(rawMaxPages)) : 30;
+        const result = await albumManager.listMedia({ maxPages, pageSize: 200, mediaType });
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (req.method === 'GET' && (pathname === '/api/album/cloud/thumb' || pathname === '/api/album/cloud/file')) {
+        const isThumb = pathname === '/api/album/cloud/thumb';
+        const metaId = String(urlObj.searchParams.get('metaId') || '').trim();
+        if (!metaId) {
+          sendJson(res, 400, { ok: false, error: '缺少 metaId' });
+          return;
+        }
+        const rawW = Number(urlObj.searchParams.get('w'));
+        const width = Number.isFinite(rawW) && rawW > 0 ? Math.min(1600, Math.round(rawW)) : 360;
+        const inline = urlObj.searchParams.get('inline') === '1';
+        const rangeHeader = !isThumb ? String(req.headers.range || '') : '';
+        try {
+          const { upstream, meta } = await albumManager.fetchMediaStream(metaId, { thumb: isThumb, width, rangeHeader });
+          const status = Number(upstream && upstream.statusCode) || 200;
+          const upHeaders = (upstream && upstream.headers) || {};
+          const reqName = String(urlObj.searchParams.get('name') || (meta && meta.fileName) || `${metaId}.bin`).trim();
+          const safeName = reqName.replace(/[<>:"/\\|?*\r\n]/g, '_') || `${metaId}.bin`;
+          const outHeaders = {
+            'Content-Type': upHeaders['content-type'] || guessInlineMimeType(safeName),
+          };
+          if (upHeaders['content-length']) outHeaders['Content-Length'] = upHeaders['content-length'];
+          if (upHeaders['content-range']) outHeaders['Content-Range'] = upHeaders['content-range'];
+          if (upHeaders['accept-ranges']) outHeaders['Accept-Ranges'] = upHeaders['accept-ranges'];
+          if (isThumb) {
+            outHeaders['Cache-Control'] = 'private, max-age=600';
+          } else if (!inline) {
+            outHeaders['Content-Disposition'] = buildContentDisposition(safeName);
+          }
+          res.writeHead(status, outHeaders);
+          if (upstream && typeof upstream.pipe === 'function') {
+            upstream.on('error', () => {
+              if (!res.writableEnded) res.end();
+            });
+            upstream.pipe(res);
+          } else {
+            res.end();
+          }
+        } catch (err) {
+          const sc = err && err.statusCode ? Number(err.statusCode) : 502;
+          sendJson(res, sc, { ok: false, error: err && err.message ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/album/cloud/delete') {
+        const body = await readJsonBody(req);
+        const list = Array.isArray(body && body.items)
+          ? body.items
+          : (Array.isArray(body && body.metaIds) ? body.metaIds : []);
+        const forever = Boolean(body && body.forever);
+        const result = await albumManager.removeMetas(list, { forever });
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/album/cloud/save-to-pc') {
+        const body = await readJsonBody(req);
+        const metaIds = Array.isArray(body && body.metaIds) ? body.metaIds.map(String).filter(Boolean) : [];
+        if (!metaIds.length) {
+          sendJson(res, 400, { ok: false, error: '请选择要保存到电脑的云相册文件' });
+          return;
+        }
+        const { saveDir } = resolvePcReceiveDir(customReceiveDir);
+        fs.mkdirSync(saveDir, { recursive: true });
+        const savedPaths = [];
+        for (const metaId of metaIds) {
+          const { upstream, meta } = await albumManager.fetchMediaStream(metaId, { thumb: false });
+          const status = Number(upstream && upstream.statusCode) || 200;
+          if (status >= 400) {
+            if (upstream && typeof upstream.resume === 'function') upstream.resume();
+            throw new Error(`下载云相册文件失败 (HTTP ${status})`);
+          }
+          const rawName = String((meta && meta.fileName) || `${metaId}.bin`);
+          const safeBase = rawName.replace(/[<>:"/\\|?*\r\n]/g, '_').replace(/^\.+/, '') || `${metaId}.bin`;
+          const ext = path.extname(safeBase);
+          const stem = ext ? safeBase.slice(0, -ext.length) : safeBase;
+          let dest = path.join(saveDir, safeBase);
+          let seq = 1;
+          while (fs.existsSync(dest)) {
+            dest = path.join(saveDir, `${stem} (${seq})${ext}`);
+            seq += 1;
+          }
+          await new Promise((resolve, reject) => {
+            const ws = fs.createWriteStream(dest);
+            ws.on('finish', resolve);
+            ws.on('error', reject);
+            upstream.on('error', reject);
+            upstream.pipe(ws);
+          });
+          savedPaths.push(dest);
+        }
+        sendJson(res, 200, { ok: true, saveDir, targetDir: saveDir, savedPaths });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/es/status') {
         const esStatus = await vivoesBridge.queryAdapter();
         sendJson(res, 200, {
@@ -6969,6 +7077,7 @@ function createAppServer({
     notesManager,
     calendarManager,
     recorderManager,
+    albumManager,
     appPrefs,
     aiAssistant,
     dragOutRoot,

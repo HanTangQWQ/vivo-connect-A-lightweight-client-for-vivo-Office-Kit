@@ -836,6 +836,9 @@ function createMainWindow(port, { showImmediately = false } = {}) {
     },
   });
   mainWindow = win;
+  if (currentAppPrefs && currentAppPrefs.mainWindowAlwaysOnTop) {
+    applyMainWindowAlwaysOnTop(win, true);
+  }
 
   const launchedMinimized = !showImmediately && process.argv.includes('--autostart-minimized');
   const revealMainWin = () => {
@@ -1547,6 +1550,16 @@ function openVivoLoginWindow(parentWin, accountManager) {
   });
 }
 
+function applyMainWindowAlwaysOnTop(win, enabled) {
+  if (!win || win.isDestroyed()) return false;
+  const flag = Boolean(enabled);
+  win.setAlwaysOnTop(flag, flag ? 'floating' : 'normal');
+  if (win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.send('win-always-on-top', flag);
+  }
+  return flag;
+}
+
 ipcMain.on('win-ctl', (event, action) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
@@ -1560,6 +1573,16 @@ ipcMain.on('win-ctl', (event, action) => {
       win.close();
     }
   }
+});
+
+ipcMain.handle('win-set-always-on-top', (event, enabled) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return applyMainWindowAlwaysOnTop(win, enabled);
+});
+
+ipcMain.handle('win-get-always-on-top', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return Boolean(win && !win.isDestroyed() && win.isAlwaysOnTop());
 });
 
 ipcMain.handle('mirror-set-always-on-top', (event, enabled) => {
@@ -2130,7 +2153,8 @@ app.whenReady().then(async () => {
       }
     },
     onAppPrefsChanged: (nextPrefs) => {
-      currentAppPrefs = nextPrefs || { closeBehavior: 'exit', mirrorAlwaysOnTop: false };
+      currentAppPrefs = nextPrefs || { closeBehavior: 'exit', mirrorAlwaysOnTop: false, mainWindowAlwaysOnTop: false };
+      applyMainWindowAlwaysOnTop(mainWindow, Boolean(currentAppPrefs.mainWindowAlwaysOnTop));
     },
     onApplyAutoLaunch: (nextPrefs) => applyAutoLaunchSettings(nextPrefs),
     onBatteryStateChange: (summary) => updateTraySummary(summary),

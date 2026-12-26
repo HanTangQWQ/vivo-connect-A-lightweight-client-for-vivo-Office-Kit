@@ -681,12 +681,12 @@ class AdbManager extends EventEmitter {
    * @param {number} [timeoutMs]
    * @returns {Promise<{stdout: string, stderr: string}>}
    */
-  runAdb(args, timeoutMs = 10000) {
+  runAdb(args, timeoutMs = 10000, maxBuffer = 2 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       execFile(
         this.adbPath,
         args,
-        { timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 },
+        { timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer },
         (err, stdout, stderr) => {
           if (err) {
             err.stdout = stdout || '';
@@ -1680,11 +1680,11 @@ class AdbManager extends EventEmitter {
     }
   }
 
-  async listCategoryFiles(serial, type, innerRoot = '/storage/emulated/0', limit = 300) {
+  async listCategoryFiles(serial, type, innerRoot = '/storage/emulated/0', limit = 500) {
     const targetSerial = String(serial || '').trim();
     if (!targetSerial) throw new Error('缺少 ADB 设备序列号');
     const root = _assertSafeStoragePath(innerRoot || '/storage/emulated/0');
-    const safeLimit = Math.max(10, Math.min(800, Number(limit) || 500));
+    const safeLimit = Math.max(10, Math.min(20000, Number(limit) || 500));
 
     if (type === 'REQUEST_POSTS_IMAGELIST' || type === 'REQUEST_POSTS_VIDEOLIST') {
       const isVideo = type === 'REQUEST_POSTS_VIDEOLIST';
@@ -1694,7 +1694,8 @@ class AdbManager extends EventEmitter {
         : ['_id', '_display_name', 'bucket_display_name', '_data', '_size', 'date_modified', 'width', 'height', 'mime_type'];
       const cmd = `content query --uri ${uri} --projection ${keys.join(':')} --sort 'date_modified DESC' | head -n ${safeLimit + 20}`;
       try {
-        const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 15000);
+        const bufLimit = safeLimit > 1000 ? 16 * 1024 * 1024 : 2 * 1024 * 1024;
+        const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 25000, bufLimit);
         const rows = parseContentQueryOutput(stdout, keys);
         const items = [];
         for (const r of rows) {
@@ -1743,9 +1744,63 @@ class AdbManager extends EventEmitter {
       const nameCond = exts.map((e) => `-iname '*.${e}'`).join(' -o ');
       findExpr = `find ${escRoot} -maxdepth 6 -type f ! -path '*/Android/*' ! -name '.*' \\( ${nameCond} \\)`;
     }
-    const cmd = `${findExpr} 2>/dev/null | head -n ${Math.max(10, Math.min(500, Number(limit) || 300))} | while IFS= read -r f; do stat -L -c '%F\t%s\t%Y\t%n' -- "$f" 2>/dev/null; done`;
-    const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 20000);
+    const cmd = `${findExpr} 2>/dev/null | head -n ${Math.max(10, Math.min(5000, Number(limit) || 500))} | while IFS= read -r f; do stat -L -c '%F\t%s\t%Y\t%n' -- "$f" 2>/dev/null; done`;
+    const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 25000, 8 * 1024 * 1024);
     return AdbManager.parseStatFindOutput(stdout);
+  }
+
+  /**
+   * Supplement MediaStore album listings by scanning real DCIM and Pictures subtrees.
+   * Catches unindexed files/subfolders that show up in File Manager but are missing from MediaStore.
+   */
+  async scanAlbumFilesystemDirs(serial, type, innerRoot = '/storage/emulated/0', limit = 10000) {
+    const targetSerial = String(serial || '').trim();
+    if (!targetSerial) return [];
+    if (type !== 'REQUEST_POSTS_IMAGELIST' && type !== 'REQUEST_POSTS_VIDEOLIST') return [];
+    const isVideo = type === 'REQUEST_POSTS_VIDEOLIST';
+    const root = _assertSafeStoragePath(innerRoot || '/storage/emulated/0');
+    const safeLimit = Math.max(50, Math.min(20000, Number(limit) || 10000));
+    const exts = isVideo
+      ? ['mp4', 'mkv', 'mov', 'avi', 'webm', '3gp', 'flv', 'ts']
+      : ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp', 'dng'];
+    const nameCond = exts.map((e) => `-iname '*.${e}'`).join(' -o ');
+    const escDcim = AdbManager._quoteShSingle(`${root}/DCIM`);
+    const escPictures = AdbManager._quoteShSingle(`${root}/Pictures`);
+    const cmd =
+      `for d in ${escDcim} ${escPictures}; do ` +
+      `[ -d "$d" ] || continue; ` +
+      `find "$d" -maxdepth 6 -type f ! -path '*/.*' ! -name '.*' ! -path '*/vivogallery/trash/*' ! -path '*/cache/*' \\( ${nameCond} \\) -exec stat -L -c '%s\t%Y\t%n' {} + 2>/dev/null; ` +
+      `done | head -n ${safeLimit}`;
+    const { stdout } = await this.runAdb(['-s', targetSerial, 'shell', cmd], 25000, 16 * 1024 * 1024);
+    const items = [];
+    for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const firstTab = line.indexOf('\t');
+      const secondTab = firstTab >= 0 ? line.indexOf('\t', firstTab + 1) : -1;
+      if (firstTab < 0 || secondTab < 0) continue;
+      const size = Math.max(0, Number(line.slice(0, firstTab)) || 0);
+      const mtimeSec = Number(line.slice(firstTab + 1, secondTab)) || 0;
+      const savePath = line.slice(secondTab + 1).trim();
+      if (!savePath || !savePath.startsWith('/')) continue;
+      const fileName = path.posix.basename(savePath);
+      if (!fileName || fileName.startsWith('.') || fileName.startsWith('.trashed-')) continue;
+      items.push({
+        fileName,
+        savePath,
+        fileSize: size,
+        date: mtimeSec > 1e12 ? mtimeSec : mtimeSec * 1000,
+        isDirectory: false,
+        isLivePhoto: false,
+        bucketName: path.posix.basename(path.posix.dirname(savePath)) || '',
+        width: 0,
+        height: 0,
+        duration: 0,
+        mediaType: isVideo ? 'video' : 'image',
+        source: 'adb-fs',
+      });
+    }
+    return items;
   }
 
   async searchFiles(serial, keyword, innerRoot = '/storage/emulated/0', limit = 150) {

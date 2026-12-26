@@ -819,7 +819,7 @@ class WebDavDriveManager extends EventEmitter {
             await this.cloudManager.request(
               cloudPeer.cloudDeviceId,
               '/pc_file_manager/file_rename',
-              { oldPath: remotePath, newName: dstBaseName, path: remotePath },
+              { srcPath: remotePath, newPath: dstRemotePath, newName: dstBaseName },
               { sourceModule: CLOUD_MODULES.FM_PC, targetModule: CLOUD_MODULES.CONNECT_MOBILE }
             );
           } else {

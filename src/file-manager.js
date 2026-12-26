@@ -119,7 +119,9 @@ function normalizeFileItems(payload) {
     const flat = [];
     for (const entry of d.dataList) {
       if (!entry || typeof entry !== 'object') continue;
+      if (entry.isGroup === true) continue;
       if (entry.fileName !== undefined || entry.savePath !== undefined) {
+        if (!entry.fileName && !entry.name && !entry.savePath && !entry.path) continue;
         flat.push(entry);
       } else if (entry.dataList && typeof entry.dataList === 'object') {
         if (Array.isArray(entry.dataList)) {
@@ -490,6 +492,18 @@ function resolvePhysicalDir(dirPath, innerRoot = '/storage/emulated/0') {
  * HTTP/HTTPS client for vivo pcsuite phone file management on port 10380.
  */
 class FileManagerClient {
+  static _canonicalMediaKey(item, innerRoot = '/storage/emulated/0') {
+    const rawPath = String((item && (item.savePath || item.path || item.filePath)) || '').trim().replace(/\\/g, '/');
+    if (rawPath) {
+      const root = _cleanInnerRoot(innerRoot);
+      const norm = rawPath.startsWith('/sdcard/')
+        ? `${root}${rawPath.slice('/sdcard'.length)}`
+        : (rawPath === '/sdcard' ? root : rawPath);
+      return norm.toLowerCase();
+    }
+    return `${(item && (item.fileName || item.name)) || ''}|${(item && (item.fileSize || item.size)) || 0}|${(item && item.date) || 0}`;
+  }
+
   _getInnerRoot(connector) {
     return _cleanInnerRoot(connector && connector.deviceInfo && connector.deviceInfo.innerRoot);
   }
@@ -545,6 +559,8 @@ class FileManagerClient {
       adbManager = null,
       adbSerial = '',
       triggerMediaScan = false,
+      fetchAll = false,
+      maxPages,
     } = {}
   ) {
     this._ensureConnected(connector);
@@ -581,13 +597,30 @@ class FileManagerClient {
         };
       }
       if (typeof adbManager.listCategoryFiles === 'function') {
-        const catItems = await adbManager.listCategoryFiles(targetSerial, type, innerRoot);
+        const catLimit = fetchAll ? 20000 : Math.max(50, Number(pageNumber) || 500);
+        const catItems = await adbManager.listCategoryFiles(targetSerial, type, innerRoot, catLimit);
+        const isAlbumCat = type === 'REQUEST_POSTS_IMAGELIST' || type === 'REQUEST_POSTS_VIDEOLIST';
+        if (fetchAll && isAlbumCat && typeof adbManager.scanAlbumFilesystemDirs === 'function') {
+          const seen = new Set(catItems.map((it) => FileManagerClient._canonicalMediaKey(it, innerRoot)));
+          try {
+            const fsItems = await adbManager.scanAlbumFilesystemDirs(targetSerial, type, innerRoot, 10000);
+            for (const fi of fsItems) {
+              const key = FileManagerClient._canonicalMediaKey(fi, innerRoot);
+              if (seen.has(key)) continue;
+              seen.add(key);
+              catItems.push(fi);
+            }
+          } catch (err) {
+            adbFallbackError = err && err.message ? err.message : String(err);
+          }
+        }
         return {
           raw: { source: 'adb', type, totalCount: catItems.length },
           items: catItems,
           resolvedPath: undefined,
           innerRoot,
           listSource: 'adb',
+          ...(adbFallbackError ? { adbFallbackError } : {}),
         };
       }
     }
@@ -613,10 +646,13 @@ class FileManagerClient {
 
     const perPage = Math.max(50, Number(pageNumber) || 500);
     const startPage = Number(pageIndex) || 0;
+    const pageCap = Math.max(1, Math.min(80, Number(maxPages) || (fetchAll ? 60 : 4)));
     const allItems = [];
+    const seenKeys = new Set();
     let firstRaw = null;
+    let stoppedByDuplicatePage = false;
 
-    for (let page = startPage; page < startPage + 4; page += 1) {
+    for (let page = startPage; page < startPage + pageCap; page += 1) {
       const body = {
         category: '',
         data: resolvedData,
@@ -637,14 +673,72 @@ class FileManagerClient {
           throw new Error(res.data.msg || res.data.message || `文件列表请求失败 (${codeStr})`);
         }
       }
-      allItems.push(...batch);
+      let addedCount = 0;
+      for (const item of batch) {
+        const key = FileManagerClient._canonicalMediaKey(item, innerRoot);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        allItems.push(item);
+        addedCount += 1;
+      }
+      if (page > startPage && addedCount === 0) {
+        stoppedByDuplicatePage = true;
+        break;
+      }
       const rawTotal =
         res.data && res.data.data && res.data.data.totalCount !== undefined
           ? res.data.data.totalCount
           : res.data && res.data.totalCount;
       const totalCount = rawTotal !== undefined && rawTotal !== null && rawTotal !== '' ? Number(rawTotal) : NaN;
-      if (batch.length < perPage || (Number.isFinite(totalCount) && totalCount > 0 && allItems.length >= totalCount) || startPage !== 0) {
+      // Note: vivo 10380 /pc_file_manager/channel sets totalCount = currentPageCount (e.g. 500) on full pages,
+      // not the grand total. Only trust totalCount as a stop bound when it exceeds perPage.
+      if (
+        batch.length < perPage ||
+        (Number.isFinite(totalCount) && totalCount > perPage && allItems.length >= totalCount) ||
+        (!fetchAll && startPage !== 0)
+      ) {
         break;
+      }
+    }
+
+    if (
+      fetchAll &&
+      !isFileList &&
+      adbManager &&
+      adbSerial &&
+      typeof adbManager.listCategoryFiles === 'function' &&
+      (stoppedByDuplicatePage || allItems.length === 0)
+    ) {
+      try {
+        const adbCat = await adbManager.listCategoryFiles(adbSerial, type, innerRoot, 20000);
+        for (const item of adbCat) {
+          const key = FileManagerClient._canonicalMediaKey(item, innerRoot);
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          allItems.push(item);
+        }
+      } catch (err) {
+        adbFallbackError = err && err.message ? err.message : String(err);
+      }
+    }
+
+    if (
+      fetchAll &&
+      (type === 'REQUEST_POSTS_IMAGELIST' || type === 'REQUEST_POSTS_VIDEOLIST') &&
+      adbManager &&
+      adbSerial &&
+      typeof adbManager.scanAlbumFilesystemDirs === 'function'
+    ) {
+      try {
+        const fsItems = await adbManager.scanAlbumFilesystemDirs(adbSerial, type, innerRoot, 10000);
+        for (const item of fsItems) {
+          const key = FileManagerClient._canonicalMediaKey(item, innerRoot);
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          allItems.push(item);
+        }
+      } catch (err) {
+        adbFallbackError = err && err.message ? err.message : String(err);
       }
     }
 
@@ -688,23 +782,53 @@ class FileManagerClient {
 
   async renameFile(connector, oldPath, newName, { adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
+    const safeOld = resolvePhysicalDir(oldPath, this._getInnerRoot(connector));
+    const cleanNewName = path.posix.basename(String(newName || '').trim());
+    if (!cleanNewName || cleanNewName === '.' || cleanNewName === '..') {
+      throw new Error('请输入有效的新名称');
+    }
+    if (cleanNewName.startsWith('.')) {
+      throw new Error('文件名不能以 "." 开头');
+    }
+    const newFullPath = path.posix.join(path.posix.dirname(safeOld), cleanNewName);
     if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.renamePath === 'function') {
-      const safeOld = resolvePhysicalDir(oldPath, this._getInnerRoot(connector));
-      const cleanNewName = path.posix.basename(String(newName || '').trim());
-      if (!cleanNewName) throw new Error('请输入有效的新名称');
-      const newFullPath = path.posix.join(path.posix.dirname(safeOld), cleanNewName);
-      const res = await adbManager.renamePath(this._resolveAdbSerial(connector, adbSerial), safeOld, newFullPath);
+      const serial = this._resolveAdbSerial(connector, adbSerial);
+      const res = await adbManager.renamePath(serial, safeOld, newFullPath);
       if (typeof adbManager.scanMediaPath === 'function') {
-        adbManager.scanMediaPath(this._resolveAdbSerial(connector, adbSerial), path.posix.dirname(safeOld)).catch(() => {});
+        adbManager.scanMediaPath(serial, path.posix.dirname(safeOld)).catch(() => {});
       }
       return res;
     }
     const res = await connector.probeEndpoint('/pc_file_manager/file_rename', 'POST', {
-      oldPath,
-      newName,
-      path: oldPath,
+      srcPath: safeOld,
+      newPath: newFullPath,
+      newName: cleanNewName,
     });
-    return res.data;
+    const d = res && res.data;
+    const codeStr = d && d.code !== undefined && d.code !== null ? String(d.code).trim() : '';
+    const isOkCode = !codeStr || ['0000', '0', '200'].includes(codeStr);
+    const explicitlyFailed = !isOkCode || (d && d.data === false);
+    if (explicitlyFailed) {
+      if (codeStr === '0014') {
+        throw new Error('修改失败：目标文件名已存在');
+      }
+      if (adbManager && adbSerial && typeof adbManager.renamePath === 'function') {
+        try {
+          const adbRes = await adbManager.renamePath(adbSerial, safeOld, newFullPath);
+          if (typeof adbManager.scanMediaPath === 'function') {
+            adbManager.scanMediaPath(adbSerial, path.posix.dirname(safeOld)).catch(() => {});
+          }
+          return adbRes;
+        } catch (_) {
+          // fall through to descriptive error from 10380
+        }
+      }
+      if (codeStr === '0015') {
+        throw new Error('修改失败：源文件不存在');
+      }
+      throw new Error((d && (d.msg || d.message)) || `修改失败${codeStr ? ` (${codeStr})` : ''}`);
+    }
+    return d;
   }
 
   async deleteFiles(connector, paths, { adbManager = null, adbSerial = '' } = {}) {

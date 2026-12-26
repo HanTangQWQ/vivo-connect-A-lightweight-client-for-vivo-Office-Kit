@@ -14,12 +14,19 @@ const { VivoEsAuthServer } = require('../src/vivoes-auth');
 const { VivoEsServiceManager } = require('../src/service-manager');
 const { VivoAccountManager } = require('../src/vivo-account');
 const { launchDetachedWindowsExe } = require('../src/remote-pc');
+const { readStartupGpuDisabled } = require('../src/app-prefs');
 const { createAppServer, listenWithRetry } = require('../src/server');
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
   process.exit(0);
+}
+
+const startupAppPrefsPath = path.join(app.getPath('userData'), 'app-prefs.json');
+const gpuDisabledAtLaunch = readStartupGpuDisabled(startupAppPrefsPath);
+if (gpuDisabledAtLaunch) {
+  app.disableHardwareAcceleration();
 }
 
 let mainWindow = null;
@@ -1977,7 +1984,9 @@ app.whenReady().then(async () => {
     serviceManager,
     vivoesBridge,
     vivoesAuthServer,
-    appPrefsPath: path.join(app.getPath('userData'), 'app-prefs.json'),
+    appPrefsPath: startupAppPrefsPath,
+    gpuDisabledAtLaunch,
+    canToggleGpuAcceleration: true,
     aiConfigPath: path.join(app.getPath('userData'), 'ai-config.json'),
     savedDevicesPath: path.join(app.getPath('userData'), 'saved-devices.json'),
     createThumbnailBuffer: (buf, { maxSize = 320, quality = 72 } = {}) => {

@@ -163,6 +163,9 @@ function normalizePrefs(raw) {
     autoLaunchMinimized: Boolean(obj.autoLaunchMinimized),
     autoWirelessAdb: obj.autoWirelessAdb !== false,
     demoMode: Boolean(obj.demoMode),
+    animationsEnabled: obj.animationsEnabled !== false,
+    touchGlowEnabled: obj.touchGlowEnabled !== false,
+    gpuAccelerationDisabled: Boolean(obj.gpuAccelerationDisabled),
     sidebarVisible: normalizeSidebarVisible(obj.sidebarVisible),
     sidebarOrder: normalizeSidebarOrder(obj.sidebarOrder),
     wallpaperEnabled: Boolean(obj.wallpaperEnabled && wallpaperFile),
@@ -253,6 +256,15 @@ class AppPrefsStore {
     }
     if (src.demoMode !== undefined) {
       next.demoMode = Boolean(src.demoMode);
+    }
+    if (src.animationsEnabled !== undefined) {
+      next.animationsEnabled = Boolean(src.animationsEnabled);
+    }
+    if (src.touchGlowEnabled !== undefined) {
+      next.touchGlowEnabled = Boolean(src.touchGlowEnabled);
+    }
+    if (src.gpuAccelerationDisabled !== undefined) {
+      next.gpuAccelerationDisabled = Boolean(src.gpuAccelerationDisabled);
     }
     if (src.sidebarVisible && typeof src.sidebarVisible === 'object') {
       next.sidebarVisible = normalizeSidebarVisible({
@@ -400,6 +412,17 @@ class AppPrefsStore {
   }
 }
 
+function readStartupGpuDisabled(configPath) {
+  if (!configPath) return false;
+  try {
+    if (!fs.existsSync(configPath)) return false;
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    return Boolean(normalizePrefs(parsed).gpuAccelerationDisabled);
+  } catch (_) {
+    return false;
+  }
+}
+
 module.exports = {
   AppPrefsStore,
   DEFAULT_SIDEBAR_VISIBLE,
@@ -412,4 +435,5 @@ module.exports = {
   normalizeSidebarOrder,
   normalizeWallpaperPreset,
   normalizePrefs,
+  readStartupGpuDisabled,
 };

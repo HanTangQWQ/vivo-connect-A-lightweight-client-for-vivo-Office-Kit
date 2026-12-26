@@ -408,6 +408,8 @@ function createAppServer({
   vdfsOptions = null,
   webdavOptions = null,
   appPrefsPath = '',
+  gpuDisabledAtLaunch = false,
+  canToggleGpuAcceleration = false,
   aiConfigPath = '',
   aiFetchImpl = null,
   savedDevicesPath = '',
@@ -2762,6 +2764,8 @@ function createAppServer({
           appPrefs: appPrefs.get(),
           autoConnectSuspended,
           canAutoLaunch: typeof onApplyAutoLaunch === 'function',
+          gpuDisabledAtLaunch: Boolean(gpuDisabledAtLaunch),
+          canToggleGpuAcceleration: Boolean(canToggleGpuAcceleration),
           remotePc: remotePcStatus,
           adbPath: adbManager.adbPath,
           localIps: getLocalIpv4s(),
@@ -2836,7 +2840,13 @@ function createAppServer({
       }
 
       if (req.method === 'GET' && pathname === '/api/app/prefs') {
-        sendJson(res, 200, { ok: true, prefs: appPrefs.get(), canAutoLaunch: typeof onApplyAutoLaunch === 'function' });
+        sendJson(res, 200, {
+          ok: true,
+          prefs: appPrefs.get(),
+          canAutoLaunch: typeof onApplyAutoLaunch === 'function',
+          gpuDisabledAtLaunch: Boolean(gpuDisabledAtLaunch),
+          canToggleGpuAcceleration: Boolean(canToggleGpuAcceleration),
+        });
         return;
       }
 
@@ -2862,6 +2872,8 @@ function createAppServer({
               error: err && err.message ? err.message : '设置开机自启动失败',
               prefs: appPrefs.get(),
               canAutoLaunch: true,
+              gpuDisabledAtLaunch: Boolean(gpuDisabledAtLaunch),
+              canToggleGpuAcceleration: Boolean(canToggleGpuAcceleration),
             });
             return;
           }
@@ -2888,6 +2900,8 @@ function createAppServer({
           ok: true,
           prefs: next,
           canAutoLaunch: typeof onApplyAutoLaunch === 'function',
+          gpuDisabledAtLaunch: Boolean(gpuDisabledAtLaunch),
+          canToggleGpuAcceleration: Boolean(canToggleGpuAcceleration),
           ...(autoLaunchResult ? { autoLaunchResult } : {}),
         });
         return;

@@ -834,6 +834,114 @@
       .model-pill { display: none; }
       .wf-grid { grid-template-columns: 1fr; }
     }
+
+    /* ===== Touch Glow (Theme-Colored Pointer Light) ===== */
+    :root {
+      --tg-hairline: color-mix(in srgb, var(--md-primary) 54%, rgba(255, 255, 255, 0.34));
+      --tg-ring: color-mix(in srgb, var(--md-primary) 20%, transparent);
+      --tg-bloom-mid: color-mix(in srgb, var(--md-primary) 24%, transparent);
+      --tg-bloom-far: color-mix(in srgb, var(--md-primary) 13%, transparent);
+      --tg-spot: color-mix(in srgb, var(--md-primary) 22%, transparent);
+    }
+    :root[data-theme="light"] {
+      --tg-hairline: color-mix(in srgb, var(--md-primary) 38%, rgba(255, 255, 255, 0.82));
+      --tg-ring: color-mix(in srgb, var(--md-primary) 18%, transparent);
+      --tg-bloom-mid: color-mix(in srgb, var(--md-primary) 22%, transparent);
+      --tg-bloom-far: color-mix(in srgb, var(--md-primary) 12%, transparent);
+      --tg-spot: color-mix(in srgb, var(--md-primary) 20%, transparent);
+    }
+    .settings-panel, .action-card, .composer-wrap,
+    .wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item {
+      position: relative;
+      isolation: isolate;
+    }
+    .session-drawer {
+      isolation: isolate;
+    }
+    :is(
+      .settings-panel, .action-card, .composer-wrap, .session-drawer,
+      .wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item
+    )::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+    }
+    :is(.settings-panel, .action-card, .composer-wrap, .session-drawer)::before {
+      box-shadow:
+        inset 0 0 0 1px var(--tg-hairline),
+        inset 0 0 0 2px var(--tg-ring),
+        inset 0 0 30px var(--tg-bloom-mid),
+        inset 0 0 70px var(--tg-bloom-far);
+      background: radial-gradient(
+        240px circle at var(--glow-x, 50%) var(--glow-y, 50%),
+        var(--tg-spot),
+        transparent 70%
+      );
+    }
+    :is(.wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item)::before {
+      box-shadow:
+        inset 0 0 0 1px var(--tg-hairline),
+        inset 0 0 0 2px var(--tg-ring),
+        inset 0 0 16px var(--tg-bloom-mid),
+        inset 0 0 36px var(--tg-bloom-far);
+      background: radial-gradient(
+        160px circle at var(--glow-x, 50%) var(--glow-y, 50%),
+        var(--tg-spot),
+        transparent 70%
+      );
+    }
+    :is(
+      .settings-panel, .action-card, .composer-wrap, .session-drawer,
+      .wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item
+    ):active::before {
+      opacity: 1;
+    }
+    @media (hover: hover) {
+      :is(
+        .settings-panel, .action-card, .composer-wrap, .session-drawer,
+        .wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item
+      ):hover::before {
+        opacity: 1;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :is(
+        .settings-panel, .action-card, .composer-wrap, .session-drawer,
+        .wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item
+      )::before {
+        transition-duration: 0.15s;
+      }
+    }
+
+    /* ===== Performance Preferences: Disable Animations / Touch Glow ===== */
+    :root[data-reduce-motion="1"] .stream-dot,
+    :root[data-reduce-motion="1"] .stream-cursor {
+      animation: none !important;
+    }
+    :root[data-reduce-motion="1"] .session-drawer,
+    :root[data-reduce-motion="1"] .session-backdrop,
+    :root[data-reduce-motion="1"] .wf-card,
+    :root[data-reduce-motion="1"] .tip,
+    :root[data-reduce-motion="1"] .tb-btn,
+    :root[data-reduce-motion="1"] .sd-item,
+    :root[data-reduce-motion="1"] .composer-box {
+      transition: none !important;
+    }
+    :root[data-reduce-motion="1"] .wf-card:hover {
+      transform: none !important;
+    }
+    :root[data-touch-glow-off="1"] :is(
+      .settings-panel, .action-card, .composer-wrap, .session-drawer,
+      .wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item
+    )::before {
+      display: none !important;
+      opacity: 0 !important;
+    }
   </style>
 </head>
 <body>
@@ -1096,15 +1204,35 @@
       } catch (_) {}
     }
 
+    function syncPerformance(prefs) {
+      try {
+        const root = document.documentElement;
+        if (!root) return;
+        const animOn = prefs && typeof prefs === 'object' && prefs.animationsEnabled !== undefined
+          ? Boolean(prefs.animationsEnabled)
+          : (localStorage.getItem('vivo_animations_enabled') !== '0');
+        const glowOn = prefs && typeof prefs === 'object' && prefs.touchGlowEnabled !== undefined
+          ? Boolean(prefs.touchGlowEnabled)
+          : (localStorage.getItem('vivo_touch_glow_enabled') !== '0');
+        if (animOn) root.removeAttribute('data-reduce-motion');
+        else root.setAttribute('data-reduce-motion', '1');
+        if (glowOn) root.removeAttribute('data-touch-glow-off');
+        else root.setAttribute('data-touch-glow-off', '1');
+      } catch (_) {}
+    }
+
     function syncTheme() {
       try {
         const theme = localStorage.getItem('vivo_theme') || 'dark';
         document.documentElement.setAttribute('data-theme', theme);
         const accent = localStorage.getItem('vivo_accent_color');
-        if (accent && /^#[0-9a-f]{6}$/i.test(accent)) {
+        if (accent && /^#[0-9a-f]{6}$/i.test(accent) && accent.toLowerCase() !== '#4f8cff') {
           document.documentElement.style.setProperty('--md-primary', accent);
+        } else {
+          document.documentElement.style.removeProperty('--md-primary');
         }
         syncTypography();
+        syncPerformance();
       } catch (_) {}
     }
 
@@ -1881,8 +2009,59 @@
       } catch (_) {}
     }
 
+    function initTouchGlow() {
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function' || typeof Element === 'undefined') return;
+      if (window.__vivoTouchGlowInit) return;
+      window.__vivoTouchGlowInit = true;
+      const selector = '.settings-panel, .action-card, .composer-wrap, .session-drawer, .wf-card, .msg-row.assistant .bubble, .msg-row.user .bubble, .composer-box, .reasoning-box, .sd-item';
+      let frame = 0;
+      let pending = null;
+      const prefersReducedMotion = () => (
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+      document.addEventListener('pointermove', (event) => {
+        if (document.documentElement && document.documentElement.getAttribute('data-touch-glow-off') === '1') return;
+        if (document.documentElement && document.documentElement.getAttribute('data-reduce-motion') === '1') return;
+        if (prefersReducedMotion()) return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const targets = [];
+        let node = target;
+        while (node instanceof Element) {
+          const hit = node.closest(selector);
+          if (!hit) break;
+          targets.push(hit);
+          node = hit.parentElement;
+        }
+        if (!targets.length) return;
+        pending = { targets, clientX: event.clientX, clientY: event.clientY };
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const snap = pending;
+          pending = null;
+          if (!snap) return;
+          const metrics = snap.targets.map((el) => {
+            const rect = el.getBoundingClientRect();
+            return {
+              el,
+              x: snap.clientX - rect.left,
+              y: snap.clientY - rect.top + (el.scrollTop || 0),
+            };
+          });
+          for (let i = 0; i < metrics.length; i += 1) {
+            const m = metrics[i];
+            m.el.style.setProperty('--glow-x', `${m.x}px`);
+            m.el.style.setProperty('--glow-y', `${m.y}px`);
+          }
+        });
+      }, { passive: true });
+    }
+
     async function init() {
       syncTheme();
+      initTouchGlow();
       renderWorkflows();
       if (window.vivoWin) document.getElementById('tbCtl').classList.add('on');
       const box = document.getElementById('composerBox');
@@ -1920,7 +2099,12 @@
       }
 
       try {
-        api('/api/app/prefs').then((r) => { if (r && r.prefs) syncTypography(r.prefs); }).catch(() => {});
+        api('/api/app/prefs').then((r) => {
+          if (r && r.prefs) {
+            syncTypography(r.prefs);
+            syncPerformance(r.prefs);
+          }
+        }).catch(() => {});
       } catch (_) {}
 
       try {
@@ -1928,7 +2112,10 @@
         es.addEventListener('app-prefs', (ev) => {
           try {
             const p = JSON.parse((ev && ev.data) || '{}');
-            if (p && typeof p === 'object') syncTypography(p);
+            if (p && typeof p === 'object') {
+              syncTypography(p);
+              syncPerformance(p);
+            }
           } catch (_) {}
           api('/api/ai/config').then((r) => applyConfigToUi(r.config)).catch(() => {});
         });

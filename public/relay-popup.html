@@ -12,6 +12,7 @@
       --text: #eef1f7;
       --sub: #a7b0c2;
       --primary: #4e7cf6;
+      --md-primary: var(--primary);
       --primary-text: #ffffff;
       --green: #22c55e;
       --green-soft: rgba(34, 197, 94, 0.16);
@@ -62,6 +63,8 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
+    }
+    .card.entering {
       animation: popIn .18s ease-out;
     }
     @keyframes popIn {
@@ -262,6 +265,65 @@
       margin-right: auto;
     }
     .hint-msg.err { color: var(--red); }
+
+    /* ===== Touch Glow (Theme-Colored Pointer Light) ===== */
+    :root {
+      --tg-hairline: color-mix(in srgb, var(--md-primary) 54%, rgba(255, 255, 255, 0.34));
+      --tg-ring: color-mix(in srgb, var(--md-primary) 20%, transparent);
+      --tg-bloom-mid: color-mix(in srgb, var(--md-primary) 24%, transparent);
+      --tg-bloom-far: color-mix(in srgb, var(--md-primary) 13%, transparent);
+      --tg-spot: color-mix(in srgb, var(--md-primary) 22%, transparent);
+    }
+    html[data-theme="light"] {
+      --tg-hairline: color-mix(in srgb, var(--md-primary) 38%, rgba(255, 255, 255, 0.82));
+      --tg-ring: color-mix(in srgb, var(--md-primary) 18%, transparent);
+      --tg-bloom-mid: color-mix(in srgb, var(--md-primary) 22%, transparent);
+      --tg-bloom-far: color-mix(in srgb, var(--md-primary) 12%, transparent);
+      --tg-spot: color-mix(in srgb, var(--md-primary) 20%, transparent);
+    }
+    .card {
+      position: relative;
+      isolation: isolate;
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      box-shadow:
+        inset 0 0 0 1px var(--tg-hairline),
+        inset 0 0 0 2px var(--tg-ring),
+        inset 0 0 26px var(--tg-bloom-mid),
+        inset 0 0 60px var(--tg-bloom-far);
+      background: radial-gradient(
+        220px circle at var(--glow-x, 50%) var(--glow-y, 50%),
+        var(--tg-spot),
+        transparent 70%
+      );
+    }
+    .card:active::before { opacity: 1; }
+    @media (hover: hover) {
+      .card:hover::before { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .card::before { transition-duration: 0.15s; }
+    }
+
+    /* ===== Performance Preferences: Disable Animations / Touch Glow ===== */
+    html[data-reduce-motion="1"] .card,
+    html[data-reduce-motion="1"] .card.entering,
+    html[data-reduce-motion="1"] .card.leaving {
+      animation: none !important;
+      transition: none !important;
+    }
+    html[data-touch-glow-off="1"] .card::before {
+      display: none !important;
+      opacity: 0 !important;
+    }
   </style>
 </head>
 <body>
@@ -275,15 +337,81 @@
       cards: [], // non-call transient cards
       timers: new Map(), // id -> timerId
       leavingIds: new Set(),
+      leavingTimers: new Map(), // id -> timerId
+      expirySweepTimer: null,
+      hoveredCardId: null,
+      cardSeq: 0,
       tickTimer: null,
       audioSessions: new Map(), // slot -> CallAudioSession
     };
 
+    function isMotionReduced() {
+      try {
+        if (document.documentElement && document.documentElement.getAttribute('data-reduce-motion') === '1') return true;
+      } catch (_) {}
+      return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    function syncPerformance(prefs) {
+      try {
+        const root = document.documentElement;
+        if (!root) return;
+        const animOn = prefs && typeof prefs === 'object' && prefs.animationsEnabled !== undefined
+          ? Boolean(prefs.animationsEnabled)
+          : (localStorage.getItem('vivo_animations_enabled') !== '0');
+        const glowOn = prefs && typeof prefs === 'object' && prefs.touchGlowEnabled !== undefined
+          ? Boolean(prefs.touchGlowEnabled)
+          : (localStorage.getItem('vivo_touch_glow_enabled') !== '0');
+        if (animOn) root.removeAttribute('data-reduce-motion');
+        else root.setAttribute('data-reduce-motion', '1');
+        if (glowOn) root.removeAttribute('data-touch-glow-off');
+        else root.setAttribute('data-touch-glow-off', '1');
+      } catch (_) {}
+    }
     function syncTheme() {
       const t = localStorage.getItem('vivo_theme') || 'dark';
       document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+      const accent = localStorage.getItem('vivo_accent_color');
+      if (accent && /^#[0-9a-f]{6}$/i.test(accent) && accent.toLowerCase() !== '#4f8cff') {
+        document.documentElement.style.setProperty('--md-primary', accent);
+        document.documentElement.style.setProperty('--primary', accent);
+      } else {
+        document.documentElement.style.removeProperty('--md-primary');
+        document.documentElement.style.removeProperty('--primary');
+      }
+      syncPerformance();
+    }
+    function initTouchGlow() {
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function' || typeof Element === 'undefined') return;
+      if (window.__vivoTouchGlowInit) return;
+      window.__vivoTouchGlowInit = true;
+      let frame = 0;
+      let pending = null;
+      const prefersReducedMotion = () => (
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+      document.addEventListener('pointermove', (event) => {
+        if (document.documentElement && document.documentElement.getAttribute('data-touch-glow-off') === '1') return;
+        if (prefersReducedMotion() || isMotionReduced()) return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const card = target.closest('.card');
+        if (!card) return;
+        pending = { card, clientX: event.clientX, clientY: event.clientY };
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const snap = pending;
+          pending = null;
+          if (!snap) return;
+          const rect = snap.card.getBoundingClientRect();
+          snap.card.style.setProperty('--glow-x', `${snap.clientX - rect.left}px`);
+          snap.card.style.setProperty('--glow-y', `${snap.clientY - rect.top}px`);
+        });
+      }, { passive: true });
     }
     syncTheme();
+    initTouchGlow();
     window.addEventListener('storage', syncTheme);
 
     function esc(v) {
@@ -557,14 +685,14 @@
       }
     }
 
-    function scheduleAutoHide(id, delayMs) {
-      const prev = state.timers.get(id);
-      if (prev) clearTimeout(prev);
-      const t = setTimeout(() => dismissCard(id), delayMs);
-      state.timers.set(id, t);
+    function normalizeCardId(card) {
+      const raw = card && card.id !== undefined && card.id !== null ? String(card.id).trim() : '';
+      if (raw) return raw;
+      state.cardSeq += 1;
+      return `relay_${Date.now()}_${state.cardSeq}`;
     }
 
-    function pauseAutoHide(id) {
+    function clearAutoHideTimer(id) {
       const prev = state.timers.get(id);
       if (prev) {
         clearTimeout(prev);
@@ -572,24 +700,162 @@
       }
     }
 
+    function clearLeavingState(id) {
+      state.leavingIds.delete(id);
+      const prev = state.leavingTimers.get(id);
+      if (prev) {
+        clearTimeout(prev);
+        state.leavingTimers.delete(id);
+      }
+    }
+
+    function getActuallyHoveredCardId() {
+      if (!stackEl || typeof stackEl.querySelector !== 'function') return undefined;
+      try {
+        const hovered = stackEl.querySelector('.card[data-card-id]:hover');
+        return hovered && typeof hovered.getAttribute === 'function'
+          ? (hovered.getAttribute('data-card-id') || null)
+          : null;
+      } catch (_) {
+        return undefined;
+      }
+    }
+
+    function ensureExpirySweep() {
+      if (state.cards.length === 0) {
+        if (state.expirySweepTimer) {
+          clearInterval(state.expirySweepTimer);
+          state.expirySweepTimer = null;
+        }
+        return;
+      }
+      if (!state.expirySweepTimer) {
+        state.expirySweepTimer = setInterval(sweepExpiredCards, 250);
+      }
+    }
+
+    function scheduleAutoHide(id, delayMs) {
+      const card = state.cards.find((c) => c.id === id);
+      if (!card || state.leavingIds.has(id)) {
+        clearAutoHideTimer(id);
+        return;
+      }
+      const fallback = Math.max(1000, Number(card._ttlMs) || 8000);
+      const delay = Math.max(
+        50,
+        Number.isFinite(Number(delayMs)) && Number(delayMs) > 0 ? Math.round(Number(delayMs)) : fallback
+      );
+      card._paused = false;
+      card._remainingMs = delay;
+      card._expiresAt = Date.now() + delay;
+      clearAutoHideTimer(id);
+      const t = setTimeout(() => dismissCard(id), delay);
+      state.timers.set(id, t);
+      ensureExpirySweep();
+    }
+
+    function pauseAutoHide(id) {
+      const card = state.cards.find((c) => c.id === id);
+      if (!card || state.leavingIds.has(id)) return;
+      clearAutoHideTimer(id);
+      if (!card._paused) {
+        card._remainingMs = Math.max(0, (Number(card._expiresAt) || Date.now()) - Date.now());
+      }
+      card._paused = true;
+      state.hoveredCardId = id;
+    }
+
+    function resumeAutoHide(id) {
+      const card = state.cards.find((c) => c.id === id);
+      if (!card || state.leavingIds.has(id) || !card._paused) return;
+      const ttl = Math.max(1000, Number(card._ttlMs) || 8000);
+      const resumeMs = Math.min(ttl, Math.max(Number(card._remainingMs) || 0, 1800));
+      scheduleAutoHide(id, resumeMs);
+    }
+
+    function sweepExpiredCards() {
+      if (state.cards.length === 0) {
+        ensureExpirySweep();
+        return;
+      }
+      const now = Date.now();
+      const actualHoverId = getActuallyHoveredCardId();
+      const snapshot = state.cards.slice();
+      for (const card of snapshot) {
+        if (!card || state.leavingIds.has(card.id)) continue;
+        if (card._paused) {
+          if (actualHoverId !== undefined && actualHoverId !== card.id) {
+            if (state.hoveredCardId === card.id) state.hoveredCardId = null;
+            resumeAutoHide(card.id);
+          }
+          continue;
+        }
+        if (!Number.isFinite(Number(card._expiresAt)) || Number(card._expiresAt) <= 0) {
+          card._expiresAt = now + Math.max(1000, Number(card._ttlMs) || 8000);
+        }
+        if (now >= card._expiresAt) {
+          dismissCard(card.id);
+        } else if (!state.timers.has(card.id)) {
+          scheduleAutoHide(card.id, card._expiresAt - now);
+        }
+      }
+      ensureExpirySweep();
+    }
+
+    function updateHoveredCard(nextId) {
+      const prevId = state.hoveredCardId;
+      if (prevId === nextId) return;
+      state.hoveredCardId = nextId || null;
+      if (prevId) resumeAutoHide(prevId);
+      if (nextId) pauseAutoHide(nextId);
+    }
+
+    if (stackEl && typeof stackEl.addEventListener === 'function') {
+      const handleHoverMove = (event) => {
+        const target = event && event.target;
+        const cardEl = target && typeof target.closest === 'function' ? target.closest('.card[data-card-id]') : null;
+        const nextId = cardEl && typeof cardEl.getAttribute === 'function' ? (cardEl.getAttribute('data-card-id') || null) : null;
+        updateHoveredCard(nextId);
+      };
+      stackEl.addEventListener('pointerover', handleHoverMove, { passive: true });
+      stackEl.addEventListener('pointermove', handleHoverMove, { passive: true });
+      stackEl.addEventListener('pointerleave', () => updateHoveredCard(null), { passive: true });
+    }
+    if (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.addEventListener === 'function') {
+      document.documentElement.addEventListener('mouseleave', () => updateHoveredCard(null));
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('blur', () => updateHoveredCard(null));
+    }
+
     function dismissCard(id) {
-      pauseAutoHide(id);
+      clearAutoHideTimer(id);
+      if (state.hoveredCardId === id) state.hoveredCardId = null;
       if (state.leavingIds.has(id)) return;
       const exists = state.cards.some((c) => c.id === id);
       if (!exists) return;
-      state.leavingIds.add(id);
       const escSel = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : String(v).replace(/"/g, '\\"'));
-      const cardEl = stackEl.querySelector(`.card[data-card-id="${escSel(id)}"]`);
-      if (cardEl) {
-        cardEl.classList.add('leaving');
-        setTimeout(() => {
-          state.leavingIds.delete(id);
+      const cardEl = stackEl && typeof stackEl.querySelector === 'function'
+        ? stackEl.querySelector(`.card[data-card-id="${escSel(id)}"]`)
+        : null;
+      if (cardEl && !isMotionReduced()) {
+        state.leavingIds.add(id);
+        if (cardEl.classList && typeof cardEl.classList.add === 'function') {
+          cardEl.classList.add('leaving');
+        }
+        const prevLeaveTimer = state.leavingTimers.get(id);
+        if (prevLeaveTimer) clearTimeout(prevLeaveTimer);
+        const lt = setTimeout(() => {
+          clearLeavingState(id);
           state.cards = state.cards.filter((c) => c.id !== id);
+          ensureExpirySweep();
           render();
         }, 220);
+        state.leavingTimers.set(id, lt);
       } else {
-        state.leavingIds.delete(id);
+        clearLeavingState(id);
         state.cards = state.cards.filter((c) => c.id !== id);
+        ensureExpirySweep();
         render();
       }
     }
@@ -599,34 +865,57 @@
       if (state.leavingIds.has(leaveKey)) return;
       if (!state.calls.has(slot)) return;
       const escSel = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : String(v).replace(/"/g, '\\"'));
-      const cardEl = stackEl.querySelector(`.card[data-call-slot="${escSel(slot)}"]`);
-      if (cardEl) {
+      const cardEl = stackEl && typeof stackEl.querySelector === 'function'
+        ? stackEl.querySelector(`.card[data-call-slot="${escSel(slot)}"]`)
+        : null;
+      if (cardEl && !isMotionReduced()) {
         state.leavingIds.add(leaveKey);
-        cardEl.classList.add('leaving');
-        setTimeout(() => {
-          state.leavingIds.delete(leaveKey);
+        if (cardEl.classList && typeof cardEl.classList.add === 'function') {
+          cardEl.classList.add('leaving');
+        }
+        const prevLeaveTimer = state.leavingTimers.get(leaveKey);
+        if (prevLeaveTimer) clearTimeout(prevLeaveTimer);
+        const lt = setTimeout(() => {
+          clearLeavingState(leaveKey);
           state.calls.delete(slot);
           render();
         }, 220);
+        state.leavingTimers.set(leaveKey, lt);
       } else {
+        clearLeavingState(leaveKey);
         state.calls.delete(slot);
         render();
       }
     }
 
     function upsertTransientCard(card, ttlMs) {
-      card._ttlMs = ttlMs;
+      if (!card || typeof card !== 'object') return;
+      const id = normalizeCardId(card);
+      const ttl = Math.max(1000, Number(ttlMs) || 8000);
+      const now = Date.now();
+      const idx = state.cards.findIndex((c) => c.id === id);
+      const existing = idx >= 0 ? state.cards[idx] : null;
+      card.id = id;
+      card._ttlMs = ttl;
+      card._createdAt = now;
+      card._expiresAt = now + ttl;
+      card._remainingMs = ttl;
+      card._paused = false;
+      card._entered = existing ? Boolean(existing._entered) : false;
       card._hint = '';
       card._hintErr = false;
-      state.leavingIds.delete(card.id);
-      const idx = state.cards.findIndex((c) => c.id === card.id);
+      clearLeavingState(id);
       if (idx >= 0) state.cards[idx] = card;
       else state.cards.push(card);
       if (state.cards.length > 4) {
         const dropped = state.cards.shift();
-        if (dropped) pauseAutoHide(dropped.id);
+        if (dropped) {
+          clearAutoHideTimer(dropped.id);
+          clearLeavingState(dropped.id);
+          if (state.hoveredCardId === dropped.id) state.hoveredCardId = null;
+        }
       }
-      scheduleAutoHide(card.id, ttlMs);
+      scheduleAutoHide(id, ttl);
       render();
     }
 
@@ -801,9 +1090,10 @@
       }
 
       for (const c of state.cards) {
+        const animCls = `${!c._entered && !state.leavingIds.has(c.id) ? ' entering' : ''}${state.leavingIds.has(c.id) ? ' leaving' : ''}`;
         if (c.type === 'verify-code') {
           blocks.push(`
-            <div class="card${state.leavingIds.has(c.id) ? ' leaving' : ''}" data-card-id="${esc(c.id)}" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 6000)">
+            <div class="card${animCls}" data-card-id="${esc(c.id)}">
               <div class="head">
                 <div class="head-left">
                   <div class="app-icon">💬</div>
@@ -824,7 +1114,7 @@
           `);
         } else if (c.type === 'notification') {
           blocks.push(`
-            <div class="card${state.leavingIds.has(c.id) ? ' leaving' : ''}" data-card-id="${esc(c.id)}" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 5000)">
+            <div class="card${animCls}" data-card-id="${esc(c.id)}">
               <div class="head">
                 <div class="head-left">
                   <div class="app-icon">${c.iconUrl ? `<img src="${esc(c.iconUrl)}" onerror="this.remove()" />` : '🔔'}</div>
@@ -843,7 +1133,7 @@
           `);
         } else if (c.type === 'picture') {
           blocks.push(`
-            <div class="card${state.leavingIds.has(c.id) ? ' leaving' : ''}" data-card-id="${esc(c.id)}" onmouseenter="pauseAutoHide('${esc(c.id)}')" onmouseleave="scheduleAutoHide('${esc(c.id)}', 8000)">
+            <div class="card${animCls}" data-card-id="${esc(c.id)}">
               <div class="head">
                 <div class="head-left">
                   <div class="app-icon">🖼️</div>
@@ -871,7 +1161,9 @@
         }
       }
 
+      for (const c of state.cards) c._entered = true;
       stackEl.innerHTML = blocks.join('');
+      ensureExpirySweep();
 
       if (state.calls.size > 0) {
         if (!state.tickTimer) {
@@ -894,11 +1186,23 @@
       return raw || '';
     }
     fetch('/api/app/prefs').then((r) => r.json()).then((d) => {
-      demoModeActive = Boolean(d && d.prefs && d.prefs.demoMode);
+      const prefs = d && d.prefs;
+      demoModeActive = Boolean(prefs && prefs.demoMode);
+      if (prefs) syncPerformance(prefs);
       if (typeof render === 'function') render();
     }).catch(() => {});
 
     const es = new EventSource('/api/events');
+    es.addEventListener('app-prefs', (ev) => {
+      try {
+        const prefs = JSON.parse((ev && ev.data) || '{}');
+        if (prefs && typeof prefs === 'object') {
+          demoModeActive = Boolean(prefs.demoMode);
+          syncPerformance(prefs);
+          if (typeof render === 'function') render();
+        }
+      } catch (_) {}
+    });
     es.addEventListener('relay-status', (ev) => {
       const st = JSON.parse(ev.data || '{}');
       state.calls.clear();

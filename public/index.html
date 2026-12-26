@@ -3683,6 +3683,288 @@
     :root[data-has-wallpaper="1"] .cloud-svc-overlay {
       background: color-mix(in srgb, var(--md-surface-container) 78%, transparent);
     }
+
+    /* ===== Touch Glow (Theme-Colored Pointer Light) ===== */
+    :root {
+      --tg-accent: #4f8cff;
+      --tg-hairline: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 62%, rgba(255, 255, 255, 0.28));
+      --tg-ring: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 22%, transparent);
+      --tg-bloom-mid: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 26%, transparent);
+      --tg-bloom-far: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 14%, transparent);
+      --tg-spot: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 24%, transparent);
+      --tg-bloom-mid-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 32%, transparent);
+      --tg-bloom-far-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 18%, transparent);
+      --tg-spot-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 30%, transparent);
+    }
+    :root[data-theme="light"] {
+      --tg-accent: #335ea8;
+      --tg-hairline: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 42%, rgba(255, 255, 255, 0.78));
+      --tg-ring: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 18%, transparent);
+      --tg-bloom-mid: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 22%, transparent);
+      --tg-bloom-far: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 12%, transparent);
+      --tg-spot: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 20%, transparent);
+      --tg-bloom-mid-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 28%, transparent);
+      --tg-bloom-far-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 15%, transparent);
+      --tg-spot-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 26%, transparent);
+    }
+    :root:not([data-theme="light"])[data-has-wallpaper="1"] {
+      --tg-hairline: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 78%, rgba(255, 255, 255, 0.22));
+      --tg-ring: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 32%, transparent);
+      --tg-bloom-mid: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 38%, transparent);
+      --tg-bloom-far: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 22%, transparent);
+      --tg-spot: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 38%, transparent);
+      --tg-bloom-mid-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 44%, transparent);
+      --tg-bloom-far-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 26%, transparent);
+      --tg-spot-strong: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 42%, transparent);
+    }
+    :root[data-theme="light"][data-has-wallpaper="1"] {
+      --tg-hairline: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 38%, rgba(255, 255, 255, 0.88));
+      --tg-bloom-mid: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 26%, transparent);
+      --tg-spot: color-mix(in srgb, var(--tg-accent, var(--md-primary)) 24%, transparent);
+    }
+
+    /* Static/relative panels: create stacking context without clipping popovers */
+    .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .browser-relay-card, .modal,
+    .drawer-profile-pill, button.nav.drawer-settings-pill, .tb-search-box, .relay-banner, .service-warn-banner, .player-bar,
+    :root[data-has-wallpaper="1"] .topbar,
+    .info-cell, .switch-row, .device-item, .feature-row, .empty, .qr-wrap, .qr-box, .step, .km-stage,
+    .relay-cfg-card, .relay-dev-pill, .relay-hist-item, .relay-call-banner, .wallpaper-panel, .typography-panel,
+    .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
+    .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
+    .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
+    .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, #webExtActivePanel {
+      position: relative;
+      isolation: isolate;
+    }
+
+    /* Fixed/absolute panels: keep existing positioning, isolate only */
+    .gs-panel, .transfer-dock, .ui-select-menu, .note-export-menu {
+      isolation: isolate;
+    }
+
+    /* Lift isolated cards above siblings while their internal popovers are open */
+    .card:has(.help-wrap:hover),
+    .card:has(.help-wrap:focus-within),
+    .notes-col:has(.note-export-menu.open) {
+      z-index: 20;
+    }
+
+    /* Shared inner glow layer (above panel background, below content) */
+    :is(
+      .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel,
+      .modal,
+      .drawer-profile-pill, button.nav.drawer-settings-pill, .tb-search-box, .relay-banner, .service-warn-banner, .player-bar, .ui-select-menu, .note-export-menu,
+      .info-cell, .switch-row, .device-item, .feature-row, .empty, .qr-wrap, .qr-box, .step, .km-stage,
+      .relay-cfg-card, .relay-dev-pill, .relay-hist-item, .relay-call-banner, .wallpaper-panel, .typography-panel,
+      .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
+      .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
+      .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, #webExtActivePanel
+    )::before,
+    :root[data-has-wallpaper="1"] .topbar::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+    }
+
+    /* Standard panels (240px spotlight) */
+    :is(.card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel)::before {
+      box-shadow:
+        inset 0 0 0 1px var(--tg-hairline),
+        inset 0 0 0 2px var(--tg-ring),
+        inset 0 0 30px var(--tg-bloom-mid),
+        inset 0 0 70px var(--tg-bloom-far);
+      background: radial-gradient(
+        240px circle at var(--glow-x, 50%) var(--glow-y, 50%),
+        var(--tg-spot),
+        transparent 70%
+      );
+    }
+
+    /* Modal dialogs (stronger 280px spotlight) */
+    .modal::before {
+      box-shadow:
+        inset 0 0 0 1px var(--tg-hairline),
+        inset 0 0 0 2px var(--tg-ring),
+        inset 0 0 36px var(--tg-bloom-mid-strong),
+        inset 0 0 90px var(--tg-bloom-far-strong);
+      background: radial-gradient(
+        280px circle at var(--glow-x, 50%) var(--glow-y, 50%),
+        var(--tg-spot-strong),
+        transparent 70%
+      );
+    }
+
+    /* Sub-panels inside cards (180px spotlight) */
+    :is(
+      .info-cell, .switch-row, .device-item, .feature-row, .empty, .qr-wrap, .qr-box, .step, .km-stage,
+      .relay-cfg-card, .relay-dev-pill, .relay-hist-item, .relay-call-banner, .wallpaper-panel, .typography-panel,
+      .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
+      .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
+      .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, #webExtActivePanel
+    )::before {
+      box-shadow:
+        inset 0 0 0 1px var(--tg-hairline),
+        inset 0 0 0 2px var(--tg-ring),
+        inset 0 0 18px var(--tg-bloom-mid),
+        inset 0 0 40px var(--tg-bloom-far);
+      background: radial-gradient(
+        180px circle at var(--glow-x, 50%) var(--glow-y, 50%),
+        var(--tg-spot),
+        transparent 70%
+      );
+    }
+
+    /* Compact bars & pills (120px spotlight) */
+    :is(
+      .drawer-profile-pill, button.nav.drawer-settings-pill, .tb-search-box, .relay-banner, .service-warn-banner,
+      .player-bar, .ui-select-menu, .note-export-menu
+    )::before,
+    :root[data-has-wallpaper="1"] .topbar::before {
+      box-shadow:
+        inset 0 0 0 1px var(--tg-hairline),
+        inset 0 0 0 2px var(--tg-ring),
+        inset 0 0 12px var(--tg-bloom-mid),
+        inset 0 0 28px var(--tg-bloom-far);
+      background: radial-gradient(
+        120px circle at var(--glow-x, 50%) var(--glow-y, 50%),
+        var(--tg-spot),
+        transparent 70%
+      );
+    }
+
+    /* Transparent switch rows nested inside .relay-cfg-card must not double-border */
+    .relay-cfg-card .switch-row::before {
+      display: none;
+    }
+
+    /* Activation: :active everywhere, :hover only on hover-capable devices */
+    :is(
+      .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel,
+      .modal,
+      .drawer-profile-pill, button.nav.drawer-settings-pill, .tb-search-box, .relay-banner, .service-warn-banner, .player-bar, .ui-select-menu, .note-export-menu,
+      .info-cell, .switch-row, .device-item, .feature-row, .empty, .qr-wrap, .qr-box, .step, .km-stage,
+      .relay-cfg-card, .relay-dev-pill, .relay-hist-item, .relay-call-banner, .wallpaper-panel, .typography-panel,
+      .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
+      .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
+      .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, #webExtActivePanel
+    ):active::before,
+    :root[data-has-wallpaper="1"] .topbar:active::before {
+      opacity: 1;
+    }
+
+    @media (hover: hover) {
+      :is(
+        .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel,
+        .modal,
+        .drawer-profile-pill, button.nav.drawer-settings-pill, .tb-search-box, .relay-banner, .service-warn-banner, .player-bar, .ui-select-menu, .note-export-menu,
+        .info-cell, .switch-row, .device-item, .feature-row, .empty, .qr-wrap, .qr-box, .step, .km-stage,
+        .relay-cfg-card, .relay-dev-pill, .relay-hist-item, .relay-call-banner, .wallpaper-panel, .typography-panel,
+        .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
+        .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
+        .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
+        .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, #webExtActivePanel
+      ):hover::before,
+      :root[data-has-wallpaper="1"] .topbar:hover::before {
+        opacity: 1;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      :is(
+        .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel,
+        .modal,
+        .drawer-profile-pill, button.nav.drawer-settings-pill, .tb-search-box, .relay-banner, .service-warn-banner, .player-bar, .ui-select-menu, .note-export-menu,
+        .info-cell, .switch-row, .device-item, .feature-row, .empty, .qr-wrap, .qr-box, .step, .km-stage,
+        .relay-cfg-card, .relay-dev-pill, .relay-hist-item, .relay-call-banner, .wallpaper-panel, .typography-panel,
+        .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
+        .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
+        .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
+        .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, #webExtActivePanel
+      )::before,
+      :root[data-has-wallpaper="1"] .topbar::before {
+        transition-duration: 0.15s;
+      }
+    }
+
+    /* ===== Performance Preferences: Disable Animations / Touch Glow ===== */
+    :root[data-reduce-motion="1"] .shell,
+    :root[data-reduce-motion="1"] .drawer,
+    :root[data-reduce-motion="1"] .drawer-scroll-hint,
+    :root[data-reduce-motion="1"] .drawer-scroll-hint svg,
+    :root[data-reduce-motion="1"] .page,
+    :root[data-reduce-motion="1"] .topbar-fade-in,
+    :root[data-reduce-motion="1"] .spring-card-in,
+    :root[data-reduce-motion="1"] .spring-card-out,
+    :root[data-reduce-motion="1"] .topbar-fade-out,
+    :root[data-reduce-motion="1"] .modal,
+    :root[data-reduce-motion="1"] .modal-back.open,
+    :root[data-reduce-motion="1"] .modal-back.closing,
+    :root[data-reduce-motion="1"] .modal-back.closing .modal,
+    :root[data-reduce-motion="1"] .transfer-dock.open,
+    :root[data-reduce-motion="1"] .nav,
+    :root[data-reduce-motion="1"] .nav-dot,
+    :root[data-reduce-motion="1"] .cal-anim-enter,
+    :root[data-reduce-motion="1"] .cal-anim-next,
+    :root[data-reduce-motion="1"] .cal-anim-prev,
+    :root[data-reduce-motion="1"] .album-anim-forward,
+    :root[data-reduce-motion="1"] .album-anim-back,
+    :root[data-reduce-motion="1"] .album-folder-card.album-enter,
+    :root[data-reduce-motion="1"] .album-card.album-enter,
+    :root[data-reduce-motion="1"] #albumMediaLightbox.open .album-lightbox-media,
+    :root[data-reduce-motion="1"] .cloud-svc-spinner {
+      animation: none !important;
+    }
+    :root[data-reduce-motion="1"] .ui-select-menu,
+    :root[data-reduce-motion="1"] .note-export-menu,
+    :root[data-reduce-motion="1"] .gs-panel,
+    :root[data-reduce-motion="1"] .toast,
+    :root[data-reduce-motion="1"] .tip,
+    :root[data-reduce-motion="1"] .help-bubble,
+    :root[data-reduce-motion="1"] .album-card,
+    :root[data-reduce-motion="1"] .album-card .album-media-img,
+    :root[data-reduce-motion="1"] .album-folder-card,
+    :root[data-reduce-motion="1"] .album-folder-cover,
+    :root[data-reduce-motion="1"] .drawer-profile-pill,
+    :root[data-reduce-motion="1"] .switch .track,
+    :root[data-reduce-motion="1"] .switch .track::after,
+    :root[data-reduce-motion="1"] .app-bg-layer,
+    :root[data-reduce-motion="1"] details::details-content,
+    :root[data-reduce-motion="1"] button.nav,
+    :root[data-reduce-motion="1"] button.nav .ic {
+      transition: none !important;
+    }
+    :root[data-reduce-motion="1"] button.nav:hover:not(:disabled),
+    :root[data-reduce-motion="1"] button.nav.active:hover:not(:disabled),
+    :root[data-reduce-motion="1"] button.nav:active:not(:disabled),
+    :root[data-reduce-motion="1"] button.nav:hover:not(:disabled) .ic,
+    :root[data-reduce-motion="1"] .drawer-profile-pill:hover,
+    :root[data-reduce-motion="1"] .album-card:hover,
+    :root[data-reduce-motion="1"] .album-folder-card:hover {
+      transform: none !important;
+    }
+    :root[data-touch-glow-off="1"] :is(
+      .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel,
+      .modal,
+      .drawer-profile-pill, button.nav.drawer-settings-pill, .tb-search-box, .relay-banner, .service-warn-banner, .player-bar, .ui-select-menu, .note-export-menu,
+      .info-cell, .switch-row, .device-item, .feature-row, .empty, .qr-wrap, .qr-box, .step, .km-stage,
+      .relay-cfg-card, .relay-dev-pill, .relay-hist-item, .relay-call-banner, .wallpaper-panel, .typography-panel,
+      .tws-bat-card, .tws-sublevel-box, .tws-dev-row, .tws-mc-row, .fm-table-wrap, .docs-table-wrap, .update-box,
+      .note-item, .note-card, .note-fmt-bar, .note-hdw-viewer, .note-hdw-ocr,
+      .cal-week-wrap, .cal-list-group, .cal-list-row, .cal-agenda-card, .cal-recent-item, .cal-year-card,
+      .rec-summary-panel, .log-box, .transfer-item, .sidebar-cust-group, #webExtActivePanel,
+      .topbar
+    )::before {
+      display: none !important;
+      opacity: 0 !important;
+    }
   </style>
 </head>
 <body>
@@ -3754,6 +4036,7 @@
     <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13zm-5 4h8v1.8H8V13zm0 3.5h6v1.8H8v-1.8z"/></symbol>
     <symbol id="i-remote" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zm-8.5-2.5l4-3.5-4-3.5v2.3H7v2.4h5.5v2.3z"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></symbol>
+    <symbol id="i-perf" viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></symbol>
   </svg>
 
   <div class="shell">
@@ -5200,6 +5483,35 @@
             </div>
           </div>
 
+          <div class="card" id="settingsPerfCard">
+            <h2 class="settings-cat-title"><svg class="ic"><use href="#i-perf"/></svg>性能</h2>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">软件动画</div>
+                <div class="settings-item-sub">开启页面切换、弹窗弹出、列表入场与导航悬停等界面过渡动画；关闭可减少低配设备掉帧</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="animationsEnabledCheck" type="checkbox" checked onchange="setAnimationsEnabled(this.checked)" /><span class="track"></span></span></label>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">背景板触摸光效</div>
+                <div class="settings-item-sub">鼠标悬停或按压卡片、侧边栏及弹窗背景板时显示跟随光标的主题色微光；关闭可降低渲染开销</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="touchGlowEnabledCheck" type="checkbox" checked onchange="setTouchGlowEnabled(this.checked)" /><span class="track"></span></span></label>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">关闭 GPU 硬件加速</div>
+                <div class="settings-item-sub" id="gpuAccelSub">禁用 Chromium GPU 进程并回退软件渲染，可降低显存占用或排查花屏/闪退（修改后需重启软件生效；关闭 GPU 后毛玻璃与高帧率投屏可能略增 CPU 占用）</div>
+              </div>
+              <div class="row" style="gap:8px; flex-wrap:wrap;">
+                <span id="gpuAccelRestartBadge" class="tag warn" style="display:none;">需重启生效</span>
+                <button id="btnRestartForGpu" type="button" class="sm primary" onclick="restartAppForGpuSetting()" style="display:none;">立即重启</button>
+                <label class="lead" style="gap:0;"><span class="switch"><input id="gpuAccelerationDisabledCheck" type="checkbox" onchange="setGpuAccelerationDisabled(this.checked)" /><span class="track"></span></span></label>
+              </div>
+            </div>
+          </div>
+
           <div class="card">
             <h2 class="settings-cat-title"><svg class="ic"><use href="#i-desktop"/></svg>通用与窗口行为</h2>
             <div class="settings-item-row">
@@ -6456,6 +6768,7 @@
         '--md-primary', '--md-on-primary', '--md-primary-container', '--md-on-primary-container',
         '--md-secondary-container', '--md-on-secondary-container',
         '--md-tertiary', '--md-tertiary-container', '--md-on-tertiary-container',
+        '--tg-accent',
       ];
       if (norm === DEFAULT_ACCENT_COLOR) {
         keys.forEach((k) => root.style.removeProperty(k));
@@ -6474,6 +6787,7 @@
         root.style.setProperty('--md-tertiary', hslStr(h + 42, Math.max(28, Math.round(sat * 0.6)), 42));
         root.style.setProperty('--md-tertiary-container', hslStr(h + 42, Math.max(35, Math.round(sat * 0.7)), 90));
         root.style.setProperty('--md-on-tertiary-container', hslStr(h + 42, Math.max(30, Math.round(sat * 0.6)), 18));
+        root.style.setProperty('--tg-accent', hslStr(h, Math.min(88, sat + 6), 46));
       } else {
         root.style.setProperty('--md-primary', hslStr(h, Math.min(94, sat + 10), 78));
         root.style.setProperty('--md-on-primary', hslStr(h, sat, 18));
@@ -6484,9 +6798,13 @@
         root.style.setProperty('--md-tertiary', hslStr(h + 42, Math.max(28, Math.round(sat * 0.65)), 78));
         root.style.setProperty('--md-tertiary-container', hslStr(h + 42, Math.max(22, Math.round(sat * 0.45)), 29));
         root.style.setProperty('--md-on-tertiary-container', hslStr(h + 42, Math.max(35, Math.round(sat * 0.7)), 91));
+        root.style.setProperty('--tg-accent', hslStr(h, Math.max(72, Math.min(96, sat + 14)), 56));
       }
       syncAccentUi(norm);
     }
+
+    let _manualAccentPendingHex = '';
+    let _manualAccentLockUntil = 0;
 
     function setAccentColor(hex, { fromWallpaper = false, persistSource = true } = {}) {
       const norm = normalizeHexColor(hex);
@@ -6496,6 +6814,13 @@
       if (!fromWallpaper) {
         localStorage.setItem('vivo_manual_accent', norm);
         if (state.appPrefs) state.appPrefs.manualAccent = norm;
+        if (persistSource) {
+          _manualAccentPendingHex = norm;
+          _manualAccentLockUntil = Date.now() + 2000;
+        }
+      } else {
+        _manualAccentPendingHex = '';
+        _manualAccentLockUntil = 0;
       }
       if (state.appPrefs) state.appPrefs.accentSource = source;
       applyAccentColor(norm);
@@ -7564,7 +7889,7 @@
       }
       const wasOpen = el.classList.contains('open');
       el.classList.remove('open');
-      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const reduced = isMotionReduced();
       if (!wasOpen || reduced || typeof window.requestAnimationFrame !== 'function') {
         el.classList.remove('closing');
         if (typeof onClosed === 'function') onClosed();
@@ -7715,6 +8040,8 @@
     }
 
     state.canAutoLaunch = Boolean(window.vivoWin);
+    state.canToggleGpuAcceleration = Boolean(window.vivoWin);
+    state.gpuDisabledAtLaunch = false;
     state.appInfo = {
       version: '1.2.5',
       author: 'HanTangQWQ',
@@ -7728,10 +8055,79 @@
       autoCheckUpdate: true,
       autoLaunch: false,
       autoLaunchMinimized: false,
+      animationsEnabled: localStorage.getItem('vivo_animations_enabled') !== '0',
+      touchGlowEnabled: localStorage.getItem('vivo_touch_glow_enabled') !== '0',
+      gpuAccelerationDisabled: false,
       demoMode: localStorage.getItem('vivo_demo_mode') === '1',
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER),
     };
+
+    function isMotionReduced() {
+      try {
+        if (document.documentElement && typeof document.documentElement.getAttribute === 'function' && document.documentElement.getAttribute('data-reduce-motion') === '1') {
+          return true;
+        }
+      } catch (_) {}
+      return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+
+    function applyPerformanceUi(prefs) {
+      const root = document.documentElement;
+      const animOn = prefs && prefs.animationsEnabled !== undefined
+        ? Boolean(prefs.animationsEnabled)
+        : (localStorage.getItem('vivo_animations_enabled') !== '0');
+      const glowOn = prefs && prefs.touchGlowEnabled !== undefined
+        ? Boolean(prefs.touchGlowEnabled)
+        : (localStorage.getItem('vivo_touch_glow_enabled') !== '0');
+      const gpuOff = prefs && prefs.gpuAccelerationDisabled !== undefined
+        ? Boolean(prefs.gpuAccelerationDisabled)
+        : Boolean(state.appPrefs && state.appPrefs.gpuAccelerationDisabled);
+
+      if (root) {
+        if (animOn) {
+          if (typeof root.removeAttribute === 'function') root.removeAttribute('data-reduce-motion');
+        } else if (typeof root.setAttribute === 'function') {
+          root.setAttribute('data-reduce-motion', '1');
+        }
+        if (glowOn) {
+          if (typeof root.removeAttribute === 'function') root.removeAttribute('data-touch-glow-off');
+        } else if (typeof root.setAttribute === 'function') {
+          root.setAttribute('data-touch-glow-off', '1');
+        }
+      }
+      try {
+        localStorage.setItem('vivo_animations_enabled', animOn ? '1' : '0');
+        localStorage.setItem('vivo_touch_glow_enabled', glowOn ? '1' : '0');
+      } catch (_) {}
+
+      const animChk = document.getElementById('animationsEnabledCheck');
+      if (animChk) animChk.checked = animOn;
+      const glowChk = document.getElementById('touchGlowEnabledCheck');
+      if (glowChk) glowChk.checked = glowOn;
+      const canGpu = Boolean(state.canToggleGpuAcceleration || window.vivoWin);
+      const gpuChk = document.getElementById('gpuAccelerationDisabledCheck');
+      if (gpuChk) {
+        gpuChk.checked = gpuOff;
+        gpuChk.disabled = !canGpu;
+      }
+      const needsRestart = canGpu && (Boolean(gpuOff) !== Boolean(state.gpuDisabledAtLaunch));
+      const badge = document.getElementById('gpuAccelRestartBadge');
+      if (badge) badge.style.display = needsRestart ? '' : 'none';
+      const restartBtn = document.getElementById('btnRestartForGpu');
+      if (restartBtn) restartBtn.style.display = needsRestart ? '' : 'none';
+      const gpuSub = document.getElementById('gpuAccelSub');
+      if (gpuSub) {
+        if (!canGpu) {
+          gpuSub.textContent = '仅桌面客户端 (.exe) 支持关闭 Chromium GPU 硬件加速';
+        } else if (needsRestart) {
+          gpuSub.textContent = `当前启动状态：${state.gpuDisabledAtLaunch ? '已关闭 GPU 加速（软件渲染）' : '已启用 GPU 加速'}；新设置将在重启软件后生效`;
+        } else {
+          gpuSub.textContent = `禁用 Chromium GPU 进程并回退软件渲染，可降低显存占用或排查花屏/闪退（当前：${state.gpuDisabledAtLaunch ? '已关闭' : '已启用'}；关闭后毛玻璃与高帧率投屏可能略增 CPU 占用）`;
+        }
+      }
+    }
+    applyPerformanceUi(state.appPrefs);
 
     const LARGE_FILE_WARN_BYTES = 5 * 1024 * 1024 * 1024;
     let _largeFileConfirmResolver = null;
@@ -7748,6 +8144,9 @@
         autoLaunch: prefs.autoLaunch !== undefined ? Boolean(prefs.autoLaunch) : Boolean(state.appPrefs && state.appPrefs.autoLaunch),
         autoLaunchMinimized: prefs.autoLaunchMinimized !== undefined ? Boolean(prefs.autoLaunchMinimized) : Boolean(state.appPrefs && state.appPrefs.autoLaunchMinimized),
         autoWirelessAdb: prefs.autoWirelessAdb !== undefined ? Boolean(prefs.autoWirelessAdb) : (state.appPrefs ? state.appPrefs.autoWirelessAdb !== false : true),
+        animationsEnabled: prefs.animationsEnabled !== undefined ? Boolean(prefs.animationsEnabled) : (state.appPrefs ? state.appPrefs.animationsEnabled !== false : true),
+        touchGlowEnabled: prefs.touchGlowEnabled !== undefined ? Boolean(prefs.touchGlowEnabled) : (state.appPrefs ? state.appPrefs.touchGlowEnabled !== false : true),
+        gpuAccelerationDisabled: prefs.gpuAccelerationDisabled !== undefined ? Boolean(prefs.gpuAccelerationDisabled) : Boolean(state.appPrefs && state.appPrefs.gpuAccelerationDisabled),
         demoMode: nextDemoMode,
         sidebarVisible: prefs.sidebarVisible && typeof prefs.sidebarVisible === 'object'
           ? { ...DEFAULT_SIDEBAR_VISIBLE, ...prefs.sidebarVisible }
@@ -7816,10 +8215,19 @@
       if (typeof applySidebarVisibility === 'function') applySidebarVisibility();
       const quitBtn = document.getElementById('btnQuitAppNow');
       if (quitBtn) quitBtn.style.display = window.vivoWin ? '' : 'none';
+      if (state.appPrefs.accentSource === 'manual' && (!_manualAccentPendingHex || normalizeHexColor(state.appPrefs.manualAccent || '') === _manualAccentPendingHex)) {
+        _manualAccentPendingHex = '';
+        _manualAccentLockUntil = 0;
+      }
       if (state.appPrefs.wallpaperEnabled && state.appPrefs.accentSource === 'wallpaper' && state.appPrefs.wallpaperAccent) {
-        localStorage.setItem('vivo_accent_color', state.appPrefs.wallpaperAccent);
-        localStorage.setItem('vivo_accent_source', 'wallpaper');
-        applyAccentColor(state.appPrefs.wallpaperAccent);
+        if (_manualAccentPendingHex && Date.now() < _manualAccentLockUntil) {
+          state.appPrefs.accentSource = 'manual';
+          state.appPrefs.manualAccent = _manualAccentPendingHex;
+        } else {
+          localStorage.setItem('vivo_accent_color', state.appPrefs.wallpaperAccent);
+          localStorage.setItem('vivo_accent_source', 'wallpaper');
+          applyAccentColor(state.appPrefs.wallpaperAccent);
+        }
       } else if (state.appPrefs.accentSource === 'manual' && localStorage.getItem('vivo_accent_source') === 'wallpaper') {
         const restoreHex = normalizeHexColor(
           state.appPrefs.manualAccent ||
@@ -7832,6 +8240,7 @@
       }
       if (typeof applyWallpaperUi === 'function') applyWallpaperUi(state.appPrefs);
       if (typeof applyTypographyUi === 'function') applyTypographyUi(state.appPrefs);
+      if (typeof applyPerformanceUi === 'function') applyPerformanceUi(state.appPrefs);
     }
 
     async function setLargeFileWarnEnabled(enabled) {
@@ -7903,8 +8312,66 @@
 
     async function updateAppPrefs(patch) {
       const res = await api('/api/app/prefs', 'POST', patch);
+      if (res && typeof res.canToggleGpuAcceleration === 'boolean') state.canToggleGpuAcceleration = res.canToggleGpuAcceleration;
+      if (res && typeof res.gpuDisabledAtLaunch === 'boolean') state.gpuDisabledAtLaunch = res.gpuDisabledAtLaunch;
       if (res && res.prefs) applyAppPrefs(res.prefs);
       return res;
+    }
+
+    async function setAnimationsEnabled(enabled) {
+      const on = Boolean(enabled);
+      const chk = document.getElementById('animationsEnabledCheck');
+      try {
+        await updateAppPrefs({ animationsEnabled: on });
+        showToast(on ? '已开启软件动画' : '已关闭软件动画');
+      } catch (err) {
+        if (chk) chk.checked = state.appPrefs ? state.appPrefs.animationsEnabled !== false : true;
+        showErrorToast('保存动画设置失败', err);
+      }
+    }
+
+    async function setTouchGlowEnabled(enabled) {
+      const on = Boolean(enabled);
+      const chk = document.getElementById('touchGlowEnabledCheck');
+      try {
+        await updateAppPrefs({ touchGlowEnabled: on });
+        showToast(on ? '已开启背景板触摸光效' : '已关闭背景板触摸光效');
+      } catch (err) {
+        if (chk) chk.checked = state.appPrefs ? state.appPrefs.touchGlowEnabled !== false : true;
+        showErrorToast('保存触摸光效设置失败', err);
+      }
+    }
+
+    async function setGpuAccelerationDisabled(disabled) {
+      const off = Boolean(disabled);
+      const chk = document.getElementById('gpuAccelerationDisabledCheck');
+      try {
+        await updateAppPrefs({ gpuAccelerationDisabled: off });
+        const needsRestart = Boolean(state.canToggleGpuAcceleration || window.vivoWin) && (off !== Boolean(state.gpuDisabledAtLaunch));
+        if (needsRestart) {
+          showToast(
+            off ? '已设为关闭 GPU 硬件加速，重启软件后生效' : '已设为启用 GPU 硬件加速，重启软件后生效',
+            '立即重启',
+            () => restartAppForGpuSetting(),
+            'warn',
+            6000
+          );
+        } else {
+          showToast(off ? '当前已处于关闭 GPU 加速状态' : '当前已处于启用 GPU 加速状态');
+        }
+      } catch (err) {
+        if (chk) chk.checked = Boolean(state.appPrefs && state.appPrefs.gpuAccelerationDisabled);
+        showErrorToast('保存 GPU 加速设置失败', err);
+      }
+    }
+
+    async function restartAppForGpuSetting() {
+      try {
+        showToast('正在重启软件以应用 GPU 加速设置…', '', null, 'info', 4000);
+        await api('/api/app/command/restart', 'POST', { mode: 'app' });
+      } catch (err) {
+        showErrorToast('重启失败，请手动重新打开软件', err);
+      }
     }
 
     async function setCloseBehavior(mode) {
@@ -11362,6 +11829,8 @@
       try {
         const status = await api('/api/status');
         if (typeof status.canAutoLaunch === 'boolean') state.canAutoLaunch = status.canAutoLaunch;
+        if (typeof status.canToggleGpuAcceleration === 'boolean') state.canToggleGpuAcceleration = status.canToggleGpuAcceleration;
+        if (typeof status.gpuDisabledAtLaunch === 'boolean') state.gpuDisabledAtLaunch = status.gpuDisabledAtLaunch;
         if (status.appVersion) syncAboutUi({ version: status.appVersion, prefs: status.appPrefs });
         else if (status.appPrefs) applyAppPrefs(status.appPrefs);
         if (status.remotePc) applyRemotePcStatus(status.remotePc);
@@ -11477,7 +11946,7 @@
 
     function animateSpringElements(elements, { startDelayMs = 0, stepMs = 55, maxDelayMs = 330, skipReflow = false } = {}) {
       if (!Array.isArray(elements) || !elements.length) return;
-      if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (isMotionReduced()) {
         return;
       }
       for (const el of elements) {
@@ -11578,7 +12047,7 @@
       const pageEl = document.getElementById(`page-${page}`);
       if (!pageEl || typeof pageEl.querySelectorAll !== 'function') return;
       clearPageExitClasses(pageEl);
-      if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (isMotionReduced()) {
         return;
       }
       const topbar = pageEl.querySelector('.topbar');
@@ -11667,7 +12136,7 @@
         _navTransitionTimer = null;
       }
       const seq = ++_navTransitionSeq;
-      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const reduced = isMotionReduced();
       if (!immediate && prevEl && (prevEl !== nextEl || forceTransition) && !reduced && typeof window.requestAnimationFrame === 'function') {
         if (prevEl.classList.contains('page-leaving')) {
           commitSwitch();
@@ -19927,18 +20396,39 @@
     }
 
     function pushBrowserRelayCard(item, ttlMs) {
-      if (window.vivoWin) return;
+      if (window.vivoWin || !item || !item.id) return;
+      if (!state.relay.browserCardTimers) state.relay.browserCardTimers = new Map();
+      const timers = state.relay.browserCardTimers;
+      const ttl = Math.max(1000, Number(ttlMs) || 8000);
+      const prevTimer = timers.get(item.id);
+      if (prevTimer) {
+        clearTimeout(prevTimer);
+        timers.delete(item.id);
+      }
+      item._expiresAt = Date.now() + ttl;
       state.relay.browserCards = state.relay.browserCards.filter((c) => c.id !== item.id);
       state.relay.browserCards.push(item);
-      if (state.relay.browserCards.length > 3) state.relay.browserCards.shift();
+      if (state.relay.browserCards.length > 3) {
+        const dropped = state.relay.browserCards.shift();
+        if (dropped && timers.has(dropped.id)) {
+          clearTimeout(timers.get(dropped.id));
+          timers.delete(dropped.id);
+        }
+      }
       renderBrowserRelayDock();
-      setTimeout(() => {
+      const t = setTimeout(() => {
+        timers.delete(item.id);
         state.relay.browserCards = state.relay.browserCards.filter((c) => c.id !== item.id);
         renderBrowserRelayDock();
-      }, ttlMs);
+      }, ttl);
+      timers.set(item.id, t);
     }
 
     function dismissBrowserRelayCard(id) {
+      if (state.relay.browserCardTimers && state.relay.browserCardTimers.has(id)) {
+        clearTimeout(state.relay.browserCardTimers.get(id));
+        state.relay.browserCardTimers.delete(id);
+      }
       state.relay.browserCards = state.relay.browserCards.filter((c) => c.id !== id);
       renderBrowserRelayDock();
     }
@@ -22162,8 +22652,89 @@
       });
     }
 
+    function initTouchGlow() {
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function' || typeof Element === 'undefined') return;
+      if (typeof window !== 'undefined' && window.__vivoTouchGlowInit) return;
+      if (typeof window !== 'undefined') window.__vivoTouchGlowInit = true;
+
+      const TOUCH_GLOW_SELECTOR = [
+        '.card', '.hero', '.tws-hero-card', '.notes-col', '.drawer-card', '.drop-zone',
+        '.transfer-dock', '.browser-relay-card', '.gs-panel', '.modal',
+        '.drawer-profile-pill', 'button.nav.drawer-settings-pill', '.tb-search-box',
+        '.relay-banner', '.service-warn-banner', '.player-bar', '.ui-select-menu', '.note-export-menu',
+        '.info-cell', '.switch-row', '.device-item', '.feature-row', '.empty', '.qr-wrap', '.qr-box',
+        '.step', '.km-stage', '.relay-cfg-card', '.relay-dev-pill', '.relay-hist-item', '.relay-call-banner',
+        '.wallpaper-panel', '.typography-panel', '.tws-bat-card', '.tws-sublevel-box', '.tws-dev-row',
+        '.tws-mc-row', '.fm-table-wrap', '.docs-table-wrap', '.update-box', '.note-item', '.note-card',
+        '.note-fmt-bar', '.note-hdw-viewer', '.note-hdw-ocr', '.cal-week-wrap', '.cal-list-group',
+        '.cal-list-row', '.cal-agenda-card', '.cal-recent-item', '.cal-year-card', '.rec-summary-panel',
+        '.log-box', '.transfer-item', '.sidebar-cust-group', '#webExtActivePanel',
+      ].join(', ');
+      const TOPBAR_SELECTOR = '.topbar';
+
+      let frame = 0;
+      let pending = null;
+
+      const prefersReducedMotion = () => (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+
+      function collectTargets(startEl) {
+        const hasWp = document.documentElement && document.documentElement.getAttribute('data-has-wallpaper') === '1';
+        const selector = hasWp ? `${TOUCH_GLOW_SELECTOR}, ${TOPBAR_SELECTOR}` : TOUCH_GLOW_SELECTOR;
+        const targets = [];
+        let node = startEl;
+        while (node instanceof Element) {
+          const hit = node.closest(selector);
+          if (!hit) break;
+          if (!(hit.matches('.switch-row') && hit.closest('.relay-cfg-card'))) {
+            targets.push(hit);
+          }
+          node = hit.parentElement;
+        }
+        return targets;
+      }
+
+      document.addEventListener('pointermove', (event) => {
+        if (document.documentElement && typeof document.documentElement.getAttribute === 'function' && document.documentElement.getAttribute('data-touch-glow-off') === '1') return;
+        if (prefersReducedMotion() || isMotionReduced()) return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const targets = collectTargets(target);
+        if (!targets.length) return;
+        pending = { targets, clientX: event.clientX, clientY: event.clientY };
+        if (frame) return;
+        const raf = (typeof requestAnimationFrame === 'function')
+          ? requestAnimationFrame
+          : (cb) => setTimeout(cb, 16);
+        frame = raf(() => {
+          frame = 0;
+          const snap = pending;
+          pending = null;
+          if (!snap) return;
+          // Batch geometry reads before CSS variable writes to avoid layout thrashing.
+          const metrics = snap.targets.map((el) => {
+            const rect = el.getBoundingClientRect();
+            return {
+              el,
+              x: snap.clientX - rect.left,
+              y: snap.clientY - rect.top + (el.scrollTop || 0),
+            };
+          });
+          for (let i = 0; i < metrics.length; i += 1) {
+            const m = metrics[i];
+            m.el.style.setProperty('--glow-x', `${m.x}px`);
+            m.el.style.setProperty('--glow-y', `${m.y}px`);
+          }
+        });
+      }, { passive: true });
+    }
+
     initGlobalSearch();
     initAnimatedSelects();
+    initTouchGlow();
     boot();
   </script>
 </body>

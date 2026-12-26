@@ -5737,6 +5737,9 @@ async function testAppUpdaterAndPrefsEndpoints() {
       autoLaunchMinimized: false,
       autoWirelessAdb: true,
       demoMode: false,
+      animationsEnabled: true,
+      touchGlowEnabled: true,
+      gpuAccelerationDisabled: false,
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrder(),
       wallpaperEnabled: false,
@@ -5976,7 +5979,7 @@ async function testV110UiAndElectronGuards() {
   };
 
   const idxCtx = runInlineVm(indexHtml, 'public/index.html');
-  for (const fnName of ['navTo', 'openSettings', 'openAppPage', 'setAccentColor', 'setShowLogs', 'renderCalendarYear', 'checkAppUpdate', 'animateSpringElements', 'animatePageCards', 'initAnimatedSelects', 'autoConnectPreconnectDevice']) {
+  for (const fnName of ['navTo', 'openSettings', 'openAppPage', 'setAccentColor', 'setShowLogs', 'renderCalendarYear', 'checkAppUpdate', 'animateSpringElements', 'animatePageCards', 'initAnimatedSelects', 'initTouchGlow', 'setAnimationsEnabled', 'setTouchGlowEnabled', 'setGpuAccelerationDisabled', 'isMotionReduced', 'autoConnectPreconnectDevice']) {
     assert.strictEqual(typeof idxCtx[fnName], 'function', `${fnName} must be defined after top-level execution`);
   }
 
@@ -8735,7 +8738,13 @@ async function run() {
   console.log('[PASS] testTypographySettingsFontImportAndAiTitlebarGuards');
   await testSlashCommandsAndAiWindowRightPlacement();
   console.log('[PASS] testSlashCommandsAndAiWindowRightPlacement');
-  console.log('ALL TESTS PASSED (94/94)');
+  await testTouchGlowThemeEffects();
+  console.log('[PASS] testTouchGlowThemeEffects');
+  await testPerformanceSettingsAndGpuAcceleration();
+  console.log('[PASS] testPerformanceSettingsAndGpuAcceleration');
+  await testRelayPopupPerCardExpiryAndHoverRecovery();
+  console.log('[PASS] testRelayPopupPerCardExpiryAndHoverRecovery');
+  console.log('ALL TESTS PASSED (97/97)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -13879,6 +13888,361 @@ async function testSlashCommandsAndAiWindowRightPlacement() {
     await new Promise((r) => app.server.close(r));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+async function testTouchGlowThemeEffects() {
+  const vm = require('vm');
+  const publicDir = path.join(__dirname, '..', 'public');
+  const files = ['index.html', 'ai-assistant.html', 'relay-popup.html'];
+  const commonMarkers = [
+    '--tg-hairline',
+    '--tg-spot',
+    'color-mix(in srgb, var(--md-primary)',
+    'var(--glow-x, 50%) var(--glow-y, 50%)',
+    '@media (hover: hover)',
+    '@media (prefers-reduced-motion: reduce)',
+    'function initTouchGlow()',
+    'initTouchGlow();',
+  ];
+
+  for (const name of files) {
+    const html = fs.readFileSync(path.join(publicDir, name), 'utf8');
+    for (const marker of commonMarkers) {
+      assert.ok(html.includes(marker), `${name} missing touch-glow marker: ${marker}`);
+    }
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+    assert.ok(scripts.length > 0, `${name} should contain inline script`);
+    scripts.forEach((code, idx) => {
+      new vm.Script(code, { filename: `${name}#${idx}` });
+    });
+  }
+
+  const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  const indexGlowBlock = indexHtml.slice(indexHtml.indexOf('/* ===== Touch Glow (Theme-Colored Pointer Light) ===== */'));
+  const relRuleIdx = indexGlowBlock.indexOf('position: relative;');
+  const fixedRuleSlice = indexGlowBlock.slice(0, relRuleIdx);
+  for (const fixedSel of ['.gs-panel', '.transfer-dock', '.ui-select-menu', '.note-export-menu']) {
+    assert.ok(!fixedRuleSlice.includes(fixedSel), `index.html touch-glow must not set position: relative on fixed/absolute ${fixedSel}`);
+  }
+  assert.ok(indexGlowBlock.includes('.relay-cfg-card .switch-row::before'), 'index.html must suppress nested .relay-cfg-card .switch-row glow');
+  assert.ok(indexGlowBlock.includes('.card:has(.help-wrap:hover)'), 'index.html must lift cards with open help popovers');
+  assert.ok(indexGlowBlock.includes('.notes-col:has(.note-export-menu.open)'), 'index.html must lift notes col with open export menu');
+  assert.ok(indexGlowBlock.includes('--tg-accent: #4f8cff;'), 'index.html must define vivid dark-mode --tg-accent');
+  assert.ok(indexGlowBlock.includes(':root:not([data-theme="light"])[data-has-wallpaper="1"]'), 'index.html must scope dark-wallpaper touch-glow boost explicitly');
+  assert.ok(indexGlowBlock.includes('color-mix(in srgb, var(--tg-accent, var(--md-primary))'), 'index.html touch-glow must derive from --tg-accent');
+  assert.ok(indexHtml.includes("root.style.setProperty('--tg-accent'"), 'applyAccentColor must update --tg-accent');
+  assert.ok(indexHtml.includes('_manualAccentLockUntil'), 'index.html must guard manual accent selection against stale wallpaper SSE');
+
+  const aiHtml = fs.readFileSync(path.join(publicDir, 'ai-assistant.html'), 'utf8');
+  const aiGlowBlock = aiHtml.slice(aiHtml.indexOf('/* ===== Touch Glow (Theme-Colored Pointer Light) ===== */'));
+  const aiRelRuleIdx = aiGlowBlock.indexOf('position: relative;');
+  assert.ok(!aiGlowBlock.slice(0, aiRelRuleIdx).includes('.session-drawer'), 'ai-assistant.html must not set position: relative on .session-drawer');
+  assert.ok(aiHtml.includes("removeProperty('--md-primary')"), 'ai-assistant.html must restore default --md-primary when accent resets');
+
+  const relayHtml = fs.readFileSync(path.join(publicDir, 'relay-popup.html'), 'utf8');
+  assert.ok(relayHtml.includes("localStorage.getItem('vivo_accent_color')"), 'relay-popup.html must sync vivo_accent_color');
+  assert.ok(relayHtml.includes("removeProperty('--md-primary')"), 'relay-popup.html must restore default --md-primary when accent resets');
+}
+
+async function testPerformanceSettingsAndGpuAcceleration() {
+  const vm = require('vm');
+  const { AppPrefsStore, readStartupGpuDisabled } = require('../src/app-prefs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-perf-prefs-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+
+  // 1. Store defaults, updates, reset, and readStartupGpuDisabled helper
+  assert.strictEqual(readStartupGpuDisabled(path.join(tmpDir, 'missing.json')), false);
+  fs.writeFileSync(prefsPath, '{invalid-json', 'utf8');
+  assert.strictEqual(readStartupGpuDisabled(prefsPath), false);
+
+  const store = new AppPrefsStore({ configPath: prefsPath });
+  assert.strictEqual(store.get().animationsEnabled, true);
+  assert.strictEqual(store.get().touchGlowEnabled, true);
+  assert.strictEqual(store.get().gpuAccelerationDisabled, false);
+  assert.strictEqual(readStartupGpuDisabled(prefsPath), false);
+
+  const updated = store.update({
+    animationsEnabled: false,
+    touchGlowEnabled: false,
+    gpuAccelerationDisabled: true,
+  });
+  assert.strictEqual(updated.animationsEnabled, false);
+  assert.strictEqual(updated.touchGlowEnabled, false);
+  assert.strictEqual(updated.gpuAccelerationDisabled, true);
+  assert.strictEqual(readStartupGpuDisabled(prefsPath), true);
+
+  const afterReset = store.reset();
+  assert.strictEqual(afterReset.animationsEnabled, true);
+  assert.strictEqual(afterReset.touchGlowEnabled, true);
+  assert.strictEqual(afterReset.gpuAccelerationDisabled, false);
+  assert.strictEqual(readStartupGpuDisabled(prefsPath), false);
+
+  // 2. HTTP endpoints expose gpuDisabledAtLaunch / canToggleGpuAcceleration and persist flags
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: prefsPath,
+    gpuDisabledAtLaunch: true,
+    canToggleGpuAcceleration: true,
+  });
+  await app.callbackServer.start();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  const reqJson = (method, reqPath, body = null) => new Promise((resolve, reject) => {
+    const payload = body === null ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method,
+      headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+
+  try {
+    const st = await reqJson('GET', '/api/status');
+    assert.strictEqual(st.data.gpuDisabledAtLaunch, true);
+    assert.strictEqual(st.data.canToggleGpuAcceleration, true);
+
+    const g0 = await reqJson('GET', '/api/app/prefs');
+    assert.strictEqual(g0.data.gpuDisabledAtLaunch, true);
+    assert.strictEqual(g0.data.canToggleGpuAcceleration, true);
+
+    const p1 = await reqJson('POST', '/api/app/prefs', {
+      animationsEnabled: false,
+      touchGlowEnabled: false,
+      gpuAccelerationDisabled: true,
+    });
+    assert.strictEqual(p1.status, 200);
+    assert.strictEqual(p1.data.gpuDisabledAtLaunch, true);
+    assert.strictEqual(p1.data.canToggleGpuAcceleration, true);
+    assert.strictEqual(p1.data.prefs.animationsEnabled, false);
+    assert.strictEqual(p1.data.prefs.touchGlowEnabled, false);
+    assert.strictEqual(p1.data.prefs.gpuAccelerationDisabled, true);
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. Electron main.js calls disableHardwareAcceleration strictly before app.whenReady()
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+  const readGpuIdx = mainJs.indexOf('readStartupGpuDisabled(startupAppPrefsPath)');
+  const disableGpuIdx = mainJs.indexOf('app.disableHardwareAcceleration()');
+  const whenReadyIdx = mainJs.indexOf('app.whenReady()');
+  assert.ok(readGpuIdx > 0 && disableGpuIdx > readGpuIdx && whenReadyIdx > disableGpuIdx,
+    'main.js must call app.disableHardwareAcceleration() synchronously before app.whenReady()');
+  assert.ok(mainJs.includes('gpuDisabledAtLaunch'), 'main.js must pass gpuDisabledAtLaunch to createAppServer');
+  assert.ok(mainJs.includes('canToggleGpuAcceleration: true'), 'main.js must pass canToggleGpuAcceleration: true to createAppServer');
+
+  // 4. UI guards and script syntax across all 3 windows
+  const publicDir = path.join(__dirname, '..', 'public');
+  const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  for (const marker of [
+    'id="settingsPerfCard"',
+    'id="animationsEnabledCheck"',
+    'id="touchGlowEnabledCheck"',
+    'id="gpuAccelerationDisabledCheck"',
+    'id="btnRestartForGpu"',
+    'data-reduce-motion',
+    'data-touch-glow-off',
+    'restartAppForGpuSetting',
+  ]) {
+    assert.ok(indexHtml.includes(marker), `index.html missing performance marker: ${marker}`);
+  }
+  for (const name of ['index.html', 'ai-assistant.html', 'relay-popup.html']) {
+    const html = fs.readFileSync(path.join(publicDir, name), 'utf8');
+    assert.ok(html.includes('data-reduce-motion'), `${name} missing data-reduce-motion`);
+    assert.ok(html.includes('data-touch-glow-off'), `${name} missing data-touch-glow-off`);
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+    scripts.forEach((code, idx) => new vm.Script(code, { filename: `${name}#${idx}` }));
+  }
+}
+
+async function testRelayPopupPerCardExpiryAndHoverRecovery() {
+  const vm = require('vm');
+  const publicDir = path.join(__dirname, '..', 'public');
+  const relayHtml = fs.readFileSync(path.join(publicDir, 'relay-popup.html'), 'utf8');
+
+  for (const marker of ['_expiresAt', 'sweepExpiredCards', 'resumeAutoHide', 'ensureExpirySweep', 'entering']) {
+    assert.ok(relayHtml.includes(marker), `relay-popup.html missing marker: ${marker}`);
+  }
+  assert.ok(!relayHtml.includes('onmouseenter="pauseAutoHide'), 'relay-popup.html must not use fragile inline onmouseenter handlers');
+
+  const scripts = [...relayHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+  assert.strictEqual(scripts.length, 1);
+
+  let fakeNow = 100000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  let hideCalls = 0;
+  const mockHovered = { id: null };
+
+  const fakeDate = function () { return new Date(fakeNow); };
+  fakeDate.now = () => fakeNow;
+
+  const setTimer = (fn, ms, repeat) => {
+    const id = nextTimerId++;
+    const delay = Math.max(0, Number(ms) || 0);
+    timers.set(id, { id, fn, at: fakeNow + delay, delay, repeat });
+    return id;
+  };
+  const clearTimer = (id) => { timers.delete(id); };
+  const advanceBy = (ms) => {
+    const target = fakeNow + ms;
+    let guard = 0;
+    while (guard < 5000) {
+      guard += 1;
+      let next = null;
+      for (const t of timers.values()) {
+        if (t.at <= target && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) {
+          next = t;
+        }
+      }
+      if (!next) break;
+      fakeNow = next.at;
+      if (next.repeat) {
+        next.at = fakeNow + Math.max(1, next.delay);
+      } else {
+        timers.delete(next.id);
+      }
+      next.fn();
+    }
+    fakeNow = target;
+  };
+
+  const makeCardEl = (cardId) => ({
+    classList: { add() {}, remove() {}, contains() { return false; } },
+    getAttribute(name) { return name === 'data-card-id' ? cardId : ''; },
+    style: { setProperty() {}, removeProperty() {} },
+  });
+
+  const stackEl = {
+    innerHTML: '',
+    scrollHeight: 160,
+    getBoundingClientRect() { return { left: 0, top: 0, width: 392, height: 160 }; },
+    addEventListener() {},
+    querySelector(sel) {
+      if (sel === '.card[data-card-id]:hover') {
+        return mockHovered.id ? makeCardEl(mockHovered.id) : null;
+      }
+      const m = sel.match(/data-card-id="([^"]+)"/);
+      if (m) return makeCardEl(m[1]);
+      return null;
+    },
+  };
+
+  const rootEl = {
+    setAttribute() {},
+    removeAttribute() {},
+    getAttribute() { return null; },
+    addEventListener() {},
+    style: { setProperty() {}, removeProperty() {} },
+  };
+  const store = new Map();
+  const ctx = {
+    document: {
+      documentElement: rootEl,
+      getElementById(id) { return id === 'stack' ? stackEl : null; },
+      addEventListener() {},
+    },
+    localStorage: {
+      getItem(k) { return store.has(k) ? store.get(k) : null; },
+      setItem(k, v) { store.set(k, String(v)); },
+      removeItem(k) { store.delete(k); },
+    },
+    relayWin: {
+      show() {},
+      resize() {},
+      hide() { hideCalls += 1; },
+      showInFolder() {},
+    },
+    fetch: async () => ({ json: async () => ({ prefs: {} }) }),
+    EventSource: function () { this.addEventListener = () => {}; },
+    Element: function () {},
+    CSS: { escape: (v) => String(v) },
+    Date: fakeDate,
+    setTimeout: (fn, ms) => setTimer(fn, ms, false),
+    clearTimeout: clearTimer,
+    setInterval: (fn, ms) => setTimer(fn, ms, true),
+    clearInterval: clearTimer,
+    requestAnimationFrame: (fn) => setTimer(fn, 16, false),
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    console,
+    Math,
+    JSON,
+    Object,
+    Array,
+    Map,
+    Set,
+    Number,
+    String,
+    Boolean,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(scripts[0], ctx, { filename: 'relay-popup.html#0' });
+  const getState = () => vm.runInContext('state', ctx);
+
+  // Scenario 1: Burst of 4 notifications at staggered times -> distinct deadlines, all 4 disappear
+  ctx.upsertTransientCard({ id: 'n1', type: 'notification', appName: 'App', title: '1', content: 'm1' }, 8000);
+  advanceBy(100);
+  ctx.upsertTransientCard({ id: 'n2', type: 'notification', appName: 'App', title: '2', content: 'm2' }, 8000);
+  advanceBy(100);
+  ctx.upsertTransientCard({ id: 'n3', type: 'notification', appName: 'App', title: '3', content: 'm3' }, 8000);
+  advanceBy(100);
+  ctx.upsertTransientCard({ id: 'n4', type: 'notification', appName: 'App', title: '4', content: 'm4' }, 8000);
+
+  const deadlines = getState().cards.map((c) => c._expiresAt);
+  assert.strictEqual(deadlines.length, 4);
+  assert.ok(deadlines[0] < deadlines[1] && deadlines[1] < deadlines[2] && deadlines[2] < deadlines[3], 'each card must have its own expiry deadline');
+
+  advanceBy(8500);
+  assert.strictEqual(getState().cards.length, 0, 'all 4 burst cards must disappear');
+  assert.strictEqual(getState().timers.size, 0, 'all auto-hide timers must be cleared');
+  assert.strictEqual(getState().expirySweepTimer, null, 'sweep timer must stop when stack is empty');
+  assert.ok(hideCalls >= 1, 'relayWin.hide() must be called when all cards disappear');
+
+  // Scenario 2: Upper card hovered then mouseleave dropped -> sweep resumes & expires it
+  ctx.upsertTransientCard({ id: 'a', type: 'notification', appName: 'App', title: 'A', content: 'a' }, 8000);
+  ctx.upsertTransientCard({ id: 'b', type: 'notification', appName: 'App', title: 'B', content: 'b' }, 8000);
+  ctx.upsertTransientCard({ id: 'c', type: 'notification', appName: 'App', title: 'C', content: 'c' }, 8000);
+  ctx.pauseAutoHide('b');
+  mockHovered.id = null; // missed mouseleave after DOM rebuild
+  advanceBy(12000);
+  assert.strictEqual(getState().cards.length, 0, 'paused upper card with dropped mouseleave must still expire via sweep');
+
+  // Scenario 3: Cap at 4 drops oldest cleanly without leaked timers, remaining 4 expire
+  for (let i = 1; i <= 5; i += 1) {
+    ctx.upsertTransientCard({ id: `cap_${i}`, type: 'notification', appName: 'App', title: String(i), content: 'c' }, 5000);
+  }
+  assert.strictEqual(getState().cards.length, 4);
+  assert.ok(!getState().cards.some((c) => c.id === 'cap_1'), 'oldest card should be dropped over cap 4');
+  assert.ok(!getState().timers.has('cap_1'), 'dropped card timer must be cleared');
+  advanceBy(6000);
+  assert.strictEqual(getState().cards.length, 0, 'all 4 remaining cards must expire');
+
+  // Scenario 4: Browser fallback dock tracks/clears per-card timers
+  const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('browserCardTimers'), 'index.html pushBrowserRelayCard must track per-card timers');
 }
 
 run().catch((err) => {

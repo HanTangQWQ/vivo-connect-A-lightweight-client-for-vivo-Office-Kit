@@ -1,5 +1,5 @@
 
-# vivo 轻连（vivo-connect-v1） — v1.2.5
+# vivo 轻连（vivo-connect-v1） — v1.3.0
 
 基于 vivo 办公套件（`pcsuite` v7.0.6 / v7.2.1）协议研究实现的轻量桌面客户端：**Electron + 本地 Node.js HTTP/WS 服务**，支持多台手机 / 平板与通用 Android ADB 设备并发互联，把投屏、手机端电脑模式、扩展屏、共享摄像头、键鼠协同、任务接力、剪贴板、文件互传、独立相册、云端跨网远程互联、虚拟磁盘（VDFS + WebDAV `V:\`）与原子笔记 / 日历 / 录音同步集中在一个 Material You 风格的磨砂玻璃界面里。相比官方套件，不再强制后台常驻与开机自启，实现了双端分设备剪贴板同步、ADB 低延迟并发投屏、LCD 熄屏背光恢复、手机屏幕扩展、v7.2.1 系统服务鉴权兼容与跨网远程互联。
 
@@ -8,6 +8,35 @@
 
 > 本项目仅用于协议研究与个人学习，与 vivo、OPPO、一加、realme、华为、荣耀、小米等厂商官方无关。
 > 本项目仍处于持续完善阶段，可作为 vivo 办公套件跨端互联协议与桌面端实现的参考。
+
+---
+
+## v1.3.0 更新亮点
+
+- **全新「灵动轨环 V」淡色流体图标与启动动画**：
+  - 统一生成矢量源稿 [`public/icon.svg`](public/icon.svg)、高清 [`public/icon.png`](public/icon.png) 及 16–256px 七档多尺寸 [`assets/icon.ico`](assets/icon.ico)，覆盖窗口/任务栏、系统托盘、桌面通知、左上角标题栏、关于页、网页 favicon 与打包 `.exe` / 安装程序；
+  - 新增与新图标联动的开屏启动动画（柔光扩散、弹性落位、星轨描边绘制、节点沿轨滑行与字标微光扫过），首屏就绪后平滑虚化退场，支持点击/`Esc` 立即跳过，自动适配暗/亮主题、独立笔记窗口与「性能设置 → 关闭软件动画」。
+- **顶部「音乐显示」与动态舞台歌词**：
+  - 接入 **Android 16+ AppFunctions**（优先读取歌词/封面/进度/控制）+ **通用 ADB MediaSession** 兜底 + **Windows 本机媒体（SMTC）**，支持多设备/智能源切换与实时播放控制；
+  - 支持「详细 / 简洁」两种横条形态与「歌词 / 歌名」显示切换，展开面板提供专辑信息、超长标题滚动、实时音乐可视化波浪、径向渐晕遮罩及底部**双槽交替舞台歌词**（渐显放大、主题辉光、单次定时速流星轨迹，可自定义开关/字号/靠近 X & Y 轴程度/单行或多行）；
+  - 顶部横条宽度、展开面板全局缩放均可自定义，打开全局搜索时横条平滑收起为小椭圆。
+- **动态取色体系与界面视觉升级**：
+  - 全局取色新增「以音乐封面取色」与「Windows 强调色取色」，音乐显示区域支持独立跟随软件或封面取色并带过渡动画；
+  - 无自定义壁纸时启用柔和氛围光球并无缝蔓延至标题栏；全界面按钮、横条、列表与表格支持主题色触摸光效，消除标题栏窗口按钮点击残留焦点框；
+  - 设置「通用与窗口行为」新增「自定义标题栏功能」（独立开关全局搜索、AI 助手、音乐横条），「外观与主题」支持对称缩放全局搜索栏宽度；
+  - 侧边栏、全局搜索、日历视图与笔记本列表统一接入平滑滑动指示器；修复浅色模式当前歌词对比度、行内 `<code>` / 等宽字体中文未跟随自定义字体等问题。
+- **设置二级分类重构与「性能」设置**：
+  - 设置页升级为分类卡片二级进入结构并配过渡动画；
+  - 新增「性能」类别：支持开关软件动画、开关触摸光效、以及禁用 GPU 硬件加速（重启生效）。
+- **AI 助手增强与全局 `/` 快捷命令**：
+  - AI 助手独立窗口默认贴靠主窗口右侧并排不重叠，支持 SSE 流式输出、随时中断、多会话本地持久化与快捷工作流；
+  - 全局搜索栏输入 `/` 进入命令模式：`/debug on|off`、`/restart`、`/restart all`、`/disconnect`、`/factory reset`（确认后保留已传输文件）、`/update`。
+- **桌面体验与稳定性修复**：
+  - 常驻 Windows 系统托盘实时汇总手机/平板/耳机电量，支持低电量与耳机充满桌面提醒（通知署名统一为 `vivo 轻连`）；
+  - 启动自动预连接改为多设备 3 轮轮询策略（单设备失败后先尝试其他设备），记住并恢复主窗口大小与最大化状态，退出时自动断开无线 ADB；
+  - 修复任务接力弹窗多条通知并发时未逐条计时消失的问题，并新增应用过滤与勿扰时段设置；
+  - 修复键鼠协同 `SHADOW_LIKE` 握手丢失登录账号信息（`getPublicAccount()`）的问题，并在未连接 `8904` 通道时给出明确超时原因；
+  - **版本升级**：应用版本号由 `v1.2.5` 升级至 `v1.3.0`，回归测试扩充至 **99 项**。
 
 ---
 
@@ -50,7 +79,9 @@
 | 全局搜索 | 顶部标题栏居中胶囊搜索框（`Ctrl+K`），聚合快捷功能、笔记、文档、已连接手机/平板文件（含「跳转到」/「进入」/「下载」）、日历、录音与相册 |
 | 日历同步 | 年/月/周/日程列表四视图、中国农历/节日/二十四节气、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
 | 录音机同步 | 整合 vivo 云端录音（含转写/纪要）与已连接设备 `/Recordings/Record` 直读扫描，支持 HTTP `206 Range` 在线试听与删除 |
-| 外观、壁纸与设置 | vivo 账号登录与昵称/头像展示、深/浅色模式 + 自定义主题色 + **自定义背景壁纸预设持久化（模糊/亮度/透明度/壁纸主色提取/开关无损恢复）**、三段式磨砂玻璃胶囊侧边栏（独立账号胶囊、微动效滚动箭头、自定义显示与拖拽排序）、关闭窗口最小化到**系统托盘**或退出、启动自动检测更新、全局错误 Toast 与 `v1.2.5` 关于页 |
+| 音乐显示 | 顶部居中左侧集成跨端音乐胶囊与展开面板（Android 16+ AppFunctions / ADB MediaSession / Windows 本机 SMTC），支持封面/歌名/歌手/专辑/实时歌词/进度/红心/循环模式、详细/简洁切换、歌名/歌词切换、实时可视化波浪、径向渐晕与底部双槽交替舞台歌词（定时速流星轨迹） |
+| AI 助手与 `/` 命令 | 独立窗口默认贴靠主窗口右侧，兼容 OpenAI 接口，支持 SSE 流式输出、随时中断、多会话持久化、快捷工作流与敏感操作人工确认；全局搜索栏输入 `/` 可直接执行 `/debug`、`/restart`、`/disconnect`、`/factory reset`、`/update` |
+| 外观、壁纸与性能设置 | vivo 账号登录与昵称/头像展示、深/浅色模式 + 手动/壁纸/封面/Windows 强调色取色 + **自定义背景壁纸预设持久化**、本地字体导入与字号缩放、无壁纸氛围光球与触摸光效、二级分类设置页、**性能开关（软件动画 / 触摸光效 / 禁用 GPU 加速）**、自定义标题栏与侧边栏显示及排序、常驻系统托盘与低电量/耳机充满提醒、记住窗口大小、启动自动检测更新与 `v1.3.0` 关于页 |
 
 ---
 
@@ -98,6 +129,8 @@ Electron 主进程 (electron/main.js)
 
 ```text
 vivo-connect-v1/
+├─ assets/
+│  └─ icon.ico                 应用多尺寸 Windows 图标（16–256px）
 ├─ docs/
 │  └─ protocol.md              协议分析、端口/报文格式与排坑记录
 ├─ electron/
@@ -110,7 +143,10 @@ vivo-connect-v1/
 │  ├─ cloud-webview-preload.js 云盘 / 查找设备 Webview preload（`CloudSuiteServer` 桥接、下载与 STUN 过滤）
 │  └─ login-preload.js         登录窗口 preload（提取登录态）
 ├─ public/
-│  ├─ index.html               主界面（含独立相册、悬浮长椭圆侧边栏、自定义壁纸与磨砂玻璃 UI、全部业务页）
+│  ├─ icon.svg                 「灵动轨环 V」主矢量图标源稿
+│  ├─ icon.png                 512×512 高清透明圆角图标
+│  ├─ index.html               主界面（含开屏启动动画、音乐显示与舞台歌词、独立相册、悬浮胶囊侧边栏、壁纸/字体/性能设置、全部业务页）
+│  ├─ ai-assistant.html        独立 AI 助手窗口（流式对话、多会话、快捷工作流、确认卡片）
 │  ├─ mirror.html              投屏窗口（WebCodecs / ADB 视频流与触控）
 │  ├─ mirror-topbar.html       投屏独立贴边悬浮顶栏
 │  ├─ mirror-navbar.html       投屏独立贴边悬浮虚拟导航栏（与顶栏统一动画）
@@ -156,18 +192,24 @@ vivo-connect-v1/
 │  ├─ vivo-notes.js            原子笔记云端读写、OriginOS 富文本与连续互通
 │  ├─ vivo-calendar.js         日历四视图数据源、云端同步与 ICS 导出
 │  ├─ vivo-recorder.js         录音双源同步与在线试听
+│  ├─ adb-music.js             Android 16+ AppFunctions / MediaSession 音乐识别与控制
+│  ├─ adb-music-visualizer.js  实时音乐可视化频谱分析
+│  ├─ pc-music.js              Windows 本机媒体（SMTC）识别与控制
+│  ├─ ai-assistant.js          独立 AI 助手（流式输出、中断、多会话持久化、工具确认与快捷工作流）
+│  ├─ battery-monitor.js       设备/耳机电量监控、低电量与充满提醒
 │  ├─ global-search.js         全局搜索聚合引擎（本地缓存检索 + 多设备文件并发搜索与超时降级）
 │  ├─ remote-pc.js             vivo 远控 PC 零 PowerShell 检测、合规启动与 `:9199` `/remoteControl` IPC 优雅关闭
 │  ├─ app-prefs.js             桌面偏好持久化（托盘/退出、壁纸与预设快照、手动主题色、侧边栏显示与排序、>5 GB 提醒、自动检测更新）
 │  ├─ app-updater.js           版本比较与 GitHub Releases 更新检测
 │  └─ ws-client.js             轻量原生 WS 客户端（含 HTTP CONNECT 代理隧道与 ALPN http/1.1）
 ├─ scripts/
-│  ├─ build-exe.js             打包脚本（组装 Electron、精简原生组件与可选 vdfs，含占用重试提示）
+│  ├─ build-exe.js             打包脚本（组装 Electron、嵌入 icon.ico、精简原生组件与可选 vdfs，含占用重试提示）
+│  ├─ generate-icons.js        矢量 SVG → PNG / 多尺寸 ICO 自动生成与 resedit 校验脚本
 │  ├─ build-bt-helper.js       Windows 蓝牙控制辅助程序编译脚本
 │  ├─ pack-release.js          GitHub 公开无官方二进制版 / 完整版 Release .zip 一键打包脚本
-│  ├─ pack-installer.js        Inno Setup 6 单文件安装程序打包脚本（LZMA2 固实压缩）
+│  ├─ pack-installer.js        Inno Setup 6 单文件安装程序打包脚本（LZMA2 固实压缩，自动绑定 icon.ico）
 │  └─ bt-helper/               自研零依赖 C# Windows 蓝牙 P/Invoke 桥接源码（vivo-bt-helper.exe）
-├─ test/protocol.test.js       协议与模块回归测试（83 项）
+├─ test/protocol.test.js       协议与模块回归测试（99 项）
 ├─ vendor/adb/                 scrcpy-server.jar（Apache-2.0）
 └─ start.bat                   免安装启动（node src/server.js --open）
 ```
@@ -254,7 +296,9 @@ start.bat
 | 远控 PC 联动 | `GET /api/remote-pc/status`、`POST /api/remote-pc/launch` |
 | ADB | `POST /api/adb/connect`、`/wireless-connect`、`/wireless-disconnect`、`/wireless-pair`、`/tcpip`、`/transport` |
 | 账号与云服务 SSO | `GET /api/account`、`POST /api/account/login`、`/logout`、`/cloud-sso-url`、`POST /api/qr/create`、`/cancel` |
-| 应用、壁纸与更新 | `GET /api/app/info`、`GET|POST /api/app/prefs`、`GET|POST|DELETE /api/app/wallpaper`、`GET /api/app/check-update` |
+| 音乐显示 | `GET /api/adb/music/state`、`/cover`、`/app-icon`、`/spectrum`、`POST /api/adb/music/refresh`、`/device`、`/control` |
+| AI 助手与 `/` 命令 | `GET|POST /api/ai/config`、`GET|POST /api/ai/sessions`、`PATCH|DELETE /api/ai/sessions/:id`、`POST /api/ai/chat`、`/chat/stream`、`/chat/abort`、`/action/decide`、`/open-window`、`POST /api/app/command/disconnect-all`、`/restart`、`/factory-reset` |
+| 应用、字体、壁纸与更新 | `GET /api/app/info`、`GET|POST /api/app/prefs`、`GET|POST|DELETE /api/app/font`、`GET|POST|DELETE /api/app/wallpaper`、`GET /api/app/check-update` |
 | 调试 | `POST /api/ws/send`、`POST /api/http/probe` |
 
 ---
@@ -262,7 +306,7 @@ start.bat
 ## 测试与打包
 
 ```bash
-# 回归测试（83 项：连接握手、v7.2.1 鉴权、云端 Protobuf 跨网与代理回退、VDFS IPC 与 WebDAV 盘符挂载、云盘/查找设备 SSO、原子笔记云端文档、远控 PC 检测与优雅关闭握手、全局搜索聚合与实机字段兼容、投屏/多应用子窗、ADB 熄屏 EvdevGrab 与多品牌适配、独立相册与无限传输、电脑模式、扩展屏、任务接力、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、原子笔记/日历/录音、壁纸预设持久化与更新检测、自定义侧边栏与排序、安装脚本生成等）
+# 回归测试（99 项：连接握手、v7.2.1 鉴权、云端 Protobuf 跨网与代理回退、VDFS IPC 与 WebDAV 盘符挂载、云盘/查找设备 SSO、原子笔记云端文档、远控 PC 检测与优雅关闭握手、全局搜索与 `/` 命令、音乐显示与舞台歌词、AI 流式输出与多会话、字体导入与性能设置、图标资源/启动动画与打包脚本、投屏/多应用子窗、ADB 熄屏 EvdevGrab 与多品牌适配、独立相册与无限传输、电脑模式、扩展屏、任务接力与勿扰、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、原子笔记/日历/录音、壁纸预设持久化与更新检测、自定义标题栏/侧边栏与排序等）
 npm test
 
 # 打包 Windows x64 免安装运行目录
@@ -279,10 +323,10 @@ npm run pack:installer
 npm run pack:installer:full
 
 # 可选参数：跳过重新编译直接使用现有 dist/，或自定义发布版本号
-npm run pack:release -- --skip-build --tag=v1.2.5
-npm run pack:release:full -- --skip-build --tag=v1.2.5
-npm run pack:installer -- --skip-build --tag=v1.2.5
-npm run pack:installer:full -- --skip-build --tag=v1.2.5
+npm run pack:release -- --skip-build --tag=v1.3.0
+npm run pack:release:full -- --skip-build --tag=v1.3.0
+npm run pack:installer -- --skip-build --tag=v1.3.0
+npm run pack:installer:full -- --skip-build --tag=v1.3.0
 ```
 
 产物：

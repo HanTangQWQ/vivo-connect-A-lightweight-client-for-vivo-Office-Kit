@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('vivoWin', {
   quit: () => ipcRenderer.send('win-ctl', 'quit'),
   onMaximizeChange: (cb) => ipcRenderer.on('win-maximized', (_e, v) => cb(Boolean(v))),
   openExternal: (url) => ipcRenderer.invoke('shell-open-external', String(url || '')),
+  getWindowsAccentColor: () => ipcRenderer.invoke('win-get-accent-color'),
+  onWindowsAccentColorChange: (cb) => ipcRenderer.on('win-accent-color-changed', (_e, hex) => cb(String(hex || ''))),
 });
 
 contextBridge.exposeInMainWorld('vivoFiles', {

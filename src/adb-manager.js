@@ -1481,6 +1481,54 @@ class AdbManager extends EventEmitter {
   }
 
   /**
+   * Disconnect all active wireless ADB endpoints (`ip:port` and `._adb-tls-connect._tcp`),
+   * leaving USB ADB devices untouched.
+   * @param {{ serials?: string[], timeoutMs?: number, includeLiveDevices?: boolean }} [opts]
+   */
+  async disconnectAllWireless({ serials = [], timeoutMs = 3000, includeLiveDevices = true } = {}) {
+    const targets = new Set();
+    const addIfWireless = (raw) => {
+      const ser = String(raw || '').trim();
+      if (ser && AdbManager.classifyTransport(ser) === 'wireless') {
+        targets.add(ser);
+      }
+    };
+    if (Array.isArray(serials)) {
+      for (const s of serials) addIfWireless(s);
+    }
+    if (includeLiveDevices) {
+      try {
+        const { stdout } = await this.runAdb(['devices'], Math.min(2000, timeoutMs));
+        for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line || /^List of devices attached/i.test(line)) continue;
+          const parts = line.split(/\s+/);
+          if (parts.length >= 2 && parts[0]) {
+            addIfWireless(parts[0]);
+          }
+        }
+      } catch (_) {
+        // ADB may not be installed or running during exit; still try known serials
+      }
+    }
+    const list = [...targets];
+    if (!list.length) {
+      return { ok: true, disconnected: [], failed: [] };
+    }
+    const disconnected = [];
+    const failed = [];
+    const results = await Promise.allSettled(
+      list.map((ser) => this.runAdb(['disconnect', ser], timeoutMs).then(() => ser))
+    );
+    results.forEach((res, idx) => {
+      const ser = list[idx];
+      if (res.status === 'fulfilled') disconnected.push(ser);
+      else failed.push(ser);
+    });
+    return { ok: true, disconnected, failed };
+  }
+
+  /**
    * Switch a USB-connected ADB device into TCP/IP mode on the specified port.
    * @param {string} serial
    * @param {number} [port]

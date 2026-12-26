@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AI 助手 · vivo 轻连</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <style>
     :root {
       --md-primary: #a8c7fa;
@@ -638,10 +639,10 @@
       background: var(--md-surface-low);
       overflow-x: auto;
       font-size: 12px;
-      font-family: Consolas, ui-monospace, monospace;
+      font-family: Consolas, ui-monospace, var(--app-font-family), monospace;
     }
     .bubble code {
-      font-family: Consolas, ui-monospace, monospace;
+      font-family: Consolas, ui-monospace, var(--app-font-family), monospace;
       font-size: 12px;
       padding: 1px 5px;
       border-radius: 5px;
@@ -716,7 +717,7 @@
       color: var(--md-on-surface);
       word-break: break-all;
       white-space: pre-wrap;
-      font-family: Consolas, "Microsoft YaHei", monospace;
+      font-family: Consolas, var(--app-font-family), monospace;
     }
     .action-btns {
       display: flex;

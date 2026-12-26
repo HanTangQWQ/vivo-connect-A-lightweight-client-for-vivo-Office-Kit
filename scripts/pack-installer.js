@@ -121,11 +121,12 @@ function generateInnoScript({
   outputDir,
   outputBaseName,
   licenseFile = '',
+  setupIconFile = '',
   isFull = false,
   compression = DEFAULT_COMPRESSION,
   chineseIslPath = '',
 }) {
-  const version = String(appVersion || '1.2.5').trim().replace(/^v/i, '');
+  const version = String(appVersion || '1.3.0').trim().replace(/^v/i, '');
   const releaseTag = String(tag || `v${version}`).trim();
   const numericVersion = toNumericVersion(version);
   const lines = [
@@ -158,6 +159,10 @@ function generateInnoScript({
     `OutputDir=${outputDir}`,
     `OutputBaseFilename=${outputBaseName}`,
   ];
+
+  if (setupIconFile) {
+    lines.push(`SetupIconFile=${setupIconFile}`);
+  }
 
   if (licenseFile) {
     lines.push(`LicenseFile=${licenseFile}`);
@@ -360,6 +365,7 @@ async function main() {
     }
 
     const licensePath = path.join(PROJECT_ROOT, 'LICENSE');
+    const iconPath = path.join(PROJECT_ROOT, 'assets', 'icon.ico');
     const issContent = generateInnoScript({
       appVersion,
       tag,
@@ -367,6 +373,7 @@ async function main() {
       outputDir: RELEASE_DIR,
       outputBaseName,
       licenseFile: fs.existsSync(licensePath) ? licensePath : '',
+      setupIconFile: fs.existsSync(iconPath) ? iconPath : '',
       isFull: opts.full,
       compression: opts.compression,
       chineseIslPath,

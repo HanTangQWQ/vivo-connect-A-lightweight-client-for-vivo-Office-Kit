@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Lighter, airy OriginOS / Material You blue-periwinkle-lavender gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64A6FF" />
+      <stop offset="50%" stop-color="#7B8CFF" />
+      <stop offset="100%" stop-color="#AC8BFF" />
+    </linearGradient>
+
+    <!-- Upper-left luminous sky-cyan radial glow -->
+    <radialGradient id="topLeftGlow" cx="24%" cy="18%" r="58%" fx="24%" fy="18%">
+      <stop offset="0%" stop-color="#A8F5FF" stop-opacity="0.72" />
+      <stop offset="45%" stop-color="#8FD4FF" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#8FD4FF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Soft bottom-right lavender sheen -->
+    <radialGradient id="bottomRightSheen" cx="84%" cy="86%" r="56%" fx="84%" fy="86%">
+      <stop offset="0%" stop-color="#D4B5FF" stop-opacity="0.52" />
+      <stop offset="55%" stop-color="#B99BFF" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#B99BFF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Crisp translucent inner highlight rim -->
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.58" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#E6E0FF" stop-opacity="0.34" />
+    </linearGradient>
+
+    <!-- Clean geometric white V fill -->
+    <linearGradient id="vGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F3F8FF" />
+    </linearGradient>
+
+    <!-- Front orbital arc luminous cyan-white gradient -->
+    <linearGradient id="orbitFrontGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#D8F8FF" stop-opacity="0.62" />
+      <stop offset="22%" stop-color="#E5FAFF" stop-opacity="0.92" />
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="1" />
+      <stop offset="82%" stop-color="#DCF8FF" stop-opacity="0.94" />
+      <stop offset="100%" stop-color="#E0F6FF" stop-opacity="0.64" />
+    </linearGradient>
+
+    <!-- Back orbital arc softer ice-white gradient matching seam opacity -->
+    <linearGradient id="orbitBackGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#D8F8FF" stop-opacity="0.62" />
+      <stop offset="25%" stop-color="#E8FBFF" stop-opacity="0.34" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="75%" stop-color="#E8ECFF" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#E0F6FF" stop-opacity="0.64" />
+    </linearGradient>
+
+    <!-- Soft connection node radial glow -->
+    <radialGradient id="nodeGlowGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1" />
+      <stop offset="38%" stop-color="#B8F7FF" stop-opacity="0.86" />
+      <stop offset="72%" stop-color="#80E8FF" stop-opacity="0.30" />
+      <stop offset="100%" stop-color="#80E8FF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle ambient drop shadow for the white V -->
+    <filter id="vShadow" x="-18%" y="-18%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#2D3A8C" flood-opacity="0.22" />
+    </filter>
+
+    <!-- Subtle luminous glow for the front orbital arc -->
+    <filter id="orbitGlow" x="-20%" y="-45%" width="140%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur" />
+      <feColorMatrix in="blur" type="matrix"
+        values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 0.65 0" result="softBlur" />
+      <feMerge>
+        <feMergeNode in="softBlur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <clipPath id="squircleClip">
+      <rect x="16" y="16" width="480" height="480" rx="116" ry="116" />
+    </clipPath>
+  </defs>
+
+  <!-- Squircle background -->
+  <g clip-path="url(#squircleClip)">
+    <rect x="16" y="16" width="480" height="480" fill="url(#bgGrad)" />
+    <rect x="16" y="16" width="480" height="480" fill="url(#topLeftGlow)" />
+    <rect x="16" y="16" width="480" height="480" fill="url(#bottomRightSheen)" />
+  </g>
+
+  <!-- Translucent crisp inner rim -->
+  <rect x="17.5" y="17.5" width="477" height="477" rx="114.5" ry="114.5"
+        fill="none" stroke="url(#rimGrad)" stroke-width="3" />
+
+  <!-- Back half of orbital arc (behind V) -->
+  <g transform="rotate(-23 256 274)">
+    <path d="M 90 274 A 166 58 0 0 1 422 274"
+          fill="none"
+          stroke="url(#orbitBackGrad)"
+          stroke-width="15"
+          stroke-linecap="butt" />
+  </g>
+
+  <!-- Bold minimalist geometric rounded white V -->
+  <g filter="url(#vShadow)">
+    <path d="M 145 153
+             Q 140 140 154 140
+             L 198 140
+             Q 208 140 212 150
+             L 251 256
+             Q 256 269 261 256
+             L 300 150
+             Q 304 140 314 140
+             L 358 140
+             Q 372 140 367 153
+             L 286 359
+             Q 281 372 267 372
+             L 245 372
+             Q 231 372 226 359
+             Z"
+          fill="url(#vGrad)" />
+  </g>
+
+  <!-- Front half of orbital arc (in front of V) + glowing connection node dot -->
+  <g transform="rotate(-23 256 274)">
+    <path d="M 90 274 A 166 58 0 0 0 422 274"
+          fill="none"
+          stroke="url(#orbitFrontGrad)"
+          stroke-width="15"
+          stroke-linecap="butt"
+          filter="url(#orbitGlow)" />
+
+    <!-- Connection node mathematically on ellipse at angle 40 deg: (383.2, 311.3) -->
+    <circle cx="383.2" cy="311.3" r="34" fill="url(#nodeGlowGrad)" />
+    <circle cx="383.2" cy="311.3" r="14.5" fill="#C9FAFF" />
+    <circle cx="383.2" cy="311.3" r="10" fill="#FFFFFF" />
+  </g>
+</svg>

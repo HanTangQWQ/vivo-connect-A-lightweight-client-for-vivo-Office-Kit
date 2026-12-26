@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { AdbManager, isPadModelHint, parseDfStorageOutput } = require('./adb-manager');
 const { SsdpScanner } = require('./ssdp-scanner');
 const { VivoEsBridge } = require('./vivoes-bridge');
@@ -22,6 +22,8 @@ const { ExtScreenManager } = require('./ext-screen');
 const { WebExtScreenManager } = require('./web-ext-screen');
 const { AdbClipboardManager } = require('./adb-clipboard');
 const { AdbTaskRelayMonitor } = require('./adb-task-relay');
+const { AdbMusicMonitor } = require('./adb-music');
+const { AdbMusicVisualizer } = require('./adb-music-visualizer');
 const { FileManagerClient, resolvePcReceiveDir, guessInlineMimeType } = require('./file-manager');
 const LARGE_FILE_WARN_BYTES = 5 * 1024 * 1024 * 1024;
 const { ClipboardSyncManager } = require('./clipboard-sync');
@@ -56,7 +58,7 @@ const { performGlobalSearch } = require('./global-search');
 const { AiAssistantService } = require('./ai-assistant');
 const { BatteryAlertTracker, buildTrayBatterySummary } = require('./battery-monitor');
 
-const APP_VERSION = String((require('../package.json') || {}).version || '1.2.5');
+const APP_VERSION = String((require('../package.json') || {}).version || '1.3.0');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
@@ -65,6 +67,9 @@ const MIRROR_NAVBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
 const EXT_CLIENT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-client.html');
 const AI_ASSISTANT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ai-assistant.html');
+const PUBLIC_ICON_SVG_PATH = path.resolve(__dirname, '..', 'public', 'icon.svg');
+const PUBLIC_ICON_PNG_PATH = path.resolve(__dirname, '..', 'public', 'icon.png');
+const ASSETS_ICON_ICO_PATH = path.resolve(__dirname, '..', 'assets', 'icon.ico');
 
 function readBinaryBody(req, maxBytes = 30 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -389,6 +394,40 @@ function openDesktopWindow(url) {
   fallback.unref();
 }
 
+function parseWindowsDwmAccentColor(regOutput, mode = 'abgr') {
+  const text = String(regOutput || '');
+  const m = text.match(/REG_DWORD\s+0x([0-9a-fA-F]{1,8})/i);
+  if (!m) return '';
+  const hex8 = m[1].padStart(8, '0').toLowerCase();
+  if (mode === 'argb') {
+    return `#${hex8.slice(2, 8)}`;
+  }
+  // Windows DWM AccentColor DWORD is little-endian ABGR (0xAABBGGRR)
+  const bb = hex8.slice(2, 4);
+  const gg = hex8.slice(4, 6);
+  const rr = hex8.slice(6, 8);
+  return `#${rr}${gg}${bb}`;
+}
+
+function readWindowsRegistryAccentColor() {
+  if (process.platform !== 'win32') return Promise.resolve('');
+  const query = (valueName, mode) => new Promise((resolve) => {
+    execFile(
+      'reg.exe',
+      ['query', 'HKCU\\Software\\Microsoft\\Windows\\DWM', '/v', valueName],
+      { windowsHide: true, timeout: 2500 },
+      (err, stdout) => {
+        if (err) {
+          resolve('');
+          return;
+        }
+        resolve(parseWindowsDwmAccentColor(stdout, mode));
+      }
+    );
+  });
+  return query('AccentColor', 'abgr').then((hex) => hex || query('ColorizationColor', 'argb'));
+}
+
 function createAppServer({
   callbackPort = 9199,
   accountManager = null,
@@ -420,6 +459,7 @@ function createAppServer({
   onDesktopNotify = null,
   updateApiBaseUrl = 'https://api.github.com',
   getPrimaryScreenSize = null,
+  getSystemAccentColor = null,
   vivoesBridge: injectedBridge = null,
   vivoesAuthServer: injectedAuthServer = null,
   onOpenLoginWindow = null,
@@ -435,6 +475,8 @@ function createAppServer({
   onRestartDependencies = null,
   onFactoryReset = null,
   remotePcOptions = null,
+  adbMusicOptions = null,
+  adbMusicVisualizerOptions = null,
 } = {}) {
   const adbManager = new AdbManager();
   const remotePcDetector = new VivoRemotePcDetector({
@@ -958,6 +1000,109 @@ function createAppServer({
     ...(twsOptions || {}),
   });
 
+  function resolveMusicAdbSerials() {
+    const isOnlineSerial = (serial) => {
+      if (!serial) return false;
+      if (!Array.isArray(lastUsbDevices) || lastUsbDevices.length === 0) return true;
+      const hit = lastUsbDevices.find((d) => d && d.serial === serial);
+      return hit ? hit.state === 'device' : false;
+    };
+    const ordered = [];
+    const pushUnique = (serial) => {
+      const s = String(serial || '').trim();
+      if (s && isOnlineSerial(s) && !ordered.includes(s)) ordered.push(s);
+    };
+    const activeBinding = adbBindings.get(activeSlot);
+    if (activeBinding && activeBinding.serial) {
+      pushUnique(activeBinding.serial);
+    }
+    const boundEntries = Array.from(adbBindings.entries());
+    boundEntries.sort((a, b) => {
+      const aPhone = a[0] === 'phone' || !isPadModelHint(a[0]) ? 0 : 1;
+      const bPhone = b[0] === 'phone' || !isPadModelHint(b[0]) ? 0 : 1;
+      return aPhone - bPhone;
+    });
+    for (const [, binding] of boundEntries) {
+      if (binding && binding.serial) pushUnique(binding.serial);
+    }
+    const online = (Array.isArray(lastUsbDevices) ? lastUsbDevices : []).filter((d) => d && d.state === 'device' && d.serial);
+    online.sort((a, b) => {
+      const score = (d) => {
+        const brand = String(d.brand || d.brandLabel || '').toLowerCase();
+        const isVivo = brand.includes('vivo') || brand.includes('iqoo');
+        const isPhone = d.deviceType !== 'pad';
+        return (isVivo ? 2 : 0) + (isPhone ? 1 : 0);
+      };
+      return score(b) - score(a);
+    });
+    for (const d of online) pushUnique(d.serial);
+    return ordered;
+  }
+
+  function getMusicDeviceOptions() {
+    if (Boolean(appPrefs.get().demoMode)) {
+      return [{ serial: 'demo-phone', label: '演示手机', deviceType: 'phone' }];
+    }
+    const serials = resolveMusicAdbSerials();
+    return serials.map((serial) => {
+      let label = '';
+      let deviceType = 'phone';
+      for (const [slot, binding] of adbBindings.entries()) {
+        if (binding && binding.serial === serial) {
+          const conn = registry.get(slot);
+          const di = conn && conn.deviceInfo;
+          label = (di && (di.mobileDeviceName || di.deviceName || di.model)) || '';
+          deviceType = (conn && conn.deviceType) || (isPadModelHint(slot) ? 'pad' : 'phone');
+          break;
+        }
+      }
+      if (!label && Array.isArray(lastUsbDevices)) {
+        const hit = lastUsbDevices.find((d) => d && d.serial === serial);
+        if (hit) {
+          label = hit.marketName || hit.model || hit.product || '';
+          deviceType = hit.deviceType || deviceType;
+        }
+      }
+      return { serial, label: String(label || serial).trim(), deviceType };
+    });
+  }
+
+  const adbMusic = new AdbMusicMonitor({
+    adbManager,
+    getTargetSerial: () => resolveMusicAdbSerials()[0] || '',
+    getTargetSerials: resolveMusicAdbSerials,
+    getDeviceOptions: getMusicDeviceOptions,
+    isDemoMode: () => Boolean(appPrefs.get().demoMode),
+    enablePcMusic: process.platform === 'win32' && process.env.VIVO_DISABLE_PC_MUSIC !== '1',
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MUSIC', message }),
+    ...(adbMusicOptions || {}),
+  });
+  const adbMusicVisualizer = new AdbMusicVisualizer({
+    adbManager,
+    getMusicState: () => adbMusic.getState(),
+    isEnabled: () => {
+      const p = appPrefs.get();
+      return Boolean(p.musicRealtimeVisualizer !== false && !p.demoMode);
+    },
+    isConflict: (serial) => {
+      if (!serial || !webMirror || !webMirror.sessions) return false;
+      for (const sess of webMirror.sessions.values()) {
+        if (sess && sess.running && sess.source === 'adb' && sess.audioOutput === 'pc') {
+          if (sess.serial === serial || (sess.adbSession && sess.adbSession.serial === serial)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    },
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MUSIC-VIZ', message }),
+    ...(adbMusicVisualizerOptions || {}),
+  });
+  adbMusic.on('update', (st) => {
+    broadcastSse('adb-music', st);
+    adbMusicVisualizer.syncState();
+  });
+
   const cloudManager =
     injectedCloudManager ||
     new CloudConnectManager({
@@ -1437,6 +1582,7 @@ function createAppServer({
       lastAdbStateSig = sig;
       broadcastSse('adb-devices', list);
       broadcastConnections();
+      if (adbMusic) adbMusic.notifyDevicesChanged();
     }
     if (batteryRefreshSlots.length > 0) {
       pollAdbBatteryLevels({ force: forceBatteryRefresh, slots: batteryRefreshSlots }).catch(() => {});
@@ -1487,6 +1633,7 @@ function createAppServer({
       }, 60000);
       if (typeof adbBatteryPollTimer.unref === 'function') adbBatteryPollTimer.unref();
     }
+    if (adbMusic) adbMusic.start();
   }
 
   function isLanIpv4(ip) {
@@ -1919,6 +2066,7 @@ function createAppServer({
           const prefs = appPrefs.update({ demoMode: Boolean(enabled) });
           if (typeof onAppPrefsChanged === 'function') onAppPrefsChanged(prefs);
           broadcastSse('app-prefs', prefs);
+          if (adbMusic) adbMusic.setDemoMode(Boolean(prefs.demoMode));
           return { feature, enabled: prefs.demoMode, prefs };
         }
         if (feature === 'mirror_always_on_top') {
@@ -2428,6 +2576,28 @@ function createAppServer({
     const pathname = urlObj.pathname;
 
     try {
+      if (req.method === 'GET' && (pathname === '/icon.svg' || pathname === '/icon.png' || pathname === '/favicon.ico')) {
+        const assetMap = {
+          '/icon.svg': { filePath: PUBLIC_ICON_SVG_PATH, contentType: 'image/svg+xml; charset=utf-8' },
+          '/icon.png': { filePath: PUBLIC_ICON_PNG_PATH, contentType: 'image/png' },
+          '/favicon.ico': { filePath: ASSETS_ICON_ICO_PATH, contentType: 'image/x-icon' },
+        };
+        const asset = assetMap[pathname];
+        try {
+          const buf = await fs.promises.readFile(asset.filePath);
+          res.writeHead(200, {
+            'Content-Type': asset.contentType,
+            'Content-Length': buf.length,
+            'Cache-Control': 'public, max-age=86400',
+          });
+          res.end(buf);
+        } catch (_) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+        }
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/') {
         const html = await fs.promises.readFile(PUBLIC_HTML_PATH, 'utf8');
         res.writeHead(200, {
@@ -2737,6 +2907,7 @@ function createAppServer({
         if (transferTasks.length) {
           res.write(`event: transfer-list\ndata: ${JSON.stringify(transferTasks)}\n\n`);
         }
+        res.write(`event: adb-music\ndata: ${JSON.stringify(adbMusic.getState())}\n\n`);
         res.write(`event: init-logs\ndata: ${JSON.stringify(logs)}\n\n`);
         req.on('close', () => {
           sseClients.delete(res);
@@ -2807,6 +2978,7 @@ function createAppServer({
           lanDevices: lastLanDevices,
           esDevices: lastEsDevices,
           savedDevices: savedDevices.list(),
+          music: adbMusic.getState(),
         });
         return;
       }
@@ -2821,6 +2993,7 @@ function createAppServer({
         registry.ensureSlot(reqSlot);
         activeSlot = reqSlot;
         broadcastConnections();
+        if (adbMusic) adbMusic.notifyDevicesChanged();
         sendJson(res, 200, { ok: true, activeSlot, connections: getConnectionsPayload() });
         return;
       }
@@ -2888,7 +3061,9 @@ function createAppServer({
         broadcastSse('app-prefs', next);
         if (Boolean(next.demoMode) !== Boolean(prev.demoMode)) {
           evaluateBatteryAndTray();
+          if (adbMusic) adbMusic.setDemoMode(Boolean(next.demoMode));
         }
+        if (adbMusicVisualizer) adbMusicVisualizer.syncState();
         if (next.autoWirelessAdb && !prev.autoWirelessAdb) {
           for (const [s, c] of registry.entries()) {
             if (c && c.status === 'connected' && c.mode !== 'adb' && !(adbBindings.get(s)?.wirelessSerial)) {
@@ -2904,6 +3079,27 @@ function createAppServer({
           canToggleGpuAcceleration: Boolean(canToggleGpuAcceleration),
           ...(autoLaunchResult ? { autoLaunchResult } : {}),
         });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/system/accent-color') {
+        let color = '';
+        let source = '';
+        if (typeof getSystemAccentColor === 'function') {
+          try {
+            const raw = String(await getSystemAccentColor() || '').trim();
+            const m = raw.match(/^#?([0-9a-f]{6})/i);
+            if (m) {
+              color = `#${m[1].toLowerCase()}`;
+              source = 'electron';
+            }
+          } catch (_) {}
+        }
+        if (!color && process.platform === 'win32') {
+          color = await readWindowsRegistryAccentColor();
+          if (color) source = 'registry';
+        }
+        sendJson(res, 200, { ok: true, supported: Boolean(color), color: color || '', source });
         return;
       }
 
@@ -2975,15 +3171,19 @@ function createAppServer({
           const oldPath = path.join(wallpaperDir, path.basename(prevFile));
           await fs.promises.unlink(oldPath).catch(() => {});
         }
-        const prefs = appPrefs.update({
+        const curPrefs = appPrefs.get();
+        const delPatch = {
           wallpaperEnabled: false,
           wallpaperFile: '',
           wallpaperMime: '',
           wallpaperAccent: '',
           wallpaperPalette: [],
           wallpaperPreset: null,
-          accentSource: 'manual',
-        });
+        };
+        if (curPrefs.accentSource === 'wallpaper') {
+          delPatch.accentSource = 'manual';
+        }
+        const prefs = appPrefs.update(delPatch);
         sendJson(res, 200, { ok: true, prefs });
         return;
       }
@@ -3239,6 +3439,8 @@ function createAppServer({
 
         // Reset preferences, wallpapers, and imported fonts (NEVER touch transferred files!)
         appPrefs.reset();
+        if (adbMusic) adbMusic.setDemoMode(false);
+        if (adbMusicVisualizer) adbMusicVisualizer.syncState();
         cleared.push('app-prefs');
         const removeDirSafe = (dir) => {
           try {
@@ -3713,6 +3915,78 @@ function createAppServer({
       if (req.method === 'GET' && pathname === '/api/adb/mdns') {
         const services = await refreshMdnsServices();
         sendJson(res, 200, { ok: true, services });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/adb/music/state') {
+        sendJson(res, 200, { ok: true, music: adbMusic.getState() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/music/refresh') {
+        const music = await adbMusic.refresh();
+        sendJson(res, 200, { ok: true, music });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/music/device') {
+        const body = await readJsonBody(req);
+        const serial = String((body && body.serial) || 'auto').trim() || 'auto';
+        const music = await adbMusic.setSelectedSerial(serial);
+        sendJson(res, 200, { ok: true, music });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/music/control') {
+        const body = await readJsonBody(req);
+        const result = await adbMusic.control(body && body.action, body || {});
+        const statusCode = result.ok ? 200 : result.unsupported ? 501 : 400;
+        sendJson(res, statusCode, { ...result, music: adbMusic.getState() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/adb/music/cover') {
+        const key = String(urlObj.searchParams.get('key') || '').trim();
+        const cover = adbMusic.getCover(key);
+        if (!cover) {
+          sendJson(res, 404, { ok: false, error: '封面未缓存' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': cover.contentType || 'image/jpeg',
+          'Content-Length': cover.buffer.length,
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(cover.buffer);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/adb/music/app-icon') {
+        const pkg = String(urlObj.searchParams.get('pkg') || '').trim();
+        const icon = adbMusic.getAppIcon(pkg);
+        if (!icon) {
+          sendJson(res, 404, { ok: false, error: '应用图标未缓存' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': icon.contentType || 'image/png',
+          'Content-Length': icon.buffer.length,
+          'Cache-Control': 'public, max-age=600',
+        });
+        res.end(icon.buffer);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/adb/music/spectrum') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        adbMusicVisualizer.attachClient(res);
+        req.on('close', () => {
+          adbMusicVisualizer.detachClient(res);
+        });
         return;
       }
 
@@ -6595,7 +6869,62 @@ function createAppServer({
       clearInterval(adbBatteryPollTimer);
       adbBatteryPollTimer = null;
     }
+    if (adbMusic) adbMusic.stop();
+    if (adbMusicVisualizer) adbMusicVisualizer.stop();
   });
+
+  async function disconnectWirelessAdbOnExit({ timeoutMs = 3000 } = {}) {
+    if (adbPollTimer) {
+      clearInterval(adbPollTimer);
+      adbPollTimer = null;
+    }
+    if (adbBatteryPollTimer) {
+      clearInterval(adbBatteryPollTimer);
+      adbBatteryPollTimer = null;
+    }
+    try { if (adbMusicVisualizer) adbMusicVisualizer.stop(); } catch (_) {}
+    try { if (adbMusic) adbMusic.stop(); } catch (_) {}
+    try { if (adbTaskRelay) adbTaskRelay.stopAll(); } catch (_) {}
+    try { if (adbClipboard) adbClipboard.stopAll(); } catch (_) {}
+
+    const wirelessSerials = new Set();
+    const collectIfWireless = (raw) => {
+      const ser = String(raw || '').trim();
+      if (ser && AdbManager.classifyTransport(ser) === 'wireless') {
+        wirelessSerials.add(ser);
+      }
+    };
+    for (const binding of adbBindings.values()) {
+      if (binding && binding.serial) collectIfWireless(binding.serial);
+    }
+    if (Array.isArray(lastUsbDevices)) {
+      for (const d of lastUsbDevices) {
+        if (d && d.serial) collectIfWireless(d.serial);
+      }
+    }
+    for (const conn of registry.values()) {
+      if (conn && conn.adbSerial) collectIfWireless(conn.adbSerial);
+      if (conn && conn.deviceInfo && conn.deviceInfo.adbSerial) collectIfWireless(conn.deviceInfo.adbSerial);
+    }
+
+    let summary = { ok: true, disconnected: [], failed: [] };
+    if (typeof adbManager.disconnectAllWireless === 'function') {
+      summary = await adbManager.disconnectAllWireless({
+        serials: [...wirelessSerials],
+        timeoutMs,
+        includeLiveDevices: true,
+      }).catch(() => summary);
+    } else if (typeof adbManager.disconnectWireless === 'function') {
+      const list = [...wirelessSerials];
+      const results = await Promise.allSettled(list.map((ser) => adbManager.disconnectWireless(ser)));
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') summary.disconnected.push(list[idx]);
+        else summary.failed.push(list[idx]);
+      });
+    }
+    adbBindings.clear();
+    return summary;
+  }
 
   return {
     server,
@@ -6603,7 +6932,10 @@ function createAppServer({
     connectors,
     registry,
     adbManager,
+    adbMusic,
+    adbMusicVisualizer,
     adbBindings,
+    disconnectWirelessAdbOnExit,
     savedDevices,
     applyAdbDevices,
     refreshAdbDevices,
@@ -6668,7 +7000,7 @@ function listenWithRetry(server, startPort = 18380, maxRetries = 20) {
 
 async function main() {
   const serviceManager = new VivoEsServiceManager();
-  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, remotePcDetector, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager } = createAppServer({
+  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, adbMusic, adbMusicVisualizer, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, remotePcDetector, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager, disconnectWirelessAdbOnExit } = createAppServer({
     serviceManager,
     savedDevicesPath: path.join(__dirname, '..', 'data', 'saved-devices.json'),
   });
@@ -6698,9 +7030,14 @@ async function main() {
       if (keyMouse) await keyMouse.stopProcess();
       if (adbTaskRelay) adbTaskRelay.stopAll();
       if (adbClipboard) adbClipboard.stopAll();
+      if (adbMusicVisualizer) adbMusicVisualizer.stop();
+      if (adbMusic) adbMusic.stop();
       if (webExtScreen) webExtScreen.stop('all');
       if (taskRelay) taskRelay.stop();
       await Promise.all(registry.values().map((c) => c.disconnect(true)));
+      if (typeof disconnectWirelessAdbOnExit === 'function') {
+        await disconnectWirelessAdbOnExit({ timeoutMs: 3000 }).catch(() => {});
+      }
       if (remotePcDetector) await remotePcDetector.close().catch(() => {});
       await callbackServer.stop();
       if (vivoesAuthServer) await vivoesAuthServer.stop();
@@ -6724,4 +7061,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createAppServer, listenWithRetry };
+module.exports = { createAppServer, listenWithRetry, parseWindowsDwmAccentColor };

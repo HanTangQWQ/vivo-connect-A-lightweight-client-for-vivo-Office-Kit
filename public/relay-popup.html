@@ -251,7 +251,8 @@
       cursor: pointer;
       background: var(--surface-2);
       color: var(--text);
-      transition: filter .12s ease;
+      filter: brightness(1);
+      transition: filter .3s cubic-bezier(0.22, 1, 0.36, 1), background-color .3s ease;
     }
     button.btn:hover { filter: brightness(1.08); }
     button.btn:disabled { opacity: 0.55; cursor: not-allowed; }

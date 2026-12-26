@@ -23,6 +23,22 @@ const {
   parseAdbMdnsServices,
 } = require('../src/adb-manager');
 const { SavedDevicesStore } = require('../src/device-history');
+const {
+  APP_FUNCTION_PKG,
+  MEDIA_CONTROL_PREFIX,
+  resolveNextLoopModeAfterSwitch,
+  resolveAppDisplayName,
+  buildTrackKey,
+  parseAppFunctionOutput,
+  parsePlaybackStateData,
+  parseDeviceLyricsPayload,
+  parseLrcLyrics,
+  mergeLrcWithTranslation,
+  parseDumpsysMediaSession,
+  pickBestApkIconEntry,
+  AdbMusicMonitor,
+} = require('../src/adb-music');
+const { analyzePcmSpectrum, AdbMusicVisualizer } = require('../src/adb-music-visualizer');
 const { parseSsdpPacket, getActiveLanInterfaces } = require('../src/ssdp-scanner');
 const { VivoEsBridge, encodeEsFrame, decodeEsFrame, decodeStepTrace, isCloudEventUuid, ES_ERROR_MAP } = require('../src/vivoes-bridge');
 const { VivoEsAuthServer } = require('../src/vivoes-auth');
@@ -3941,6 +3957,9 @@ async function testKeyMouseCoordinationEndToEnd() {
       exePath: process.execPath,
       configPath: path.join(tmpDir, 'keymouse-positions.json'),
       getPrimaryScreenSize: () => ({ width: 2560, height: 1440 }),
+      accountManager: {
+        getPublicAccount: () => ({ loggedIn: true, openId: 'open_km_test_1', nickName: '测试账号' }),
+      },
     },
     clipboardAdapter: {
       readText: () => '',
@@ -4030,6 +4049,7 @@ async function testKeyMouseCoordinationEndToEnd() {
     assert.strictEqual(startupPayload.iv.length, 16);
     assert.ok(startupPayload.pcDeviceId);
     assert.ok(startupPayload.vdfsPath && startupPayload.vdfsPath.includes('VDFS'));
+    assert.strictEqual(startupPayload.nickName, '测试账号');
 
     // 3. Verify heartbeat -> receipt
     mockRelayWs.send('heartbeat:{"msgId":"hb-1"}');
@@ -4044,6 +4064,7 @@ async function testKeyMouseCoordinationEndToEnd() {
     const rpcInner = JSON.parse(JSON.parse(rpcReceipt.slice('receipt:'.length)).payload);
     assert.strictEqual(rpcInner.errCode, 0);
     assert.strictEqual(rpcInner.data.pcInfo.key, startupPayload.key);
+    assert.strictEqual(rpcInner.data.pcInfo.nickName, '测试账号');
 
     // 5. Connect mock 10380 phone and start KeyMouse coordination
     const conn = app.registry.get('phone');
@@ -4057,6 +4078,11 @@ async function testKeyMouseCoordinationEndToEnd() {
     assert.strictEqual(startRes.data.started, true);
     assert.strictEqual(startRes.data.active, true);
     assert.ok(sent10380Msgs.some((m) => m.startsWith('SHADOW_LIKE:') && m.includes('"type":"ready"') && m.includes('"relay":true')));
+    const startupShadowMsg = sent10380Msgs.find((m) => m.startsWith('SHADOW_LIKE:') && m.includes('"type":"startup"'));
+    assert.ok(startupShadowMsg, 'expected SHADOW_LIKE:startup sent to device');
+    const startupShadowData = JSON.parse(startupShadowMsg.slice('SHADOW_LIKE:'.length));
+    assert.strictEqual(startupShadowData.data.pcInfo.accountOpenId, 'open_km_test_1');
+    assert.strictEqual(startupShadowData.data.pcInfo.accountName, '测试账号');
     const autoPosMsg = relayRecv.find((m) => m.startsWith('msg:') && m.includes('on_position_info_changed'));
     assert.ok(autoPosMsg, 'expected automatic on_position_info_changed immediately after start()');
     const autoPosArr = JSON.parse(JSON.parse(autoPosMsg.slice('msg:'.length)).payload);
@@ -4134,6 +4160,19 @@ async function testKeyMouseCoordinationEndToEnd() {
     await new Promise((r) => setTimeout(r, 60));
     assert.ok(relayRecv.some((m) => m.startsWith('msg:') && m.includes('on_mobile_device_disconnected')));
     assert.strictEqual(app.clipboardSync.isRelayConnected('phone'), false);
+
+    // 11. Verify _waitBizActionResult timeout diagnostics distinguish missing 8904 relay handshake
+    app.keyMouse.slots.phone = { ...(app.keyMouse.slots.phone || {}), relayConnected: false };
+    await assert.rejects(
+      () => app.keyMouse._waitBizActionResult('phone', 'km_phone_1', 40),
+      /8904/
+    );
+    app.keyMouse.slots.phone.relayConnected = true;
+    await assert.rejects(
+      () => app.keyMouse._waitBizActionResult('phone', 'km_phone_1', 40),
+      /等待键鼠协同开关结果超时/
+    );
+    app.keyMouse.slots.phone.relayConnected = false;
   } finally {
     if (mockRelayWs) mockRelayWs.close();
     await app.keyMouse.stopProcess().catch(() => {});
@@ -5652,10 +5691,10 @@ async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
 
 async function testAppUpdaterAndPrefsEndpoints() {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.2.5');
+  assert.strictEqual(pkg.version, '1.3.0');
 
   const updater = require('../src/app-updater');
-  assert.strictEqual(updater.compareSemver('1.2.5', '1.1.0'), 1);
+  assert.strictEqual(updater.compareSemver('1.3.0', '1.2.5'), 1);
   assert.strictEqual(updater.compareSemver('v1.1.0', '1.1.0'), 0);
   assert.strictEqual(updater.compareSemver('1.1.0', '1.1.0-beta.1'), 1);
   assert.strictEqual(updater.compareSemver('1.0.9', '1.1.0'), -1);
@@ -5671,9 +5710,9 @@ async function testAppUpdaterAndPrefsEndpoints() {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          tag_name: mode === 'same' ? 'v1.2.5' : 'v1.3.0',
-          name: mode === 'same' ? 'v1.2.5' : 'v1.3.0 Release',
-          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.2.5' : 'v1.3.0'}`,
+          tag_name: mode === 'same' ? 'v1.3.0' : 'v1.4.0',
+          name: mode === 'same' ? 'v1.3.0' : 'v1.4.0 Release',
+          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.3.0' : 'v1.4.0'}`,
           published_at: '2026-12-18T12:00:00Z',
           body: 'Fix & polish',
         })
@@ -5682,7 +5721,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     }
     if (req.url.includes('/tags')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.2.6' }, { name: 'v1.0.0' }]));
+      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.3.1' }, { name: 'v1.0.0' }]));
       return;
     }
     res.writeHead(404);
@@ -5725,7 +5764,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     // 1. /api/app/info + /api/status version & links
     const infoRes = await reqJson('GET', '/api/app/info');
     assert.strictEqual(infoRes.status, 200);
-    assert.strictEqual(infoRes.data.version, '1.2.5');
+    assert.strictEqual(infoRes.data.version, '1.3.0');
     assert.strictEqual(infoRes.data.repoUrl, 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit');
     assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
 
@@ -5758,6 +5797,24 @@ async function testAppUpdaterAndPrefsEndpoints() {
       customFontFile: '',
       customFontName: '',
       customFontMime: '',
+      musicAccentMode: 'cover',
+      musicPillTextMode: 'lyric',
+      musicPillStyle: 'detailed',
+      musicStageLyricsEnabled: true,
+      musicRealtimeVisualizer: true,
+      musicPillWidth: 240,
+      musicPanelScale: 100,
+      musicStageLyricsScale: 100,
+      musicStageLyricsInset: 0,
+      musicStageLyricsVInset: 0,
+      musicStageLyricsWrap: 'wrap',
+      mainWindowWidth: 0,
+      mainWindowHeight: 0,
+      mainWindowMaximized: false,
+      titlebarSearchVisible: true,
+      titlebarSearchWidth: 380,
+      titlebarAiVisible: true,
+      titlebarMusicVisible: true,
     };
     const p0 = await reqJson('GET', '/api/app/prefs');
     assert.deepStrictEqual(p0.data.prefs, { closeBehavior: 'exit', mirrorAlwaysOnTop: false, largeFileWarnEnabled: true, ...wpDefaults });
@@ -5779,7 +5836,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const uNew = await reqJson('GET', '/api/app/check-update');
     assert.strictEqual(uNew.data.ok, true);
     assert.strictEqual(uNew.data.hasUpdate, true);
-    assert.strictEqual(uNew.data.latestVersion, '1.3.0');
+    assert.strictEqual(uNew.data.latestVersion, '1.4.0');
 
     mode = 'same';
     const uSame = await reqJson('GET', '/api/app/check-update');
@@ -5790,7 +5847,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const uTag = await reqJson('GET', '/api/app/check-update');
     assert.strictEqual(uTag.data.ok, true);
     assert.strictEqual(uTag.data.source, 'tag');
-    assert.strictEqual(uTag.data.latestVersion, '1.2.6');
+    assert.strictEqual(uTag.data.latestVersion, '1.3.1');
     assert.strictEqual(uTag.data.hasUpdate, true);
 
     mode = '404-empty';
@@ -5839,7 +5896,7 @@ async function testV110UiAndElectronGuards() {
   assert.ok(indexHtml.includes('id="btnCheckUpdate"'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ'));
-  assert.ok(indexHtml.includes('v1.2.5'));
+  assert.ok(indexHtml.includes('v1.3.0'));
 
   // Earbud noise card symmetry & hover tooltip cleanup
   assert.ok(indexHtml.includes('.tws-grid > .card { margin: 0 !important; display: flex; flex-direction: column; }'));
@@ -5979,7 +6036,7 @@ async function testV110UiAndElectronGuards() {
   };
 
   const idxCtx = runInlineVm(indexHtml, 'public/index.html');
-  for (const fnName of ['navTo', 'openSettings', 'openAppPage', 'setAccentColor', 'setShowLogs', 'renderCalendarYear', 'checkAppUpdate', 'animateSpringElements', 'animatePageCards', 'initAnimatedSelects', 'initTouchGlow', 'setAnimationsEnabled', 'setTouchGlowEnabled', 'setGpuAccelerationDisabled', 'isMotionReduced', 'autoConnectPreconnectDevice']) {
+  for (const fnName of ['navTo', 'openSettings', 'openAppPage', 'setAccentColor', 'setShowLogs', 'renderCalendarYear', 'checkAppUpdate', 'animateSpringElements', 'animatePageCards', 'initAnimatedSelects', 'initTouchGlow', 'setAnimationsEnabled', 'setTouchGlowEnabled', 'setGpuAccelerationDisabled', 'isMotionReduced', 'autoConnectPreconnectDevice', 'autoConnectPreconnectDevices']) {
     assert.strictEqual(typeof idxCtx[fnName], 'function', `${fnName} must be defined after top-level execution`);
   }
 
@@ -6009,6 +6066,43 @@ async function testV110UiAndElectronGuards() {
   assert.strictEqual(retryCalls, 2);
   assert.strictEqual(okRes.ok, true);
   assert.strictEqual(okRes.attempts, 2);
+
+  // Verify round-robin 3-round auto-preconnect across multiple devices
+  const rrCalls = [];
+  const rrCounts = { 'dev-a': 0, 'dev-b': 0, 'dev-c': 0 };
+  vm.runInContext('state.autoConnectSuspended = false;', idxCtx);
+  idxCtx.connectEs = async (_source, deviceId) => {
+    rrCalls.push(deviceId);
+    rrCounts[deviceId] = (rrCounts[deviceId] || 0) + 1;
+    if (deviceId === 'dev-c' && rrCounts[deviceId] === 1) return { ok: true, connection: { status: 'connected' } };
+    if (deviceId === 'dev-b' && rrCounts[deviceId] === 2) return { ok: true, connection: { status: 'connected' } };
+    return { ok: false, error: 'step2 timeout' };
+  };
+  const rrRes = await idxCtx.autoConnectPreconnectDevices(
+    [
+      { deviceId: 'dev-a', deviceName: 'Phone A', deviceType: 'phone', source: 'es-preconnect' },
+      { deviceId: 'dev-b', deviceName: 'Pad B', deviceType: 'pad', source: 'es-preconnect' },
+      { deviceId: 'dev-c', deviceName: 'Phone C', deviceType: 'phone', source: 'es-preconnect' },
+    ],
+    { maxRounds: 3, retryDelayMs: 1 }
+  );
+  assert.deepStrictEqual(rrCalls, ['dev-a', 'dev-b', 'dev-c', 'dev-a', 'dev-b', 'dev-a']);
+  assert.strictEqual(rrRes.ok, false);
+  assert.strictEqual(rrRes.roundsRun, 3);
+  assert.deepStrictEqual(Array.from(rrRes.failedNames), ['Phone A']);
+
+  // Verify suspended auto-connect stops immediately without reporting failedNames
+  vm.runInContext('state.autoConnectSuspended = true;', idxCtx);
+  const suspCalls = [];
+  idxCtx.connectEs = async (_s, id) => { suspCalls.push(id); return { ok: false, error: 'should not run' }; };
+  const suspRes = await idxCtx.autoConnectPreconnectDevices(
+    [{ deviceId: 'dev-x', deviceName: 'Phone X', deviceType: 'phone', source: 'es-preconnect' }],
+    { maxRounds: 3, retryDelayMs: 1 }
+  );
+  assert.strictEqual(suspCalls.length, 0);
+  assert.strictEqual(suspRes.suspended, true);
+  assert.deepStrictEqual(Array.from(suspRes.failedNames), []);
+  vm.runInContext('state.autoConnectSuspended = false;', idxCtx);
   const mirCtx = runInlineVm(mirrorHtml, 'public/mirror.html');
   assert.strictEqual(typeof mirCtx.toggleAlwaysOnTop, 'function');
 }
@@ -6895,13 +6989,13 @@ async function testInnoInstallerAndLocalePruning() {
   }
 
   // 2. Verify Inno Setup script generation for public (nobin) and full installers
-  assert.strictEqual(toNumericVersion('v1.2.5'), '1.2.5.0');
+  assert.strictEqual(toNumericVersion('v1.3.0'), '1.3.0.0');
   const nobinIss = generateInnoScript({
-    appVersion: '1.2.5',
-    tag: 'v1.2.5',
+    appVersion: '1.3.0',
+    tag: 'v1.3.0',
     sourceDir: 'C:\\stage\\nobin',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.2.5-win32-x64-setup-nobin',
+    outputBaseName: 'vivo-connect-v1.3.0-win32-x64-setup-nobin',
     licenseFile: 'C:\\repo\\LICENSE',
     isFull: false,
   });
@@ -6909,7 +7003,7 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('Compression=lzma2/ultra64'));
   assert.ok(nobinIss.includes('SolidCompression=yes'));
   assert.ok(nobinIss.includes('PrivilegesRequired=lowest'));
-  assert.ok(nobinIss.includes('VersionInfoVersion=1.2.5.0'));
+  assert.ok(nobinIss.includes('VersionInfoVersion=1.3.0.0'));
   assert.ok(nobinIss.includes('Name: "syncpcsuite"'));
   assert.ok(nobinIss.includes('setup-components.ps1'));
   assert.ok(nobinIss.includes('-FromInstaller'));
@@ -6917,16 +7011,16 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('[Messages]'));
 
   const fullIss = generateInnoScript({
-    appVersion: '1.2.5',
-    tag: 'v1.2.5',
+    appVersion: '1.3.0',
+    tag: 'v1.3.0',
     sourceDir: 'C:\\dist\\full',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.2.5-win32-x64-setup-full',
+    outputBaseName: 'vivo-connect-v1.3.0-win32-x64-setup-full',
     isFull: true,
     chineseIslPath: 'C:\\Inno\\Languages\\ChineseSimplified.isl',
   });
   assert.ok(fullIss.includes('SolidCompression=yes'));
-  assert.ok(fullIss.includes('VersionInfoVersion=1.2.5.0'));
+  assert.ok(fullIss.includes('VersionInfoVersion=1.3.0.0'));
   assert.ok(fullIss.includes('ChineseSimplified.isl'));
   assert.ok(!fullIss.includes('syncpcsuite'));
   assert.ok(!fullIss.includes('setup-components.ps1'));
@@ -8744,7 +8838,11 @@ async function run() {
   console.log('[PASS] testPerformanceSettingsAndGpuAcceleration');
   await testRelayPopupPerCardExpiryAndHoverRecovery();
   console.log('[PASS] testRelayPopupPerCardExpiryAndHoverRecovery');
-  console.log('ALL TESTS PASSED (97/97)');
+  await testAdbMusicAppFunctionsAndDynamicIsland();
+  console.log('[PASS] testAdbMusicAppFunctionsAndDynamicIsland');
+  await testAppIconAssetsSplashAndPackaging();
+  console.log('[PASS] testAppIconAssetsSplashAndPackaging');
+  console.log('ALL TESTS PASSED (99/99)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -9677,6 +9775,56 @@ async function testOfflineWirelessAdbAutoCleanupAndAutoDisconnect() {
     assert.ok(serverCalls.some((c) => c[0] === 'disconnect' && c[1] === '192.168.1.60:5555'));
     assert.strictEqual(disconnectedCount, 1);
     assert.strictEqual(conn.status, 'disconnected');
+
+    // Auto disconnect all wireless ADB on app exit (leaves USB devices untouched)
+    const exitCalls = [];
+    const exitMgr = new AdbManager();
+    exitMgr.runAdb = async (args) => {
+      exitCalls.push(args);
+      if (args[0] === 'devices') {
+        return {
+          stdout: [
+            'List of devices attached',
+            '192.168.1.88:5555\tdevice',
+            'adb-xyz-123._adb-tls-connect._tcp\tdevice',
+            'VIVOUSB123\tdevice',
+            '',
+          ].join('\n'),
+          stderr: '',
+        };
+      }
+      return { stdout: `disconnected ${args[1]}`, stderr: '' };
+    };
+    const exitRes = await exitMgr.disconnectAllWireless({
+      serials: ['192.168.1.88:5555', 'VIVOUSB999', '192.168.1.99:41234'],
+      includeLiveDevices: true,
+    });
+    assert.strictEqual(exitRes.ok, true);
+    assert.deepStrictEqual(
+      exitRes.disconnected.sort(),
+      ['192.168.1.88:5555', '192.168.1.99:41234', 'adb-xyz-123._adb-tls-connect._tcp'].sort()
+    );
+    assert.deepStrictEqual(exitRes.failed, []);
+    const discArgs = exitCalls.filter((a) => a[0] === 'disconnect').map((a) => a[1]).sort();
+    assert.deepStrictEqual(discArgs, ['192.168.1.88:5555', '192.168.1.99:41234', 'adb-xyz-123._adb-tls-connect._tcp'].sort());
+
+    const serverExitCalls = [];
+    app.adbManager.runAdb = async (args) => {
+      serverExitCalls.push(args);
+      if (args[0] === 'devices') return { stdout: 'List of devices attached\nVIVOUSB123\tdevice\n', stderr: '' };
+      return { stdout: `disconnected ${args[1]}`, stderr: '' };
+    };
+    app.adbBindings.set('phone', { serial: '192.168.1.77:5555', hardwareId: 'HW-77' });
+    app.adbBindings.set('pad', { serial: 'VIVOUSB123', hardwareId: 'HW-USB' });
+    const appExitRes = await app.disconnectWirelessAdbOnExit({ timeoutMs: 2000 });
+    assert.deepStrictEqual(appExitRes.disconnected, ['192.168.1.77:5555']);
+    assert.strictEqual(app.adbBindings.size, 0);
+    assert.ok(!serverExitCalls.some((a) => a[0] === 'disconnect' && a[1] === 'VIVOUSB123'));
+
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+    const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8');
+    assert.ok(mainSrc.includes('runtime.disconnectWirelessAdbOnExit'), 'electron/main.js before-quit must call disconnectWirelessAdbOnExit');
+    assert.ok(serverSrc.includes('await disconnectWirelessAdbOnExit('), 'src/server.js shutdown must call disconnectWirelessAdbOnExit');
   } finally {
     await app.callbackServer.stop();
     if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
@@ -10524,6 +10672,27 @@ async function testCustomWallpaperAndWallpaperAccentExtraction() {
     assert.strictEqual(delData.prefs.wallpaperFile, '');
     assert.strictEqual(delData.prefs.wallpaperPreset, null);
     assert.strictEqual(delData.prefs.accentSource, 'manual');
+
+    // Deleting wallpaper must preserve non-wallpaper accent sources (music / windows)
+    await rawReq('POST', '/api/app/prefs', {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accentSource: 'music' }),
+    });
+    const delKeepMusic = await rawReq('DELETE', '/api/app/wallpaper');
+    assert.strictEqual(delKeepMusic.status, 200);
+    assert.strictEqual(JSON.parse(delKeepMusic.buf.toString('utf8')).prefs.accentSource, 'music');
+    await rawReq('POST', '/api/app/prefs', {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accentSource: 'windows' }),
+    });
+    const sysAccRes = await rawReq('GET', '/api/system/accent-color');
+    assert.strictEqual(sysAccRes.status, 200);
+    const sysAccData = JSON.parse(sysAccRes.buf.toString('utf8'));
+    assert.strictEqual(sysAccData.ok, true);
+    assert.strictEqual(typeof sysAccData.supported, 'boolean');
+    if (sysAccData.supported) {
+      assert.match(sysAccData.color, /^#[0-9a-f]{6}$/);
+    }
 
     const getAfterDel = await rawReq('GET', '/api/app/wallpaper');
     assert.strictEqual(getAfterDel.status, 404);
@@ -11951,7 +12120,7 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
     const fmHintIdx = indexHtml.indexOf('class="hint fm-usage-hint"');
     const fmWrapIdx = indexHtml.indexOf('id="fmDropWrap"');
     assert.ok(fmHintIdx > 0 && fmWrapIdx > fmHintIdx, 'fm-usage-hint must appear outside and above fmDropWrap');
-    assert.ok(indexHtml.includes('autoConnectPreconnectDevice(target, { maxAttempts: 3, retryDelayMs: 1000 })'));
+    assert.ok(indexHtml.includes('autoConnectPreconnectDevices(targets, { maxRounds: 3, retryDelayMs: 1000 })'));
 
     // 11. Card spring transform-origin, docs table rounded glass style & cloud sub-service transition
     const springOutBlock = indexHtml.slice(indexHtml.indexOf('.spring-card-out {'), indexHtml.indexOf('.topbar-fade-out {'));
@@ -12483,6 +12652,15 @@ async function testAiAssistantConfirmationAndTools() {
     const searchWrapEnd = indexHtml.indexOf('<div class="tb-ctl" id="tbCtl">');
     const aiBtnIdx = indexHtml.indexOf('id="btnOpenAiAssistant"');
     assert.ok(aiBtnIdx > searchWrapStart && aiBtnIdx < searchWrapEnd, 'AI button must sit next to global search box, not in sidebar');
+    const aiBtnEndIdx = indexHtml.indexOf('</button>', aiBtnIdx);
+    const aiBtnMarkup = indexHtml.slice(indexHtml.lastIndexOf('<button', aiBtnIdx), aiBtnEndIdx + 9);
+    assert.ok(!/\stitle=/.test(aiBtnMarkup), 'AI button must not have a hover title tooltip');
+    assert.ok(aiBtnMarkup.includes('<span class="tb-ai-label">AI 助手</span>'), 'AI button must contain expanding AI 助手 label');
+    assert.ok(!indexHtml.includes('.tb-search-wrap.has-island {'), '.tb-search-wrap must not resize when music pill appears');
+    const miPillCss = indexHtml.slice(indexHtml.indexOf('.mi-pill {'), indexHtml.indexOf(':root[data-theme="light"] .mi-pill {'));
+    assert.ok(miPillCss.includes('right: calc(100% + 8px);'), '.mi-pill must anchor left of search wrap to expand leftward');
+    const aiBtnCss = indexHtml.slice(indexHtml.indexOf('button.tb-ai-btn {'), indexHtml.indexOf('button.tb-ai-btn svg {'));
+    assert.ok(aiBtnCss.includes('left: calc(100% + 8px);'), 'button.tb-ai-btn must anchor right of search wrap to expand rightward');
     const drawerStart = indexHtml.indexOf('<aside class="drawer">');
     const drawerEnd = indexHtml.indexOf('</aside>', drawerStart);
     assert.ok(!indexHtml.slice(drawerStart, drawerEnd).includes('btnOpenAiAssistant'), 'AI button must NOT be in sidebar');
@@ -13712,18 +13890,32 @@ async function testTypographySettingsFontImportAndAiTitlebarGuards() {
 
     // 3. UI & Electron window sizing guards
     const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-    const wpIdx = indexHtml.indexOf('自定义背景壁纸');
-    const fontIdx = indexHtml.indexOf('字体与字号');
-    const winCatIdx = indexHtml.indexOf('通用与窗口行为');
+    const detailStart = indexHtml.indexOf('id="settingsDetailView"');
+    const detailHtml = detailStart > 0 ? indexHtml.slice(detailStart) : indexHtml;
+    const wpIdx = detailHtml.indexOf('自定义背景壁纸');
+    const fontIdx = detailHtml.indexOf('字体与字号');
+    const winCatIdx = detailHtml.indexOf('通用与窗口行为');
     assert.ok(wpIdx > 0 && fontIdx > wpIdx && winCatIdx > fontIdx, '字体与字号 must be placed right below 自定义背景壁纸');
     for (const marker of ['id="fontFamilySelect"', 'id="fontSizeRange"', 'id="fontFileInput"', 'resetTypography()', 'handleFontSelected(', 'applyTypographyUi(']) {
       assert.ok(indexHtml.includes(marker), `index.html missing ${marker}`);
     }
+    assert.ok(
+      indexHtml.includes('button, input, select, textarea, code, kbd { font-family: var(--app-font-family); }'),
+      'inline code and kbd elements must use --app-font-family so custom fonts apply'
+    );
+    assert.ok(
+      indexHtml.includes('ui-monospace, SFMono-Regular, Menlo, Consolas, var(--app-font-family), monospace'),
+      'note monospace stacks must fall back to --app-font-family for CJK text'
+    );
 
     const aiHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'ai-assistant.html'), 'utf8');
     assert.ok(aiHtml.includes('white-space: nowrap;') && aiHtml.includes('flex-shrink: 0;'));
     assert.ok(aiHtml.includes('@media (max-width: 500px)'));
     assert.ok(aiHtml.includes('syncTypography') && aiHtml.includes('vivoCustomFontStyle'));
+    assert.ok(
+      aiHtml.includes('Consolas, ui-monospace, var(--app-font-family), monospace'),
+      'ai-assistant monospace stacks must fall back to --app-font-family for CJK text'
+    );
 
     const mainJs = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
     const aiWinSlice = mainJs.slice(mainJs.indexOf('function computeAiAssistantWindowBounds('), mainJs.indexOf('function closeMirrorWindow('));
@@ -14243,6 +14435,1379 @@ async function testRelayPopupPerCardExpiryAndHoverRecovery() {
   // Scenario 4: Browser fallback dock tracks/clears per-card timers
   const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
   assert.ok(indexHtml.includes('browserCardTimers'), 'index.html pushBrowserRelayCard must track per-card timers');
+}
+
+async function testAdbMusicAppFunctionsAndDynamicIsland() {
+  const vm = require('vm');
+  assert.strictEqual(APP_FUNCTION_PKG, 'com.vivo.musicwidgetmix');
+  assert.strictEqual(resolveAppDisplayName('com.netease.cloudmusic'), '网易云音乐');
+  assert.strictEqual(resolveAppDisplayName('com.tencent.qqmusic'), 'QQ 音乐');
+
+  // 1. parseAppFunctionOutput across JSON, GenericDocument.toString(), Kotlin toString, and errors
+  const jsonPayload = JSON.stringify({
+    isPlaying: true,
+    trackName: '晴天',
+    artistName: '周杰伦',
+    position: 42000,
+    duration: 269000,
+    packageName: 'com.netease.cloudmusic',
+    isFavorite: true,
+  });
+  const rJson = parseAppFunctionOutput(JSON.stringify({
+    'android.app.appfunctions.returnValue': {
+      properties: {
+        code: [0],
+        message: ['ok'],
+        data: [jsonPayload],
+      },
+    },
+  }));
+  assert.strictEqual(rJson.ok, true);
+  assert.strictEqual(rJson.code, 0);
+  const psJson = parsePlaybackStateData(rJson.data);
+  assert.strictEqual(psJson.hasTrack, true);
+  assert.strictEqual(psJson.isPlaying, true);
+  assert.strictEqual(psJson.trackName, '晴天');
+  assert.strictEqual(psJson.artistName, '周杰伦');
+  assert.strictEqual(psJson.positionMs, 42000);
+  assert.strictEqual(psJson.durationMs, 269000);
+  assert.strictEqual(psJson.isFavorite, true);
+
+  const gdText = [
+    'Result: GenericDocument{',
+    '  properties: {',
+    '    "android.app.appfunctions.returnValue": {',
+    '      properties: {',
+    '        "code": [0],',
+    '        "message": ["success"],',
+    '        "data": ["[00:01.50]故事的小黄花\\n[00:05.00]从出生那年就飘着"]',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  const rGd = parseAppFunctionOutput(gdText);
+  assert.strictEqual(rGd.ok, true);
+  assert.ok(String(rGd.data).includes('故事的小黄花'));
+
+  const ktState = parsePlaybackStateData(
+    'MediaPlaybackState(isPlaying=false, trackName="七里香", artistName="周杰伦", position=12345, duration=299000, packageName="com.tencent.qqmusic", isFavorite=false)'
+  );
+  assert.strictEqual(ktState.trackName, '七里香');
+  assert.strictEqual(ktState.isPlaying, false);
+  assert.strictEqual(ktState.positionMs, 12345);
+  assert.strictEqual(ktState.packageName, 'com.tencent.qqmusic');
+
+  const rUnknown = parseAppFunctionOutput('Unknown command: app_function');
+  assert.strictEqual(rUnknown.ok, false);
+  assert.strictEqual(rUnknown.unsupported, true);
+
+  const rExc = parseAppFunctionOutput('java.lang.SecurityException: Permission denied');
+  assert.strictEqual(rExc.ok, false);
+  assert.strictEqual(rExc.unsupported, true);
+
+  // 1b. Real Android 17 (SDK 37) androidAppfunctionsReturnValue JSON + unquoted parenthesized trackName
+  const android17Raw = JSON.stringify({
+    androidAppfunctionsReturnValue: [
+      {
+        code: [0],
+        data: [
+          'MediaPlaybackState(isPlaying=false, trackName=さくら、Reincarnation (樱花、轮回), artistName=佐咲紗花, position=58452, duration=299000, packageName=com.hihonor.cloudmusic, isFavorite=false)',
+        ],
+        message: ['Execution successful'],
+      },
+    ],
+  });
+  const rA17 = parseAppFunctionOutput(android17Raw);
+  assert.strictEqual(rA17.ok, true);
+  assert.strictEqual(rA17.code, 0);
+  const psA17 = parsePlaybackStateData(rA17.data);
+  assert.strictEqual(psA17.hasTrack, true);
+  assert.strictEqual(psA17.isPlaying, false);
+  assert.strictEqual(psA17.trackName, 'さくら、Reincarnation (樱花、轮回)');
+  assert.strictEqual(psA17.artistName, '佐咲紗花');
+  assert.strictEqual(psA17.positionMs, 58452);
+  assert.strictEqual(psA17.durationMs, 299000);
+  assert.strictEqual(psA17.packageName, 'com.hihonor.cloudmusic');
+  assert.strictEqual(resolveAppDisplayName('com.hihonor.cloudmusic'), '网易云音乐');
+
+  // 1c. Idle Android 17 payload with position=-1/duration=-1
+  const idleA17 = parsePlaybackStateData(
+    'MediaPlaybackState(isPlaying=false, trackName=, artistName=, position=-1, duration=-1, packageName=, isFavorite=false)'
+  );
+  assert.strictEqual(idleA17.hasTrack, false);
+  assert.strictEqual(idleA17.positionMs, 0);
+  assert.strictEqual(idleA17.durationMs, 0);
+
+  // 2. parseLrcLyrics & mergeLrcWithTranslation: offset, multi-timestamp, bilingual merge, metadata filter
+  const lrc = [
+    '[ti:测试曲目]',
+    '[ar:测试歌手]',
+    '[offset:500]',
+    '[00:01.00][00:20.00]副歌重复',
+    '[00:05.25]Hello World',
+    '[00:05.25]你好世界',
+  ].join('\n');
+  const lines = parseLrcLyrics(lrc);
+  assert.strictEqual(lines.length, 3);
+  assert.strictEqual(lines[0].timeMs, 1500);
+  assert.strictEqual(lines[0].text, '副歌重复');
+  assert.strictEqual(lines[1].timeMs, 5750);
+  assert.strictEqual(lines[1].text, 'Hello World');
+  assert.strictEqual(lines[1].translation, '你好世界');
+  assert.strictEqual(lines[2].timeMs, 20500);
+
+  const biMerged = mergeLrcWithTranslation(
+    '[00:24.369]そう確かなこと思い出して\n[00:30.865]小さな手のひらに',
+    '[by:译者]\n[00:24.400]是的 曾经深信之事 再度回想了起来\n[00:30.900]握在小小手心中的花瓣'
+  );
+  assert.strictEqual(biMerged.length, 2);
+  assert.strictEqual(biMerged[0].translation, '是的 曾经深信之事 再度回想了起来');
+  assert.strictEqual(biMerged[1].translation, '握在小小手心中的花瓣');
+
+  // 2b. Prefixed JSON lyricLines format returned by vivo MusicWidgetMix / NetEase
+  const prefixedJsonLyr =
+    'com.netease.cloudmusic{"id":1367158071,"lyricLines":[{"content":" ","duration":4999,"endTime":4999,"startTime":0},{"content":"纯音乐，请欣赏","duration":2147478647,"endTime":2147478647,"startTime":5000}],"rawLyric":"纯音乐，请欣赏\\n","songId":"1367158071"}';
+  const parsedPrefixed = parseDeviceLyricsPayload(prefixedJsonLyr);
+  assert.strictEqual(parsedPrefixed.isJson, true);
+  assert.strictEqual(parsedPrefixed.sourcePkg, 'com.netease.cloudmusic');
+  assert.strictEqual(parsedPrefixed.songId, '1367158071');
+  assert.deepStrictEqual(parsedPrefixed.lines, [{ timeMs: 5000, text: '纯音乐，请欣赏', translation: '' }]);
+  assert.deepStrictEqual(parseLrcLyrics(prefixedJsonLyr), parsedPrefixed.lines);
+
+  const emptyJsonLyr = 'com.netease.cloudmusic{"id":999,"lyricLines":[],"rawLyric":"","songId":"999"}';
+  assert.deepStrictEqual(parseLrcLyrics(emptyJsonLyr), [], 'empty JSON lyrics must never render raw JSON text');
+
+  // 2c. Direct songId lookup from getLyrics bypasses search for NetEase cover detail
+  const songIdFetchUrls = [];
+  const songIdMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const cmd = String(args[3] || '');
+        if (cmd.includes('getPlaybackState')) {
+          return {
+            stdout: JSON.stringify({
+              androidAppfunctionsReturnValue: [
+                {
+                  code: [0],
+                  data: ['MediaPlaybackState(isPlaying=false, trackName=纯音乐曲目, artistName=作曲家, position=5000, duration=180000, packageName=com.netease.cloudmusic, isFavorite=false)'],
+                  message: ['ok'],
+                },
+              ],
+            }),
+            stderr: '',
+          };
+        }
+        if (cmd.includes('getLyrics')) {
+          return {
+            stdout: JSON.stringify({
+              androidAppfunctionsReturnValue: [{ code: [0], data: [prefixedJsonLyr], message: ['ok'] }],
+            }),
+            stderr: '',
+          };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    },
+    getTargetSerial: () => 'VIVO_LYR',
+    fetchImpl: async (url) => {
+      const u = String(url);
+      songIdFetchUrls.push(u);
+      if (u.includes('song/detail/?ids=[1367158071]')) {
+        return {
+          ok: true,
+          json: async () => ({ songs: [{ id: 1367158071, duration: 180000, album: { name: 'OST', picUrl: 'https://p1.music.126.net/exact.jpg' } }] }),
+        };
+      }
+      if (u.includes('p1.music.126.net/exact.jpg')) {
+        return {
+          ok: true,
+          headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'image/jpeg' : '') },
+          arrayBuffer: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        };
+      }
+      return { ok: false };
+    },
+  });
+  const sIdState = await songIdMon.pollOnce();
+  assert.deepStrictEqual(sIdState.lyrics, [{ timeMs: 5000, text: '纯音乐，请欣赏', translation: '' }]);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(songIdFetchUrls.some((u) => u.includes('song/detail/?ids=[1367158071]')), 'should fetch cover directly by NetEase songId');
+  assert.ok(!songIdFetchUrls.some((u) => u.includes('api/search/get/web')), 'should skip search when NetEase songId is available');
+  assert.strictEqual(songIdMon.getState().hasCover, true);
+  songIdMon.stop();
+
+  // 3. parseDumpsysMediaSession priority & metadata extraction
+  const dumpsysSample = [
+    '  com.android.chrome MediaSession (userId=0)',
+    '    active=false',
+    '    state=PlaybackState {state=2, position=1000, speed=0.0}',
+    '    metadata: size=2, description=Old Video, Channel, null',
+    '  com.netease.cloudmusic MediaSession (userId=0)',
+    '    active=true',
+    '    state=PlaybackState {state=3, position=65400, updated=100, speed=1.0}',
+    '    metadata: size=5, description=夜曲, 周杰伦, 十一月的萧邦',
+    '    android.media.metadata.DURATION=226000',
+    '    android.media.metadata.ALBUM_ART_URI=https://example.com/art.jpg',
+  ].join('\n');
+  const msParsed = parseDumpsysMediaSession(dumpsysSample);
+  assert.ok(msParsed);
+  assert.strictEqual(msParsed.packageName, 'com.netease.cloudmusic');
+  assert.strictEqual(msParsed.isPlaying, true);
+  assert.strictEqual(msParsed.trackName, '夜曲');
+  assert.strictEqual(msParsed.artistName, '周杰伦');
+  assert.strictEqual(msParsed.albumName, '十一月的萧邦');
+  assert.strictEqual(msParsed.positionMs, 65400);
+  assert.strictEqual(msParsed.durationMs, 226000);
+  assert.strictEqual(msParsed.artUri, 'https://example.com/art.jpg');
+
+  // 3b. Android 17 dumpsys format state=PLAYING(3) / state=PAUSED(2) + __VC_UPTIME__ live position extrapolation
+  const a17PlayingDump = [
+    '  Sessions Stack - have 1 sessions:',
+    '    MediaSession com.hihonor.cloudmusic/MediaSession/3034 (userId=0)',
+    '      package=com.hihonor.cloudmusic',
+    '      active=true',
+    '      state=PlaybackState {state=PLAYING(3), position=50000, buffered position=0, speed=1.0, updated=1282600000, actions=822}',
+    '      metadata: size=11, description=さくら、Reincarnation (樱花、轮回), 佐咲紗花, null',
+    '__VC_UPTIME__',
+    '1282610.50 4721952.45',
+  ].join('\n');
+  const a17PlayingParsed = parseDumpsysMediaSession(a17PlayingDump);
+  assert.ok(a17PlayingParsed);
+  assert.strictEqual(a17PlayingParsed.isPlaying, true);
+  assert.strictEqual(a17PlayingParsed.trackName, 'さくら、Reincarnation (樱花、轮回)');
+  assert.strictEqual(a17PlayingParsed.positionMs, 60500, 'should extrapolate live playing position from /proc/uptime');
+
+  const a17PausedDump = a17PlayingDump.replace('state=PLAYING(3)', 'state=PAUSED(2)');
+  const a17PausedParsed = parseDumpsysMediaSession(a17PausedDump);
+  assert.strictEqual(a17PausedParsed.isPlaying, false);
+  assert.strictEqual(a17PausedParsed.positionMs, 50000, 'paused state must not advance position');
+
+  // 4. AdbMusicMonitor primary AppFunctions path + lyrics cache + cover fetch cache
+  const calls = [];
+  let lyricsHits = 0;
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const mon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        calls.push(args.join(' '));
+        const cmd = String(args[3] || '');
+        if (cmd.includes(`${MEDIA_CONTROL_PREFIX}getPlaybackState`)) {
+          return { stdout: JSON.stringify({ code: 0, message: 'ok', data: jsonPayload }), stderr: '' };
+        }
+        if (cmd.includes(`${MEDIA_CONTROL_PREFIX}getLyrics`)) {
+          lyricsHits += 1;
+          return { stdout: JSON.stringify({ code: 0, message: 'ok', data: '[00:10.00]第一句歌词\n[00:40.00]第二句歌词' }), stderr: '' };
+        }
+        if (cmd.includes('dumpsys media_session')) {
+          return { stdout: '  com.netease.cloudmusic MediaSession (userId=0)\n    active=true\n    state=PlaybackState {state=3, position=42000}\n    metadata: size=2, description=晴天, 周杰伦, 叶惠美\n', stderr: '' };
+        }
+        return { stdout: JSON.stringify({ code: 0, message: 'ok', data: 1 }), stderr: '' };
+      },
+    },
+    getTargetSerial: () => 'VIVO_X300',
+    fetchImpl: async (url) => {
+      if (String(url).includes('itunes.apple.com')) {
+        return {
+          ok: true,
+          json: async () => ({
+            results: [{ trackName: '晴天', artistName: '周杰伦', collectionName: '叶惠美', artworkUrl100: 'https://img.example/100x100bb.jpg' }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'image/png' : '') },
+        arrayBuffer: async () => fakePng,
+      };
+    },
+  });
+
+  const st1 = await mon.pollOnce();
+  assert.strictEqual(st1.source, 'appfunctions');
+  assert.strictEqual(st1.trackName, '晴天');
+  assert.strictEqual(st1.capabilities.favorite, true);
+  assert.strictEqual(st1.capabilities.lyrics, true);
+  assert.strictEqual(st1.lyrics.length, 2);
+  assert.strictEqual(lyricsHits, 1);
+
+  // Wait briefly for async cover resolution
+  await new Promise((r) => setTimeout(r, 40));
+  const tKey = buildTrackKey('晴天', '周杰伦', 'com.netease.cloudmusic');
+  assert.ok(mon.getCover(tKey));
+  assert.strictEqual(mon.getState().hasCover, true);
+
+  // Second poll on same track reuses cached lyrics
+  await mon.pollOnce();
+  assert.strictEqual(lyricsHits, 1, 'lyrics should be cached per trackKey');
+
+  // Controls quote arguments safely and pass exact positionMs for seekTo
+  const favRes = await mon.control('toggleFavorite');
+  assert.strictEqual(favRes.ok, true);
+  assert.strictEqual(favRes.state.isFavorite, false);
+  const seekRes = await mon.control('seekTo', { positionMs: 30000 });
+  assert.strictEqual(seekRes.ok, true);
+  assert.strictEqual(seekRes.state.positionMs, 30000);
+  await mon.control('next');
+  assert.ok(calls.some((c) => c.includes(`--function '${MEDIA_CONTROL_PREFIX}toggleFavorite'`)));
+  assert.ok(calls.some((c) => c.includes(`--parameters '{"positionMs":30000}'`)));
+  assert.ok(calls.some((c) => c.includes(`--function '${MEDIA_CONTROL_PREFIX}next'`)));
+  mon.stop();
+
+  // 4b. Loop mode: MusicWidgetMix returns OLD mode (v3.t) before applying w1(v3), cycling 1->2->3->1
+  assert.strictEqual(resolveNextLoopModeAfterSwitch(1, null), 2);
+  assert.strictEqual(resolveNextLoopModeAfterSwitch(2, null), 3);
+  assert.strictEqual(resolveNextLoopModeAfterSwitch(3, null), 1);
+  assert.strictEqual(resolveNextLoopModeAfterSwitch(0, 2), 3);
+  assert.strictEqual(resolveNextLoopModeAfterSwitch(null, null), 1);
+
+  let loopSeq = 0;
+  const loopMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const cmd = String(args[3] || '');
+        if (cmd.includes(`${MEDIA_CONTROL_PREFIX}getPlaybackState`)) {
+          return { stdout: JSON.stringify({ code: 0, message: 'ok', data: jsonPayload }), stderr: '' };
+        }
+        if (cmd.includes(`${MEDIA_CONTROL_PREFIX}switchLoopMode`)) {
+          loopSeq += 1;
+          return { stdout: JSON.stringify({ code: 0, message: 'ok', data: loopSeq }), stderr: '' };
+        }
+        return { stdout: JSON.stringify({ code: 0, message: 'ok', data: '' }), stderr: '' };
+      },
+    },
+    getTargetSerial: () => 'VIVO_LOOP',
+    fetchImpl: async () => ({ ok: false }),
+  });
+  await loopMon.pollOnce();
+  // returned old mode 1 -> new mode 2 (单曲循环)
+  const lm1 = await loopMon.control('switchLoopMode');
+  assert.strictEqual(lm1.state.loopMode, 2);
+  assert.strictEqual(lm1.state.loopModeLabel, '单曲循环');
+  // returned old mode 2 -> new mode 3 (随机播放)
+  const lm2 = await loopMon.control('switchLoopMode');
+  assert.strictEqual(lm2.state.loopMode, 3);
+  assert.strictEqual(lm2.state.loopModeLabel, '随机播放');
+  const afterPoll = await loopMon.pollOnce();
+  assert.strictEqual(afterPoll.loopMode, 3, 'pollOnce must preserve loopMode when getPlaybackState omits it');
+  assert.strictEqual(afterPoll.loopModeLabel, '随机播放');
+  // returned old mode 3 -> new mode 1 (列表循环)
+  const lm3 = await loopMon.control('switchLoopMode');
+  assert.strictEqual(lm3.state.loopMode, 1);
+  assert.strictEqual(lm3.state.loopModeLabel, '列表循环');
+  loopMon.stop();
+
+  // 5. Fallback path when AppFunctions is unsupported + NetEase enrichment (cover + missing duration + bilingual lyrics) + toggle pause
+  const fbCalls = [];
+  const fbMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const cmd = String(args[3] || '');
+        fbCalls.push(cmd);
+        if (cmd.includes('cmd app_function')) {
+          return { stdout: 'Unknown command: app_function', stderr: '' };
+        }
+        if (cmd.includes('dumpsys media_session')) {
+          return { stdout: a17PlayingDump, stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    },
+    getTargetSerial: () => 'LEGACY_DEV',
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('music.163.com/api/search/get/web')) {
+        return {
+          ok: true,
+          json: async () => ({
+            result: {
+              songs: [
+                {
+                  id: 1367158055,
+                  name: 'さくら、Reincarnation',
+                  duration: 299000,
+                  artists: [{ name: '佐咲紗花' }],
+                  album: { name: 'さくら、もゆ。' },
+                },
+              ],
+            },
+          }),
+        };
+      }
+      if (u.includes('music.163.com/api/song/detail')) {
+        return {
+          ok: true,
+          json: async () => ({
+            songs: [{ id: 1367158055, duration: 299000, album: { name: 'さくら、もゆ。', picUrl: 'https://p1.music.126.net/test.jpg' } }],
+          }),
+        };
+      }
+      if (u.includes('music.163.com/api/song/lyric')) {
+        return {
+          ok: true,
+          json: async () => ({
+            lrc: { lyric: '[00:24.369]そう確かなこと思い出して' },
+            tlyric: { lyric: '[00:24.369]是的 曾经深信之事 再度回想了起来' },
+          }),
+        };
+      }
+      if (u.includes('p1.music.126.net/test.jpg')) {
+        return {
+          ok: true,
+          headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'image/jpeg' : '') },
+          arrayBuffer: async () => fakePng,
+        };
+      }
+      return { ok: false };
+    },
+  });
+  const fbState = await fbMon.pollOnce();
+  assert.strictEqual(fbState.source, 'media_session');
+  assert.strictEqual(fbState.isPlaying, true);
+  assert.strictEqual(fbState.trackName, 'さくら、Reincarnation (樱花、轮回)');
+  assert.strictEqual(fbState.capabilities.favorite, false);
+  assert.strictEqual(fbState.capabilities.playPause, true);
+  await new Promise((r) => setTimeout(r, 60));
+  const fbEnriched = fbMon.getState();
+  assert.strictEqual(fbEnriched.hasCover, true, 'fallback mode must enrich cover via NetEase');
+  assert.strictEqual(fbEnriched.durationMs, 299000, 'fallback mode must enrich missing durationMs');
+  assert.strictEqual(fbEnriched.hasLyrics, true, 'fallback mode must enrich bilingual lyrics');
+  assert.strictEqual(fbEnriched.lyrics[0].translation, '是的 曾经深信之事 再度回想了起来');
+  assert.strictEqual(fbEnriched.capabilities.lyrics, true);
+  const fbFav = await fbMon.control('toggleFavorite');
+  assert.strictEqual(fbFav.ok, false);
+  assert.strictEqual(fbFav.unsupported, true);
+  const fbPause = await fbMon.control('toggle');
+  assert.strictEqual(fbPause.ok, true);
+  assert.strictEqual(fbPause.state.isPlaying, false, 'toggle while playing must pause');
+  assert.ok(fbCalls.some((c) => c.includes('cmd media_session dispatch pause')));
+  fbMon.stop();
+
+  // 5b. Multi-device fallback: first device (pad) idle, second device (phone) playing
+  const mdMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const ser = args[1];
+        const cmd = String(args[3] || '');
+        if (cmd.includes('getPlaybackState')) {
+          if (ser === 'PAD_IDLE') {
+            return {
+              stdout: JSON.stringify({
+                androidAppfunctionsReturnValue: [{ code: [0], data: ['MediaPlaybackState(isPlaying=false, trackName=, artistName=, position=-1, duration=-1, packageName=, isFavorite=false)'], message: ['ok'] }],
+              }),
+              stderr: '',
+            };
+          }
+          return { stdout: android17Raw, stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    },
+    getTargetSerials: () => ['PAD_IDLE', 'PHONE_MUSIC'],
+    fetchImpl: async () => ({ ok: false }),
+  });
+  const mdState = await mdMon.pollOnce();
+  assert.strictEqual(mdState.serial, 'PHONE_MUSIC');
+  assert.strictEqual(mdState.hasTrack, true);
+  assert.strictEqual(mdState.source, 'appfunctions');
+  mdMon.stop();
+
+  // 5c. Smart select prefers PLAYING device over paused device; setSelectedSerial locks/unlocks device
+  const padPausedRaw = JSON.stringify({
+    androidAppfunctionsReturnValue: [
+      {
+        code: [0],
+        data: ['MediaPlaybackState(isPlaying=false, trackName=暂停课程, artistName=老师, position=1000, duration=60000, packageName=tv.danmaku.bili, isFavorite=false)'],
+        message: ['ok'],
+      },
+    ],
+  });
+  const phonePlayingRaw = JSON.stringify({
+    androidAppfunctionsReturnValue: [
+      {
+        code: [0],
+        data: ['MediaPlaybackState(isPlaying=true, trackName=正在播放歌曲, artistName=歌手A, position=5000, duration=180000, packageName=com.netease.cloudmusic, isFavorite=false)'],
+        message: ['ok'],
+      },
+    ],
+  });
+  const smartMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const ser = args[1];
+        const cmd = String(args[3] || '');
+        if (cmd.includes('getPlaybackState')) {
+          return { stdout: ser === 'PAD_DEV' ? padPausedRaw : phonePlayingRaw, stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    },
+    getTargetSerials: () => ['PAD_DEV', 'PHONE_DEV'],
+    getDeviceOptions: () => [
+      { serial: 'PAD_DEV', label: 'iQOO Pad5 Pro', deviceType: 'pad' },
+      { serial: 'PHONE_DEV', label: 'vivo X300 Pro', deviceType: 'phone' },
+    ],
+    fetchImpl: async () => ({ ok: false }),
+  });
+  const smartAuto = await smartMon.pollOnce();
+  assert.strictEqual(smartAuto.serial, 'PHONE_DEV', 'smart select must prefer actively playing device');
+  assert.strictEqual(smartAuto.selectedSerial, 'auto');
+  assert.strictEqual(smartAuto.deviceName, 'vivo X300 Pro');
+  const smartLocked = await smartMon.setSelectedSerial('PAD_DEV');
+  assert.strictEqual(smartLocked.serial, 'PAD_DEV', 'manual selection must lock target device');
+  assert.strictEqual(smartLocked.selectedSerial, 'PAD_DEV');
+  assert.strictEqual(smartLocked.deviceName, 'iQOO Pad5 Pro');
+  const smartBackAuto = await smartMon.setSelectedSerial('auto');
+  assert.strictEqual(smartBackAuto.serial, 'PHONE_DEV', 'switching back to auto restores playing device');
+  smartMon.stop();
+
+  // 5d. APK app icon selection & async extraction via ADB exec-out unzip -p
+  const zipListSample = [
+    'res/drawable-mdpi-v4/ic_launcher.png',
+    'res/mipmap-xxxhdpi-v4/ic_launcher_background.png',
+    'res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png',
+    'res/mipmap-xxhdpi-v4/ic_launcher.png',
+    'res/mipmap-xxxhdpi-v4/ic_launcher.png',
+  ].join('\n');
+  assert.strictEqual(pickBestApkIconEntry(zipListSample), 'res/mipmap-xxxhdpi-v4/ic_launcher.png');
+
+  const iconMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const cmd = String(args[3] || '');
+        if (cmd.includes('getPlaybackState')) return { stdout: android17Raw, stderr: '' };
+        if (cmd.startsWith('pm path ')) return { stdout: 'package:/data/app/base.apk\n', stderr: '' };
+        if (cmd.includes('zipinfo -1')) return { stdout: zipListSample, stderr: '' };
+        return { stdout: '', stderr: '' };
+      },
+    },
+    execFileImpl: (_bin, args, _opts, cb) => {
+      assert.ok(args.includes('unzip') && args.includes('-p') && args.includes('res/mipmap-xxxhdpi-v4/ic_launcher.png'));
+      cb(null, fakePng);
+    },
+    getTargetSerial: () => 'VIVO_ICON',
+    fetchImpl: async () => ({ ok: false }),
+  });
+  await iconMon.pollOnce();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(iconMon.getState().appIconUrl.includes('/api/adb/music/app-icon?pkg=com.hihonor.cloudmusic'));
+  assert.strictEqual(iconMon.getAppIcon('com.hihonor.cloudmusic').contentType, 'image/png');
+  iconMon.stop();
+
+  // 6. Demo mode & HTTP endpoints via createAppServer
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-music-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+  const app = createAppServer({ callbackPort: 0, appPrefsPath: prefsPath });
+  const port = await listenWithRetry(app.server, 0);
+  const httpJson = (p, method = 'GET', body = null) =>
+    new Promise((resolve, reject) => {
+      const data = body ? JSON.stringify(body) : '';
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: p,
+          method,
+          headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {},
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }));
+        }
+      );
+      req.on('error', reject);
+      if (data) req.end(data);
+      else req.end();
+    });
+  try {
+    await httpJson('/api/app/prefs', 'POST', { demoMode: true });
+    const statusRes = await httpJson('/api/status');
+    assert.strictEqual(statusRes.statusCode, 200);
+    const statusData = JSON.parse(statusRes.buf.toString('utf8'));
+    assert.ok(statusData.music && statusData.music.source === 'demo');
+    assert.strictEqual(statusData.music.hasTrack, true);
+    assert.ok(statusData.music.lyrics.length > 0);
+
+    const coverRes = await httpJson(statusData.music.coverUrl);
+    assert.strictEqual(coverRes.statusCode, 200);
+    assert.ok(String(coverRes.headers['content-type']).includes('image/svg+xml'));
+
+    const favCtl = await httpJson('/api/adb/music/control', 'POST', { action: 'toggleFavorite' });
+    assert.strictEqual(favCtl.statusCode, 200);
+    const favData = JSON.parse(favCtl.buf.toString('utf8'));
+    assert.strictEqual(favData.music.isFavorite, !statusData.music.isFavorite);
+
+    const seekCtl = await httpJson('/api/adb/music/control', 'POST', { action: 'seekTo', positionMs: 25000 });
+    assert.strictEqual(seekCtl.statusCode, 200);
+    assert.ok(Math.abs(JSON.parse(seekCtl.buf.toString('utf8')).music.positionMs - 25000) < 1000);
+
+    const nextCtl = await httpJson('/api/adb/music/control', 'POST', { action: 'next' });
+    assert.strictEqual(nextCtl.statusCode, 200);
+    assert.notStrictEqual(JSON.parse(nextCtl.buf.toString('utf8')).music.trackKey, statusData.music.trackKey);
+
+    const devCtl = await httpJson('/api/adb/music/device', 'POST', { serial: 'demo-phone' });
+    assert.strictEqual(devCtl.statusCode, 200);
+    assert.strictEqual(JSON.parse(devCtl.buf.toString('utf8')).music.selectedSerial, 'demo-phone');
+    const devAuto = await httpJson('/api/adb/music/device', 'POST', { serial: 'auto' });
+    assert.strictEqual(devAuto.statusCode, 200);
+    assert.strictEqual(JSON.parse(devAuto.buf.toString('utf8')).music.selectedSerial, 'auto');
+
+    const appIconRes = await httpJson(statusData.music.appIconUrl);
+    assert.strictEqual(appIconRes.statusCode, 200);
+    assert.ok(String(appIconRes.headers['content-type']).includes('image/svg+xml'));
+
+    // Test AppPrefsStore musicAccentMode & musicRealtimeVisualizer persistence
+    const p1 = await httpJson('/api/app/prefs', 'POST', { musicAccentMode: 'app', musicRealtimeVisualizer: false });
+    assert.strictEqual(p1.statusCode, 200);
+    const p1Data = JSON.parse(p1.buf.toString('utf8')).prefs;
+    assert.strictEqual(p1Data.musicAccentMode, 'app');
+    assert.strictEqual(p1Data.musicRealtimeVisualizer, false);
+    const p2 = await httpJson('/api/app/prefs', 'POST', { musicAccentMode: 'invalid', musicRealtimeVisualizer: true });
+    assert.strictEqual(p2.statusCode, 200);
+    const p2Data = JSON.parse(p2.buf.toString('utf8')).prefs;
+    assert.strictEqual(p2Data.musicAccentMode, 'app', 'invalid musicAccentMode must be ignored');
+    assert.strictEqual(p2Data.musicRealtimeVisualizer, true);
+
+    const pSize1 = await httpJson('/api/app/prefs', 'POST', { musicPillWidth: 320, musicPanelScale: 120 });
+    assert.strictEqual(pSize1.statusCode, 200);
+    const pSize1Data = JSON.parse(pSize1.buf.toString('utf8')).prefs;
+    assert.strictEqual(pSize1Data.musicPillWidth, 320);
+    assert.strictEqual(pSize1Data.musicPanelScale, 120);
+    const pSizeClampHi = await httpJson('/api/app/prefs', 'POST', { musicPillWidth: 999, musicPanelScale: 300 });
+    const pSizeHi = JSON.parse(pSizeClampHi.buf.toString('utf8')).prefs;
+    assert.strictEqual(pSizeHi.musicPillWidth, 380);
+    assert.strictEqual(pSizeHi.musicPanelScale, 135);
+    const pSizeClampLo = await httpJson('/api/app/prefs', 'POST', { musicPillWidth: 50, musicPanelScale: 20 });
+    const pSizeLo = JSON.parse(pSizeClampLo.buf.toString('utf8')).prefs;
+    assert.strictEqual(pSizeLo.musicPillWidth, 160);
+    assert.strictEqual(pSizeLo.musicPanelScale, 80);
+
+    const pStageScale1 = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsScale: 135 });
+    assert.strictEqual(pStageScale1.statusCode, 200);
+    assert.strictEqual(JSON.parse(pStageScale1.buf.toString('utf8')).prefs.musicStageLyricsScale, 135);
+    const pStageScaleHi = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsScale: 300 });
+    assert.strictEqual(JSON.parse(pStageScaleHi.buf.toString('utf8')).prefs.musicStageLyricsScale, 160);
+    const pStageScaleLo = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsScale: 20 });
+    assert.strictEqual(JSON.parse(pStageScaleLo.buf.toString('utf8')).prefs.musicStageLyricsScale, 70);
+
+    const pInset1 = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsInset: 45 });
+    assert.strictEqual(pInset1.statusCode, 200);
+    assert.strictEqual(JSON.parse(pInset1.buf.toString('utf8')).prefs.musicStageLyricsInset, 45);
+    const pInsetHi = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsInset: 200 });
+    assert.strictEqual(JSON.parse(pInsetHi.buf.toString('utf8')).prefs.musicStageLyricsInset, 100);
+    const pInsetLo = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsInset: -10 });
+    assert.strictEqual(JSON.parse(pInsetLo.buf.toString('utf8')).prefs.musicStageLyricsInset, 0);
+
+    const pVInset1 = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsVInset: 55 });
+    assert.strictEqual(pVInset1.statusCode, 200);
+    assert.strictEqual(JSON.parse(pVInset1.buf.toString('utf8')).prefs.musicStageLyricsVInset, 55);
+    const pVInsetHi = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsVInset: 150 });
+    assert.strictEqual(JSON.parse(pVInsetHi.buf.toString('utf8')).prefs.musicStageLyricsVInset, 100);
+    const pVInsetLo = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsVInset: -5 });
+    assert.strictEqual(JSON.parse(pVInsetLo.buf.toString('utf8')).prefs.musicStageLyricsVInset, 0);
+
+    const pWin1 = await httpJson('/api/app/prefs', 'POST', { mainWindowWidth: 1240, mainWindowHeight: 820, mainWindowMaximized: true });
+    assert.strictEqual(pWin1.statusCode, 200);
+    const pWin1Data = JSON.parse(pWin1.buf.toString('utf8')).prefs;
+    assert.strictEqual(pWin1Data.mainWindowWidth, 1240);
+    assert.strictEqual(pWin1Data.mainWindowHeight, 820);
+    assert.strictEqual(pWin1Data.mainWindowMaximized, true);
+    const pWinMin = await httpJson('/api/app/prefs', 'POST', { mainWindowWidth: 600, mainWindowHeight: 400 });
+    const pWinMinData = JSON.parse(pWinMin.buf.toString('utf8')).prefs;
+    assert.strictEqual(pWinMinData.mainWindowWidth, 1000);
+    assert.strictEqual(pWinMinData.mainWindowHeight, 680);
+    const pWinReset = await httpJson('/api/app/prefs', 'POST', { mainWindowWidth: 0, mainWindowHeight: 0, mainWindowMaximized: false });
+    const pWinResetData = JSON.parse(pWinReset.buf.toString('utf8')).prefs;
+    assert.strictEqual(pWinResetData.mainWindowWidth, 0);
+    assert.strictEqual(pWinResetData.mainWindowHeight, 0);
+    assert.strictEqual(pWinResetData.mainWindowMaximized, false);
+
+    const pTb1 = await httpJson('/api/app/prefs', 'POST', {
+      titlebarSearchVisible: false,
+      titlebarSearchWidth: 460,
+      titlebarAiVisible: false,
+      titlebarMusicVisible: false,
+    });
+    assert.strictEqual(pTb1.statusCode, 200);
+    const pTb1Data = JSON.parse(pTb1.buf.toString('utf8')).prefs;
+    assert.strictEqual(pTb1Data.titlebarSearchVisible, false);
+    assert.strictEqual(pTb1Data.titlebarSearchWidth, 460);
+    assert.strictEqual(pTb1Data.titlebarAiVisible, false);
+    assert.strictEqual(pTb1Data.titlebarMusicVisible, false);
+    const pTbHi = await httpJson('/api/app/prefs', 'POST', { titlebarSearchWidth: 900 });
+    assert.strictEqual(JSON.parse(pTbHi.buf.toString('utf8')).prefs.titlebarSearchWidth, 540);
+    const pTbLo = await httpJson('/api/app/prefs', 'POST', { titlebarSearchWidth: 100 });
+    assert.strictEqual(JSON.parse(pTbLo.buf.toString('utf8')).prefs.titlebarSearchWidth, 220);
+    await httpJson('/api/app/prefs', 'POST', {
+      titlebarSearchVisible: true,
+      titlebarSearchWidth: 380,
+      titlebarAiVisible: true,
+      titlebarMusicVisible: true,
+    });
+
+    const pWrap1 = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsWrap: 'nowrap' });
+    assert.strictEqual(pWrap1.statusCode, 200);
+    assert.strictEqual(JSON.parse(pWrap1.buf.toString('utf8')).prefs.musicStageLyricsWrap, 'nowrap');
+    const pWrapBad = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsWrap: 'bogus' });
+    assert.strictEqual(JSON.parse(pWrapBad.buf.toString('utf8')).prefs.musicStageLyricsWrap, 'nowrap', 'invalid musicStageLyricsWrap must be ignored');
+    const pWrapReset = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsWrap: 'wrap' });
+    assert.strictEqual(JSON.parse(pWrapReset.buf.toString('utf8')).prefs.musicStageLyricsWrap, 'wrap');
+
+    const pText1 = await httpJson('/api/app/prefs', 'POST', { musicPillTextMode: 'title' });
+    assert.strictEqual(pText1.statusCode, 200);
+    assert.strictEqual(JSON.parse(pText1.buf.toString('utf8')).prefs.musicPillTextMode, 'title');
+    const pTextInvalid = await httpJson('/api/app/prefs', 'POST', { musicPillTextMode: 'bogus' });
+    assert.strictEqual(pTextInvalid.statusCode, 200);
+    assert.strictEqual(JSON.parse(pTextInvalid.buf.toString('utf8')).prefs.musicPillTextMode, 'title', 'invalid musicPillTextMode must be ignored');
+    const pTextReset = await httpJson('/api/app/prefs', 'POST', { musicPillTextMode: 'lyric' });
+    assert.strictEqual(JSON.parse(pTextReset.buf.toString('utf8')).prefs.musicPillTextMode, 'lyric');
+
+    const pStyle1 = await httpJson('/api/app/prefs', 'POST', { musicPillStyle: 'compact' });
+    assert.strictEqual(pStyle1.statusCode, 200);
+    assert.strictEqual(JSON.parse(pStyle1.buf.toString('utf8')).prefs.musicPillStyle, 'compact');
+    const pStyleBad = await httpJson('/api/app/prefs', 'POST', { musicPillStyle: 'bogus' });
+    assert.strictEqual(JSON.parse(pStyleBad.buf.toString('utf8')).prefs.musicPillStyle, 'compact', 'invalid musicPillStyle must be ignored');
+    const pStyleReset = await httpJson('/api/app/prefs', 'POST', { musicPillStyle: 'detailed' });
+    assert.strictEqual(JSON.parse(pStyleReset.buf.toString('utf8')).prefs.musicPillStyle, 'detailed');
+
+    const pStageOff = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsEnabled: false });
+    assert.strictEqual(pStageOff.statusCode, 200);
+    assert.strictEqual(JSON.parse(pStageOff.buf.toString('utf8')).prefs.musicStageLyricsEnabled, false);
+    const pStageOn = await httpJson('/api/app/prefs', 'POST', { musicStageLyricsEnabled: true });
+    assert.strictEqual(JSON.parse(pStageOn.buf.toString('utf8')).prefs.musicStageLyricsEnabled, true);
+
+    // Test GET /api/adb/music/spectrum SSE stream
+    const specHeaders = await new Promise((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port, path: '/api/adb/music/spectrum', method: 'GET' }, (res) => {
+        res.once('data', (chunk) => {
+          resolve({ statusCode: res.statusCode, contentType: res.headers['content-type'], firstChunk: chunk.toString('utf8') });
+          req.destroy();
+        });
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.strictEqual(specHeaders.statusCode, 200);
+    assert.ok(String(specHeaders.contentType).includes('text/event-stream'));
+    assert.ok(specHeaders.firstChunk.includes('event: spectrum'));
+  } finally {
+    app.adbMusic.stop();
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 7. index.html Dynamic Island DOM, CSS, SSE & script syntax verification
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  for (const needle of [
+    'id="musicIslandPill"',
+    'id="musicIslandPanel"',
+    'id="musicIslandBackdrop"',
+    'id="miCover"',
+    'id="miTitle"',
+    'id="miArtist"',
+    'id="miLyricsWrap"',
+    'id="miProgressBar"',
+    'id="miFavBtn"',
+    'id="miPrevBtn"',
+    'id="miPlayBtn"',
+    'id="miNextBtn"',
+    'id="miLoopBtn"',
+    "es.addEventListener('adb-music'",
+    'initMusicIsland();',
+    '.tb-search-wrap.has-island.search-focused .mi-pill',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing Dynamic Island hook: ${needle}`);
+  }
+  const lightPillMatch = indexHtml.match(/:root\[data-theme="light"\]\s+\.mi-pill\s*\{([^}]*)\}/);
+  assert.ok(lightPillMatch, 'index.html must define light theme .mi-pill style');
+  assert.ok(!lightPillMatch[1].includes('rgba(24, 26, 33'), 'light theme .mi-pill must not use dark black background');
+  assert.ok(indexHtml.includes(':root[data-theme="light"] .mi-lyric-line.active'), 'light mode active lyric must beat :root[data-theme="light"] .mi-lyric-line specificity');
+  assert.ok(indexHtml.includes(':root[data-theme="light"] .mi-ctl-btn.mi-play-main:hover:not(:disabled)'), 'light mode play button hover must beat :root[data-theme="light"] .mi-ctl-btn:hover specificity');
+  assert.ok(indexHtml.includes('id="miLyricsWrap" class="mi-lyrics" style="display:none;"'), 'empty lyrics box should default hidden');
+  assert.ok(indexHtml.includes("wrap.style.display = 'none';") && indexHtml.includes("toggleBtn.style.display = 'none'"), 'lyrics box and toggle button must hide when no lyrics');
+  assert.ok(indexHtml.includes('lm === 2 ? MI_SVG_LOOP_ONE : lm === 3 ? MI_SVG_SHUFFLE : MI_SVG_LOOP_ALL'), 'loop icon mapping must use 1=list, 2=single, 3=random');
+  for (const needle of ['id="miDeviceBtn"', 'id="miDeviceMenu"', 'id="miAlbum"', 'id="miTitleText"', 'miTitleMarquee', 'id="miLyricsList"', 'id="miAppIcon"']) {
+    assert.ok(indexHtml.includes(needle), `index.html missing upgraded Dynamic Island hook: ${needle}`);
+  }
+  assert.ok(!indexHtml.includes('class="mi-topbar"'), 'redundant .mi-topbar row should be removed');
+  assert.ok(indexHtml.includes('.mi-lyrics.expanded::-webkit-scrollbar-button'), 'lyrics scrollbar must hide arrow buttons');
+  assert.ok(!/\.mi-lyrics\.expanded\s*\{[^}]*scrollbar-width\s*:\s*thin/.test(indexHtml), 'must not set scrollbar-width: thin which breaks custom webkit scrollbar');
+  assert.ok(!indexHtml.includes('id="miRefreshBtn"'), 'refresh button should be removed from Dynamic Island');
+  for (const needle of [
+    'lastMarqueeSig',
+    'miPillLyricIn',
+    'syncSlidingIndicator',
+    'gs-slide-right',
+    'gs-slide-left',
+    'id="calViewSeg"',
+    'id="drawerNavIndicator"',
+    'id="noteBookIndicator"',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing motion/indicator hook: ${needle}`);
+  }
+  const posLyrCode = indexHtml.slice(indexHtml.indexOf('function positionMusicLyrics('), indexHtml.indexOf('function renderMusicLyrics('));
+  assert.ok(posLyrCode.includes('wrap.scrollTop = 0'), 'positionMusicLyrics must reset wrap.scrollTop = 0 when collapsed to prevent lyrics disappearing');
+
+  // 8. Spectrum DSP & visualizer fallback + UI hooks for wave canvas, cover accent, and nav-label z-index
+  const silencePcm = Buffer.alloc(256 * 4);
+  const silSpec = analyzePcmSpectrum(silencePcm, 12, 48000);
+  assert.strictEqual(silSpec.rms, 0);
+  assert.strictEqual(silSpec.bands.length, 12);
+  assert.ok(silSpec.bands.every((v) => v === 0));
+
+  const sinePcm = Buffer.alloc(256 * 4);
+  for (let i = 0; i < 256; i += 1) {
+    const sample = Math.round(Math.sin((2 * Math.PI * 440 * i) / 48000) * 18000);
+    sinePcm.writeInt16LE(sample, i * 4);
+    sinePcm.writeInt16LE(sample, i * 4 + 2);
+  }
+  const sineSpec = analyzePcmSpectrum(sinePcm, 12, 48000);
+  assert.ok(sineSpec.rms > 0.2, 'sine wave PCM should report significant RMS');
+  assert.ok(sineSpec.bands.some((v) => v > 0.2), 'sine wave PCM should light up spectrum bands');
+
+  const vizEvents = [];
+  const mockVizRes = { writableEnded: false, destroyed: false, write: (s) => vizEvents.push(s), end: () => {} };
+  const viz = new AdbMusicVisualizer({
+    getMusicState: () => ({ hasTrack: true, isPlaying: true, serial: '', demoMode: false }),
+    isEnabled: () => true,
+  });
+  viz.attachClient(mockVizRes);
+  assert.ok(vizEvents.some((s) => s.includes('"mode":"ambient"')), 'visualizer must fall back to ambient mode when no serial');
+  viz.detachClient(mockVizRes);
+  viz.stop();
+
+  for (const needle of [
+    'id="miWaveCanvas"',
+    'id="musicAccentModeSelect"',
+    'id="musicRealtimeVisualizerCheck"',
+    'id="btnAccentFromMusic"',
+    'id="btnAccentFromWindows"',
+    'useMusicCoverAccent',
+    'useWindowsAccent',
+    'syncGlobalAccentFromMusicCover',
+    'extractCoverAccentColor',
+    'MATERIAL_YOU_MUSIC',
+    'materialYouMusicTint',
+    '--mi-accent',
+    '--mi-on-accent',
+    '--mi-accent-text',
+    '--mi-glow-accent',
+    '.drawer-scroll .nav-label',
+    '#noteBookList .note-book-section',
+    '音乐显示',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing visualizer/accent/z-index hook: ${needle}`);
+  }
+  assert.ok(!indexHtml.includes('灵动岛'), 'index.html must not contain 灵动岛 (renamed to 音乐显示)');
+  const vizSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'adb-music-visualizer.js'), 'utf8');
+  assert.ok(!vizSrc.includes('灵动岛'), 'adb-music-visualizer.js must not contain 灵动岛');
+
+  const { parseWindowsDwmAccentColor } = require('../src/server');
+  assert.strictEqual(parseWindowsDwmAccentColor('    AccentColor    REG_DWORD    0xff5cabb9', 'abgr'), '#b9ab5c');
+  assert.strictEqual(parseWindowsDwmAccentColor('    ColorizationColor    REG_DWORD    0xc4b9ab5c', 'argb'), '#b9ab5c');
+  assert.strictEqual(parseWindowsDwmAccentColor('ERROR: The system was unable to find the specified registry key', 'abgr'), '');
+
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main-preload.js'), 'utf8');
+  assert.ok(preloadSrc.includes('getWindowsAccentColor'), 'main-preload.js must expose getWindowsAccentColor');
+  assert.ok(preloadSrc.includes('onWindowsAccentColorChange'), 'main-preload.js must expose onWindowsAccentColorChange');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+  assert.ok(mainSrc.includes('win-get-accent-color'), 'electron/main.js must handle win-get-accent-color');
+  assert.ok(mainSrc.includes('accent-color-changed'), 'electron/main.js must listen for accent-color-changed');
+
+  const injPortServer = createAppServer({
+    appPrefsPath: path.join(os.tmpdir(), `vivo-sys-acc-test-${Date.now()}.json`),
+    enablePcMusic: false,
+    getSystemAccentColor: () => 'b9ab5cff',
+  });
+  await new Promise((resolve) => injPortServer.server.listen(0, '127.0.0.1', resolve));
+  try {
+    const injAddr = injPortServer.server.address();
+    const injResp = await new Promise((resolve, reject) => {
+      const r = http.get(`http://127.0.0.1:${injAddr.port}/api/system/accent-color`, (res) => {
+        let data = '';
+        res.on('data', (c) => { data += c; });
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(data) }));
+      });
+      r.on('error', reject);
+    });
+    assert.strictEqual(injResp.status, 200);
+    assert.strictEqual(injResp.body.ok, true);
+    assert.strictEqual(injResp.body.supported, true);
+    assert.strictEqual(injResp.body.color, '#b9ab5c');
+    assert.strictEqual(injResp.body.source, 'electron');
+  } finally {
+    await new Promise((resolve) => injPortServer.server.close(resolve));
+    if (typeof injPortServer.close === 'function') await injPortServer.close().catch(() => {});
+  }
+
+  // Windows PC local music (SMTC) integration & smart-select tests
+  const { PC_LOCAL_SERIAL, resolvePcAppDisplayName, parsePcMusicResponseLine } = require('../src/pc-music');
+  assert.strictEqual(resolvePcAppDisplayName('cloudmusic.exe'), '网易云音乐');
+  assert.strictEqual(resolvePcAppDisplayName('SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify'), 'Spotify');
+  assert.strictEqual(resolvePcAppDisplayName('Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic'), 'Windows 媒体播放器');
+  assert.strictEqual(resolvePcAppDisplayName('MyPlayer_abc1234567890!App.exe'), 'App');
+  assert.strictEqual(parsePcMusicResponseLine('not json'), null);
+  assert.deepStrictEqual(parsePcMusicResponseLine('{"id":1,"ok":true}'), { id: 1, ok: true });
+
+  const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const pcControls = [];
+  let pcPlaying = true;
+  const mockPcProvider = {
+    isSupported: () => true,
+    poll: async () => ({
+      ok: true,
+      hasTrack: true,
+      sourceAppId: 'cloudmusic.exe',
+      isPlaying: pcPlaying,
+      trackName: 'PC 歌曲',
+      artistName: 'PC 歌手',
+      albumName: 'PC 专辑',
+      positionMs: 12000,
+      durationMs: 180000,
+      canPlay: true,
+      canPause: true,
+      canNext: true,
+      canPrevious: true,
+      canSeek: true,
+      thumbnailBase64: tinyPngB64,
+    }),
+    control: async (action, payload) => {
+      pcControls.push({ action, payload });
+      if (action === 'pause') pcPlaying = false;
+      if (action === 'play') pcPlaying = true;
+      return { ok: true };
+    },
+    stop: () => {},
+  };
+  const pcMon = new AdbMusicMonitor({
+    adbManager: {
+      runAdb: async () => ({
+        stdout: 'Sessions:\n  mCurrentController=true\n  active=true\n  package=com.tencent.qqmusic\n  state=PlaybackState {state=PAUSED(2), position=5000, updated=1000}\n  metadata: size=2, description=手机歌, 手机歌手, 手机专辑\n__VC_UPTIME__\n100.0 0.0\n',
+        stderr: '',
+      }),
+    },
+    getTargetSerials: () => ['DEV_PHONE'],
+    getDeviceOptions: () => [{ serial: 'DEV_PHONE', label: '测试手机', deviceType: 'phone' }],
+    pcMusicProvider: mockPcProvider,
+    isDemoMode: () => false,
+    fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}), arrayBuffer: async () => Buffer.alloc(0) }),
+  });
+  const pcState = await pcMon.pollOnce({ force: true });
+  assert.strictEqual(pcState.serial, PC_LOCAL_SERIAL, 'smart select should prefer actively playing PC session over paused phone');
+  assert.strictEqual(pcState.source, 'windows_smtc');
+  assert.strictEqual(pcState.appName, '网易云音乐');
+  assert.strictEqual(pcState.hasCover, true, 'SMTC thumbnailBase64 must populate cover cache');
+  assert.ok(pcState.devices.some((d) => d.serial === PC_LOCAL_SERIAL && d.deviceType === 'pc'));
+  const favPc = await pcMon.control('toggleFavorite');
+  assert.strictEqual(favPc.ok, false);
+  assert.strictEqual(favPc.unsupported, true);
+  const pausePc = await pcMon.control('pause');
+  assert.strictEqual(pausePc.ok, true);
+  assert.strictEqual(pausePc.source, 'windows_smtc');
+  const seekPc = await pcMon.control('seekTo', { positionMs: 45000 });
+  assert.strictEqual(seekPc.ok, true);
+  assert.deepStrictEqual(pcControls.map((c) => c.action), ['pause', 'seekTo']);
+  pcMon.stop();
+
+  const pcVizEvents = [];
+  const mockPcVizRes = { writableEnded: false, destroyed: false, write: (s) => pcVizEvents.push(s), end: () => {} };
+  const pcViz = new AdbMusicVisualizer({
+    getMusicState: () => ({ hasTrack: true, isPlaying: true, serial: PC_LOCAL_SERIAL, demoMode: false }),
+    isEnabled: () => true,
+  });
+  pcViz.attachClient(mockPcVizRes);
+  assert.ok(pcVizEvents.some((s) => s.includes('"mode":"ambient"') && s.includes('"reason":"pc-local"')), 'visualizer must stay ambient for pc:local');
+  pcViz.detachClient(mockPcVizRes);
+  pcViz.stop();
+
+  // Verify NetEase v3 per-song cover is preferred over v1 shared EP/album cover
+  const v3FetchUrls = [];
+  const v3Mon = new AdbMusicMonitor({
+    adbManager: { runAdb: async () => ({ stdout: '', stderr: '' }) },
+    getTargetSerials: () => [],
+    isDemoMode: () => false,
+    fetchImpl: async (url) => {
+      v3FetchUrls.push(String(url));
+      if (String(url).includes('/api/v3/song/detail')) {
+        return {
+          ok: true,
+          json: async () => ({
+            songs: [{
+              id: 2631333977,
+              name: '经过',
+              dt: 215493,
+              al: {
+                name: '原神-「经过 Passing memories」四周年主题曲EP专辑',
+                picUrl: 'https://p2.music.126.net/track-specific-cover.jpg',
+              },
+            }],
+          }),
+        };
+      }
+      if (String(url).includes('/api/song/detail/')) {
+        return {
+          ok: true,
+          json: async () => ({
+            songs: [{
+              id: 2631333977,
+              album: { picUrl: 'https://p2.music.126.net/shared-ep-album-cover.jpg' },
+            }],
+          }),
+        };
+      }
+      if (String(url).includes('track-specific-cover.jpg')) {
+        const png = Buffer.from(tinyPngB64, 'base64');
+        return {
+          ok: true,
+          headers: { get: (k) => (String(k).toLowerCase() === 'content-type' ? 'image/png' : '') },
+          arrayBuffer: async () => png,
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}), arrayBuffer: async () => Buffer.alloc(0) };
+    },
+  });
+  const epKey = buildTrackKey('经过', '张杰/HOYO-MiX', 'com.netease.cloudmusic');
+  v3Mon._state.trackKey = epKey;
+  await v3Mon._resolveOnlineEnrichment(
+    'DEV_PHONE',
+    epKey,
+    '经过',
+    '张杰/HOYO-MiX',
+    '',
+    215493,
+    false,
+    '2631333977',
+    'com.netease.cloudmusic'
+  );
+  assert.ok(v3FetchUrls.some((u) => u.includes('track-specific-cover.jpg?param=300y300')), 'must fetch per-song cover from v3 song/detail');
+  assert.ok(!v3FetchUrls.some((u) => u.includes('shared-ep-album-cover.jpg')), 'must not use v1 shared album cover when v3 cover is available');
+  assert.strictEqual(v3Mon._coverCache.has(epKey), true);
+  v3Mon.stop();
+
+  // Crisp music display typography checks
+  assert.ok(!indexHtml.includes('filter: blur(0.45px)'), 'blurry lyric filter must be removed');
+  assert.ok(!/\.mi-lyric-line\.active\s*\{[^}]*scale\(1\.07\)/s.test(indexHtml), 'active lyric must not use transform scale(1.07) blur');
+  assert.ok(/\.mi-panel\.open\s*\{[^}]*transform\s*:\s*none/s.test(indexHtml), '.mi-panel.open must settle at transform: none');
+
+  // Smooth global color transition checks
+  assert.ok(indexHtml.includes('@property --md-primary'), 'missing @property --md-primary');
+  assert.ok(indexHtml.includes('@property --tg-accent'), 'missing @property --tg-accent');
+  assert.ok(!indexHtml.includes('@property --mi-accent'), '--mi-accent must NOT be @property registered (preserves fallback)');
+  assert.ok(indexHtml.includes('data-color-anim'), 'missing data-color-anim activation');
+
+  // Settings drill-down checks
+  for (const sNeedle of [
+    'id="settingsHomeView"',
+    'id="settingsDetailView"',
+    'openSettingsCategory',
+    'closeSettingsCategory',
+    'settingsSlideInForward',
+    'settingsSlideInBack',
+    'data-settings-cat="appearance"',
+    'data-settings-cat="performance"',
+    'data-settings-cat="general"',
+    'data-settings-cat="calendar"',
+    'data-settings-cat="pcmode"',
+    'data-settings-cat="storage"',
+    'data-settings-cat="about"',
+    'musicTint',
+    'id="appAmbientOrbs"',
+    'app-ambient-orb',
+    ':root[data-has-wallpaper="1"] .app-ambient-orbs',
+    'ambientOrbDrift1',
+    'musicLastCoverPalette',
+    'scheduleMusicAccentFallback',
+    'id="miPillTextInner"',
+    'syncMusicPillMarquee',
+    '@keyframes miPillMarquee',
+    'accent-settings-panel',
+    'accent-source-col',
+    'id="accentCurrentSwatch"',
+    'id="accentCurrentHex"',
+    'id="btnAccentManual"',
+    'setDefaultAccentColor',
+    'useManualAccent',
+    'id="musicPillWidthRange"',
+    'id="musicPanelScaleRange"',
+    'id="musicPillTextModeSelect"',
+    'setMusicPillTextMode',
+    'musicPillTextMode',
+    'id="musicStageLyrics"',
+    'id="miStageSlotTL"',
+    'id="miStageSlotBR"',
+    'id="musicStageLyricsCheck"',
+    'setMusicStageLyricsEnabled',
+    'syncMusicStageLayout',
+    'syncMusicStageLyrics',
+    'setStageSlotLine',
+    'mi-stage-scale',
+    '@keyframes miStageFadeIn',
+    '@keyframes miStageFadeOut',
+    '@keyframes miStageGrow',
+    '--mi-pill-width',
+    '--mi-panel-scale',
+  ]) {
+    assert.ok(indexHtml.includes(sNeedle), `index.html missing settings/orb/tint hook: ${sNeedle}`);
+  }
+  const ambientOrbsCss = indexHtml.match(/\.app-ambient-orbs\s*\{([^}]*)\}/);
+  assert.ok(
+    ambientOrbsCss && ambientOrbsCss[1].includes('inset: 0;'),
+    '.app-ambient-orbs must cover full viewport including titlebar'
+  );
+  const noWpTitlebarCss = indexHtml.match(/:root:not\(\[data-has-wallpaper="1"\]\)\s+\.titlebar\s*\{([^}]*)\}/);
+  assert.ok(
+    noWpTitlebarCss && noWpTitlebarCss[1].includes('background: transparent;'),
+    'no-wallpaper .titlebar must be transparent so ambient orbs extend seamlessly into titlebar'
+  );
+  assert.ok(
+    indexHtml.includes('.tb-ctl button:focus:not(:focus-visible) { outline: none; }'),
+    'window control buttons must suppress default mouse-click focus outline'
+  );
+  const lightStageLineMatch = indexHtml.match(/:root\[data-theme="light"\]\s+\.mi-stage-line\s*\{([^}]*)\}/);
+  assert.ok(
+    lightStageLineMatch &&
+    lightStageLineMatch[1].includes('color-mix(in srgb, var(--mi-accent') &&
+    lightStageLineMatch[1].includes('#ffffff') &&
+    lightStageLineMatch[1].includes('0 0 10px color-mix(in srgb, var(--mi-accent') &&
+    !lightStageLineMatch[1].includes('#141720') &&
+    !lightStageLineMatch[1].includes('rgba(255, 255, 255'),
+    'light mode stage lyrics must use brightened --mi-accent mixed with white and layered theme bloom without white shadow box'
+  );
+  assert.ok(
+    indexHtml.includes('displayLines[curDispIdx - 1]'),
+    'stage lyrics must keep previous line and show newly playing line on alternating slot'
+  );
+  assert.ok(indexHtml.includes('.mi-stage-meteor'), 'active stage lyric must render shooting meteor element');
+  assert.ok(indexHtml.includes('.mi-stage-meteor-trail'), 'meteor trail wrapper must exist');
+  assert.ok(indexHtml.includes('.mi-stage-meteor-head'), 'meteor star head sibling must exist');
+  assert.ok(indexHtml.includes('.mi-stage-line.is-current .mi-stage-meteor-trail i'), 'active stage lyric meteor trail must animate on current line');
+  assert.ok(indexHtml.includes('.mi-stage-line.is-previous'), 'previous stage lyric must define dimmed style');
+  assert.ok(indexHtml.includes('@keyframes miStageMeteorTrail'), 'active stage lyric meteor trail must define keyframes');
+  assert.ok(indexHtml.includes('@keyframes miStageMeteorHead'), 'active stage lyric meteor head must define keyframes');
+  assert.ok(indexHtml.includes('1 forwards;') && indexHtml.includes('miStageMeteorTrail var(--mi-meteor-dur'), 'meteor animation must run once with duration scaled per lyric line');
+  assert.ok(indexHtml.includes('--mi-meteor-dur') && indexHtml.includes('--mi-meteor-delay') && indexHtml.includes('calcLineTiming'), 'meteor speed and delay must be calculated from line timing');
+  assert.ok(indexHtml.includes('.mi-stage-lyrics.is-paused .mi-stage-meteor-trail i'), 'meteor trail must pause with playback');
+  const meteorTrailCss = indexHtml.match(/\.mi-stage-meteor-trail\s*\{([^}]*)\}/);
+  assert.ok(meteorTrailCss && meteorTrailCss[1].includes('overflow: hidden;') && meteorTrailCss[1].includes('mask-image:'), 'meteor trail must clip behind launch point so trail only appears along flown path');
+  const meteorTrailICss = indexHtml.match(/\.mi-stage-meteor-trail\s+i\s*\{([^}]*)\}/);
+  assert.ok(meteorTrailICss && meteorTrailICss[1].includes('drop-shadow(') && !meteorTrailICss[1].includes('box-shadow:'), 'meteor trail must use alpha-aware drop-shadow instead of box-shadow to avoid hollow dark tail');
+  assert.ok(indexHtml.includes('id="musicStageLyricsScaleRange"'), 'settings must expose bottom stage lyrics scale slider');
+  assert.ok(indexHtml.includes('id="musicStageLyricsInsetRange"'), 'settings must expose bottom stage lyrics Y-axis inset slider');
+  assert.ok(indexHtml.includes('靠近 Y 轴程度'), 'horizontal inset slider must be labeled 靠近 Y 轴程度');
+  assert.ok(indexHtml.includes('靠近 X 轴程度'), 'vertical inset slider must be labeled 靠近 X 轴程度');
+  assert.ok(indexHtml.includes('id="musicStageLyricsVInsetRange"'), 'settings must expose bottom stage lyrics X-axis inset slider');
+  assert.ok(indexHtml.includes('--mi-stage-vpad') && indexHtml.includes('--mi-stage-row-gap'), 'stage lyrics must expose vertical inset CSS variables');
+  const mainJsSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJsSrc.includes('function resolveInitialMainWindowBounds('), 'electron main must restore saved main window bounds');
+  assert.ok(mainJsSrc.includes('function persistMainWindowSize('), 'electron main must persist main window bounds');
+  assert.ok(
+    mainJsSrc.includes('if (mainWindow && !mainWindow.isDestroyed()) persistMainWindowSize(mainWindow);') &&
+    mainJsSrc.includes("win.on('close', (event) => {\n    persistMainWindowSize(win);"),
+    'electron main must save window size on close and before-quit'
+  );
+  assert.ok(mainJsSrc.includes("app.setAppUserModelId('vivo 轻连')"), 'electron main must set Windows AppUserModelId to vivo 轻连 for notifications');
+  assert.ok(!mainJsSrc.includes("app.setName('vivo 轻连')"), 'electron main must not override app.setName so userData path stays intact');
+  for (const tbNeedle of [
+    'id="titlebarSearchVisibleCheck"',
+    'id="titlebarSearchWidthRange"',
+    'id="titlebarAiVisibleCheck"',
+    'id="titlebarMusicVisibleCheck"',
+    '--tb-search-width',
+    '.tb-search-wrap.hide-search',
+    'applyTitlebarDisplayUi',
+    'setTitlebarVisibility',
+    'resetTitlebarDisplay',
+  ]) {
+    assert.ok(indexHtml.includes(tbNeedle), `index.html missing titlebar display control: ${tbNeedle}`);
+  }
+  const appearanceStart = indexHtml.indexOf('data-settings-cat="appearance"');
+  const generalStart = indexHtml.indexOf('data-settings-cat="general"');
+  const searchWidthPos = indexHtml.indexOf('id="titlebarSearchWidthRange"');
+  const tbTitlePos = indexHtml.indexOf('自定义标题栏功能');
+  const sbTitlePos = indexHtml.indexOf('自定义侧边栏功能');
+  assert.ok(searchWidthPos > appearanceStart && searchWidthPos < generalStart, 'search width slider must stay in appearance settings');
+  assert.ok(tbTitlePos > generalStart && tbTitlePos < sbTitlePos, '自定义标题栏功能 must sit directly above 自定义侧边栏功能 in general settings');
+  assert.ok(indexHtml.includes('resetTitlebarSearchWidth'), 'search width row must have its own reset handler');
+  const focusedPillCss = indexHtml.match(/\.tb-search-wrap\.has-island\.search-focused\s+\.mi-pill[\s\S]*?\{([^}]*)\}/);
+  assert.ok(focusedPillCss && !focusedPillCss[1].includes('max-width:'), 'focused .mi-pill must not set max-width so width animates smoothly');
+  const focusedPillTextCss = indexHtml.match(/\.tb-search-wrap\.has-island\.search-focused\s+\.mi-pill-text[\s\S]*?\{([^}]*)\}/);
+  assert.ok(focusedPillTextCss && focusedPillTextCss[1].includes('opacity: 0;') && !focusedPillTextCss[1].includes('display: none'), 'focused .mi-pill-text must fade smoothly instead of display: none');
+  for (const stNeedle of [
+    '音乐显示方式',
+    'id="musicPillStyleDetailed"',
+    'id="musicPillStyleCompact"',
+    'setMusicPillStyle',
+    'applyMusicPillStyleUi',
+    '.tb-search-wrap.has-island.mi-pill-compact .mi-pill',
+  ]) {
+    assert.ok(indexHtml.includes(stNeedle), `index.html missing music pill style hook: ${stNeedle}`);
+  }
+  assert.ok(indexHtml.includes('id="musicStageLyricsWrapSelect"'), 'settings must expose bottom stage lyrics wrap mode selector');
+  assert.ok(indexHtml.includes('setMusicStageLyricsWrap'), 'wrap mode selector handler must exist');
+  assert.ok(indexHtml.includes('.mi-stage-lyrics.is-nowrap'), 'nowrap CSS rules must exist');
+  const nowrapSlotMatch = indexHtml.match(/\.mi-stage-lyrics\.is-nowrap\s+\.mi-stage-slot\s*\{([^}]*)\}/);
+  assert.ok(nowrapSlotMatch && nowrapSlotMatch[1].includes('width: 100%;') && !nowrapSlotMatch[1].includes('width: auto;'), 'nowrap slot must keep width: 100% so meteor track does not collapse');
+  assert.ok(indexHtml.includes('clamp(72px, 52%, 280px)'), 'meteor tail length must scale with lyric width');
+  assert.ok(indexHtml.includes('fitStageLinesNowrap'), 'nowrap auto-fit helper must exist');
+  assert.ok(indexHtml.includes('stageHeight * 0.1235'), 'default stage lyrics base size must be scaled 1.3x');
+  assert.ok(
+    indexHtml.includes('STAGE_PREV_VANISH_SCALE') &&
+    indexHtml.includes('checkPreviousStageLyricAutoFade') &&
+    indexHtml.includes('readElementVisualScale') &&
+    indexHtml.includes('tlDismissedKey'),
+    'previous stage lyric must auto-fade once magnification reaches threshold without remounting'
+  );
+  assert.ok(indexHtml.includes('musicStageLyricsScale'), 'stage lyrics layout must apply musicStageLyricsScale');
+  assert.ok(indexHtml.includes('.mi-pill, .mi-panel {'), '.mi-pill must share music-accent touch glow tokens with .mi-panel');
+  assert.ok(indexHtml.includes("'.mi-pill', '.tb-search-box'"), '.mi-pill must be registered in TOUCH_GLOW_SELECTOR');
+  assert.ok(indexHtml.includes("'.fm-tabs button', '.docs-tab', '.seg'"), 'filter/tab/seg buttons must be registered in TOUCH_GLOW_SELECTOR');
+  assert.ok(indexHtml.includes('.fm-tabs button:hover:not(:disabled)'), '.fm-tabs buttons must define smooth hover styling');
+  assert.ok(
+    /:is\(\.docs-table-wrap,\s*\.fm-table-wrap,\s*\.cal-week-wrap\)::before\s*\{[^}]*z-index:\s*3;/.test(indexHtml),
+    'table/timeline glow ::before must sit at z-index: 3 above opaque sticky headers'
+  );
+  const stageMainMatch = indexHtml.match(/\.mi-stage-main\s*\{([^}]*)\}/);
+  assert.ok(stageMainMatch && !stageMainMatch[1].includes('overflow: hidden'), '.mi-stage-main must not clip with overflow: hidden');
+  const miBackdropCss = indexHtml.slice(indexHtml.indexOf('.mi-backdrop {'), indexHtml.indexOf('.mi-backdrop.open {'));
+  assert.ok(miBackdropCss.includes('inset: 0;'), '.mi-backdrop must cover the full window including titlebar');
+  assert.ok(miBackdropCss.includes('radial-gradient('), '.mi-backdrop must use radial vignette gradient');
+  assert.ok(miBackdropCss.includes('-webkit-app-region: no-drag;'), '.mi-backdrop must disable window drag over titlebar');
+  assert.ok(indexHtml.includes(':root[data-theme="light"] .mi-backdrop'), '.mi-backdrop must define light theme vignette');
+  const hslFnMatch = indexHtml.match(/function _hslToRgb\(h, s, l\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(hslFnMatch, '_hslToRgb function must exist');
+  const hslCtx = vm.createContext({});
+  vm.runInContext(`${hslFnMatch[0]}; this.out = _hslToRgb(270, 100, 50);`, hslCtx);
+  assert.deepStrictEqual(Array.from(hslCtx.out), [128, 0, 255], '_hslToRgb(270, 100, 50) must return purple, not pink');
+  assert.ok(
+    /\.mi-panel\s*\{[^}]*--tg-hairline\s*:[^;]*--mi-glow-accent[^}]*--tg-spot\s*:[^;]*--mi-glow-accent/s.test(indexHtml),
+    '.mi-panel must scope --tg-hairline and --tg-spot to --mi-glow-accent / --mi-accent'
+  );
+  assert.ok(
+    /\.drawer-scroll\s+\.nav-label\s*\{[^}]*z-index\s*:\s*2/.test(indexHtml),
+    'sidebar category labels must sit above sliding indicator (z-index: 2)'
+  );
+  assert.ok(
+    /#noteBookList\s+\.note-book-section\s*\{[^}]*z-index\s*:\s*2/.test(indexHtml),
+    'notebook category labels must sit above sliding indicator (z-index: 2)'
+  );
+  const renderLyrStart = indexHtml.indexOf('function renderMusicLyrics(');
+  const renderLyrEnd = indexHtml.indexOf('function renderMusicDeviceMenu(');
+  assert.ok(renderLyrStart > 0 && renderLyrEnd > renderLyrStart);
+  const renderLyrCode = indexHtml.slice(renderLyrStart, renderLyrEnd);
+  assert.ok(!renderLyrCode.includes('scrollIntoView'), 'renderMusicLyrics must never call scrollIntoView (prevents header clipping)');
+  const scriptMatches = [...indexHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scriptMatches.length > 0);
+  scriptMatches.forEach((m, idx) => {
+    const code = m[1];
+    if (code && code.trim()) {
+      new vm.Script(code, { filename: `index.html#script${idx}` });
+    }
+  });
+}
+
+async function testAppIconAssetsSplashAndPackaging() {
+  const rootDir = path.join(__dirname, '..');
+  const svgPath = path.join(rootDir, 'public', 'icon.svg');
+  const pngPath = path.join(rootDir, 'public', 'icon.png');
+  const icoPath = path.join(rootDir, 'assets', 'icon.ico');
+
+  assert.ok(fs.existsSync(svgPath), 'public/icon.svg must exist');
+  assert.ok(fs.existsSync(pngPath), 'public/icon.png must exist');
+  assert.ok(fs.existsSync(icoPath), 'assets/icon.ico must exist');
+
+  const svgText = fs.readFileSync(svgPath, 'utf8');
+  assert.ok(svgText.includes('<svg') && svgText.includes('#64A6FF') && svgText.includes('#AC8BFF'), 'icon.svg must define Concept A lighter pastel gradient');
+
+  const pngBuf = fs.readFileSync(pngPath);
+  assert.ok(pngBuf.length > 1000 && pngBuf.slice(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'public/icon.png must be a valid PNG');
+
+  const icoBuf = fs.readFileSync(icoPath);
+  assert.ok(icoBuf.length > 1000, 'assets/icon.ico must be non-empty');
+  assert.strictEqual(icoBuf.readUInt16LE(0), 0, 'ICO reserved header must be 0');
+  assert.strictEqual(icoBuf.readUInt16LE(2), 1, 'ICO image type must be 1');
+  assert.ok(icoBuf.readUInt16LE(4) >= 5, 'ICO must contain multiple icon sizes');
+
+  // Verify server serves /icon.svg, /icon.png, and /favicon.ico with correct Content-Type
+  const app = createAppServer({ callbackPort: 0 });
+  const port = await listenWithRetry(app.server, 0);
+  const fetchAsset = (reqPath) => new Promise((resolve, reject) => {
+    http.get({ hostname: '127.0.0.1', port, path: reqPath }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, contentType: String(res.headers['content-type'] || ''), body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+  try {
+    const rSvg = await fetchAsset('/icon.svg');
+    assert.strictEqual(rSvg.status, 200);
+    assert.ok(rSvg.contentType.includes('image/svg+xml'));
+    assert.ok(rSvg.body.length > 100);
+
+    const rPng = await fetchAsset('/icon.png');
+    assert.strictEqual(rPng.status, 200);
+    assert.ok(rPng.contentType.includes('image/png'));
+    assert.strictEqual(rPng.body.length, pngBuf.length);
+
+    const rIco = await fetchAsset('/favicon.ico');
+    assert.strictEqual(rIco.status, 200);
+    assert.ok(rIco.contentType.includes('image/x-icon'));
+    assert.strictEqual(rIco.body.length, icoBuf.length);
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+
+  // Verify Electron main & packaging scripts wire the new icon
+  const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes('function createTrayIconPngBuffer()'), 'fallback tray PNG builder must remain');
+  assert.ok(mainJs.includes('function resolveAppIconPath()'), 'main.js must expose resolveAppIconPath');
+  assert.ok((mainJs.match(/icon:\s*(?:app|mirror|note|ai|login)Icon/g) || []).length >= 5, 'BrowserWindow instances must receive app icon');
+
+  const buildExeJs = fs.readFileSync(path.join(rootDir, 'scripts', 'build-exe.js'), 'utf8');
+  assert.ok(buildExeJs.includes("assets', 'icon.ico'") && buildExeJs.includes('resedit'), 'build-exe.js must embed assets/icon.ico via resedit');
+
+  const { generateInnoScript } = require('../scripts/pack-installer');
+  const issWithIcon = generateInnoScript({
+    appVersion: '1.3.0',
+    tag: 'v1.3.0',
+    sourceDir: 'C:\\src',
+    outputDir: 'C:\\out',
+    outputBaseName: 'setup',
+    setupIconFile: 'C:\\src\\assets\\icon.ico',
+  });
+  assert.ok(issWithIcon.includes('SetupIconFile=C:\\src\\assets\\icon.ico'), 'generateInnoScript must emit SetupIconFile when provided');
+
+  // Verify index.html & companion HTMLs use the new icon and choreographed startup splash
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  for (const needle of [
+    '<link rel="icon" type="image/svg+xml" href="/icon.svg" />',
+    '<link rel="icon" type="image/png" href="/icon.png" />',
+    '<img class="tb-logo-img" src="/icon.svg"',
+    '<img class="about-logo-img" src="/icon.svg"',
+    'id="appSplash"',
+    'id="appSplashLogoSvg"',
+    'function finishStartupSplash(',
+    ':root[data-reduce-motion="1"] .app-splash',
+    "localStorage.getItem('vivo_animations_enabled') === '0'",
+    "sp.get('mode') === 'note-window'",
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing icon/splash hook: ${needle}`);
+  }
+  for (const subHtmlName of ['ai-assistant.html', 'mirror.html', 'ext-client.html']) {
+    const subHtml = fs.readFileSync(path.join(rootDir, 'public', subHtmlName), 'utf8');
+    assert.ok(subHtml.includes('href="/icon.svg"'), `${subHtmlName} must link /icon.svg favicon`);
+  }
 }
 
 run().catch((err) => {

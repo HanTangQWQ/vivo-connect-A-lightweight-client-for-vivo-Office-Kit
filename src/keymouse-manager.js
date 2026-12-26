@@ -189,10 +189,19 @@ class KeyMouseManager extends EventEmitter {
     return this.slots[key];
   }
 
+  _getAccountInfo() {
+    if (!this.accountManager) return {};
+    if (typeof this.accountManager.getPublicAccount === 'function') {
+      return this.accountManager.getPublicAccount() || {};
+    }
+    if (typeof this.accountManager.getPublicState === 'function') {
+      return this.accountManager.getPublicState() || {};
+    }
+    return {};
+  }
+
   _ensureInitData() {
-    const acct = this.accountManager && typeof this.accountManager.getPublicState === 'function'
-      ? this.accountManager.getPublicState()
-      : {};
+    const acct = this._getAccountInfo();
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     const vdfsPath = path.join(appData, 'pcsuite', 'VDFS');
     try {
@@ -723,9 +732,7 @@ class KeyMouseManager extends EventEmitter {
   sendShadowStartup(slot, conn) {
     if (!conn || conn.status !== 'connected') return false;
     const initData = this._ensureInitData();
-    const acct = this.accountManager && typeof this.accountManager.getPublicState === 'function'
-      ? this.accountManager.getPublicState()
-      : {};
+    const acct = this._getAccountInfo();
     const clipStatus = this.clipboardSync && typeof this.clipboardSync.getStatus === 'function'
       ? this.clipboardSync.getStatus()
       : null;
@@ -754,7 +761,10 @@ class KeyMouseManager extends EventEmitter {
         ],
       },
     };
-    this._log('info', `向 ${slot} 下发 SHADOW_LIKE:startup (pcIp=${payload.data.pcInfo.ip})`);
+    this._log(
+      'info',
+      `向 ${slot} 下发 SHADOW_LIKE:startup (pcIp=${payload.data.pcInfo.ip}, account=${payload.data.pcInfo.accountOpenId ? 'ok' : 'empty'})`
+    );
     return conn.sendWsMessage(`SHADOW_LIKE:${JSON.stringify(payload)}`);
   }
 
@@ -785,12 +795,17 @@ class KeyMouseManager extends EventEmitter {
     });
   }
 
-  _waitBizActionResult(slot, mobileId, timeoutMs = 12000) {
+  _waitBizActionResult(slot, mobileId, timeoutMs = 15000) {
     return new Promise((resolve, reject) => {
       const waiterKey = slot || mobileId;
       const timer = setTimeout(() => {
         this._bizWaiters.delete(waiterKey);
         if (mobileId) this._bizWaiters.delete(mobileId);
+        const st = slot ? this.slots[slot] : null;
+        if (!st || !st.relayConnected) {
+          reject(new Error('等待键鼠协同通道握手超时：设备未连上本机 8904 端口（请确认两端登录同一 vivo 账号、重开设备端键鼠协同，或重启设备清理残留互联会话）'));
+          return;
+        }
         reject(new Error('等待键鼠协同开关结果超时'));
       }, timeoutMs);
       const waiter = {
@@ -1270,7 +1285,7 @@ class KeyMouseManager extends EventEmitter {
         throw new Error('设备未返回 appMobileDeviceId，无法开启键鼠协同');
       }
 
-      const resultPromise = this._waitBizActionResult(targetSlot, mobileId, 12000);
+      const resultPromise = this._waitBizActionResult(targetSlot, mobileId, 15000);
       this._sendMsg('bizAction', { mobileDeviceId: mobileId, keyMouseCooperation: { action: 'open' } }, mobileId);
       const res = await resultPromise;
 

@@ -11,6 +11,7 @@ const { compileBtHelper } = require('./build-bt-helper');
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const WORKSPACE_ROOT = path.resolve(PROJECT_ROOT, '..');
 const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
+const APP_ICON_ICO = path.join(PROJECT_ROOT, 'assets', 'icon.ico');
 const SRC_VIVOES = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoesService', 'x64');
 const SRC_ADB = path.join(WORKSPACE_ROOT, 'pcsuite', 'adb_41');
 const SRC_VIVOSCREEN = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoScreen');
@@ -153,6 +154,18 @@ async function packageOfflineFromLocalElectron() {
   if (fs.existsSync(rawExe)) {
     fs.renameSync(rawExe, targetExe);
   }
+  if (fs.existsSync(APP_ICON_ICO)) {
+    const destIconPath = path.join(outDir, 'resources', 'icon.ico');
+    fs.mkdirSync(path.dirname(destIconPath), { recursive: true });
+    fs.copyFileSync(APP_ICON_ICO, destIconPath);
+    try {
+      const { resedit } = require('@electron/packager/dist/resedit');
+      console.log('[build-exe] Embedding application icon into vivo-connect.exe...');
+      await resedit(targetExe, { iconPath: APP_ICON_ICO });
+    } catch (err) {
+      console.warn(`[build-exe] Failed to embed icon via resedit: ${err && err.message ? err.message : err}`);
+    }
+  }
   const defaultAsar = path.join(outDir, 'resources', 'default_app.asar');
   if (fs.existsSync(defaultAsar)) {
     fs.rmSync(defaultAsar, { force: true });
@@ -198,6 +211,7 @@ async function build() {
       platform: 'win32',
       arch: 'x64',
       out: DIST_DIR,
+      icon: fs.existsSync(APP_ICON_ICO) ? APP_ICON_ICO : undefined,
       asar: true,
       overwrite: true,
       ignore: [/^\/(dist|test|scripts|vendor)(\/|$)/],

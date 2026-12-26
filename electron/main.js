@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const zlib = require('zlib');
-const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session, desktopCapturer, Tray, Menu, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session, desktopCapturer, Tray, Menu, Notification, systemPreferences } = require('electron');
 const { resolveOfficialPcDeviceId } = require('../src/vivo-connector');
 const { VivoEsBridge } = require('../src/vivoes-bridge');
 const { VivoEsAuthServer } = require('../src/vivoes-auth');
@@ -23,6 +23,10 @@ if (!gotLock) {
   process.exit(0);
 }
 
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('vivo 轻连');
+}
+
 const startupAppPrefsPath = path.join(app.getPath('userData'), 'app-prefs.json');
 const gpuDisabledAtLaunch = readStartupGpuDisabled(startupAppPrefsPath);
 if (gpuDisabledAtLaunch) {
@@ -30,6 +34,9 @@ if (gpuDisabledAtLaunch) {
 }
 
 let mainWindow = null;
+let lastNormalMainBounds = null;
+let lastMainMaximized = false;
+let pendingRestoreMaximize = false;
 let relayPopupWindow = null;
 let appTray = null;
 let trayIconCache = null;
@@ -715,8 +722,7 @@ function createTrayIconPngBuffer() {
   ]);
 }
 
-function createTrayIconImage() {
-  if (trayIconCache) return trayIconCache;
+function resolveAppIconPath() {
   const candidates = [
     process.resourcesPath ? path.join(process.resourcesPath, 'icon.ico') : '',
     path.join(__dirname, '..', 'assets', 'icon.ico'),
@@ -724,17 +730,76 @@ function createTrayIconImage() {
   ].filter(Boolean);
   for (const p of candidates) {
     try {
-      if (fs.existsSync(p)) {
-        const img = nativeImage.createFromPath(p);
-        if (img && !img.isEmpty()) {
-          trayIconCache = img;
-          return img;
-        }
+      if (fs.existsSync(p)) return p;
+    } catch (_) {}
+  }
+  return '';
+}
+
+function createTrayIconImage() {
+  if (trayIconCache) return trayIconCache;
+  const iconPath = resolveAppIconPath();
+  if (iconPath) {
+    try {
+      const img = nativeImage.createFromPath(iconPath);
+      if (img && !img.isEmpty()) {
+        trayIconCache = img;
+        return img;
       }
     } catch (_) {}
   }
   trayIconCache = nativeImage.createFromBuffer(createTrayIconPngBuffer());
   return trayIconCache;
+}
+
+function resolveInitialMainWindowBounds(prefs, workArea) {
+  const waW = Math.max(1000, Number(workArea && workArea.width) || 1440);
+  const waH = Math.max(680, Number(workArea && workArea.height) || 960);
+  const defaultWidth = Math.min(1320, Math.max(1000, waW - 40));
+  const defaultHeight = Math.min(960, Math.max(760, waH - 24));
+  const savedW = Number(prefs && prefs.mainWindowWidth);
+  const savedH = Number(prefs && prefs.mainWindowHeight);
+  const width = Number.isFinite(savedW) && savedW >= 1000
+    ? Math.max(1000, Math.min(waW, Math.round(savedW)))
+    : defaultWidth;
+  const height = Number.isFinite(savedH) && savedH >= 680
+    ? Math.max(680, Math.min(waH, Math.round(savedH)))
+    : defaultHeight;
+  return {
+    width,
+    height,
+    maximized: Boolean(prefs && prefs.mainWindowMaximized),
+  };
+}
+
+function captureMainWindowSize(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (win.isVisible() && !win.isMinimized()) {
+      lastMainMaximized = Boolean(win.isMaximized());
+    }
+    const raw = (typeof win.getNormalBounds === 'function' ? win.getNormalBounds() : win.getBounds()) || null;
+    if (raw && Number.isFinite(Number(raw.width)) && Number.isFinite(Number(raw.height))) {
+      const w = Math.round(Number(raw.width));
+      const h = Math.round(Number(raw.height));
+      if (w >= 1000 && h >= 680) {
+        lastNormalMainBounds = { width: w, height: h };
+      }
+    }
+  } catch (_) {}
+}
+
+function persistMainWindowSize(win) {
+  captureMainWindowSize(win);
+  if (!runtime || !runtime.appPrefs) return;
+  const patch = { mainWindowMaximized: Boolean(lastMainMaximized) };
+  if (lastNormalMainBounds && lastNormalMainBounds.width >= 1000 && lastNormalMainBounds.height >= 680) {
+    patch.mainWindowWidth = lastNormalMainBounds.width;
+    patch.mainWindowHeight = lastNormalMainBounds.height;
+  }
+  try {
+    currentAppPrefs = runtime.appPrefs.update(patch);
+  } catch (_) {}
 }
 
 function createMainWindow(port, { showImmediately = false } = {}) {
@@ -745,12 +810,15 @@ function createMainWindow(port, { showImmediately = false } = {}) {
       return { width: 1440, height: 960 };
     }
   })();
-  const defaultWidth = Math.min(1320, Math.max(1000, (Number(workArea.width) || 1440) - 40));
-  const defaultHeight = Math.min(960, Math.max(760, (Number(workArea.height) || 960) - 24));
+  const initBounds = resolveInitialMainWindowBounds(currentAppPrefs, workArea);
+  lastNormalMainBounds = { width: initBounds.width, height: initBounds.height };
+  lastMainMaximized = initBounds.maximized;
+  pendingRestoreMaximize = initBounds.maximized;
 
+  const appIcon = createTrayIconImage();
   const win = new BrowserWindow({
-    width: defaultWidth,
-    height: defaultHeight,
+    width: initBounds.width,
+    height: initBounds.height,
     center: true,
     minWidth: 1000,
     minHeight: 680,
@@ -758,6 +826,7 @@ function createMainWindow(port, { showImmediately = false } = {}) {
     frame: false,
     autoHideMenuBar: true,
     backgroundColor: '#111318',
+    icon: appIcon && !appIcon.isEmpty() ? appIcon : undefined,
     title: 'vivo 轻连 · 跨端互联',
     webPreferences: {
       preload: path.join(__dirname, 'main-preload.js'),
@@ -772,6 +841,10 @@ function createMainWindow(port, { showImmediately = false } = {}) {
   const revealMainWin = () => {
     if (win && !win.isDestroyed()) {
       if (!win.isVisible()) win.show();
+      if (pendingRestoreMaximize && !win.isMaximized()) {
+        pendingRestoreMaximize = false;
+        win.maximize();
+      }
       if (showImmediately) {
         if (typeof win.moveTop === 'function') win.moveTop();
         win.focus();
@@ -796,8 +869,16 @@ function createMainWindow(port, { showImmediately = false } = {}) {
     }
     return { action: 'deny' };
   });
-  win.on('maximize', () => win && !win.isDestroyed() && win.webContents.send('win-maximized', true));
-  win.on('unmaximize', () => win && !win.isDestroyed() && win.webContents.send('win-maximized', false));
+  win.on('resize', () => captureMainWindowSize(win));
+  win.on('maximize', () => {
+    lastMainMaximized = true;
+    if (win && !win.isDestroyed()) win.webContents.send('win-maximized', true);
+  });
+  win.on('unmaximize', () => {
+    lastMainMaximized = false;
+    captureMainWindowSize(win);
+    if (win && !win.isDestroyed()) win.webContents.send('win-maximized', false);
+  });
 
   win.loadURL(`http://127.0.0.1:${port}/`);
   try {
@@ -807,6 +888,7 @@ function createMainWindow(port, { showImmediately = false } = {}) {
   }
   createRelayPopupWindow(port);
   win.on('close', (event) => {
+    persistMainWindowSize(win);
     if (!isQuitting && currentAppPrefs && currentAppPrefs.closeBehavior === 'minimize') {
       event.preventDefault();
       hideMainWindowToTray(win);
@@ -829,6 +911,10 @@ function showMainWindowFromTray() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
+    if (pendingRestoreMaximize && !mainWindow.isMaximized()) {
+      pendingRestoreMaximize = false;
+      mainWindow.maximize();
+    }
     if (typeof mainWindow.moveTop === 'function') mainWindow.moveTop();
     mainWindow.focus();
     return;
@@ -975,6 +1061,7 @@ function openMirrorWindow({
     }
   }
 
+  const mirrorIcon = createTrayIconImage();
   const win = new BrowserWindow({
     width: initW,
     height: initH,
@@ -987,6 +1074,7 @@ function openMirrorWindow({
     alwaysOnTop: pinnedOnTop,
     autoHideMenuBar: true,
     backgroundColor: '#090d16',
+    icon: mirrorIcon && !mirrorIcon.isEmpty() ? mirrorIcon : undefined,
     title: effectiveTitle,
     webPreferences: {
       preload: path.join(__dirname, 'mirror-preload.js'),
@@ -1208,6 +1296,7 @@ function openNoteEditorWindow({ guid = '', title = '' } = {}) {
   }
 
   const cascade = (noteWindows.size % 5) * 28;
+  const noteIcon = createTrayIconImage();
   const win = new BrowserWindow({
     width: 920,
     height: 740,
@@ -1217,6 +1306,7 @@ function openNoteEditorWindow({ guid = '', title = '' } = {}) {
     y: 80 + cascade,
     autoHideMenuBar: true,
     backgroundColor: '#111318',
+    icon: noteIcon && !noteIcon.isEmpty() ? noteIcon : undefined,
     title: title ? `${title} - 原子笔记` : '原子笔记',
     webPreferences: {
       preload: path.join(__dirname, 'main-preload.js'),
@@ -1320,6 +1410,7 @@ function openAiAssistantWindow() {
     const mb = mainWindow.getBounds();
     mainWindow.setBounds({ x: placement.shiftMainX, y: mb.y, width: mb.width, height: mb.height });
   }
+  const aiIcon = createTrayIconImage();
   const win = new BrowserWindow({
     x: placement.x,
     y: placement.y,
@@ -1331,6 +1422,7 @@ function openAiAssistantWindow() {
     hasShadow: true,
     autoHideMenuBar: true,
     backgroundColor: '#111318',
+    icon: aiIcon && !aiIcon.isEmpty() ? aiIcon : undefined,
     title: 'AI 助手 · vivo 轻连',
     webPreferences: {
       preload: path.join(__dirname, 'main-preload.js'),
@@ -1368,6 +1460,7 @@ function openVivoLoginWindow(parentWin, accountManager) {
   return new Promise(async (resolve, reject) => {
     let settled = false;
     const partition = 'persist:vivo-login';
+    const loginIcon = createTrayIconImage();
     const loginWin = new BrowserWindow({
       width: 480,
       height: 660,
@@ -1375,6 +1468,7 @@ function openVivoLoginWindow(parentWin, accountManager) {
       modal: Boolean(parentWin),
       autoHideMenuBar: true,
       backgroundColor: '#111827',
+      icon: loginIcon && !loginIcon.isEmpty() ? loginIcon : undefined,
       title: '登录 vivo 账号',
       webPreferences: {
         partition,
@@ -1793,12 +1887,30 @@ ipcMain.on('relay-show-in-folder', (_event, filePath) => {
   if (filePath) shell.showItemInFolder(String(filePath));
 });
 
+function normalizeElectronAccentHex(raw) {
+  const s = String(raw || '').trim().replace(/^#/, '');
+  if (!/^[0-9a-f]{6,8}$/i.test(s)) return '';
+  return `#${s.slice(0, 6).toLowerCase()}`;
+}
+
+function readElectronSystemAccentHex() {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return '';
+  try {
+    if (systemPreferences && typeof systemPreferences.getAccentColor === 'function') {
+      return normalizeElectronAccentHex(systemPreferences.getAccentColor());
+    }
+  } catch (_) {}
+  return '';
+}
+
 ipcMain.handle('shell-open-external', async (_event, url) => {
   const target = String(url || '').trim();
   if (!EXTERNAL_URL_SCHEMES.test(target)) return false;
   await shell.openExternal(target);
   return true;
 });
+
+ipcMain.handle('win-get-accent-color', () => readElectronSystemAccentHex());
 
 function downloadCloudUrlToFile(urlStr, destPath, cookieHeader = '', redirectsLeft = 3) {
   return new Promise((resolve, reject) => {
@@ -1957,6 +2069,16 @@ ipcMain.handle('fm-start-drag-out', (event, { files = [] } = {}) => {
 });
 
 app.whenReady().then(async () => {
+  if (process.platform === 'win32' && systemPreferences && typeof systemPreferences.on === 'function') {
+    try {
+      systemPreferences.on('accent-color-changed', (_event, newColor) => {
+        const hex = normalizeElectronAccentHex(newColor);
+        if (hex && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('win-accent-color-changed', hex);
+        }
+      });
+    } catch (_) {}
+  }
   try {
     await vivoesAuthServer.start();
   } catch (err) {
@@ -1987,6 +2109,7 @@ app.whenReady().then(async () => {
     appPrefsPath: startupAppPrefsPath,
     gpuDisabledAtLaunch,
     canToggleGpuAcceleration: true,
+    getSystemAccentColor: () => readElectronSystemAccentHex(),
     aiConfigPath: path.join(app.getPath('userData'), 'ai-config.json'),
     savedDevicesPath: path.join(app.getPath('userData'), 'saved-devices.json'),
     createThumbnailBuffer: (buf, { maxSize = 320, quality = 72 } = {}) => {
@@ -2223,6 +2346,7 @@ app.on('before-quit', async (event) => {
   if (isQuitting) return;
   event.preventDefault();
   isQuitting = true;
+  if (mainWindow && !mainWindow.isDestroyed()) persistMainWindowSize(mainWindow);
   try {
     if (runtime) {
       closeMirrorWindow('all');
@@ -2252,6 +2376,11 @@ app.on('before-quit', async (event) => {
       if (runtime.taskRelay) runtime.taskRelay.stop();
       if (runtime.clipboardSync) runtime.clipboardSync.stop();
       if (runtime.webMirror) runtime.webMirror.stop('all');
+      if (runtime.webExtScreen) runtime.webExtScreen.stop('all');
+      if (runtime.adbTaskRelay) runtime.adbTaskRelay.stopAll();
+      if (runtime.adbClipboard) runtime.adbClipboard.stopAll();
+      if (runtime.adbMusicVisualizer) runtime.adbMusicVisualizer.stop();
+      if (runtime.adbMusic) runtime.adbMusic.stop();
       runtime.screenMirror.stop('all');
       runtime.extScreen.stop('all');
       runtime.qrConnect.cancel();
@@ -2261,6 +2390,9 @@ app.on('before-quit', async (event) => {
         await Promise.all(Object.values(runtime.connectors).map((c) => c.disconnect(true)));
       } else {
         await runtime.connector.disconnect(true);
+      }
+      if (typeof runtime.disconnectWirelessAdbOnExit === 'function') {
+        await runtime.disconnectWirelessAdbOnExit({ timeoutMs: 3000 }).catch(() => {});
       }
       if (runtime.remotePcDetector) await runtime.remotePcDetector.close().catch(() => {});
       await runtime.callbackServer.stop();

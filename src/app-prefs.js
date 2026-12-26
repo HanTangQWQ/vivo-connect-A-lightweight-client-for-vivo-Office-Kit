@@ -4,10 +4,42 @@ const fs = require('fs');
 const path = require('path');
 
 const VALID_CLOSE_BEHAVIORS = new Set(['exit', 'minimize']);
-const VALID_ACCENT_SOURCES = new Set(['manual', 'wallpaper']);
+const VALID_ACCENT_SOURCES = new Set(['manual', 'wallpaper', 'music', 'windows']);
+const VALID_MUSIC_ACCENT_MODES = new Set(['cover', 'app']);
+const VALID_MUSIC_PILL_TEXT_MODES = new Set(['lyric', 'title']);
+const VALID_MUSIC_PILL_STYLES = new Set(['detailed', 'compact']);
 const DEFAULT_FONT_SIZE = 14;
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 20;
+const DEFAULT_MUSIC_PILL_WIDTH = 240;
+const MIN_MUSIC_PILL_WIDTH = 160;
+const MAX_MUSIC_PILL_WIDTH = 380;
+const DEFAULT_MUSIC_PANEL_SCALE = 100;
+const MIN_MUSIC_PANEL_SCALE = 80;
+const MAX_MUSIC_PANEL_SCALE = 135;
+const DEFAULT_MUSIC_STAGE_LYRICS_SCALE = 100;
+const MIN_MUSIC_STAGE_LYRICS_SCALE = 70;
+const MAX_MUSIC_STAGE_LYRICS_SCALE = 160;
+const DEFAULT_MUSIC_STAGE_LYRICS_INSET = 0;
+const MIN_MUSIC_STAGE_LYRICS_INSET = 0;
+const MAX_MUSIC_STAGE_LYRICS_INSET = 100;
+const DEFAULT_MUSIC_STAGE_LYRICS_V_INSET = 0;
+const MIN_MUSIC_STAGE_LYRICS_V_INSET = 0;
+const MAX_MUSIC_STAGE_LYRICS_V_INSET = 100;
+const VALID_MUSIC_STAGE_LYRICS_WRAPS = new Set(['wrap', 'nowrap']);
+const MIN_MAIN_WINDOW_WIDTH = 1000;
+const MAX_MAIN_WINDOW_WIDTH = 7680;
+const MIN_MAIN_WINDOW_HEIGHT = 680;
+const MAX_MAIN_WINDOW_HEIGHT = 4320;
+const DEFAULT_TITLEBAR_SEARCH_WIDTH = 380;
+const MIN_TITLEBAR_SEARCH_WIDTH = 220;
+const MAX_TITLEBAR_SEARCH_WIDTH = 540;
+
+function normalizeMainWindowDim(val, min, max) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(clampNumber(n, min, max, 0));
+}
 
 function normalizeFontFamily(raw) {
   if (typeof raw !== 'string') return '';
@@ -166,6 +198,24 @@ function normalizePrefs(raw) {
     animationsEnabled: obj.animationsEnabled !== false,
     touchGlowEnabled: obj.touchGlowEnabled !== false,
     gpuAccelerationDisabled: Boolean(obj.gpuAccelerationDisabled),
+    musicAccentMode: VALID_MUSIC_ACCENT_MODES.has(obj.musicAccentMode) ? obj.musicAccentMode : 'cover',
+    musicPillTextMode: VALID_MUSIC_PILL_TEXT_MODES.has(obj.musicPillTextMode) ? obj.musicPillTextMode : 'lyric',
+    musicPillStyle: VALID_MUSIC_PILL_STYLES.has(obj.musicPillStyle) ? obj.musicPillStyle : 'detailed',
+    musicStageLyricsEnabled: obj.musicStageLyricsEnabled !== false,
+    musicRealtimeVisualizer: obj.musicRealtimeVisualizer !== false,
+    musicPillWidth: Math.round(clampNumber(obj.musicPillWidth, MIN_MUSIC_PILL_WIDTH, MAX_MUSIC_PILL_WIDTH, DEFAULT_MUSIC_PILL_WIDTH)),
+    musicPanelScale: Math.round(clampNumber(obj.musicPanelScale, MIN_MUSIC_PANEL_SCALE, MAX_MUSIC_PANEL_SCALE, DEFAULT_MUSIC_PANEL_SCALE)),
+    musicStageLyricsScale: Math.round(clampNumber(obj.musicStageLyricsScale, MIN_MUSIC_STAGE_LYRICS_SCALE, MAX_MUSIC_STAGE_LYRICS_SCALE, DEFAULT_MUSIC_STAGE_LYRICS_SCALE)),
+    musicStageLyricsInset: Math.round(clampNumber(obj.musicStageLyricsInset, MIN_MUSIC_STAGE_LYRICS_INSET, MAX_MUSIC_STAGE_LYRICS_INSET, DEFAULT_MUSIC_STAGE_LYRICS_INSET)),
+    musicStageLyricsVInset: Math.round(clampNumber(obj.musicStageLyricsVInset, MIN_MUSIC_STAGE_LYRICS_V_INSET, MAX_MUSIC_STAGE_LYRICS_V_INSET, DEFAULT_MUSIC_STAGE_LYRICS_V_INSET)),
+    musicStageLyricsWrap: VALID_MUSIC_STAGE_LYRICS_WRAPS.has(obj.musicStageLyricsWrap) ? obj.musicStageLyricsWrap : 'wrap',
+    mainWindowWidth: normalizeMainWindowDim(obj.mainWindowWidth, MIN_MAIN_WINDOW_WIDTH, MAX_MAIN_WINDOW_WIDTH),
+    mainWindowHeight: normalizeMainWindowDim(obj.mainWindowHeight, MIN_MAIN_WINDOW_HEIGHT, MAX_MAIN_WINDOW_HEIGHT),
+    mainWindowMaximized: Boolean(obj.mainWindowMaximized),
+    titlebarSearchVisible: obj.titlebarSearchVisible !== false,
+    titlebarSearchWidth: Math.round(clampNumber(obj.titlebarSearchWidth, MIN_TITLEBAR_SEARCH_WIDTH, MAX_TITLEBAR_SEARCH_WIDTH, DEFAULT_TITLEBAR_SEARCH_WIDTH)),
+    titlebarAiVisible: obj.titlebarAiVisible !== false,
+    titlebarMusicVisible: obj.titlebarMusicVisible !== false,
     sidebarVisible: normalizeSidebarVisible(obj.sidebarVisible),
     sidebarOrder: normalizeSidebarOrder(obj.sidebarOrder),
     wallpaperEnabled: Boolean(obj.wallpaperEnabled && wallpaperFile),
@@ -266,6 +316,21 @@ class AppPrefsStore {
     if (src.gpuAccelerationDisabled !== undefined) {
       next.gpuAccelerationDisabled = Boolean(src.gpuAccelerationDisabled);
     }
+    if (src.musicAccentMode !== undefined && VALID_MUSIC_ACCENT_MODES.has(src.musicAccentMode)) {
+      next.musicAccentMode = src.musicAccentMode;
+    }
+    if (src.musicPillTextMode !== undefined && VALID_MUSIC_PILL_TEXT_MODES.has(src.musicPillTextMode)) {
+      next.musicPillTextMode = src.musicPillTextMode;
+    }
+    if (src.musicPillStyle !== undefined && VALID_MUSIC_PILL_STYLES.has(src.musicPillStyle)) {
+      next.musicPillStyle = src.musicPillStyle;
+    }
+    if (src.musicStageLyricsEnabled !== undefined) {
+      next.musicStageLyricsEnabled = Boolean(src.musicStageLyricsEnabled);
+    }
+    if (src.musicRealtimeVisualizer !== undefined) {
+      next.musicRealtimeVisualizer = Boolean(src.musicRealtimeVisualizer);
+    }
     if (src.sidebarVisible && typeof src.sidebarVisible === 'object') {
       next.sidebarVisible = normalizeSidebarVisible({
         ...(prev.sidebarVisible || DEFAULT_SIDEBAR_VISIBLE),
@@ -344,6 +409,45 @@ class AppPrefsStore {
     }
     if (src.fontSize !== undefined) {
       next.fontSize = Math.round(clampNumber(src.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE, next.fontSize));
+    }
+    if (src.musicPillWidth !== undefined) {
+      next.musicPillWidth = Math.round(clampNumber(src.musicPillWidth, MIN_MUSIC_PILL_WIDTH, MAX_MUSIC_PILL_WIDTH, next.musicPillWidth));
+    }
+    if (src.musicPanelScale !== undefined) {
+      next.musicPanelScale = Math.round(clampNumber(src.musicPanelScale, MIN_MUSIC_PANEL_SCALE, MAX_MUSIC_PANEL_SCALE, next.musicPanelScale));
+    }
+    if (src.musicStageLyricsScale !== undefined) {
+      next.musicStageLyricsScale = Math.round(clampNumber(src.musicStageLyricsScale, MIN_MUSIC_STAGE_LYRICS_SCALE, MAX_MUSIC_STAGE_LYRICS_SCALE, next.musicStageLyricsScale));
+    }
+    if (src.musicStageLyricsInset !== undefined) {
+      next.musicStageLyricsInset = Math.round(clampNumber(src.musicStageLyricsInset, MIN_MUSIC_STAGE_LYRICS_INSET, MAX_MUSIC_STAGE_LYRICS_INSET, next.musicStageLyricsInset));
+    }
+    if (src.musicStageLyricsVInset !== undefined) {
+      next.musicStageLyricsVInset = Math.round(clampNumber(src.musicStageLyricsVInset, MIN_MUSIC_STAGE_LYRICS_V_INSET, MAX_MUSIC_STAGE_LYRICS_V_INSET, next.musicStageLyricsVInset));
+    }
+    if (src.musicStageLyricsWrap !== undefined && VALID_MUSIC_STAGE_LYRICS_WRAPS.has(src.musicStageLyricsWrap)) {
+      next.musicStageLyricsWrap = src.musicStageLyricsWrap;
+    }
+    if (src.mainWindowWidth !== undefined) {
+      next.mainWindowWidth = normalizeMainWindowDim(src.mainWindowWidth, MIN_MAIN_WINDOW_WIDTH, MAX_MAIN_WINDOW_WIDTH);
+    }
+    if (src.mainWindowHeight !== undefined) {
+      next.mainWindowHeight = normalizeMainWindowDim(src.mainWindowHeight, MIN_MAIN_WINDOW_HEIGHT, MAX_MAIN_WINDOW_HEIGHT);
+    }
+    if (src.mainWindowMaximized !== undefined) {
+      next.mainWindowMaximized = Boolean(src.mainWindowMaximized);
+    }
+    if (src.titlebarSearchVisible !== undefined) {
+      next.titlebarSearchVisible = Boolean(src.titlebarSearchVisible);
+    }
+    if (src.titlebarSearchWidth !== undefined) {
+      next.titlebarSearchWidth = Math.round(clampNumber(src.titlebarSearchWidth, MIN_TITLEBAR_SEARCH_WIDTH, MAX_TITLEBAR_SEARCH_WIDTH, next.titlebarSearchWidth));
+    }
+    if (src.titlebarAiVisible !== undefined) {
+      next.titlebarAiVisible = Boolean(src.titlebarAiVisible);
+    }
+    if (src.titlebarMusicVisible !== undefined) {
+      next.titlebarMusicVisible = Boolean(src.titlebarMusicVisible);
     }
 
     if (wasEnabled && src.wallpaperEnabled === false && !clearingWallpaper) {

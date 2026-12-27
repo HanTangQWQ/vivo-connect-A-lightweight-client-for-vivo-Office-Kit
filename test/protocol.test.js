@@ -8850,7 +8850,9 @@ async function run() {
   console.log('[PASS] testRenameModalAndOfficialProtocol');
   await testFullAlbumPaginationAndCloudAlbum();
   console.log('[PASS] testFullAlbumPaginationAndCloudAlbum');
-  console.log('ALL TESTS PASSED (101/101)');
+  await testPeriodicRerenderPreservesTouchGlowNodes();
+  console.log('[PASS] testPeriodicRerenderPreservesTouchGlowNodes');
+  console.log('ALL TESTS PASSED (102/102)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -16241,6 +16243,276 @@ async function testFullAlbumPaginationAndCloudAlbum() {
     if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
     await new Promise((r) => app.server.close(r));
   }
+}
+
+async function testPeriodicRerenderPreservesTouchGlowNodes() {
+  const vm = require('vm');
+  const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+
+  // Verify source wiring across periodically-refreshed Touch Glow containers
+  assert.ok(indexHtml.includes('function setHtmlIfChanged(el, html)'), 'setHtmlIfChanged helper must exist');
+  assert.ok(indexHtml.includes('function renderDeviceInfoGrid(cells)'), 'renderDeviceInfoGrid helper must exist');
+  assert.ok(indexHtml.includes('function renderConnectionSteps(steps)'), 'renderConnectionSteps helper must exist');
+  assert.ok(indexHtml.includes('data-clip-slot='), 'clipboard rows must be keyed by data-clip-slot');
+  assert.ok(indexHtml.includes('if (heroSeg) setHtmlIfChanged(heroSeg, segHtml);'), 'heroSlotSeg must use setHtmlIfChanged');
+  assert.ok(indexHtml.includes('if (fmSeg) setHtmlIfChanged(fmSeg, segHtml);'), 'fmSlotSeg must use setHtmlIfChanged');
+
+  const esFn = indexHtml.slice(indexHtml.indexOf('function renderEsDevices('), indexHtml.indexOf('function dismissServiceWarnBanner('));
+  assert.ok(esFn.includes('setHtmlIfChanged(box,'), 'renderEsDevices must use setHtmlIfChanged(box, ...)');
+  const lanFn = indexHtml.slice(indexHtml.indexOf('function renderLanDevices('), indexHtml.indexOf('let hbLines ='));
+  assert.ok(lanFn.includes('setHtmlIfChanged(box,'), 'renderLanDevices must use setHtmlIfChanged(box, ...)');
+  const relayFn = indexHtml.slice(indexHtml.indexOf('function renderRelayDeviceSwitches('), indexHtml.indexOf('async function relayCallAction('));
+  assert.ok(relayFn.includes('setHtmlIfChanged(box,'), 'renderRelayDeviceSwitches must use setHtmlIfChanged(box, ...)');
+
+  const extractFn = (name) => {
+    const start = indexHtml.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Could not find function ${name}`);
+    const open = indexHtml.indexOf('{', start);
+    let depth = 0;
+    for (let i = open; i < indexHtml.length; i += 1) {
+      const ch = indexHtml[i];
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) return indexHtml.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unclosed function ${name}`);
+  };
+
+  function makeMockEl(tag = 'div', cls = '', attrs = {}) {
+    const classSet = new Set(String(cls || '').split(/\s+/).filter(Boolean));
+    const attrMap = { ...attrs };
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      children,
+      __innerHtmlWrites: 0,
+      textContent: '',
+      checked: false,
+      disabled: false,
+      get className() {
+        return Array.from(classSet).join(' ');
+      },
+      set className(val) {
+        classSet.clear();
+        for (const c of String(val || '').split(/\s+/).filter(Boolean)) classSet.add(c);
+      },
+      classList: {
+        contains: (c) => classSet.has(c),
+        add: (c) => classSet.add(c),
+        remove: (c) => classSet.delete(c),
+        toggle: (c, force) => (force === undefined ? (classSet.has(c) ? (classSet.delete(c), false) : (classSet.add(c), true)) : (force ? classSet.add(c) : classSet.delete(c), Boolean(force))),
+      },
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrMap, k) ? attrMap[k] : null),
+      setAttribute: (k, v) => { attrMap[k] = String(v); },
+      _subMap: {},
+      querySelector(sel) {
+        return this._subMap[sel] || null;
+      },
+      _html: '',
+      get innerHTML() {
+        return this._html;
+      },
+      set innerHTML(val) {
+        this.__innerHtmlWrites += 1;
+        this._html = String(val == null ? '' : val);
+        if (this._onInnerHtml) this._onInnerHtml(this._html, children);
+      },
+    };
+    return el;
+  }
+
+  const infoGridEl = makeMockEl('div', 'info-grid');
+  infoGridEl._onInnerHtml = (html, kids) => {
+    kids.length = 0;
+    const re = /<div class="info-cell">[\s\S]*?<div class="info-k">([\s\S]*?)<\/div>[\s\S]*?<div class="info-v">([\s\S]*?)<\/div>[\s\S]*?<\/div>/g;
+    let m;
+    while ((m = re.exec(html))) {
+      const cell = makeMockEl('div', 'info-cell');
+      const kEl = makeMockEl('div', 'info-k');
+      kEl.textContent = m[1];
+      const vEl = makeMockEl('div', 'info-v');
+      vEl.textContent = m[2];
+      cell._subMap = { '.info-k': kEl, '.info-v': vEl };
+      kids.push(cell);
+    }
+  };
+
+  const stepsBoxEl = makeMockEl('div', 'steps');
+  stepsBoxEl._onInnerHtml = (html, kids) => {
+    kids.length = 0;
+    const re = /<div class="step ([^"]*)">[\s\S]*?<div class="step-title">([\s\S]*?)<\/div>[\s\S]*?<div class="step-detail">([\s\S]*?)<\/div>[\s\S]*?<\/div>/g;
+    let m;
+    while ((m = re.exec(html))) {
+      const step = makeMockEl('div', `step ${m[1]}`);
+      const tEl = makeMockEl('div', 'step-title');
+      tEl.textContent = m[2];
+      const dEl = makeMockEl('div', 'step-detail');
+      dEl.textContent = m[3];
+      step._subMap = { '.step-title': tEl, '.step-detail': dEl };
+      kids.push(step);
+    }
+  };
+
+  const clipBoxEl = makeMockEl('div');
+  clipBoxEl._onInnerHtml = (html, kids) => {
+    kids.length = 0;
+    const re = /<div class="switch-row" data-clip-slot="([^"]*)">([\s\S]*?)<\/div>\s*(?=<div class="switch-row"|$)/g;
+    let m;
+    while ((m = re.exec(html))) {
+      const body = m[2];
+      const row = makeMockEl('div', 'switch-row', { 'data-clip-slot': m[1] });
+      const chk = makeMockEl('input');
+      chk.checked = /<input type="checkbox"\s+checked/.test(body);
+      const tEl = makeMockEl('span', 'clip-slot-title');
+      const tm = body.match(/<span class="clip-slot-title">([\s\S]*?)<\/span>/);
+      tEl.textContent = tm ? tm[1] : '';
+      const sEl = makeMockEl('div', 'sw-sub');
+      const sm = body.match(/<div class="sw-sub">([\s\S]*?)<\/div>/);
+      sEl.textContent = sm ? sm[1] : '';
+      const btn = makeMockEl('button', 'sm');
+      btn.disabled = /<button class="sm"[^>]*disabled/.test(body);
+      row._subMap = {
+        'input[type="checkbox"]': chk,
+        '.clip-slot-title': tEl,
+        '.sw-sub': sEl,
+        'button.sm': btn,
+      };
+      kids.push(row);
+    }
+  };
+
+  const featureRowsEl = makeMockEl('div');
+  featureRowsEl._onInnerHtml = (html, kids) => {
+    kids.length = 0;
+    const re = /<div class="feature-row" data-drop-slot="([^"]*)">/g;
+    let m;
+    while ((m = re.exec(html))) {
+      kids.push(makeMockEl('div', 'feature-row', { 'data-drop-slot': m[1] }));
+    }
+  };
+
+  const els = {
+    deviceInfoGrid: infoGridEl,
+    stepsBox: stepsBoxEl,
+    clipboardDeviceRows: clipBoxEl,
+    featureDeviceRows: featureRowsEl,
+    btnPushClipboardAll: makeMockEl('button'),
+    mirrorEngineSelect: { value: 'web' },
+    adbTargetSlotSelect: null,
+    phoneAdbStatusTag: null,
+    padAdbStatusTag: null,
+    btnDualMirror: null,
+    btnComboMirrorExt: null,
+    btnComboPadMirrorPhoneExt: null,
+    btnStopAllFeatures: null,
+    featureStateHint: null,
+  };
+
+  const sandbox = {
+    console,
+    state: {
+      connections: { activeSlot: 'phone' },
+      features: {
+        clipboard: { slots: { phone: { enabled: true, syncCount: 1 }, pad: { enabled: false, syncCount: 0 } } },
+        screenMirror: { slots: {} },
+        extScreen: { slots: {} },
+        keyMouse: { slots: {} },
+        pcMode: { slots: {} },
+      },
+    },
+    document: { getElementById: (id) => els[id] || null },
+    escapeHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    slotName: (s) => (s === 'pad' ? '平板' : '手机'),
+    isPadSlot: (s) => s === 'pad',
+    isAdbOnlyConn: () => false,
+    isDemoMode: () => false,
+    maskDeviceName: (n) => n,
+    findAdbForSlot: () => null,
+    adbTransportLabel: () => '无线',
+    getVisibleDeviceSlots: () => [
+      { slot: 'phone', status: 'connected', deviceInfo: { mobileDeviceName: 'vivo X300' } },
+      { slot: 'pad', status: 'connected', deviceInfo: { mobileDeviceName: 'iQOO Pad5' } },
+    ],
+    fillWirelessAdbInputsForSlot: () => {},
+    updateWirelessAdbActionButtons: () => {},
+    renderEsDevices: () => {},
+    updateAdbTransportControls: () => {},
+    renderKeyMousePositionBar: () => {},
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(
+    [
+      extractFn('setHtmlIfChanged'),
+      extractFn('renderDeviceInfoGrid'),
+      extractFn('renderConnectionSteps'),
+      extractFn('renderClipboardSection'),
+      extractFn('renderFeatureButtons'),
+    ].join('\n'),
+    sandbox
+  );
+
+  // 1. deviceInfoGrid reuses .info-cell nodes across unchanged & changed renders
+  sandbox.renderDeviceInfoGrid([
+    ['设备名称', 'vivo X300'],
+    ['可用 / 总存储', '100 GB / 512 GB'],
+  ]);
+  const cell0 = infoGridEl.children[0];
+  const cell1 = infoGridEl.children[1];
+  const infoWritesAfterFirst = infoGridEl.__innerHtmlWrites;
+  sandbox.renderDeviceInfoGrid([
+    ['设备名称', 'vivo X300'],
+    ['可用 / 总存储', '100 GB / 512 GB'],
+  ]);
+  sandbox.renderDeviceInfoGrid([
+    ['设备名称', 'vivo X300'],
+    ['可用 / 总存储', '99 GB / 512 GB'],
+  ]);
+  assert.strictEqual(infoGridEl.__innerHtmlWrites, infoWritesAfterFirst, 'deviceInfoGrid must not rewrite innerHTML on updates');
+  assert.strictEqual(infoGridEl.children[0], cell0, 'first .info-cell node identity must be preserved');
+  assert.strictEqual(infoGridEl.children[1], cell1, 'second .info-cell node identity must be preserved');
+  assert.strictEqual(cell1.querySelector('.info-v').textContent, '99 GB / 512 GB', 'storage value must update in place');
+
+  // 2. stepsBox reuses .step nodes across heartbeat updates
+  sandbox.renderConnectionSteps([{ label: '心跳', status: 'ok', detail: '已发送 #1' }]);
+  const step0 = stepsBoxEl.children[0];
+  const stepWritesAfterFirst = stepsBoxEl.__innerHtmlWrites;
+  sandbox.renderConnectionSteps([{ label: '心跳', status: 'ok', detail: '已发送 #2' }]);
+  assert.strictEqual(stepsBoxEl.__innerHtmlWrites, stepWritesAfterFirst, 'stepsBox must not rewrite innerHTML on heartbeat update');
+  assert.strictEqual(stepsBoxEl.children[0], step0, '.step node identity must be preserved');
+  assert.strictEqual(step0.querySelector('.step-detail').textContent, '已发送 #2', 'heartbeat detail must update in place');
+
+  // 3. clipboardDeviceRows reuses .switch-row nodes across unchanged & changed renders
+  const devEntries = sandbox.getVisibleDeviceSlots();
+  sandbox.renderClipboardSection(devEntries);
+  const clip0 = clipBoxEl.children[0];
+  const clip1 = clipBoxEl.children[1];
+  const clipWritesAfterFirst = clipBoxEl.__innerHtmlWrites;
+  sandbox.state.features.clipboard.slots.phone.syncCount = 5;
+  sandbox.state.features.clipboard.slots.pad.enabled = true;
+  sandbox.renderClipboardSection(devEntries);
+  assert.strictEqual(clipBoxEl.__innerHtmlWrites, clipWritesAfterFirst, 'clipboardDeviceRows must not rewrite innerHTML on state updates');
+  assert.strictEqual(clipBoxEl.children[0], clip0, 'phone .switch-row node identity must be preserved');
+  assert.strictEqual(clipBoxEl.children[1], clip1, 'pad .switch-row node identity must be preserved');
+  assert.strictEqual(clip0.querySelector('.sw-sub').textContent, '已开启 (同步) · 同步 5 次');
+  assert.strictEqual(clip1.querySelector('input[type="checkbox"]').checked, true);
+
+  // 4. featureDeviceRows reuses .feature-row nodes and performs zero writes on unchanged state
+  sandbox.renderFeatureButtons();
+  assert.strictEqual(featureRowsEl.children.length, 2);
+  const fRow0 = featureRowsEl.children[0];
+  const fRow1 = featureRowsEl.children[1];
+  const fWritesAfterFirst = featureRowsEl.__innerHtmlWrites;
+  const r0WritesAfterFirst = fRow0.__innerHtmlWrites;
+  const r1WritesAfterFirst = fRow1.__innerHtmlWrites;
+  sandbox.renderFeatureButtons();
+  assert.strictEqual(featureRowsEl.__innerHtmlWrites, fWritesAfterFirst, 'featureDeviceRows container must not rewrite innerHTML');
+  assert.strictEqual(featureRowsEl.children[0], fRow0, 'phone .feature-row identity must be preserved');
+  assert.strictEqual(featureRowsEl.children[1], fRow1, 'pad .feature-row identity must be preserved');
+  assert.strictEqual(fRow0.__innerHtmlWrites, r0WritesAfterFirst, 'unchanged phone .feature-row must perform zero innerHTML writes');
+  assert.strictEqual(fRow1.__innerHtmlWrites, r1WritesAfterFirst, 'unchanged pad .feature-row must perform zero innerHTML writes');
 }
 
 run().catch((err) => {

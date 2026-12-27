@@ -51,6 +51,7 @@ const topbarToMirrorWin = new WeakMap();
 const navbarToMirrorWin = new WeakMap();
 const noteWindows = new Map();
 let aiAssistantWindow = null;
+let cameraPreviewWindow = null;
 
 function computeMirrorTargetBounds({
   currentBounds,
@@ -1443,6 +1444,57 @@ function openAiAssistantWindow() {
   return win;
 }
 
+function openCameraPreviewWindow() {
+  if (cameraPreviewWindow && !cameraPreviewWindow.isDestroyed()) {
+    if (cameraPreviewWindow.isMinimized()) cameraPreviewWindow.restore();
+    cameraPreviewWindow.show();
+    cameraPreviewWindow.focus();
+    return cameraPreviewWindow;
+  }
+  const width = 780;
+  const height = 540;
+  const disp = (mainWindow && !mainWindow.isDestroyed())
+    ? screen.getDisplayMatching(mainWindow.getBounds())
+    : screen.getPrimaryDisplay();
+  const wa = disp.workArea;
+  const x = wa.x + Math.max(0, Math.round((wa.width - width) / 2));
+  const y = wa.y + Math.max(0, Math.round((wa.height - height) / 2));
+  const camIcon = createTrayIconImage();
+  const win = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    minWidth: 460,
+    minHeight: 340,
+    frame: false,
+    hasShadow: true,
+    autoHideMenuBar: true,
+    backgroundColor: '#111318',
+    icon: camIcon && !camIcon.isEmpty() ? camIcon : undefined,
+    title: '本地画面预览与调用状态 · vivo 轻连',
+    webPreferences: {
+      preload: path.join(__dirname, 'main-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  cameraPreviewWindow = win;
+  win.on('maximize', () => {
+    if (!win.isDestroyed()) win.webContents.send('win-maximized', true);
+  });
+  win.on('unmaximize', () => {
+    if (!win.isDestroyed()) win.webContents.send('win-maximized', false);
+  });
+  win.on('closed', () => {
+    if (cameraPreviewWindow === win) {
+      cameraPreviewWindow = null;
+    }
+  });
+  win.loadURL(`http://127.0.0.1:${serverPort}/camera-preview.html`);
+  return win;
+}
+
 function closeMirrorWindow(slot = 'all') {
   const targets = slot && slot !== 'all' ? [slot] : Array.from(mirrorWindows.keys());
   for (const s of targets) {
@@ -2173,6 +2225,7 @@ app.whenReady().then(async () => {
     },
     cameraShareOptions: {
       configPath: path.join(app.getPath('userData'), 'camera-config.json'),
+      pcsuiteConfigPath: path.join(app.getPath('appData'), 'pcsuite', 'config.json'),
     },
     pcModeOptions: {
       configPath: path.join(app.getPath('userData'), 'pcmode-config.json'),
@@ -2210,6 +2263,7 @@ app.whenReady().then(async () => {
     onFocusMainWindow: () => showMainWindowFromTray(),
     onOpenNoteWindow: (opts) => openNoteEditorWindow(opts),
     onOpenAiWindow: () => openAiAssistantWindow(),
+    onOpenCameraPreviewWindow: () => openCameraPreviewWindow(),
     onRestartApp: ({ mode = 'app' } = {}) => {
       console.log(`[main] restarting app (mode=${mode})`);
       try {
@@ -2252,6 +2306,10 @@ app.whenReady().then(async () => {
         if (aiAssistantWindow && !aiAssistantWindow.isDestroyed()) {
           aiAssistantWindow.destroy();
           aiAssistantWindow = null;
+        }
+        if (cameraPreviewWindow && !cameraPreviewWindow.isDestroyed()) {
+          cameraPreviewWindow.destroy();
+          cameraPreviewWindow = null;
         }
       } catch (_) {}
       try { app.setLoginItemSettings({ openAtLogin: false }); } catch (_) {}
@@ -2381,6 +2439,10 @@ app.on('before-quit', async (event) => {
       if (aiAssistantWindow && !aiAssistantWindow.isDestroyed()) {
         aiAssistantWindow.destroy();
         aiAssistantWindow = null;
+      }
+      if (cameraPreviewWindow && !cameraPreviewWindow.isDestroyed()) {
+        cameraPreviewWindow.destroy();
+        cameraPreviewWindow = null;
       }
       if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
         relayPopupWindow.destroy();

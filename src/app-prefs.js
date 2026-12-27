@@ -198,6 +198,7 @@ function normalizePrefs(raw) {
   return {
     closeBehavior: VALID_CLOSE_BEHAVIORS.has(obj.closeBehavior) ? obj.closeBehavior : 'exit',
     mirrorAlwaysOnTop: Boolean(obj.mirrorAlwaysOnTop),
+    cameraAutoPreviewOnStart: obj.cameraAutoPreviewOnStart !== false,
     largeFileWarnEnabled: obj.largeFileWarnEnabled !== false,
     autoCheckUpdate: obj.autoCheckUpdate !== false,
     autoLaunch: Boolean(obj.autoLaunch),
@@ -299,6 +300,9 @@ class AppPrefsStore {
     }
     if (src.mirrorAlwaysOnTop !== undefined) {
       next.mirrorAlwaysOnTop = Boolean(src.mirrorAlwaysOnTop);
+    }
+    if (src.cameraAutoPreviewOnStart !== undefined) {
+      next.cameraAutoPreviewOnStart = Boolean(src.cameraAutoPreviewOnStart);
     }
     if (src.largeFileWarnEnabled !== undefined) {
       next.largeFileWarnEnabled = Boolean(src.largeFileWarnEnabled);

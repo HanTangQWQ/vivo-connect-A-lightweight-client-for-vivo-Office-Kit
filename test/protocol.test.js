@@ -5779,6 +5779,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
       animationsEnabled: true,
       touchGlowEnabled: true,
       gpuAccelerationDisabled: false,
+      cameraAutoPreviewOnStart: true,
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrder(),
       wallpaperEnabled: false,
@@ -8852,7 +8853,9 @@ async function run() {
   console.log('[PASS] testFullAlbumPaginationAndCloudAlbum');
   await testPeriodicRerenderPreservesTouchGlowNodes();
   console.log('[PASS] testPeriodicRerenderPreservesTouchGlowNodes');
-  console.log('ALL TESTS PASSED (102/102)');
+  await testCameraPreviewWindowAndAutoPreviewPref();
+  console.log('[PASS] testCameraPreviewWindowAndAutoPreviewPref');
+  console.log('ALL TESTS PASSED (103/103)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -16513,6 +16516,289 @@ async function testPeriodicRerenderPreservesTouchGlowNodes() {
   assert.strictEqual(featureRowsEl.children[1], fRow1, 'pad .feature-row identity must be preserved');
   assert.strictEqual(fRow0.__innerHtmlWrites, r0WritesAfterFirst, 'unchanged phone .feature-row must perform zero innerHTML writes');
   assert.strictEqual(fRow1.__innerHtmlWrites, r1WritesAfterFirst, 'unchanged pad .feature-row must perform zero innerHTML writes');
+}
+
+async function testCameraPreviewWindowAndAutoPreviewPref() {
+  const rootDir = path.join(__dirname, '..');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-cam-preview-test-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+  let openedCount = 0;
+
+  const appNative = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: prefsPath,
+    onOpenCameraPreviewWindow: () => {
+      openedCount += 1;
+    },
+  });
+  const portNative = await listenWithRetry(appNative.server, 0);
+
+  const req = (port, reqPath, method = 'GET', bodyObj = null) =>
+    new Promise((resolve, reject) => {
+      const data = bodyObj !== null ? JSON.stringify(bodyObj) : null;
+      const r = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: reqPath,
+          method,
+          headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {},
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+        }
+      );
+      r.on('error', reject);
+      if (data) r.end(data);
+      else r.end();
+    });
+
+  let appFallback = null;
+  try {
+    // 1. cameraAutoPreviewOnStart defaults to true and persists false/true
+    const p0 = await req(portNative, '/api/app/prefs');
+    assert.strictEqual(p0.statusCode, 200);
+    assert.strictEqual(JSON.parse(p0.text).prefs.cameraAutoPreviewOnStart, true);
+
+    const pOff = await req(portNative, '/api/app/prefs', 'POST', { cameraAutoPreviewOnStart: false });
+    assert.strictEqual(pOff.statusCode, 200);
+    assert.strictEqual(JSON.parse(pOff.text).prefs.cameraAutoPreviewOnStart, false);
+    assert.strictEqual(JSON.parse(fs.readFileSync(prefsPath, 'utf8')).cameraAutoPreviewOnStart, false);
+
+    const pOn = await req(portNative, '/api/app/prefs', 'POST', { cameraAutoPreviewOnStart: true });
+    assert.strictEqual(pOn.statusCode, 200);
+    assert.strictEqual(JSON.parse(pOn.text).prefs.cameraAutoPreviewOnStart, true);
+
+    // 2. GET /camera-preview.html serves standalone preview page with required hooks
+    const htmlRes = await req(portNative, '/camera-preview.html');
+    assert.strictEqual(htmlRes.statusCode, 200);
+    assert.ok(String(htmlRes.headers['content-type'] || '').includes('text/html'));
+    for (const needle of [
+      'id="cameraPreviewVideo"',
+      'id="camUsersList"',
+      'id="camSpecSummary"',
+      'id="camRunBadge"',
+      'id="btnCamWinPin"',
+      'id="btnCamWinPreview"',
+      '/api/events',
+    ]) {
+      assert.ok(htmlRes.text.includes(needle), `camera-preview.html missing: ${needle}`);
+    }
+
+    // 3. POST /api/camera/open-preview-window invokes Electron callback when available
+    const openNative = await req(portNative, '/api/camera/open-preview-window', 'POST', {});
+    assert.strictEqual(openNative.statusCode, 200);
+    assert.deepStrictEqual(JSON.parse(openNative.text), { ok: true, native: true, url: '/camera-preview.html' });
+    assert.strictEqual(openedCount, 1);
+
+    // 4. Fallback mode when no Electron callback is wired
+    appFallback = createAppServer({ callbackPort: 0 });
+    const portFallback = await listenWithRetry(appFallback.server, 0);
+    const openFallback = await req(portFallback, '/api/camera/open-preview-window', 'POST', {});
+    assert.strictEqual(openFallback.statusCode, 200);
+    assert.deepStrictEqual(JSON.parse(openFallback.text), { ok: true, native: false, url: '/camera-preview.html' });
+
+    // 5. Static wiring guards across main.js and index.html
+    const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+    assert.ok(mainJs.includes('function openCameraPreviewWindow()'), 'main.js must define openCameraPreviewWindow');
+    assert.ok(mainJs.includes('onOpenCameraPreviewWindow: () => openCameraPreviewWindow()'), 'main.js must pass onOpenCameraPreviewWindow');
+    assert.ok(mainJs.includes('cameraPreviewWindow.destroy()'), 'main.js must destroy cameraPreviewWindow on cleanup');
+
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+    for (const needle of [
+      'id="btnCameraPreviewWindow"',
+      'async function openCameraPreviewWindow()',
+      'id="cameraAutoPreviewCheck"',
+      'async function setCameraAutoPreviewOnStart(',
+      'async function startCameraPreview(',
+      'getCameraPreviewTargetSpec',
+      'buildCameraPreviewConstraints',
+      'scheduleCameraPreviewReopen',
+      'aspectRatio: { ideal:',
+    ]) {
+      assert.ok(indexHtml.includes(needle), `index.html missing camera preview hook: ${needle}`);
+    }
+    for (const needle of [
+      'getCameraPreviewTargetSpec',
+      'buildCameraPreviewConstraints',
+      'scheduleCameraPreviewReopen',
+      'aspectRatio: { ideal:',
+    ]) {
+      assert.ok(htmlRes.text.includes(needle), `camera-preview.html missing orientation hook: ${needle}`);
+    }
+
+    // 6. Orientation-aware camera constraint calculation (landscape 0 vs portrait 90)
+    const vm = require('vm');
+    const extractFn = (src, name) => {
+      const start = src.indexOf(`function ${name}(`);
+      assert.ok(start >= 0, `Could not find ${name}`);
+      const sigEnd = src.indexOf(') {', start);
+      const open = sigEnd >= 0 ? sigEnd + 2 : src.indexOf('{', start);
+      let depth = 0;
+      for (let i = open; i < src.length; i += 1) {
+        if (src[i] === '{') depth += 1;
+        else if (src[i] === '}') {
+          depth -= 1;
+          if (depth === 0) return src.slice(start, i + 1);
+        }
+      }
+      throw new Error(`Unclosed ${name}`);
+    };
+    const camCtx = vm.createContext({});
+    vm.runInContext(
+      [
+        extractFn(htmlRes.text, 'getActiveCameraConfig'),
+        extractFn(htmlRes.text, 'getCameraPreviewTargetSpec'),
+        extractFn(htmlRes.text, 'buildCameraPreviewConstraints'),
+      ].join('\n'),
+      camCtx
+    );
+    const landSpec = camCtx.getCameraPreviewTargetSpec({
+      config: { cameraShareMode: 1, normalCameraConfig: { streamInfo: { width: 1280, height: 720 }, frameRate: 30, videoOrientation: 0 } },
+    });
+    assert.strictEqual(landSpec.width, 1280);
+    assert.strictEqual(landSpec.height, 720);
+    assert.strictEqual(landSpec.formatSig, '0|1280x720@30');
+    const landConstraints = camCtx.buildCameraPreviewConstraints('dev-1', landSpec);
+    assert.strictEqual(landConstraints.video.aspectRatio.ideal, 1280 / 720);
+
+    const portSpec = camCtx.getCameraPreviewTargetSpec({
+      config: { cameraShareMode: 1, normalCameraConfig: { streamInfo: { width: 1280, height: 720 }, frameRate: 30, videoOrientation: 90 } },
+    });
+    assert.strictEqual(portSpec.width, 720);
+    assert.strictEqual(portSpec.height, 1280);
+    assert.strictEqual(portSpec.formatSig, '90|720x1280@30');
+    const portConstraints = camCtx.buildCameraPreviewConstraints('dev-1', portSpec);
+    assert.strictEqual(portConstraints.video.aspectRatio.ideal, 720 / 1280);
+    assert.notStrictEqual(portSpec.formatSig, landSpec.formatSig);
+
+    // 7. CameraShareManager syncs SHARE_CAMERA_CONFIG into pcsuite config.json additively & safely
+    const isolatedMgr = new CameraShareManager({ configPath: path.join(tmpDir, 'isolated.json') });
+    assert.strictEqual(isolatedMgr.pcsuiteConfigPath, '', 'temp configPath must isolate tests from real pcsuite config.json');
+    const prodLikeMgr = new CameraShareManager({ configPath: path.join(rootDir, 'fake-userData', 'camera-config.json') });
+    assert.strictEqual(
+      prodLikeMgr.pcsuiteConfigPath,
+      CameraShareManager.defaultPcsuiteConfigPath(),
+      'non-temp custom configPath must still default to syncing pcsuite config.json'
+    );
+    assert.ok(mainJs.includes("pcsuiteConfigPath: path.join(app.getPath('appData'), 'pcsuite', 'config.json')"), 'main.js must pass pcsuiteConfigPath in cameraShareOptions');
+
+    const fakePcsuiteCfgPath = path.join(tmpDir, 'pcsuite', 'config.json');
+    fs.mkdirSync(path.dirname(fakePcsuiteCfgPath), { recursive: true });
+    fs.writeFileSync(
+      fakePcsuiteCfgPath,
+      JSON.stringify({
+        deviceId: 'keep-me',
+        receiveFilesPath: 'D:\\Recv',
+        SHARE_CAMERA_CONFIG: {
+          version: 1,
+          normalCameraConfig: {
+            videoOrientation: 90,
+            hdrType: 2,
+            streamInfo: { width: 1920, height: 1080 },
+          },
+        },
+      }),
+      'utf8'
+    );
+    const syncMgr = new CameraShareManager({
+      configPath: path.join(tmpDir, 'sync-camera-config.json'),
+      pcsuiteConfigPath: fakePcsuiteCfgPath,
+    });
+    syncMgr.updateConfig({ videoOrientation: 0, width: 1280, height: 720, frameRate: 60 });
+    const synced1 = JSON.parse(fs.readFileSync(fakePcsuiteCfgPath, 'utf8'));
+    assert.strictEqual(synced1.deviceId, 'keep-me');
+    assert.strictEqual(synced1.receiveFilesPath, 'D:\\Recv');
+    assert.strictEqual(synced1.SHARE_CAMERA_CONFIG.version, 1);
+    assert.strictEqual(synced1.SHARE_CAMERA_CONFIG.normalCameraConfig.hdrType, 2);
+    assert.strictEqual(synced1.SHARE_CAMERA_CONFIG.normalCameraConfig.videoOrientation, 0);
+    assert.deepStrictEqual(synced1.SHARE_CAMERA_CONFIG.normalCameraConfig.streamInfo, { width: 1280, height: 720 });
+    assert.strictEqual(synced1.SHARE_CAMERA_CONFIG.normalCameraConfig.frameRate, 60);
+
+    syncMgr.updateConfig({ videoOrientation: 90 });
+    const synced2 = JSON.parse(fs.readFileSync(fakePcsuiteCfgPath, 'utf8'));
+    assert.strictEqual(synced2.SHARE_CAMERA_CONFIG.normalCameraConfig.videoOrientation, 90);
+
+    // Missing pcsuite config.json should be created cleanly
+    const missingPcsuiteCfgPath = path.join(tmpDir, 'pcsuite-missing', 'config.json');
+    const missingMgr = new CameraShareManager({
+      configPath: path.join(tmpDir, 'missing-cam.json'),
+      pcsuiteConfigPath: missingPcsuiteCfgPath,
+    });
+    missingMgr.updateConfig({ videoOrientation: 0, width: 1920, height: 1080 });
+    const createdDoc = JSON.parse(fs.readFileSync(missingPcsuiteCfgPath, 'utf8'));
+    assert.strictEqual(createdDoc.SHARE_CAMERA_CONFIG.normalCameraConfig.videoOrientation, 0);
+
+    // Corrupted pcsuite config.json must NOT be overwritten
+    const corruptPcsuiteCfgPath = path.join(tmpDir, 'pcsuite-corrupt', 'config.json');
+    fs.mkdirSync(path.dirname(corruptPcsuiteCfgPath), { recursive: true });
+    fs.writeFileSync(corruptPcsuiteCfgPath, '{bad json', 'utf8');
+    const corruptMgr = new CameraShareManager({
+      configPath: path.join(tmpDir, 'corrupt-cam.json'),
+      pcsuiteConfigPath: corruptPcsuiteCfgPath,
+    });
+    corruptMgr.updateConfig({ videoOrientation: 0 });
+    assert.strictEqual(fs.readFileSync(corruptPcsuiteCfgPath, 'utf8'), '{bad json');
+
+    // 8. Preview aspect ratio controls & pure layout math
+    for (const needle of [
+      'id="camAspectSeg"',
+      'id="camAspectFitSeg"',
+      'id="camAspectScaleRange"',
+      'function setCameraPreviewAspect(',
+      'function computeCameraPreviewBoxLayout(',
+    ]) {
+      assert.ok(indexHtml.includes(needle), `index.html missing aspect ratio hook: ${needle}`);
+    }
+    for (const needle of [
+      'id="btnCamWinAspect"',
+      'id="camAspectPopover"',
+      'function setCameraPreviewAspect(',
+      'function computeCameraPreviewBoxLayout(',
+    ]) {
+      assert.ok(htmlRes.text.includes(needle), `camera-preview.html missing aspect ratio hook: ${needle}`);
+    }
+    const aspectCtx = vm.createContext({});
+    vm.runInContext(
+      [
+        extractFn(htmlRes.text, 'normalizeCameraPreviewAspect'),
+        extractFn(htmlRes.text, 'computeCameraPreviewBoxLayout'),
+      ].join('\n'),
+      aspectCtx
+    );
+    assert.deepStrictEqual(
+      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 600, aspect: 'auto', fit: 'cover', ratioScale: 100 }) },
+      { width: '100%', height: '100%', objectFit: 'contain', transform: '' }
+    );
+    assert.deepStrictEqual(
+      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 600, aspect: '16:9', fit: 'fill', ratioScale: 120 }) },
+      { width: '800px', height: '450px', objectFit: 'fill', transform: 'scaleX(1.20)' }
+    );
+    assert.deepStrictEqual(
+      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 450, aspect: '4:3', fit: 'cover', ratioScale: 100 }) },
+      { width: '600px', height: '450px', objectFit: 'cover', transform: '' }
+    );
+    assert.deepStrictEqual(
+      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 450, aspect: 'fill-box', fit: 'cover', ratioScale: 100 }) },
+      { width: '100%', height: '100%', objectFit: 'cover', transform: '' }
+    );
+    assert.deepStrictEqual(
+      { ...aspectCtx.normalizeCameraPreviewAspect({ aspect: 'bad', fit: 'weird', ratioScale: 999 }) },
+      { aspect: 'auto', fit: 'cover', ratioScale: 160 }
+    );
+  } finally {
+    await appNative.callbackServer.stop();
+    if (typeof appNative.server.closeAllConnections === 'function') appNative.server.closeAllConnections();
+    await new Promise((r) => appNative.server.close(r));
+    if (appFallback) {
+      await appFallback.callbackServer.stop();
+      if (typeof appFallback.server.closeAllConnections === 'function') appFallback.server.closeAllConnections();
+      await new Promise((r) => appFallback.server.close(r));
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 run().catch((err) => {

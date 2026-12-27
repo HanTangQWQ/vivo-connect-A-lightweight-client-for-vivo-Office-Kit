@@ -7265,6 +7265,7 @@
               <h2 class="card-title"><svg class="ic"><use href="#i-camera"/></svg>本地画面预览与调用状态</h2>
               <div class="row" style="gap:8px;">
                 <span id="camRunBadge" class="tag">未开启</span>
+                <button id="btnCameraPreviewWindow" class="sm" onclick="openCameraPreviewWindow()">独立窗口</button>
                 <button id="btnCameraPreview" class="sm" onclick="toggleCameraPreview()">开启本地预览</button>
               </div>
             </div>
@@ -7335,6 +7336,34 @@
               <div class="cam-seg" id="camOrientSeg">
                 <button type="button" data-cam-orient="0" onclick="updateCameraSetting({ videoOrientation: 0 })">横屏</button>
                 <button type="button" data-cam-orient="90" onclick="updateCameraSetting({ videoOrientation: 90 })">竖屏</button>
+              </div>
+            </div>
+
+            <div class="cam-setting-group">
+              <div class="cam-setting-label">
+                <span>预览画面比例</span>
+                <div class="row" style="gap:6px;">
+                  <span id="camAspectHint" class="hint" style="margin:0;">原始比例</span>
+                  <button id="btnCamAspectReset" type="button" class="sm" style="display:none; height:24px; padding:0 8px; font-size:11px;" onclick="resetCameraPreviewAspect()">恢复默认</button>
+                </div>
+              </div>
+              <div class="cam-seg" id="camAspectSeg">
+                <button type="button" data-cam-aspect="auto" onclick="setCameraPreviewAspect({ aspect: 'auto' })">原始</button>
+                <button type="button" data-cam-aspect="16:9" onclick="setCameraPreviewAspect({ aspect: '16:9' })">16:9</button>
+                <button type="button" data-cam-aspect="4:3" onclick="setCameraPreviewAspect({ aspect: '4:3' })">4:3</button>
+                <button type="button" data-cam-aspect="1:1" onclick="setCameraPreviewAspect({ aspect: '1:1' })">1:1</button>
+                <button type="button" data-cam-aspect="3:4" onclick="setCameraPreviewAspect({ aspect: '3:4' })">3:4</button>
+                <button type="button" data-cam-aspect="9:16" onclick="setCameraPreviewAspect({ aspect: '9:16' })">9:16</button>
+                <button type="button" data-cam-aspect="fill-box" onclick="setCameraPreviewAspect({ aspect: 'fill-box' })">铺满</button>
+              </div>
+              <div class="cam-seg" id="camAspectFitSeg" style="margin-top:6px;">
+                <button type="button" data-cam-fit="cover" onclick="setCameraPreviewAspect({ fit: 'cover' })">裁切填充</button>
+                <button type="button" data-cam-fit="fill" onclick="setCameraPreviewAspect({ fit: 'fill' })">拉伸适配</button>
+              </div>
+              <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
+                <span class="hint" style="margin:0; white-space:nowrap;">横向比例微调</span>
+                <input id="camAspectScaleRange" type="range" min="60" max="160" step="2" value="100" style="flex:1; min-width:0;" oninput="setCameraPreviewAspect({ ratioScale: Number(this.value) })" />
+                <span id="camAspectScaleVal" class="hint" style="min-width:42px; text-align:right; margin:0;">100%</span>
               </div>
             </div>
 
@@ -7966,6 +7995,13 @@
                 <div class="settings-item-sub">开启投屏后熄灭设备物理屏幕</div>
               </div>
               <label class="lead" style="gap:0;"><span class="switch"><input id="mirrorScreenOffCheck" type="checkbox" onchange="localStorage.setItem('vivo_mirror_screen_off', this.checked ? '1' : '0')" /><span class="track"></span></span></label>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">开启摄像头共享后自动开启本地预览</div>
+                <div class="settings-item-sub">点击「开启共享」成功后默认自动打开本地画面预览；关闭后需手动点击开启预览</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="cameraAutoPreviewCheck" type="checkbox" checked onchange="setCameraAutoPreviewOnStart(this.checked)" /><span class="track"></span></span></label>
             </div>
             <div class="settings-item-row">
               <div>
@@ -10730,6 +10766,7 @@
     state.appPrefs = {
       closeBehavior: 'exit',
       mirrorAlwaysOnTop: false,
+      cameraAutoPreviewOnStart: true,
       mainWindowAlwaysOnTop: false,
       largeFileWarnEnabled: true,
       autoCheckUpdate: true,
@@ -10827,6 +10864,9 @@
       state.appPrefs = {
         closeBehavior: prefs.closeBehavior === 'minimize' ? 'minimize' : 'exit',
         mirrorAlwaysOnTop: Boolean(prefs.mirrorAlwaysOnTop),
+        cameraAutoPreviewOnStart: prefs.cameraAutoPreviewOnStart !== undefined
+          ? Boolean(prefs.cameraAutoPreviewOnStart)
+          : (state.appPrefs ? state.appPrefs.cameraAutoPreviewOnStart !== false : true),
         mainWindowAlwaysOnTop: prefs.mainWindowAlwaysOnTop !== undefined
           ? Boolean(prefs.mainWindowAlwaysOnTop)
           : Boolean(state.appPrefs && state.appPrefs.mainWindowAlwaysOnTop),
@@ -10919,6 +10959,8 @@
       if (exitBtn) exitBtn.classList.toggle('active', state.appPrefs.closeBehavior === 'exit');
       const pinChk = document.getElementById('mirrorAlwaysOnTopCheck');
       if (pinChk) pinChk.checked = Boolean(state.appPrefs.mirrorAlwaysOnTop);
+      const camAutoPreviewChk = document.getElementById('cameraAutoPreviewCheck');
+      if (camAutoPreviewChk) camAutoPreviewChk.checked = state.appPrefs.cameraAutoPreviewOnStart !== false;
       if (typeof syncMainWindowAlwaysOnTopUi === 'function') syncMainWindowAlwaysOnTopUi(Boolean(state.appPrefs.mainWindowAlwaysOnTop));
       const warnChk = document.getElementById('largeFileWarnCheck');
       if (warnChk) warnChk.checked = state.appPrefs.largeFileWarnEnabled !== false;
@@ -11518,6 +11560,18 @@
       } catch (err) {
         if (chk) chk.checked = state.appPrefs ? state.appPrefs.touchGlowEnabled !== false : true;
         showErrorToast('保存触摸光效设置失败', err);
+      }
+    }
+
+    async function setCameraAutoPreviewOnStart(enabled) {
+      const on = Boolean(enabled);
+      const chk = document.getElementById('cameraAutoPreviewCheck');
+      try {
+        await updateAppPrefs({ cameraAutoPreviewOnStart: on });
+        showToast(on ? '已开启：共享摄像头后自动打开本地预览' : '已关闭：共享摄像头后需手动开启本地预览');
+      } catch (err) {
+        if (chk) chk.checked = state.appPrefs ? state.appPrefs.cameraAutoPreviewOnStart !== false : true;
+        showErrorToast('保存摄像头预览设置失败', err);
       }
     }
 
@@ -13146,6 +13200,9 @@
         state.features = JSON.parse(ev.data);
         renderFeatureButtons();
         renderCameraPage();
+        if (typeof syncCameraPreviewFormat === 'function' && state.features && state.features.cameraShare) {
+          syncCameraPreviewFormat(state.features.cameraShare);
+        }
         renderHero();
         if (typeof renderCloudCard === 'function') renderCloudCard();
       });
@@ -13153,8 +13210,10 @@
         const cam = JSON.parse(ev.data || '{}');
         if (!state.features) state.features = {};
         state.features.cameraShare = cam;
-        if (cam && !cam.running && !cam.starting && state.camera && state.camera.previewStream) {
+        if (cam && !cam.running && !cam.starting && (state.camera && state.camera.previewStream || _camPreviewReopening)) {
           stopCameraPreviewStream();
+        } else if (typeof syncCameraPreviewFormat === 'function') {
+          syncCameraPreviewFormat(cam);
         }
         renderCameraPage();
       });
@@ -24607,6 +24666,7 @@
         const dirText = CAM_DIRECTION_LABELS[cfg.cameraType] || '后置摄像头';
         specEl.textContent = `${dirText} · ${curW}×${curH} @ ${cfg.frameRate || 30}fps · 码率:${['低', '中', '高'][brVal] || '中'} · ${cfg.videoMirrored !== false ? '镜像' : '原画向'}`;
       }
+      if (typeof applyCameraPreviewAspect === 'function') applyCameraPreviewAspect();
     }
 
     async function toggleCameraShare() {
@@ -24618,12 +24678,22 @@
           const res = await api('/api/camera/stop', 'POST', { reason: 'user' });
           if (res && res.cameraShare) state.features.cameraShare = res.cameraShare;
           showToast('已停止摄像头共享');
+          renderCameraPage();
         } else {
           const res = await api('/api/camera/start', 'POST', { slot });
           if (res && res.cameraShare) state.features.cameraShare = res.cameraShare;
           showToast('摄像头共享已开启，可在会议/直播软件中选择「vivo办公套件摄像头」');
+          renderCameraPage();
+          const startedCam = (res && res.cameraShare) || (state.features && state.features.cameraShare) || {};
+          if (
+            startedCam.running &&
+            (!state.appPrefs || state.appPrefs.cameraAutoPreviewOnStart !== false) &&
+            !(startedCam.driverChecked && !startedCam.driverInstalled) &&
+            !_camStandaloneWindowOpen
+          ) {
+            startCameraPreview({ silent: false }).catch(() => {});
+          }
         }
-        renderCameraPage();
       } catch (err) {
         showToast(err.message);
         await loadCameraStatus(false).catch(() => {});
@@ -24677,6 +24747,7 @@
         if (res && res.cameraShare) {
           state.features.cameraShare = res.cameraShare;
           renderCameraPage();
+          syncCameraPreviewFormat(res.cameraShare);
         }
       } catch (err) {
         showToast(`更新摄像头参数失败: ${err.message}`);
@@ -24752,7 +24823,251 @@
       }
     }
 
-    function stopCameraPreviewStream() {
+    let _camPreviewStarting = false;
+    let _camPreviewActiveFormatSig = '';
+    let _camPreviewReopenTimer = null;
+    let _camPreviewReopening = false;
+    let _camPreviewGen = 0;
+    let _camOrientMismatchRetries = 0;
+    let _camOrientMismatchSig = '';
+    let _camStandaloneWindowOpen = false;
+    let _camPreviewSyncChannel = null;
+
+    function getActiveCameraConfig(cam) {
+      const cfgRoot = cam && cam.config && typeof cam.config === 'object' ? cam.config : null;
+      const cfg = cfgRoot && (Number(cfgRoot.cameraShareMode) === 2 ? cfgRoot.liveCameraConfig : cfgRoot.normalCameraConfig);
+      return cfg && typeof cfg === 'object' ? cfg : {
+        cameraType: 'Back',
+        streamInfo: { width: 1920, height: 1080 },
+        frameRate: 30,
+        bitRate: 1,
+        videoMirrored: true,
+        videoOrientation: 0,
+      };
+    }
+
+    function getCameraPreviewTargetSpec(cam) {
+      const cfg = getActiveCameraConfig(cam);
+      const baseW = Number(cfg.streamInfo && cfg.streamInfo.width) || 1920;
+      const baseH = Number(cfg.streamInfo && cfg.streamInfo.height) || 1080;
+      const orient = Number(cfg.videoOrientation || 0) === 90 ? 90 : 0;
+      const width = orient === 90 ? Math.min(baseW, baseH) : Math.max(baseW, baseH);
+      const height = orient === 90 ? Math.max(baseW, baseH) : Math.min(baseW, baseH);
+      const frameRate = Number(cfg.frameRate || 30);
+      return {
+        orient,
+        width,
+        height,
+        frameRate,
+        formatSig: `${orient}|${width}x${height}@${frameRate}`,
+      };
+    }
+
+    function buildCameraPreviewConstraints(deviceId, spec) {
+      return {
+        video: {
+          deviceId: { exact: deviceId },
+          width: { ideal: spec.width },
+          height: { ideal: spec.height },
+          aspectRatio: { ideal: spec.width / spec.height },
+          frameRate: { ideal: spec.frameRate },
+        },
+        audio: false,
+      };
+    }
+
+    const CAM_PREVIEW_ASPECT_KEYS = {
+      aspect: 'vivo_cam_preview_aspect',
+      fit: 'vivo_cam_preview_fit',
+      scale: 'vivo_cam_preview_ratio_scale',
+    };
+    const CAM_ASPECT_RATIOS = {
+      '16:9': 16 / 9,
+      '4:3': 4 / 3,
+      '1:1': 1,
+      '3:4': 3 / 4,
+      '9:16': 9 / 16,
+    };
+    const CAM_ASPECT_LABELS = {
+      auto: '原始比例',
+      '16:9': '16:9',
+      '4:3': '4:3',
+      '1:1': '1:1',
+      '3:4': '3:4',
+      '9:16': '9:16',
+      'fill-box': '铺满窗口',
+    };
+
+    function normalizeCameraPreviewAspect(raw) {
+      const src = raw && typeof raw === 'object' ? raw : {};
+      const validAspects = ['auto', '16:9', '4:3', '1:1', '3:4', '9:16', 'fill-box'];
+      const aspect = validAspects.includes(src.aspect) ? src.aspect : 'auto';
+      const fit = src.fit === 'fill' ? 'fill' : 'cover';
+      const scaleNum = Number(src.ratioScale);
+      const ratioScale = Number.isFinite(scaleNum) ? Math.max(60, Math.min(160, Math.round(scaleNum))) : 100;
+      return { aspect, fit, ratioScale };
+    }
+
+    function computeCameraPreviewBoxLayout({ boxW = 0, boxH = 0, aspect = 'auto', fit = 'cover', ratioScale = 100 } = {}) {
+      const ratios = { '16:9': 16 / 9, '4:3': 4 / 3, '1:1': 1, '3:4': 3 / 4, '9:16': 9 / 16 };
+      const norm = normalizeCameraPreviewAspect({ aspect, fit, ratioScale });
+      const transform = norm.ratioScale !== 100 ? `scaleX(${(norm.ratioScale / 100).toFixed(2)})` : '';
+      if (norm.aspect === 'auto') {
+        return { width: '100%', height: '100%', objectFit: 'contain', transform };
+      }
+      if (norm.aspect === 'fill-box') {
+        return { width: '100%', height: '100%', objectFit: norm.fit === 'fill' ? 'fill' : 'cover', transform };
+      }
+      const r = ratios[norm.aspect];
+      const bw = Number(boxW) || 0;
+      const bh = Number(boxH) || 0;
+      const objectFit = norm.fit === 'fill' ? 'fill' : 'cover';
+      if (!r || bw <= 0 || bh <= 0) {
+        return { width: '100%', height: '100%', objectFit, transform };
+      }
+      let w = bw;
+      let h = bw / r;
+      if (h > bh) {
+        h = bh;
+        w = bh * r;
+      }
+      return {
+        width: `${Math.round(w)}px`,
+        height: `${Math.round(h)}px`,
+        objectFit,
+        transform,
+      };
+    }
+
+    function loadCameraPreviewAspect() {
+      try {
+        return normalizeCameraPreviewAspect({
+          aspect: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.aspect) || 'auto',
+          fit: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.fit) || 'cover',
+          ratioScale: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.scale) || 100,
+        });
+      } catch (_) {
+        return normalizeCameraPreviewAspect({});
+      }
+    }
+
+    function saveCameraPreviewAspect(cfg) {
+      const norm = normalizeCameraPreviewAspect(cfg);
+      try {
+        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.aspect, norm.aspect);
+        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.fit, norm.fit);
+        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.scale, String(norm.ratioScale));
+      } catch (_) {}
+      return norm;
+    }
+
+    let _camPreviewAspect = loadCameraPreviewAspect();
+
+    function applyCameraPreviewAspect() {
+      const cfg = normalizeCameraPreviewAspect(_camPreviewAspect);
+      _camPreviewAspect = cfg;
+      const box = document.getElementById('camPreviewBox');
+      const video = document.getElementById('cameraPreviewVideo');
+      if (video) {
+        const rect = box && typeof box.getBoundingClientRect === 'function' ? box.getBoundingClientRect() : { width: 0, height: 0 };
+        const layout = computeCameraPreviewBoxLayout({
+          boxW: rect.width,
+          boxH: rect.height,
+          aspect: cfg.aspect,
+          fit: cfg.fit,
+          ratioScale: cfg.ratioScale,
+        });
+        video.style.width = layout.width;
+        video.style.height = layout.height;
+        video.style.objectFit = layout.objectFit;
+        video.style.transform = layout.transform;
+      }
+      document.querySelectorAll('#camAspectSeg button').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-cam-aspect') === cfg.aspect);
+      });
+      document.querySelectorAll('#camAspectFitSeg button').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-cam-fit') === cfg.fit);
+      });
+      const scaleRange = document.getElementById('camAspectScaleRange');
+      if (scaleRange && Number(scaleRange.value) !== cfg.ratioScale) scaleRange.value = String(cfg.ratioScale);
+      const scaleVal = document.getElementById('camAspectScaleVal');
+      if (scaleVal) scaleVal.textContent = `${cfg.ratioScale}%`;
+      const isDefault = cfg.aspect === 'auto' && cfg.fit === 'cover' && cfg.ratioScale === 100;
+      const hint = document.getElementById('camAspectHint');
+      if (hint) {
+        const parts = [CAM_ASPECT_LABELS[cfg.aspect] || cfg.aspect];
+        if (cfg.aspect !== 'auto') parts.push(cfg.fit === 'fill' ? '拉伸' : '裁切');
+        if (cfg.ratioScale !== 100) parts.push(`${cfg.ratioScale}%`);
+        hint.textContent = parts.join(' · ');
+      }
+      const resetBtn = document.getElementById('btnCamAspectReset');
+      if (resetBtn) resetBtn.style.display = isDefault ? 'none' : '';
+    }
+
+    function setCameraPreviewAspect(patch, { broadcast = true } = {}) {
+      const next = saveCameraPreviewAspect({ ..._camPreviewAspect, ...(patch || {}) });
+      _camPreviewAspect = next;
+      applyCameraPreviewAspect();
+      if (broadcast && _camPreviewSyncChannel) {
+        try {
+          _camPreviewSyncChannel.postMessage({ type: 'preview-aspect-changed', ...next });
+        } catch (_) {}
+      }
+    }
+
+    function resetCameraPreviewAspect() {
+      setCameraPreviewAspect({ aspect: 'auto', fit: 'cover', ratioScale: 100 });
+    }
+
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        _camPreviewSyncChannel = new BroadcastChannel('vivo_camera_preview_sync');
+        _camPreviewSyncChannel.addEventListener('message', (ev) => {
+          const data = ev && ev.data;
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'standalone-open' || data.type === 'standalone-stream-active') {
+            _camStandaloneWindowOpen = true;
+            stopCameraPreviewStream();
+          } else if (data.type === 'standalone-closed') {
+            _camStandaloneWindowOpen = false;
+          } else if (data.type === 'preview-aspect-changed') {
+            _camPreviewAspect = saveCameraPreviewAspect(data);
+            applyCameraPreviewAspect();
+          }
+        });
+        _camPreviewSyncChannel.postMessage({ type: 'ping-standalone' });
+      } catch (_) {}
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', (ev) => {
+        if (ev && (ev.key === CAM_PREVIEW_ASPECT_KEYS.aspect || ev.key === CAM_PREVIEW_ASPECT_KEYS.fit || ev.key === CAM_PREVIEW_ASPECT_KEYS.scale)) {
+          _camPreviewAspect = loadCameraPreviewAspect();
+          applyCameraPreviewAspect();
+        }
+      });
+      window.addEventListener('resize', () => applyCameraPreviewAspect());
+    }
+    if (typeof ResizeObserver === 'function') {
+      try {
+        const _camBoxForObs = document.getElementById('camPreviewBox');
+        if (_camBoxForObs) {
+          new ResizeObserver(() => applyCameraPreviewAspect()).observe(_camBoxForObs);
+        }
+      } catch (_) {}
+    }
+    applyCameraPreviewAspect();
+
+    function stopCameraPreviewStream({ keepReopening = false } = {}) {
+      if (!keepReopening && _camPreviewReopenTimer) {
+        clearTimeout(_camPreviewReopenTimer);
+        _camPreviewReopenTimer = null;
+      }
+      if (!keepReopening) {
+        _camPreviewGen += 1;
+        _camPreviewReopening = false;
+        _camPreviewActiveFormatSig = '';
+      }
       const stream = state.camera && state.camera.previewStream;
       if (stream) {
         try {
@@ -24761,24 +25076,94 @@
         state.camera.previewStream = null;
       }
       const video = document.getElementById('cameraPreviewVideo');
-      if (video) video.srcObject = null;
+      if (video) {
+        video.onloadedmetadata = null;
+        video.onresize = null;
+        video.srcObject = null;
+      }
       const box = document.getElementById('camPreviewBox');
       if (box) box.classList.remove('has-stream');
       const btn = document.getElementById('btnCameraPreview');
-      if (btn) btn.textContent = '开启本地预览';
+      if (btn) btn.textContent = keepReopening ? '正在切换画面...' : '开启本地预览';
+      if (keepReopening) {
+        const emptyText = document.getElementById('camPreviewEmptyText');
+        if (emptyText) emptyText.textContent = '正在切换画面方向 / 分辨率…';
+      }
     }
 
-    async function toggleCameraPreview() {
-      if (state.camera && state.camera.previewStream) {
-        stopCameraPreviewStream();
+    function scheduleCameraPreviewReopen(reason, { delayMs = 280, isMismatchRetry = false } = {}) {
+      if (_camPreviewReopenTimer) {
+        clearTimeout(_camPreviewReopenTimer);
+        _camPreviewReopenTimer = null;
+      }
+      const cam = (state.features && state.features.cameraShare) || {};
+      const spec = getCameraPreviewTargetSpec(cam);
+      if (!isMismatchRetry) {
+        _camOrientMismatchRetries = 0;
+        _camOrientMismatchSig = spec.formatSig;
+      }
+      _camPreviewReopening = true;
+      _camPreviewGen += 1;
+      stopCameraPreviewStream({ keepReopening: true });
+      _camPreviewReopenTimer = setTimeout(() => {
+        _camPreviewReopenTimer = null;
+        const latestCam = (state.features && state.features.cameraShare) || {};
+        if (!_camPreviewReopening || !latestCam.running) return;
+        startCameraPreview({ silent: true }).catch(() => {});
+      }, delayMs);
+    }
+
+    function checkEmbeddedCameraOrientationMatch() {
+      if (!(state.camera && state.camera.previewStream)) return;
+      const cam = (state.features && state.features.cameraShare) || {};
+      if (!cam.running) return;
+      const video = document.getElementById('cameraPreviewVideo');
+      if (!video) return;
+      const vw = Number(video.videoWidth || 0);
+      const vh = Number(video.videoHeight || 0);
+      if (!(vw > 0 && vh > 0)) return;
+      const spec = getCameraPreviewTargetSpec(cam);
+      const mismatched = (spec.orient === 0 && vw < vh) || (spec.orient === 90 && vw > vh);
+      if (!mismatched) {
+        _camOrientMismatchRetries = 0;
+        _camOrientMismatchSig = spec.formatSig;
         return;
+      }
+      if (_camOrientMismatchSig !== spec.formatSig) {
+        _camOrientMismatchSig = spec.formatSig;
+        _camOrientMismatchRetries = 0;
+      }
+      if (_camOrientMismatchRetries < 2) {
+        _camOrientMismatchRetries += 1;
+        scheduleCameraPreviewReopen('orientation-mismatch', { delayMs: 500, isMismatchRetry: true });
+      }
+    }
+
+    function syncCameraPreviewFormat(cam) {
+      const target = cam && typeof cam === 'object' ? cam : {};
+      if (!target.running) return;
+      const hasPreview = Boolean((state.camera && state.camera.previewStream) || _camPreviewReopening);
+      if (!hasPreview || !_camPreviewActiveFormatSig) return;
+      const nextSpec = getCameraPreviewTargetSpec(target);
+      if (nextSpec.formatSig !== _camPreviewActiveFormatSig) {
+        scheduleCameraPreviewReopen('format-change', { delayMs: 280 });
+      }
+    }
+
+    async function startCameraPreview({ silent = false } = {}) {
+      if ((state.camera && state.camera.previewStream) || _camPreviewStarting) {
+        return Boolean(state.camera && state.camera.previewStream);
       }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showToast('当前环境不支持浏览器媒体设备预览');
-        return;
+        if (!silent) showToast('当前环境不支持浏览器媒体设备预览');
+        return false;
       }
+      const cam = (state.features && state.features.cameraShare) || {};
+      const spec = getCameraPreviewTargetSpec(cam);
+      const gen = ++_camPreviewGen;
+      _camPreviewStarting = true;
       const btn = document.getElementById('btnCameraPreview');
-      if (btn) { btn.disabled = true; btn.textContent = '正在连接画面...'; }
+      if (btn) { btn.disabled = true; btn.textContent = _camPreviewReopening ? '正在切换画面...' : '正在连接画面...'; }
       try {
         let devices = await navigator.mediaDevices.enumerateDevices();
         let camDev = devices.find((d) => d.kind === 'videoinput' && /vivo办公套件|vivo Virtual Camera|JOVI Virtual Camera/i.test(d.label || ''));
@@ -24791,27 +25176,76 @@
             camDev = devices.find((d) => d.kind === 'videoinput' && /vivo办公套件|vivo Virtual Camera|JOVI Virtual Camera/i.test(d.label || ''));
           } catch (_) {}
         }
+        if (gen !== _camPreviewGen) return false;
         if (!camDev) {
           throw new Error('未在系统视频设备中找到「vivo办公套件摄像头」，请先确认虚拟摄像头驱动已注册');
         }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { deviceId: { exact: camDev.deviceId } },
-          audio: false,
-        });
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(buildCameraPreviewConstraints(camDev.deviceId, spec));
+        } catch (constraintErr) {
+          if (constraintErr && (constraintErr.name === 'OverconstrainedError' || constraintErr.name === 'ConstraintNotSatisfiedError')) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { deviceId: { exact: camDev.deviceId } },
+              audio: false,
+            });
+          } else {
+            throw constraintErr;
+          }
+        }
+        if (gen !== _camPreviewGen) {
+          try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+          return false;
+        }
         state.camera.previewStream = stream;
+        _camPreviewActiveFormatSig = spec.formatSig;
+        _camPreviewReopening = false;
         const video = document.getElementById('cameraPreviewVideo');
         if (video) {
+          video.onloadedmetadata = checkEmbeddedCameraOrientationMatch;
+          video.onresize = checkEmbeddedCameraOrientationMatch;
           video.srcObject = stream;
           video.play().catch(() => {});
         }
+        applyCameraPreviewAspect();
         const box = document.getElementById('camPreviewBox');
         if (box) box.classList.add('has-stream');
         if (btn) btn.textContent = '关闭本地预览';
+        if (_camPreviewSyncChannel) {
+          try { _camPreviewSyncChannel.postMessage({ type: 'main-stream-active' }); } catch (_) {}
+        }
+        return true;
       } catch (err) {
-        stopCameraPreviewStream();
-        showToast(`本地预览失败: ${err.message}`);
+        if (gen === _camPreviewGen) {
+          stopCameraPreviewStream();
+          if (!silent) showToast(`本地预览失败: ${err.message}`);
+        }
+        return false;
       } finally {
+        _camPreviewStarting = false;
         if (btn) btn.disabled = false;
+      }
+    }
+
+    async function toggleCameraPreview() {
+      if ((state.camera && state.camera.previewStream) || _camPreviewReopening) {
+        stopCameraPreviewStream();
+        return;
+      }
+      await startCameraPreview({ silent: false });
+    }
+
+    async function openCameraPreviewWindow() {
+      stopCameraPreviewStream();
+      try {
+        const res = await api('/api/camera/open-preview-window', 'POST', {});
+        if (res && res.native === false) {
+          const url = (res && res.url) || '/camera-preview.html';
+          window.open(url, 'vivo-camera-preview', 'width=780,height=540');
+        }
+        _camStandaloneWindowOpen = true;
+      } catch (err) {
+        showToast(`打开独立预览窗口失败: ${err.message}`);
       }
     }
 

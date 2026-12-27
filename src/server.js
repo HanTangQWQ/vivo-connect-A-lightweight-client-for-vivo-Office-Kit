@@ -68,6 +68,7 @@ const MIRROR_NAVBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
 const EXT_CLIENT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-client.html');
 const AI_ASSISTANT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ai-assistant.html');
+const CAMERA_PREVIEW_HTML_PATH = path.resolve(__dirname, '..', 'public', 'camera-preview.html');
 const PUBLIC_ICON_SVG_PATH = path.resolve(__dirname, '..', 'public', 'icon.svg');
 const PUBLIC_ICON_PNG_PATH = path.resolve(__dirname, '..', 'public', 'icon.png');
 const ASSETS_ICON_ICO_PATH = path.resolve(__dirname, '..', 'assets', 'icon.ico');
@@ -472,6 +473,7 @@ function createAppServer({
   onFocusMainWindow = null,
   onOpenNoteWindow = null,
   onOpenAiWindow = null,
+  onOpenCameraPreviewWindow = null,
   onRestartApp = null,
   onRestartDependencies = null,
   onFactoryReset = null,
@@ -2662,6 +2664,16 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/camera-preview.html') {
+        const html = await fs.promises.readFile(CAMERA_PREVIEW_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
       // ===== AI 助手 API（独立窗口 + 强制操作确认） =====
       if (req.method === 'POST' && pathname === '/api/ai/open-window') {
         if (typeof onOpenAiWindow === 'function') {
@@ -4406,6 +4418,16 @@ function createAppServer({
         const check = await cameraShare.uninstallVirtualCameraDriver();
         broadcastFeatures();
         sendJson(res, 200, { ok: true, driver: check, cameraShare: cameraShare.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/camera/open-preview-window') {
+        if (typeof onOpenCameraPreviewWindow === 'function') {
+          onOpenCameraPreviewWindow();
+          sendJson(res, 200, { ok: true, native: true, url: '/camera-preview.html' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, native: false, url: '/camera-preview.html' });
         return;
       }
 

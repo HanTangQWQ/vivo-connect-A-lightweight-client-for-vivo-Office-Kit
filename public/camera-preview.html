@@ -1,0 +1,1075 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>本地画面预览与调用状态 · vivo 轻连</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <style>
+    :root {
+      --md-primary: #a8c7fa;
+      --md-on-primary: #062e6f;
+      --md-primary-container: #0842a0;
+      --md-on-primary-container: #d3e3fd;
+      --md-surface: #111318;
+      --md-surface-low: #171a21;
+      --md-surface-container: #1d2028;
+      --md-surface-high: #262a34;
+      --md-on-surface: #e4e7ef;
+      --md-on-surface-variant: #a6aec0;
+      --md-outline-variant: #2e3442;
+      --md-ok: #7cd49c;
+      --md-warn: #f5b961;
+      --md-err: #f28b82;
+      --app-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      --app-font-size: 14px;
+    }
+    :root[data-theme="light"] {
+      --md-primary: #2563eb;
+      --md-on-primary: #ffffff;
+      --md-primary-container: #dbeafe;
+      --md-on-primary-container: #1e3a8a;
+      --md-surface: #f4f6fb;
+      --md-surface-low: #ffffff;
+      --md-surface-container: #eef1f8;
+      --md-surface-high: #e3e8f3;
+      --md-on-surface: #181c24;
+      --md-on-surface-variant: #5b6476;
+      --md-outline-variant: #d7dce6;
+      --md-ok: #15803d;
+      --md-warn: #b45309;
+      --md-err: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--md-surface);
+      color: var(--md-on-surface);
+      font-family: var(--app-font-family);
+      font-size: var(--app-font-size);
+      overflow: hidden;
+    }
+    button { font-family: inherit; }
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+    .titlebar {
+      height: 44px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 0 0 12px;
+      background: var(--md-surface-container);
+      border-bottom: 1px solid var(--md-outline-variant);
+      -webkit-app-region: drag;
+      user-select: none;
+      gap: 8px;
+      overflow: hidden;
+    }
+    .tb-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .brand-ic {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--md-primary) 18%, transparent);
+      color: var(--md-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-ic svg {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .tb-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tb-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 100%;
+      flex-shrink: 0;
+      -webkit-app-region: no-drag;
+    }
+    .tb-btn {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--md-outline-variant);
+      background: var(--md-surface-high);
+      color: var(--md-on-surface);
+      font-size: 12px;
+      line-height: 1;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background .16s ease, border-color .16s ease, color .16s ease;
+    }
+    .tb-btn:hover:not(:disabled) { border-color: var(--md-primary); }
+    .tb-btn:disabled { opacity: 0.55; cursor: default; }
+    .tb-btn.active {
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      border-color: transparent;
+    }
+    .tb-ctl {
+      display: none;
+      height: 100%;
+      margin-left: 2px;
+      flex-shrink: 0;
+    }
+    .tb-ctl.on { display: flex; }
+    .tb-ctl button {
+      width: 38px;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: var(--md-on-surface);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background .15s ease, color .15s ease;
+    }
+    .tb-ctl button:hover { background: color-mix(in srgb, var(--md-on-surface) 10%, transparent); }
+    .tb-ctl button.close:hover { background: #e81123; color: #fff; }
+    .tb-ctl svg {
+      width: 11px;
+      height: 11px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.4;
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      line-height: 1.4;
+      white-space: nowrap;
+      background: var(--md-surface-high);
+      color: var(--md-on-surface-variant);
+      border: 1px solid var(--md-outline-variant);
+    }
+    .tag.ok {
+      color: var(--md-ok);
+      border-color: color-mix(in srgb, var(--md-ok) 35%, transparent);
+      background: color-mix(in srgb, var(--md-ok) 12%, transparent);
+    }
+    .tag.warn {
+      color: var(--md-warn);
+      border-color: color-mix(in srgb, var(--md-warn) 35%, transparent);
+      background: color-mix(in srgb, var(--md-warn) 12%, transparent);
+    }
+    .tag.err {
+      color: var(--md-err);
+      border-color: color-mix(in srgb, var(--md-err) 35%, transparent);
+      background: color-mix(in srgb, var(--md-err) 12%, transparent);
+    }
+    .stage {
+      flex: 1 1 auto;
+      min-height: 0;
+      padding: 12px;
+      display: flex;
+      position: relative;
+      background: var(--md-surface);
+    }
+    .cam-preview-box {
+      position: relative;
+      flex: 1 1 auto;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #0b0d12;
+      border: 1px solid var(--md-outline-variant);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    :root[data-theme="light"] .cam-preview-box {
+      background: #141821;
+    }
+    .cam-preview-box video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: none;
+      background: #000;
+    }
+    .cam-preview-box.has-stream video { display: block; }
+    .cam-preview-box.has-stream .cam-preview-empty { display: none; }
+    .cam-preview-empty {
+      padding: 20px 28px;
+      text-align: center;
+      color: #a6aec0;
+      max-width: 460px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .cam-empty-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #e4e7ef;
+    }
+    .cam-empty-sub {
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .toast {
+      position: absolute;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%) translateY(8px);
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--md-surface-container) 92%, #000);
+      border: 1px solid var(--md-outline-variant);
+      color: var(--md-on-surface);
+      font-size: 12.5px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .18s ease, transform .18s ease;
+      max-width: calc(100% - 32px);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      z-index: 20;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    .status-bar {
+      flex-shrink: 0;
+      min-height: 40px;
+      padding: 6px 14px;
+      background: var(--md-surface-container);
+      border-top: 1px solid var(--md-outline-variant);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .status-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--md-on-surface-variant);
+    }
+    .aspect-popover {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      width: 280px;
+      max-width: calc(100% - 32px);
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--md-surface-container) 94%, transparent);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--md-outline-variant);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.38);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 25;
+    }
+    .aspect-popover.open {
+      display: flex;
+    }
+    .aspect-pop-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .aspect-seg {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .aspect-seg button {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--md-outline-variant);
+      background: var(--md-surface-high);
+      color: var(--md-on-surface);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .aspect-seg button:hover { border-color: var(--md-primary); }
+    .aspect-seg button.active {
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      border-color: var(--md-primary);
+      font-weight: 600;
+    }
+    .aspect-scale-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .aspect-scale-row input[type="range"] {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="titlebar">
+      <div class="tb-left">
+        <span class="brand-ic" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </span>
+        <span class="tb-title">本地画面预览与调用状态</span>
+        <span id="camRunBadge" class="tag">未开启</span>
+      </div>
+      <div class="tb-actions">
+        <button id="btnCamWinAspect" type="button" class="tb-btn" onclick="toggleAspectPopover(event)">比例</button>
+        <button id="btnCamWinPin" type="button" class="tb-btn" style="display:none;" onclick="togglePinWindow()">置顶</button>
+        <button id="btnCamWinPause" type="button" class="tb-btn" style="display:none;" onclick="toggleCameraPause()">暂停画面</button>
+        <button id="btnCamWinPreview" type="button" class="tb-btn" onclick="toggleCameraPreview()">开启本地预览</button>
+        <div class="tb-ctl" id="tbCtl">
+          <button type="button" title="最小化" onclick="window.vivoWin && window.vivoWin.minimize()"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
+          <button id="btnMax" type="button" title="最大化" onclick="window.vivoWin && window.vivoWin.toggleMaximize()"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg></button>
+          <button type="button" class="close" title="关闭" onclick="window.vivoWin ? window.vivoWin.close() : window.close()"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg></button>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage">
+      <div id="camPreviewBox" class="cam-preview-box">
+        <video id="cameraPreviewVideo" autoplay playsinline muted></video>
+        <div class="cam-preview-empty">
+          <div class="cam-empty-title">vivo办公套件摄像头</div>
+          <div id="camPreviewEmptyText" class="cam-empty-sub">
+            开启共享后会自动尝试连接本地画面预览；也可点击右上角「开启本地预览」手动连接。
+          </div>
+        </div>
+      </div>
+      <div id="camAspectPopover" class="aspect-popover" role="dialog" aria-label="预览画面比例">
+        <div class="aspect-pop-head">
+          <span>预览画面比例</span>
+          <button id="btnCamAspectReset" type="button" class="tb-btn" style="height:24px; padding:0 8px; font-size:11px; display:none;" onclick="resetCameraPreviewAspect()">恢复默认</button>
+        </div>
+        <div class="aspect-seg" id="camAspectSeg">
+          <button type="button" data-cam-aspect="auto" onclick="setCameraPreviewAspect({ aspect: 'auto' })">原始</button>
+          <button type="button" data-cam-aspect="16:9" onclick="setCameraPreviewAspect({ aspect: '16:9' })">16:9</button>
+          <button type="button" data-cam-aspect="4:3" onclick="setCameraPreviewAspect({ aspect: '4:3' })">4:3</button>
+          <button type="button" data-cam-aspect="1:1" onclick="setCameraPreviewAspect({ aspect: '1:1' })">1:1</button>
+          <button type="button" data-cam-aspect="3:4" onclick="setCameraPreviewAspect({ aspect: '3:4' })">3:4</button>
+          <button type="button" data-cam-aspect="9:16" onclick="setCameraPreviewAspect({ aspect: '9:16' })">9:16</button>
+          <button type="button" data-cam-aspect="fill-box" onclick="setCameraPreviewAspect({ aspect: 'fill-box' })">铺满</button>
+        </div>
+        <div class="aspect-seg" id="camAspectFitSeg">
+          <button type="button" data-cam-fit="cover" onclick="setCameraPreviewAspect({ fit: 'cover' })">裁切填充</button>
+          <button type="button" data-cam-fit="fill" onclick="setCameraPreviewAspect({ fit: 'fill' })">拉伸适配</button>
+        </div>
+        <div class="aspect-scale-row">
+          <span class="hint" style="white-space:nowrap;">横向比例微调</span>
+          <input id="camAspectScaleRange" type="range" min="60" max="160" step="2" value="100" oninput="setCameraPreviewAspect({ ratioScale: Number(this.value) })" />
+          <span id="camAspectScaleVal" class="hint" style="min-width:38px; text-align:right;">100%</span>
+        </div>
+      </div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </main>
+
+    <footer class="status-bar">
+      <div class="status-left">
+        <span class="hint">当前占用软件:</span>
+        <span id="camUsersList" class="tag">暂无</span>
+        <span id="camDriverBadge" class="tag">检测虚拟摄像头...</span>
+      </div>
+      <span id="camSpecSummary" class="hint"></span>
+    </footer>
+  </div>
+
+  <script>
+    const CAM_DIRECTION_LABELS = {
+      Back: '后置摄像头',
+      Master: '后置摄像头',
+      frontMaster: '前置摄像头',
+      Front: '前置摄像头',
+    };
+
+    let currentCam = {};
+    let prevRunning = false;
+    let initialLoaded = false;
+    let autoPreviewOnStart = true;
+    let previewStream = null;
+    let previewStarting = false;
+    let activePreviewFormatSig = '';
+    let previewReopenTimer = null;
+    let previewReopening = false;
+    let previewGen = 0;
+    let orientMismatchRetries = 0;
+    let orientMismatchSig = '';
+    let toastTimer = null;
+    let isPinned = false;
+    let syncChannel = null;
+
+    function getActiveCameraConfig(cam) {
+      const cfgRoot = cam && cam.config && typeof cam.config === 'object' ? cam.config : null;
+      const cfg = cfgRoot && (Number(cfgRoot.cameraShareMode) === 2 ? cfgRoot.liveCameraConfig : cfgRoot.normalCameraConfig);
+      return cfg && typeof cfg === 'object' ? cfg : {
+        cameraType: 'Back',
+        streamInfo: { width: 1920, height: 1080 },
+        frameRate: 30,
+        bitRate: 1,
+        videoMirrored: true,
+        videoOrientation: 0,
+      };
+    }
+
+    function getCameraPreviewTargetSpec(cam) {
+      const cfg = getActiveCameraConfig(cam);
+      const baseW = Number(cfg.streamInfo && cfg.streamInfo.width) || 1920;
+      const baseH = Number(cfg.streamInfo && cfg.streamInfo.height) || 1080;
+      const orient = Number(cfg.videoOrientation || 0) === 90 ? 90 : 0;
+      const width = orient === 90 ? Math.min(baseW, baseH) : Math.max(baseW, baseH);
+      const height = orient === 90 ? Math.max(baseW, baseH) : Math.min(baseW, baseH);
+      const frameRate = Number(cfg.frameRate || 30);
+      return {
+        orient,
+        width,
+        height,
+        frameRate,
+        formatSig: `${orient}|${width}x${height}@${frameRate}`,
+      };
+    }
+
+    function buildCameraPreviewConstraints(deviceId, spec) {
+      return {
+        video: {
+          deviceId: { exact: deviceId },
+          width: { ideal: spec.width },
+          height: { ideal: spec.height },
+          aspectRatio: { ideal: spec.width / spec.height },
+          frameRate: { ideal: spec.frameRate },
+        },
+        audio: false,
+      };
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = String(msg || '');
+      el.classList.add('show');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    async function api(url, method = 'GET', body = null) {
+      const opts = { method, headers: {} };
+      if (body !== null) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function syncTheme() {
+      try {
+        const theme = localStorage.getItem('vivo_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', theme);
+        const accent = localStorage.getItem('vivo_accent_color');
+        if (accent && /^#[0-9a-f]{6}$/i.test(accent) && accent.toLowerCase() !== '#4f8cff') {
+          document.documentElement.style.setProperty('--md-primary', accent);
+        } else {
+          document.documentElement.style.removeProperty('--md-primary');
+        }
+      } catch (_) {}
+    }
+
+    function syncPrefs(prefs) {
+      if (!prefs || typeof prefs !== 'object') return;
+      if (prefs.cameraAutoPreviewOnStart !== undefined) {
+        autoPreviewOnStart = prefs.cameraAutoPreviewOnStart !== false;
+      }
+      const root = document.documentElement;
+      if (prefs.fontSize && Number.isFinite(Number(prefs.fontSize))) {
+        root.style.setProperty('--app-font-size', `${Math.max(12, Math.min(20, Math.round(Number(prefs.fontSize))))}px`);
+      }
+      if (prefs.fontFamily === 'custom' && prefs.customFontFile) {
+        root.style.setProperty('--app-font-family', '"VivoCustomFont", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif');
+      } else if (typeof prefs.fontFamily === 'string' && prefs.fontFamily.trim()) {
+        root.style.setProperty('--app-font-family', `${prefs.fontFamily.trim()}, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif`);
+      } else {
+        root.style.removeProperty('--app-font-family');
+      }
+    }
+
+    function syncPinUi(flag) {
+      isPinned = Boolean(flag);
+      const btn = document.getElementById('btnCamWinPin');
+      if (btn) {
+        btn.classList.toggle('active', isPinned);
+        btn.textContent = isPinned ? '已置顶' : '置顶';
+      }
+    }
+
+    async function togglePinWindow() {
+      if (!window.vivoWin || typeof window.vivoWin.setAlwaysOnTop !== 'function') return;
+      try {
+        const res = await window.vivoWin.setAlwaysOnTop(!isPinned);
+        syncPinUi(res);
+      } catch (err) {
+        showToast(`切换置顶失败: ${err.message}`);
+      }
+    }
+
+    function postSync(type, payload = {}) {
+      if (!syncChannel) return;
+      try {
+        syncChannel.postMessage({ type, ...payload });
+      } catch (_) {}
+    }
+
+    const CAM_PREVIEW_ASPECT_KEYS = {
+      aspect: 'vivo_cam_preview_aspect',
+      fit: 'vivo_cam_preview_fit',
+      scale: 'vivo_cam_preview_ratio_scale',
+    };
+    const CAM_ASPECT_LABELS = {
+      auto: '原始',
+      '16:9': '16:9',
+      '4:3': '4:3',
+      '1:1': '1:1',
+      '3:4': '3:4',
+      '9:16': '9:16',
+      'fill-box': '铺满',
+    };
+
+    function normalizeCameraPreviewAspect(raw) {
+      const src = raw && typeof raw === 'object' ? raw : {};
+      const validAspects = ['auto', '16:9', '4:3', '1:1', '3:4', '9:16', 'fill-box'];
+      const aspect = validAspects.includes(src.aspect) ? src.aspect : 'auto';
+      const fit = src.fit === 'fill' ? 'fill' : 'cover';
+      const scaleNum = Number(src.ratioScale);
+      const ratioScale = Number.isFinite(scaleNum) ? Math.max(60, Math.min(160, Math.round(scaleNum))) : 100;
+      return { aspect, fit, ratioScale };
+    }
+
+    function computeCameraPreviewBoxLayout({ boxW = 0, boxH = 0, aspect = 'auto', fit = 'cover', ratioScale = 100 } = {}) {
+      const ratios = { '16:9': 16 / 9, '4:3': 4 / 3, '1:1': 1, '3:4': 3 / 4, '9:16': 9 / 16 };
+      const norm = normalizeCameraPreviewAspect({ aspect, fit, ratioScale });
+      const transform = norm.ratioScale !== 100 ? `scaleX(${(norm.ratioScale / 100).toFixed(2)})` : '';
+      if (norm.aspect === 'auto') {
+        return { width: '100%', height: '100%', objectFit: 'contain', transform };
+      }
+      if (norm.aspect === 'fill-box') {
+        return { width: '100%', height: '100%', objectFit: norm.fit === 'fill' ? 'fill' : 'cover', transform };
+      }
+      const r = ratios[norm.aspect];
+      const bw = Number(boxW) || 0;
+      const bh = Number(boxH) || 0;
+      const objectFit = norm.fit === 'fill' ? 'fill' : 'cover';
+      if (!r || bw <= 0 || bh <= 0) {
+        return { width: '100%', height: '100%', objectFit, transform };
+      }
+      let w = bw;
+      let h = bw / r;
+      if (h > bh) {
+        h = bh;
+        w = bh * r;
+      }
+      return {
+        width: `${Math.round(w)}px`,
+        height: `${Math.round(h)}px`,
+        objectFit,
+        transform,
+      };
+    }
+
+    function loadCameraPreviewAspect() {
+      try {
+        return normalizeCameraPreviewAspect({
+          aspect: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.aspect) || 'auto',
+          fit: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.fit) || 'cover',
+          ratioScale: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.scale) || 100,
+        });
+      } catch (_) {
+        return normalizeCameraPreviewAspect({});
+      }
+    }
+
+    function saveCameraPreviewAspect(cfg) {
+      const norm = normalizeCameraPreviewAspect(cfg);
+      try {
+        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.aspect, norm.aspect);
+        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.fit, norm.fit);
+        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.scale, String(norm.ratioScale));
+      } catch (_) {}
+      return norm;
+    }
+
+    let previewAspect = loadCameraPreviewAspect();
+
+    function applyCameraPreviewAspect() {
+      const cfg = normalizeCameraPreviewAspect(previewAspect);
+      previewAspect = cfg;
+      const box = document.getElementById('camPreviewBox');
+      const video = document.getElementById('cameraPreviewVideo');
+      if (video) {
+        const rect = box && typeof box.getBoundingClientRect === 'function' ? box.getBoundingClientRect() : { width: 0, height: 0 };
+        const layout = computeCameraPreviewBoxLayout({
+          boxW: rect.width,
+          boxH: rect.height,
+          aspect: cfg.aspect,
+          fit: cfg.fit,
+          ratioScale: cfg.ratioScale,
+        });
+        video.style.width = layout.width;
+        video.style.height = layout.height;
+        video.style.objectFit = layout.objectFit;
+        video.style.transform = layout.transform;
+      }
+      document.querySelectorAll('#camAspectSeg button').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-cam-aspect') === cfg.aspect);
+      });
+      document.querySelectorAll('#camAspectFitSeg button').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-cam-fit') === cfg.fit);
+      });
+      const scaleRange = document.getElementById('camAspectScaleRange');
+      if (scaleRange && Number(scaleRange.value) !== cfg.ratioScale) scaleRange.value = String(cfg.ratioScale);
+      const scaleVal = document.getElementById('camAspectScaleVal');
+      if (scaleVal) scaleVal.textContent = `${cfg.ratioScale}%`;
+      const isDefault = cfg.aspect === 'auto' && cfg.fit === 'cover' && cfg.ratioScale === 100;
+      const resetBtn = document.getElementById('btnCamAspectReset');
+      if (resetBtn) resetBtn.style.display = isDefault ? 'none' : '';
+      const tbBtn = document.getElementById('btnCamWinAspect');
+      if (tbBtn) {
+        tbBtn.classList.toggle('active', !isDefault);
+        if (isDefault) {
+          tbBtn.textContent = '比例';
+        } else if (cfg.aspect !== 'auto') {
+          tbBtn.textContent = `比例 · ${CAM_ASPECT_LABELS[cfg.aspect] || cfg.aspect}`;
+        } else {
+          tbBtn.textContent = `比例 · ${cfg.ratioScale}%`;
+        }
+      }
+    }
+
+    function setCameraPreviewAspect(patch, { broadcast = true } = {}) {
+      const next = saveCameraPreviewAspect({ ...previewAspect, ...(patch || {}) });
+      previewAspect = next;
+      applyCameraPreviewAspect();
+      if (broadcast) postSync('preview-aspect-changed', next);
+    }
+
+    function resetCameraPreviewAspect() {
+      setCameraPreviewAspect({ aspect: 'auto', fit: 'cover', ratioScale: 100 });
+    }
+
+    function toggleAspectPopover(ev) {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      const pop = document.getElementById('camAspectPopover');
+      if (!pop) return;
+      pop.classList.toggle('open');
+    }
+
+    function stopCameraPreviewStream({ keepReopening = false } = {}) {
+      if (!keepReopening && previewReopenTimer) {
+        clearTimeout(previewReopenTimer);
+        previewReopenTimer = null;
+      }
+      if (!keepReopening) {
+        previewGen += 1;
+        previewReopening = false;
+        activePreviewFormatSig = '';
+      }
+      if (previewStream) {
+        try {
+          previewStream.getTracks().forEach((t) => t.stop());
+        } catch (_) {}
+        previewStream = null;
+      }
+      const video = document.getElementById('cameraPreviewVideo');
+      if (video) {
+        video.onloadedmetadata = null;
+        video.onresize = null;
+        video.srcObject = null;
+      }
+      const box = document.getElementById('camPreviewBox');
+      if (box) box.classList.remove('has-stream');
+      const btn = document.getElementById('btnCamWinPreview');
+      if (btn) btn.textContent = keepReopening ? '正在切换画面...' : '开启本地预览';
+      if (keepReopening) {
+        const emptyText = document.getElementById('camPreviewEmptyText');
+        if (emptyText) emptyText.textContent = '正在切换画面方向 / 分辨率…';
+      }
+    }
+
+    function scheduleCameraPreviewReopen(reason, { delayMs = 280, isMismatchRetry = false } = {}) {
+      if (previewReopenTimer) {
+        clearTimeout(previewReopenTimer);
+        previewReopenTimer = null;
+      }
+      const spec = getCameraPreviewTargetSpec(currentCam);
+      if (!isMismatchRetry) {
+        orientMismatchRetries = 0;
+        orientMismatchSig = spec.formatSig;
+      }
+      previewReopening = true;
+      previewGen += 1;
+      stopCameraPreviewStream({ keepReopening: true });
+      previewReopenTimer = setTimeout(() => {
+        previewReopenTimer = null;
+        if (!previewReopening || !currentCam.running) return;
+        startCameraPreview({ silent: true }).catch(() => {});
+      }, delayMs);
+    }
+
+    function checkVideoOrientationMatch() {
+      if (!previewStream || !currentCam.running) return;
+      const video = document.getElementById('cameraPreviewVideo');
+      if (!video) return;
+      const vw = Number(video.videoWidth || 0);
+      const vh = Number(video.videoHeight || 0);
+      if (!(vw > 0 && vh > 0)) return;
+      const spec = getCameraPreviewTargetSpec(currentCam);
+      const mismatched = (spec.orient === 0 && vw < vh) || (spec.orient === 90 && vw > vh);
+      if (!mismatched) {
+        orientMismatchRetries = 0;
+        orientMismatchSig = spec.formatSig;
+        return;
+      }
+      if (orientMismatchSig !== spec.formatSig) {
+        orientMismatchSig = spec.formatSig;
+        orientMismatchRetries = 0;
+      }
+      if (orientMismatchRetries < 2) {
+        orientMismatchRetries += 1;
+        scheduleCameraPreviewReopen('orientation-mismatch', { delayMs: 500, isMismatchRetry: true });
+      }
+    }
+
+    async function startCameraPreview({ silent = false } = {}) {
+      if (previewStream || previewStarting) return Boolean(previewStream);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (!silent) showToast('当前环境不支持浏览器媒体设备预览');
+        return false;
+      }
+      const spec = getCameraPreviewTargetSpec(currentCam);
+      const gen = ++previewGen;
+      previewStarting = true;
+      const btn = document.getElementById('btnCamWinPreview');
+      if (btn) { btn.disabled = true; btn.textContent = previewReopening ? '正在切换画面...' : '正在连接画面...'; }
+      try {
+        let devices = await navigator.mediaDevices.enumerateDevices();
+        let camDev = devices.find((d) => d.kind === 'videoinput' && /vivo办公套件|vivo Virtual Camera|JOVI Virtual Camera/i.test(d.label || ''));
+        if (!camDev) {
+          try {
+            const temp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            temp.getTracks().forEach((t) => t.stop());
+            devices = await navigator.mediaDevices.enumerateDevices();
+            camDev = devices.find((d) => d.kind === 'videoinput' && /vivo办公套件|vivo Virtual Camera|JOVI Virtual Camera/i.test(d.label || ''));
+          } catch (_) {}
+        }
+        if (gen !== previewGen) return false;
+        if (!camDev) {
+          throw new Error('未在系统视频设备中找到「vivo办公套件摄像头」，请先确认虚拟摄像头驱动已注册');
+        }
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(buildCameraPreviewConstraints(camDev.deviceId, spec));
+        } catch (constraintErr) {
+          if (constraintErr && (constraintErr.name === 'OverconstrainedError' || constraintErr.name === 'ConstraintNotSatisfiedError')) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { deviceId: { exact: camDev.deviceId } },
+              audio: false,
+            });
+          } else {
+            throw constraintErr;
+          }
+        }
+        if (gen !== previewGen) {
+          try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+          return false;
+        }
+        previewStream = stream;
+        activePreviewFormatSig = spec.formatSig;
+        previewReopening = false;
+        const video = document.getElementById('cameraPreviewVideo');
+        if (video) {
+          video.onloadedmetadata = checkVideoOrientationMatch;
+          video.onresize = checkVideoOrientationMatch;
+          video.srcObject = stream;
+          video.play().catch(() => {});
+        }
+        applyCameraPreviewAspect();
+        const box = document.getElementById('camPreviewBox');
+        if (box) box.classList.add('has-stream');
+        if (btn) btn.textContent = '关闭本地预览';
+        postSync('standalone-stream-active');
+        return true;
+      } catch (err) {
+        if (gen === previewGen) {
+          stopCameraPreviewStream();
+          if (!silent) showToast(`本地预览失败: ${err.message}`);
+        }
+        return false;
+      } finally {
+        previewStarting = false;
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function toggleCameraPreview() {
+      if (previewStream || previewReopening) {
+        stopCameraPreviewStream();
+        return;
+      }
+      await startCameraPreview({ silent: false });
+    }
+
+    async function toggleCameraPause() {
+      const nextState = currentCam.paused ? 1 : 0;
+      try {
+        const res = await api('/api/camera/state', 'POST', { state: nextState });
+        if (res && res.cameraShare) applyCameraStatus(res.cameraShare);
+      } catch (err) {
+        showToast(`切换画面状态失败: ${err.message}`);
+      }
+    }
+
+    function applyCameraStatus(cam, { isInitial = false } = {}) {
+      const next = cam && typeof cam === 'object' ? cam : {};
+      const wasRunning = prevRunning;
+      currentCam = next;
+      const isRunning = Boolean(next.running);
+      prevRunning = isRunning;
+
+      const runBadge = document.getElementById('camRunBadge');
+      if (runBadge) {
+        if (next.running && next.paused) {
+          runBadge.className = 'tag warn';
+          runBadge.textContent = '已暂停';
+        } else if (next.running) {
+          runBadge.className = 'tag ok';
+          runBadge.textContent = next.vcamReady ? '共享推流中' : '已启动';
+        } else if (next.starting) {
+          runBadge.className = 'tag warn';
+          runBadge.textContent = '等待手机授权...';
+        } else {
+          runBadge.className = 'tag';
+          runBadge.textContent = '未开启';
+        }
+      }
+
+      const driverBadge = document.getElementById('camDriverBadge');
+      if (driverBadge) {
+        if (!next.driverChecked) {
+          driverBadge.className = 'tag';
+          driverBadge.textContent = '检测虚拟摄像头...';
+        } else if (next.driverInstalled) {
+          driverBadge.className = 'tag ok';
+          driverBadge.textContent = '驱动已注册';
+        } else {
+          driverBadge.className = 'tag err';
+          driverBadge.textContent = '未检测到虚拟摄像头驱动';
+        }
+      }
+
+      const pauseBtn = document.getElementById('btnCamWinPause');
+      if (pauseBtn) {
+        pauseBtn.style.display = next.running ? '' : 'none';
+        pauseBtn.textContent = next.paused ? '恢复画面' : '暂停画面';
+      }
+
+      const usersEl = document.getElementById('camUsersList');
+      if (usersEl) {
+        const apps = Array.isArray(next.thirdPartyApps) ? next.thirdPartyApps : [];
+        usersEl.textContent = apps.length ? apps.join(' · ') : '暂无';
+        usersEl.className = apps.length ? 'tag ok' : 'tag';
+      }
+
+      const cfg = getActiveCameraConfig(next);
+      const nextSpec = getCameraPreviewTargetSpec(next);
+      const brVal = cfg.bitRate !== undefined ? Number(cfg.bitRate) : 1;
+      const specEl = document.getElementById('camSpecSummary');
+      if (specEl) {
+        const dirText = CAM_DIRECTION_LABELS[cfg.cameraType] || '后置摄像头';
+        specEl.textContent = `${dirText} · ${nextSpec.width}×${nextSpec.height} @ ${nextSpec.frameRate}fps · 码率:${['低', '中', '高'][brVal] || '中'} · ${cfg.videoMirrored !== false ? '镜像' : '原画向'}`;
+      }
+
+      const emptyText = document.getElementById('camPreviewEmptyText');
+      if (emptyText) {
+        if (next.driverChecked && !next.driverInstalled) {
+          emptyText.textContent = '未检测到「vivo办公套件摄像头」虚拟摄像头驱动，请在主界面「共享摄像头」中注册驱动。';
+        } else if (previewReopening && next.running) {
+          emptyText.textContent = '正在切换画面方向 / 分辨率…';
+        } else if (next.running) {
+          emptyText.textContent = '共享推流已开启，点击右上角「开启本地预览」即可查看画面。';
+        } else if (next.starting) {
+          emptyText.textContent = '正在等待手机授权开启共享摄像头…';
+        } else {
+          emptyText.textContent = '开启共享后会自动尝试连接本地画面预览；也可点击右上角「开启本地预览」手动连接。';
+        }
+      }
+
+      const driverMissing = Boolean(next.driverChecked && !next.driverInstalled);
+      if (!isRunning && !next.starting) {
+        stopCameraPreviewStream();
+      } else if (isInitial && isRunning && !driverMissing) {
+        startCameraPreview({ silent: true }).catch(() => {});
+      } else if (!wasRunning && isRunning && autoPreviewOnStart && !driverMissing) {
+        startCameraPreview({ silent: false }).catch(() => {});
+      } else if (isRunning && (previewStream || previewReopening) && activePreviewFormatSig && nextSpec.formatSig !== activePreviewFormatSig) {
+        scheduleCameraPreviewReopen('format-change', { delayMs: 280 });
+      }
+    }
+
+    function init() {
+      syncTheme();
+      applyCameraPreviewAspect();
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === 'vivo_theme' || ev.key === 'vivo_accent_color') syncTheme();
+        if (ev.key === CAM_PREVIEW_ASPECT_KEYS.aspect || ev.key === CAM_PREVIEW_ASPECT_KEYS.fit || ev.key === CAM_PREVIEW_ASPECT_KEYS.scale) {
+          previewAspect = loadCameraPreviewAspect();
+          applyCameraPreviewAspect();
+        }
+      });
+      window.addEventListener('resize', () => applyCameraPreviewAspect());
+      if (typeof ResizeObserver === 'function') {
+        try {
+          const boxEl = document.getElementById('camPreviewBox');
+          if (boxEl) new ResizeObserver(() => applyCameraPreviewAspect()).observe(boxEl);
+        } catch (_) {}
+      }
+      document.addEventListener('click', (ev) => {
+        const pop = document.getElementById('camAspectPopover');
+        const btn = document.getElementById('btnCamWinAspect');
+        if (!pop || !pop.classList.contains('open')) return;
+        if (pop.contains(ev.target) || (btn && btn.contains(ev.target))) return;
+        pop.classList.remove('open');
+      });
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          const pop = document.getElementById('camAspectPopover');
+          if (pop) pop.classList.remove('open');
+        }
+      });
+
+      if (window.vivoWin) {
+        const tbCtl = document.getElementById('tbCtl');
+        if (tbCtl) tbCtl.classList.add('on');
+        const pinBtn = document.getElementById('btnCamWinPin');
+        if (pinBtn) pinBtn.style.display = '';
+        if (typeof window.vivoWin.getAlwaysOnTop === 'function') {
+          window.vivoWin.getAlwaysOnTop().then((v) => syncPinUi(v)).catch(() => {});
+        }
+        if (typeof window.vivoWin.onAlwaysOnTopChange === 'function') {
+          window.vivoWin.onAlwaysOnTopChange((v) => syncPinUi(v));
+        }
+      }
+
+      if (typeof BroadcastChannel === 'function') {
+        syncChannel = new BroadcastChannel('vivo_camera_preview_sync');
+        syncChannel.addEventListener('message', (ev) => {
+          const data = ev && ev.data;
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'ping-standalone') {
+            postSync('standalone-open');
+          } else if (data.type === 'main-stream-active') {
+            stopCameraPreviewStream();
+          } else if (data.type === 'preview-aspect-changed') {
+            previewAspect = saveCameraPreviewAspect(data);
+            applyCameraPreviewAspect();
+          }
+        });
+        postSync('standalone-open');
+      }
+
+      const cleanup = () => {
+        stopCameraPreviewStream();
+        postSync('standalone-closed');
+      };
+      window.addEventListener('beforeunload', cleanup);
+      window.addEventListener('pagehide', cleanup);
+
+      Promise.allSettled([
+        api('/api/app/prefs').then((r) => {
+          if (r && r.prefs) syncPrefs(r.prefs);
+        }),
+        api('/api/camera/status').then((r) => {
+          if (r && r.cameraShare) {
+            initialLoaded = true;
+            applyCameraStatus(r.cameraShare, { isInitial: true });
+          }
+        }),
+      ]).finally(() => {
+        if (!initialLoaded) initialLoaded = true;
+      });
+
+      try {
+        const es = new EventSource('/api/events');
+        es.addEventListener('camera-status', (ev) => {
+          try {
+            applyCameraStatus(JSON.parse(ev.data || '{}'));
+          } catch (_) {}
+        });
+        es.addEventListener('features', (ev) => {
+          try {
+            const feats = JSON.parse(ev.data || '{}');
+            if (feats && feats.cameraShare) applyCameraStatus(feats.cameraShare);
+          } catch (_) {}
+        });
+        es.addEventListener('app-prefs', (ev) => {
+          try {
+            syncPrefs(JSON.parse(ev.data || '{}'));
+          } catch (_) {}
+        });
+      } catch (_) {}
+    }
+
+    init();
+  </script>
+</body>
+</html>

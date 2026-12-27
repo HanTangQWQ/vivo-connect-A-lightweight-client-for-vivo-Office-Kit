@@ -118,6 +118,7 @@ class CameraShareManager extends EventEmitter {
     callbackServer = null,
     exePath = '',
     configPath = '',
+    pcsuiteConfigPath = undefined,
     onLog = () => {},
     onStateChange = () => {},
   } = {}) {
@@ -126,6 +127,12 @@ class CameraShareManager extends EventEmitter {
     this.callbackServer = callbackServer;
     this.exePath = exePath || CameraShareManager.resolveExePath();
     this.configPath = configPath || CameraShareManager.defaultConfigPath();
+    const tmpRoot = path.resolve(os.tmpdir()).toLowerCase();
+    const isTempConfig = Boolean(configPath) && path.resolve(configPath).toLowerCase().startsWith(tmpRoot + path.sep);
+    this.pcsuiteConfigPath =
+      pcsuiteConfigPath !== undefined
+        ? String(pcsuiteConfigPath || '')
+        : (isTempConfig ? '' : CameraShareManager.defaultPcsuiteConfigPath());
     this.onLog = typeof onLog === 'function' ? onLog : () => {};
     this.onStateChange = typeof onStateChange === 'function' ? onStateChange : () => {};
 
@@ -193,6 +200,11 @@ class CameraShareManager extends EventEmitter {
   static defaultConfigPath() {
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     return path.join(appData, 'vivo-connect', 'camera-config.json');
+  }
+
+  static defaultPcsuiteConfigPath() {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'pcsuite', 'config.json');
   }
 
   static buildArgs(snapshot, { moduleName = SHARE_CAMERA_HASH_ID, logDir = '', authTime = Date.now(), winHandle = 0 } = {}) {
@@ -278,6 +290,76 @@ class CameraShareManager extends EventEmitter {
       fs.writeFileSync(this.configPath, JSON.stringify(cfg, null, 2), 'utf8');
     } catch (_) {
       // best-effort persistence
+    }
+    this._syncPcsuiteCameraConfig(cfg);
+  }
+
+  _syncPcsuiteCameraConfig(cfg) {
+    if (!this.pcsuiteConfigPath || !cfg || typeof cfg !== 'object') return;
+    let doc = {};
+    try {
+      if (fs.existsSync(this.pcsuiteConfigPath)) {
+        const parsed = JSON.parse(fs.readFileSync(this.pcsuiteConfigPath, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          this._log('warn', `pcsuite config.json 结构异常，已跳过同步 SHARE_CAMERA_CONFIG: ${this.pcsuiteConfigPath}`);
+          return;
+        }
+        doc = parsed;
+      }
+    } catch (err) {
+      this._log('warn', `读取 pcsuite config.json 失败，已跳过同步 SHARE_CAMERA_CONFIG: ${err.message}`);
+      return;
+    }
+
+    const prevCam = doc.SHARE_CAMERA_CONFIG && typeof doc.SHARE_CAMERA_CONFIG === 'object' && !Array.isArray(doc.SHARE_CAMERA_CONFIG)
+      ? doc.SHARE_CAMERA_CONFIG
+      : {};
+    const prevNormal = prevCam.normalCameraConfig && typeof prevCam.normalCameraConfig === 'object' && !Array.isArray(prevCam.normalCameraConfig)
+      ? prevCam.normalCameraConfig
+      : {};
+    const prevLive = prevCam.liveCameraConfig && typeof prevCam.liveCameraConfig === 'object' && !Array.isArray(prevCam.liveCameraConfig)
+      ? prevCam.liveCameraConfig
+      : {};
+
+    const cloneMode = (src) => {
+      if (!src || typeof src !== 'object') return {};
+      const out = { ...src };
+      if (src.streamInfo && typeof src.streamInfo === 'object') {
+        out.streamInfo = { ...src.streamInfo };
+      }
+      return out;
+    };
+
+    doc.SHARE_CAMERA_CONFIG = {
+      ...prevCam,
+      cameraShareMode: Number(cfg.cameraShareMode) === 2 ? 2 : 1,
+      isSupportLiveMode: Boolean(cfg.isSupportLiveMode),
+      timestamp: Date.now(),
+      normalCameraConfig: {
+        ...prevNormal,
+        ...cloneMode(cfg.normalCameraConfig),
+      },
+      liveCameraConfig: {
+        ...prevLive,
+        ...cloneMode(cfg.liveCameraConfig),
+      },
+    };
+
+    const payload = JSON.stringify(doc, null, '\t');
+    const tmpPath = `${this.pcsuiteConfigPath}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      fs.mkdirSync(path.dirname(this.pcsuiteConfigPath), { recursive: true });
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      fs.renameSync(tmpPath, this.pcsuiteConfigPath);
+    } catch (_) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch (_) {}
+      try {
+        fs.writeFileSync(this.pcsuiteConfigPath, payload, 'utf8');
+      } catch (err2) {
+        this._log('warn', `同步 SHARE_CAMERA_CONFIG 到 pcsuite config.json 失败: ${err2.message}`);
+      }
     }
   }
 
@@ -720,6 +802,7 @@ class CameraShareManager extends EventEmitter {
 
     this._launchToken += 1;
     const tokenAtLaunch = this._launchToken;
+    this._syncPcsuiteCameraConfig(this.config);
     const snap = conn.getSnapshot();
     const args = CameraShareManager.buildArgs(snap, { moduleName: SHARE_CAMERA_HASH_ID });
     this._log('info', `正在启动虚拟摄像头推流进程: ${path.basename(this.exePath)} (${snap.ip}:${(Number(snap.port) || 10380) + 1})`);

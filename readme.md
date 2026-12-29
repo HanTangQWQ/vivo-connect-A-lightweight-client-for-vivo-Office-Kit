@@ -1,3 +1,4 @@
+<img width="1329" height="927" alt="屏幕截图 2026-12-29 134505" src="https://github.com/user-attachments/assets/1dfbb58a-84fb-47ca-b43b-3c263231e774" />
 
 # vivo 轻连（vivo-connect-v1） — v1.3.5
 

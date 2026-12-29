@@ -6566,7 +6566,7 @@
           <div class="avatar" id="avatarLetter">V</div>
           <div style="min-width:0; overflow:hidden;">
             <div class="profile-name">vivo 轻连</div>
-            <div class="profile-sub" id="profileSub">游客模式</div>
+            <div class="profile-sub" id="profileSub">游客模式 · 点击登录</div>
           </div>
         </div>
       </div>
@@ -9080,6 +9080,7 @@
         <div class="ob-step-dot" data-ob-dot="1"></div>
         <div class="ob-step-dot" data-ob-dot="2"></div>
         <div class="ob-step-dot" data-ob-dot="3"></div>
+        <div class="ob-step-dot" data-ob-dot="4"></div>
       </div>
 
       <div class="ob-pane active" data-ob-pane="0">
@@ -9134,6 +9135,29 @@
       </div>
 
       <div class="ob-pane" data-ob-pane="3">
+        <h3 class="ob-step-title">登录 vivo 账号（可选）</h3>
+        <p class="ob-step-sub">登录 vivo 账号后可同步原子笔记、日历、云相册与跨网云端互联；也可跳过先以游客模式使用，随时在左上角「游客模式 · 点击登录」登录。</p>
+        <div id="obAccountStatusCard" class="ob-switch-card">
+          <div style="min-width:0; flex:1;">
+            <div id="obAccountStatusTitle" class="ob-choice-name">当前为游客模式</div>
+            <div id="obAccountStatusSub" class="ob-choice-desc">点击右侧按钮打开 vivo 官方登录窗口</div>
+          </div>
+          <div class="row" style="gap:8px; flex-wrap:wrap; flex-shrink:0;">
+            <span id="obAccountStatusTag" class="tag ok" style="display:none;">已登录</span>
+            <button id="btnOnboardingLogin" type="button" class="sm primary" onclick="triggerOnboardingAccountLogin()">登录 vivo 账号</button>
+          </div>
+        </div>
+        <div class="ob-tip-box" style="margin-top:12px;">
+          <strong>登录账号可解锁以下能力：</strong>
+          <ul class="ob-tip-list">
+            <li>原子笔记、日程日历、云相册与录音机云端双向同步</li>
+            <li>云端跨网远程互联、vivo 云盘与查找设备</li>
+            <li>同账号近场自动发现与免扫码快捷连接</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="ob-pane" data-ob-pane="4">
         <h3 class="ob-step-title">建议开启手机无线 ADB 并连接</h3>
         <p class="ob-step-sub">为了获得最完整的跨端体验，推荐先在手机打开「无线调试 (无线 ADB)」，然后前往「连接中心」完成连接。</p>
         <div class="ob-tip-box">
@@ -13668,7 +13692,7 @@
       if (state.account && state.account.loggedIn) {
         return isDemoMode() ? '已登录（演示）' : (state.account.nickName || state.account.phone || state.account.openId || 'V');
       }
-      return '游客模式';
+      return '游客模式 · 点击登录';
     }
     function slotName(s) {
       const c = state.connections && state.connections[s];
@@ -14187,6 +14211,7 @@
         if (profileBtn) profileBtn.setAttribute('data-tip', '游客模式 · 点击登录 vivo 账号');
         if (qrHint) qrHint.textContent = '当前模式: 游客模式 (免登录也可扫码/USB直连；登录账号后支持控制中心同步)';
       }
+      if (typeof syncOnboardingUi === 'function') syncOnboardingUi();
     }
 
     function renderQrStatus(st) {
@@ -14448,12 +14473,67 @@
       if (exitBtn) exitBtn.classList.toggle('active', closeMode === 'exit');
       if (minBtn) minBtn.classList.toggle('active', closeMode === 'minimize');
 
+      const obLoginTitle = document.getElementById('obAccountStatusTitle');
+      const obLoginSub = document.getElementById('obAccountStatusSub');
+      const obLoginTag = document.getElementById('obAccountStatusTag');
+      const obLoginBtn = document.getElementById('btnOnboardingLogin');
+      const isLoggedIn = Boolean(state.account && state.account.loggedIn);
+      const demoOn = typeof isDemoMode === 'function' && isDemoMode();
+      if (isLoggedIn) {
+        const acctLabel = demoOn ? '演示账号' : (state.account.nickName || state.account.phone || state.account.openId || 'vivo 账号');
+        if (obLoginTitle) obLoginTitle.textContent = `已登录：${acctLabel}`;
+        if (obLoginSub) obLoginSub.textContent = '云端同步与跨网互联已就绪，可直接点击「下一步」继续';
+        if (obLoginTag) {
+          obLoginTag.textContent = demoOn ? '已登录（演示）' : '已登录';
+          obLoginTag.style.display = '';
+        }
+        if (obLoginBtn) obLoginBtn.style.display = 'none';
+      } else {
+        if (obLoginTitle) obLoginTitle.textContent = '当前为游客模式';
+        if (obLoginSub) {
+          obLoginSub.textContent = state.canNativeLogin
+            ? '点击右侧按钮打开 vivo 官方登录窗口'
+            : '请通过桌面客户端（vivo-connect.exe）使用内置账号登录，当前可先点击「下一步」跳过';
+        }
+        if (obLoginTag) obLoginTag.style.display = 'none';
+        if (obLoginBtn) {
+          obLoginBtn.style.display = '';
+          obLoginBtn.disabled = !state.canNativeLogin;
+          obLoginBtn.title = state.canNativeLogin ? '打开 vivo 官方登录窗口' : '请通过 vivo-connect.exe 桌面端使用内置账号登录';
+        }
+      }
+
       const testBadge = document.getElementById('obTestBadge');
       if (testBadge) testBadge.style.display = _onboardingIsTest ? '' : 'none';
     }
 
+    async function triggerOnboardingAccountLogin() {
+      if (state.account && state.account.loggedIn) {
+        syncOnboardingUi();
+        return;
+      }
+      if (!state.canNativeLogin) {
+        showToast('请通过桌面客户端（vivo-connect.exe）登录 vivo 账号', '', null, 'warn');
+        return;
+      }
+      const btn = document.getElementById('btnOnboardingLogin');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '登录窗口已打开...';
+      }
+      try {
+        await openAccountLogin();
+      } finally {
+        if (btn) {
+          btn.textContent = '登录 vivo 账号';
+          btn.disabled = !state.canNativeLogin;
+        }
+        syncOnboardingUi();
+      }
+    }
+
     function renderOnboardingStep(stepIdx) {
-      const clamped = Math.max(0, Math.min(3, Number(stepIdx) || 0));
+      const clamped = Math.max(0, Math.min(4, Number(stepIdx) || 0));
       _onboardingStep = clamped;
       document.querySelectorAll('#onboardingModal [data-ob-pane]').forEach((el) => {
         el.classList.toggle('active', Number(el.getAttribute('data-ob-pane')) === clamped);
@@ -14468,9 +14548,9 @@
       const finishBtn = document.getElementById('btnOnboardingFinish');
       const finishConnBtn = document.getElementById('btnOnboardingFinishConnect');
       if (prevBtn) prevBtn.disabled = clamped === 0;
-      if (nextBtn) nextBtn.style.display = clamped < 3 ? '' : 'none';
-      if (finishBtn) finishBtn.style.display = clamped === 3 ? '' : 'none';
-      if (finishConnBtn) finishConnBtn.style.display = clamped === 3 ? '' : 'none';
+      if (nextBtn) nextBtn.style.display = clamped < 4 ? '' : 'none';
+      if (finishBtn) finishBtn.style.display = clamped === 4 ? '' : 'none';
+      if (finishConnBtn) finishConnBtn.style.display = clamped === 4 ? '' : 'none';
     }
 
     function onboardingStepTo(stepIdx) {
@@ -18881,7 +18961,7 @@
           }
         }
       } else {
-        if (sub) sub.textContent = '游客模式';
+        if (sub) sub.textContent = '游客模式 · 点击登录';
         if (av) av.textContent = 'V';
       }
       syncNav();

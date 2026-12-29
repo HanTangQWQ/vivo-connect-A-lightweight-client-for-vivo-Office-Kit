@@ -18186,6 +18186,9 @@ async function testFastFiveRoundConnectOnboardingAndDragOutFix() {
     assert.ok(indexHtml.includes('id="obThemeDark"') && indexHtml.includes('id="obThemeLight"'));
     assert.ok(indexHtml.includes('id="obAutoLaunchCheck"') && indexHtml.includes('id="obAutoLaunchMinCheck"'));
     assert.ok(indexHtml.includes('id="obCloseExit"') && indexHtml.includes('id="obCloseMinimize"'));
+    assert.ok(indexHtml.includes('游客模式 · 点击登录'));
+    assert.ok(indexHtml.includes('data-ob-dot="4"') && indexHtml.includes('data-ob-pane="4"'));
+    assert.ok(indexHtml.includes('id="btnOnboardingLogin"') && indexHtml.includes('function triggerOnboardingAccountLogin('));
     assert.ok(indexHtml.includes('无线调试') && indexHtml.includes('连接中心'));
     assert.ok(indexHtml.includes('function openOnboardingTutorial('));
     assert.ok(indexHtml.includes('button.ob-choice-card, .ob-choice-card'));

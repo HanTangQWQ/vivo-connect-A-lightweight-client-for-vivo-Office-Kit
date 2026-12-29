@@ -8742,7 +8742,7 @@
                 <div class="settings-item-title">连接后自动开启剪贴板同步</div>
                 <div class="settings-item-sub">设备连接成功时自动打开对应设备的剪贴板同步开关</div>
               </div>
-              <label class="lead" style="gap:0;"><span class="switch"><input id="autoClipCheck" type="checkbox" onchange="setAutoClip(this.checked)" /><span class="track"></span></span></label>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="autoClipCheck" type="checkbox" checked onchange="setAutoClip(this.checked)" /><span class="track"></span></span></label>
             </div>
             <div class="settings-item-row">
               <div>
@@ -12139,6 +12139,7 @@
         autoLaunch: prefs.autoLaunch !== undefined ? Boolean(prefs.autoLaunch) : Boolean(state.appPrefs && state.appPrefs.autoLaunch),
         autoLaunchMinimized: prefs.autoLaunchMinimized !== undefined ? Boolean(prefs.autoLaunchMinimized) : Boolean(state.appPrefs && state.appPrefs.autoLaunchMinimized),
         autoWirelessAdb: prefs.autoWirelessAdb !== undefined ? Boolean(prefs.autoWirelessAdb) : (state.appPrefs ? state.appPrefs.autoWirelessAdb !== false : true),
+        autoClipboardSync: prefs.autoClipboardSync !== undefined ? Boolean(prefs.autoClipboardSync) : (state.appPrefs ? state.appPrefs.autoClipboardSync !== false : true),
         animationsEnabled: prefs.animationsEnabled !== undefined ? Boolean(prefs.animationsEnabled) : (state.appPrefs ? state.appPrefs.animationsEnabled !== false : true),
         touchGlowEnabled: prefs.touchGlowEnabled !== undefined ? Boolean(prefs.touchGlowEnabled) : (state.appPrefs ? state.appPrefs.touchGlowEnabled !== false : true),
         gpuAccelerationDisabled: prefs.gpuAccelerationDisabled !== undefined ? Boolean(prefs.gpuAccelerationDisabled) : Boolean(state.appPrefs && state.appPrefs.gpuAccelerationDisabled),
@@ -12293,6 +12294,13 @@
       if (autoWlChk) {
         autoWlChk.checked = state.appPrefs.autoWirelessAdb !== false;
       }
+      const autoClipChk = document.getElementById('autoClipCheck');
+      if (autoClipChk) {
+        autoClipChk.checked = state.appPrefs.autoClipboardSync !== false;
+      }
+      try {
+        localStorage.setItem('vivo_auto_clip', state.appPrefs.autoClipboardSync !== false ? '1' : '0');
+      } catch (_) {}
       const autoLaunchMinChk = document.getElementById('autoLaunchMinimizedCheck');
       if (autoLaunchMinChk) {
         autoLaunchMinChk.checked = Boolean(state.appPrefs.autoLaunchMinimized);
@@ -13390,7 +13398,11 @@
       const autoConnEl = document.getElementById('autoConnectCheck');
       if (autoConnEl) autoConnEl.checked = localStorage.getItem('vivo_auto_connect') !== '0';
       const autoEl = document.getElementById('autoClipCheck');
-      if (autoEl) autoEl.checked = localStorage.getItem('vivo_auto_clip') !== '0';
+      if (autoEl) {
+        autoEl.checked = (state.appPrefs && state.appPrefs.autoClipboardSync !== undefined)
+          ? state.appPrefs.autoClipboardSync !== false
+          : (localStorage.getItem('vivo_auto_clip') !== '0');
+      }
       const scrOffEl = document.getElementById('mirrorScreenOffCheck');
       if (scrOffEl) scrOffEl.checked = localStorage.getItem('vivo_mirror_screen_off') === '1';
       applyLogsVisibility();
@@ -18888,25 +18900,6 @@
       }
     })();
 
-    (function wrapAutoClip() {
-      const orig = window.renderConnections;
-      window.renderConnections = function (p) {
-        const prev = state.connections || {};
-        const r = orig.apply(this, arguments);
-        const entries = (p && Array.isArray(p.devices)) ? p.devices : ['phone', 'pad'].map((s) => p && p[s] ? { slot: s, ...p[s] } : null).filter(Boolean);
-        for (const now of entries) {
-          const s = now.slot;
-          const was = prev[s];
-          if (now && now.status === 'connected' && (!was || was.status !== 'connected' || was.connectionId !== now.connectionId)) {
-            if (localStorage.getItem('vivo_auto_clip') !== '0') {
-              const on = state.features && state.features.clipboard && state.features.clipboard.slots && state.features.clipboard.slots[s] && state.features.clipboard.slots[s].enabled;
-              if (!on) toggleClipboardSync(s, true);
-            }
-          }
-        }
-        return r;
-      };
-    })();
     (function initTips() {
       const tip = document.getElementById('tip');
       const truncSel = '.hero-name, .feature-label, .info-v, .device-name';
@@ -19136,7 +19129,19 @@
       }
     }
 
-    function setAutoClip(on) { localStorage.setItem('vivo_auto_clip', on ? '1' : '0'); }
+    async function setAutoClip(on) {
+      const next = Boolean(on);
+      try { localStorage.setItem('vivo_auto_clip', next ? '1' : '0'); } catch (_) {}
+      try {
+        const res = await api('/api/app/prefs', 'POST', { autoClipboardSync: next });
+        if (res && res.prefs) applyAppPrefs(res.prefs);
+        showToast(next ? '已开启连接后自动同步剪贴板' : '已关闭连接后自动同步剪贴板', '', null, 'info', 3000);
+      } catch (err) {
+        const el = document.getElementById('autoClipCheck');
+        if (el) el.checked = !(state.appPrefs && state.appPrefs.autoClipboardSync === false);
+        showErrorToast('保存剪贴板自动开启设置失败', err);
+      }
+    }
 
     /* ===== Cloud Documents (原子笔记云端文档) ===== */
     function formatDocTime(ts) {

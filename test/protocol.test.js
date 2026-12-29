@@ -3690,6 +3690,9 @@ async function testTaskRelayEndToEnd() {
     assert.strictEqual(parsedCfg.verifyCode, true);
     assert.strictEqual(parsedCfg.notify, true);
     assert.strictEqual(parsedCfg.picture, true);
+    assert.strictEqual(parsedCfg.clipboard_switch, true, 'expected PC_CONFIG clipboard_switch to be true after backend auto-enable');
+    assert.strictEqual(app.clipboardSync.getStatus().slots.phone.enabled, true, 'expected clipboard sync auto-enabled on connect');
+    assert.ok(sent10380Msgs.includes('RELAY_CONNECT_STATUS:0'), 'expected RELAY_CONNECT_STATUS:0 sent on backend auto-enable');
 
     // 3. Test Verification Code Relay + auto-copy + echo suppression + SMS notification dedupe
     app.clipboardSync.setSlotEnabled('phone', true);
@@ -3858,6 +3861,20 @@ async function testTaskRelayEndToEnd() {
     const clrRes = await reqJson('POST', '/api/relay/history/clear', {});
     assert.strictEqual(clrRes.statusCode, 200);
     assert.strictEqual(clrRes.data.history.length, 0);
+
+    // 9. Verify autoClipboardSync preference controls backend auto-enable on connect & retroactive enable
+    const prefOff = await reqJson('POST', '/api/app/prefs', { autoClipboardSync: false });
+    assert.strictEqual(prefOff.statusCode, 200);
+    assert.strictEqual(prefOff.data.prefs.autoClipboardSync, false);
+    await conn.disconnect(true);
+    app.clipboardSync.setSlotEnabled('phone', false);
+    assert.strictEqual(app.clipboardSync.getStatus().slots.phone.enabled, false);
+    await conn.connect({ mode: 'lan', ip: '127.0.0.1', port: port10380, preferredScheme: 'http' });
+    assert.strictEqual(app.clipboardSync.getStatus().slots.phone.enabled, false, 'clipboard sync must stay off when autoClipboardSync is false');
+    const prefOn = await reqJson('POST', '/api/app/prefs', { autoClipboardSync: true });
+    assert.strictEqual(prefOn.statusCode, 200);
+    assert.strictEqual(prefOn.data.prefs.autoClipboardSync, true);
+    assert.strictEqual(app.clipboardSync.getStatus().slots.phone.enabled, true, 'enabling autoClipboardSync must activate already-connected devices');
   } finally {
     if (clientAudioWs) clientAudioWs.close();
     app.taskRelay.stop();
@@ -5775,6 +5792,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
       autoLaunch: false,
       autoLaunchMinimized: false,
       autoWirelessAdb: true,
+      autoClipboardSync: true,
       demoMode: false,
       animationsEnabled: true,
       touchGlowEnabled: true,
@@ -19124,6 +19142,9 @@ async function testStylusBleManagerRoutesAndMirrorLinkage() {
   const stylusBleScanBtnIdx = indexHtml.indexOf('id="btnStylusBleScan"');
   assert.ok(stylusBleSectionIdx > 0 && stylusDiscoveryTitleIdx > stylusBleSectionIdx && stylusBleScanBtnIdx > stylusDiscoveryTitleIdx, 'btnStylusBleScan should sit inside stylusBleSection header right of stylusDiscoveryTitle');
   assert.ok(stylusBleScanBtnIdx < indexHtml.indexOf('id="stylusBleDiscList"'), 'btnStylusBleScan should be inside stylusBleSection .card-head');
+  assert.ok(indexHtml.includes('autoClipboardSync'), 'frontend must sync autoClipboardSync pref');
+  assert.ok(indexHtml.includes('id="autoClipCheck" type="checkbox" checked'), '#autoClipCheck should default to checked');
+  assert.ok(!indexHtml.includes('wrapAutoClip'), 'legacy frontend wrapAutoClip wrapper should be removed');
 }
 
 run().catch((err) => {

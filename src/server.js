@@ -850,7 +850,14 @@ function createAppServer({
         }
         if (clipReadyId[slot] !== snapshot.connectionId) {
           clipReadyId[slot] = snapshot.connectionId;
-          clipboardSync.onConnectorConnected(slot);
+          const isDemoConn = conn.mode === 'demo' || Boolean(conn.deviceInfo && conn.deviceInfo.isDemoDevice);
+          const clipSt = clipboardSync.getStatus();
+          const clipAlreadyEnabled = Boolean(clipSt && clipSt.slots && clipSt.slots[slot] && clipSt.slots[slot].enabled);
+          if (!isDemoConn && appPrefs.get().autoClipboardSync !== false && !clipAlreadyEnabled) {
+            clipboardSync.setSlotEnabled(slot, true);
+          } else {
+            clipboardSync.onConnectorConnected(slot);
+          }
           if (conn.mode === 'adb') {
             const serial = conn.serial || (adbBindings.get(slot)?.serial) || '';
             if (serial) adbTaskRelay.startSlot(slot, conn, serial);
@@ -3275,6 +3282,16 @@ function createAppServer({
           for (const [s, c] of registry.entries()) {
             if (c && c.status === 'connected' && c.mode !== 'adb' && !(adbBindings.get(s)?.wirelessSerial)) {
               autoConnectWirelessAdbForSlot(s, c, { force: false }).catch(() => {});
+            }
+          }
+        }
+        if (next.autoClipboardSync && !prev.autoClipboardSync) {
+          const clipSt = clipboardSync.getStatus();
+          for (const [s, c] of registry.entries()) {
+            const isDemoConn = c && (c.mode === 'demo' || Boolean(c.deviceInfo && c.deviceInfo.isDemoDevice));
+            const enabled = Boolean(clipSt && clipSt.slots && clipSt.slots[s] && clipSt.slots[s].enabled);
+            if (c && c.status === 'connected' && !isDemoConn && !enabled) {
+              clipboardSync.setSlotEnabled(s, true);
             }
           }
         }

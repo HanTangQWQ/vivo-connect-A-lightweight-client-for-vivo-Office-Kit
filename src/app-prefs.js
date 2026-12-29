@@ -285,6 +285,7 @@ function normalizePrefs(raw) {
     autoLaunch: Boolean(obj.autoLaunch),
     autoLaunchMinimized: Boolean(obj.autoLaunchMinimized),
     autoWirelessAdb: obj.autoWirelessAdb !== false,
+    autoClipboardSync: obj.autoClipboardSync !== false,
     demoMode: Boolean(obj.demoMode),
     animationsEnabled: obj.animationsEnabled !== false,
     touchGlowEnabled: obj.touchGlowEnabled !== false,
@@ -437,6 +438,9 @@ class AppPrefsStore {
     }
     if (src.autoWirelessAdb !== undefined) {
       next.autoWirelessAdb = Boolean(src.autoWirelessAdb);
+    }
+    if (src.autoClipboardSync !== undefined) {
+      next.autoClipboardSync = Boolean(src.autoClipboardSync);
     }
     if (src.demoMode !== undefined) {
       next.demoMode = Boolean(src.demoMode);

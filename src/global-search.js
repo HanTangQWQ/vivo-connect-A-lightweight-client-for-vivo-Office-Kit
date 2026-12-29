@@ -265,7 +265,8 @@ function resolveConnectedEntries(registry) {
   if (typeof registry.entries === 'function') {
     const out = [];
     for (const [slot, conn] of registry.entries()) {
-      if (conn && conn.status === 'connected') {
+      const isDemo = Boolean(conn && (conn.mode === 'demo' || (conn.deviceInfo && conn.deviceInfo.isDemoDevice)));
+      if (conn && conn.status === 'connected' && !isDemo) {
         out.push({ slot: String(slot), conn });
       }
     }

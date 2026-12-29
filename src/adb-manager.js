@@ -161,6 +161,58 @@ function inferAdbDeviceType({
   return 'phone';
 }
 
+function inferDeviceFormFactor({
+  vivoDeviceType = '',
+  characteristics = '',
+  marketName = '',
+  model = '',
+  product = '',
+  device = '',
+  miuiTablet = '',
+  oplusTablet = '',
+  widthPixels = 0,
+  heightPixels = 0,
+  density = 0,
+  foldState = '',
+} = {}) {
+  const vt = String(vivoDeviceType || '').trim().toLowerCase();
+  const combined = [marketName, model, product, device].filter(Boolean).join(' ');
+  const fsRaw = String(foldState || '').trim().toLowerCase();
+  const explicitOpen = fsRaw === 'open' || fsRaw === 'opened' || fsRaw === 'on' || fsRaw === 'unfolded';
+  const explicitClosed = fsRaw === 'closed' || fsRaw === 'close' || fsRaw === 'off' || fsRaw === 'folded';
+  const w = Number(widthPixels) || 0;
+  const h = Number(heightPixels) || 0;
+  const ratio = w > 0 && h > 0 ? Math.max(w, h) / Math.min(w, h) : 0;
+
+  if (/\b(?:x\s*flip|z\s*flip|mix\s*flip|find\s*n\d*\s*flip|pocket\s*[s2]?|razr|flip)\d*\b|小折叠/i.test(combined)) {
+    return { formFactor: 'flip', foldState: explicitClosed ? 'closed' : 'open' };
+  }
+  if (
+    vt === 'foldable' ||
+    /\b(?:x\s*fold|mix\s*fold|mate\s*x[t\d]*|magic\s*v[s\d]*|find\s*n\d*|z\s*fold|pixel\s*fold|fold)\d*\b|折叠/i.test(combined)
+  ) {
+    let resolvedFold = 'open';
+    if (explicitOpen) resolvedFold = 'open';
+    else if (explicitClosed) resolvedFold = 'closed';
+    else if (ratio > 0) resolvedFold = ratio <= 1.38 ? 'open' : 'closed';
+    return { formFactor: 'fold', foldState: resolvedFold };
+  }
+  const base = inferAdbDeviceType({
+    vivoDeviceType,
+    characteristics,
+    marketName,
+    model,
+    product,
+    device,
+    miuiTablet,
+    oplusTablet,
+    widthPixels,
+    heightPixels,
+    density,
+  });
+  return { formFactor: base === 'pad' ? 'pad' : 'phone', foldState: '' };
+}
+
 function parseWmDensityOutput(stdout = '') {
   const text = String(stdout || '');
   const overrideMatch = text.match(/Override density:\s*(\d+)/i);
@@ -1290,6 +1342,19 @@ class AdbManager extends EventEmitter {
       ({ batteryLevel, batteryCharging } = await this.getBatteryStatus(targetSerial));
     }
 
+    const formInfo = inferDeviceFormFactor({
+      vivoDeviceType: devTypeProp,
+      characteristics: characteristicsProp,
+      marketName: mobileDeviceName,
+      model: product || hint.model || '',
+      product,
+      device: deviceProp || '',
+      miuiTablet,
+      oplusTablet,
+      widthPixels: widthPixels || hint.widthPixels || 0,
+      heightPixels: heightPixels || hint.heightPixels || 0,
+      density,
+    });
     const resultInfo = {
       mobileDeviceName,
       mobileBrand: brandLabel || brand || manufacturer || 'Android',
@@ -1300,6 +1365,8 @@ class AdbManager extends EventEmitter {
       androidVersion,
       sdkVer,
       deviceType,
+      formFactor: formInfo.formFactor,
+      foldState: formInfo.foldState,
       widthPixels,
       heightPixels,
       density,
@@ -2063,6 +2130,7 @@ module.exports = {
   resolveMarketName,
   isPadModelHint,
   inferAdbDeviceType,
+  inferDeviceFormFactor,
   parseWmSizeOutput,
   parseWmDensityOutput,
   parseDfStorageOutput,

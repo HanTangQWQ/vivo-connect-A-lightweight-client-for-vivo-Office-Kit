@@ -48,7 +48,190 @@ namespace VivoStylusHelper
         private const uint INPUT_KEYBOARD = 1;
         private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
         private const uint KEYEVENTF_KEYUP = 0x0002;
+        private const uint MOUSEEVENTF_MOVE = 0x0001;
+        private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+        private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+        private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+        private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+        private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
         private const uint MOUSEEVENTF_WHEEL = 0x0800;
+        private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+        private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+        private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+        private const int SM_XVIRTUALSCREEN = 76;
+        private const int SM_YVIRTUALSCREEN = 77;
+        private const int SM_CXVIRTUALSCREEN = 78;
+        private const int SM_CYVIRTUALSCREEN = 79;
+        private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+        private static void InitDpiAwareness()
+        {
+            try
+            {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (IntPtr)(-4)
+                SetProcessDpiAwarenessContext(new IntPtr(-4));
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
+
+        private static void SendMouseAbs(int px, int py, uint flags, uint mouseData)
+        {
+            int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            int vw = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+            int vh = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            long nx = ((long)(px - vx) * 65535L) / Math.Max(1, vw - 1);
+            long ny = ((long)(py - vy) * 65535L) / Math.Max(1, vh - 1);
+            if (nx < 0) nx = 0; else if (nx > 65535) nx = 65535;
+            if (ny < 0) ny = 0; else if (ny > 65535) ny = 65535;
+
+            var input = new INPUT
+            {
+                type = INPUT_MOUSE,
+                U = new InputUnion
+                {
+                    mi = new MOUSEINPUT
+                    {
+                        dx = (int)nx,
+                        dy = (int)ny,
+                        mouseData = mouseData,
+                        dwFlags = flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                        time = 0,
+                        dwExtraInfo = IntPtr.Zero,
+                    }
+                }
+            };
+            SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static int RunMouseBridge()
+        {
+            InitDpiAwareness();
+            Emit("{\"event\":\"ready\"}");
+            string line;
+            while ((line = Console.In.ReadLine()) != null)
+            {
+                string cmd = line.Trim();
+                if (cmd.Length == 0) continue;
+                if (cmd.Equals("QUIT", StringComparison.OrdinalIgnoreCase) || cmd.Equals("CLOSE", StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+                string[] parts = cmd.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0) continue;
+                string op = parts[0].ToUpperInvariant();
+                try
+                {
+                    if (op == "MOVE" && parts.Length >= 3)
+                    {
+                        int px, py;
+                        if (int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out px) &&
+                            int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out py))
+                        {
+                            SendMouseAbs(px, py, MOUSEEVENTF_MOVE, 0);
+                        }
+                        continue;
+                    }
+                    if ((op == "DOWN" || op == "UP") && parts.Length >= 3)
+                    {
+                        int px, py;
+                        if (int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out px) &&
+                            int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out py))
+                        {
+                            string btn = parts.Length >= 4 ? parts[3].ToLowerInvariant() : "left";
+                            uint flag = op == "DOWN"
+                                ? (btn == "right" ? MOUSEEVENTF_RIGHTDOWN : (btn == "middle" ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN))
+                                : (btn == "right" ? MOUSEEVENTF_RIGHTUP : (btn == "middle" ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP));
+                            SendMouseAbs(px, py, MOUSEEVENTF_MOVE | flag, 0);
+                        }
+                        continue;
+                    }
+                    if ((op == "WHEEL" || op == "HWHEEL") && parts.Length >= 4)
+                    {
+                        int px, py, delta;
+                        if (int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out px) &&
+                            int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out py) &&
+                            int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out delta))
+                        {
+                            uint wf = op == "HWHEEL" ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL;
+                            SendMouseAbs(px, py, MOUSEEVENTF_MOVE | wf, unchecked((uint)delta));
+                        }
+                        continue;
+                    }
+                    if (op == "WINRECT" && parts.Length >= 2)
+                    {
+                        long hwndVal;
+                        if (!long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out hwndVal) || hwndVal <= 0)
+                        {
+                            Emit("{\"event\":\"winrect\",\"hwnd\":0,\"ok\":false}");
+                            continue;
+                        }
+                        IntPtr hwnd = new IntPtr(hwndVal);
+                        RECT r;
+                        bool ok = false;
+                        try
+                        {
+                            ok = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out r, Marshal.SizeOf(typeof(RECT))) == 0;
+                        }
+                        catch
+                        {
+                            r = new RECT();
+                        }
+                        if (!ok)
+                        {
+                            ok = GetWindowRect(hwnd, out r);
+                        }
+                        int w = ok ? (r.Right - r.Left) : 0;
+                        int h = ok ? (r.Bottom - r.Top) : 0;
+                        if (ok && w > 0 && h > 0)
+                        {
+                            Emit(string.Format(
+                                CultureInfo.InvariantCulture,
+                                "{{\"event\":\"winrect\",\"hwnd\":{0},\"ok\":true,\"x\":{1},\"y\":{2},\"w\":{3},\"h\":{4}}}",
+                                hwndVal, r.Left, r.Top, w, h
+                            ));
+                        }
+                        else
+                        {
+                            Emit(string.Format(CultureInfo.InvariantCulture, "{{\"event\":\"winrect\",\"hwnd\":{0},\"ok\":false}}", hwndVal));
+                        }
+                        continue;
+                    }
+                }
+                catch { }
+            }
+            return 0;
+        }
 
         private static readonly object StdoutLock = new object();
 
@@ -1372,6 +1555,10 @@ namespace VivoStylusHelper
                     return 1;
                 }
                 return RunConnectAsync(args[1]).GetAwaiter().GetResult();
+            }
+            if (mode == "mouse-bridge")
+            {
+                return RunMouseBridge();
             }
             if (mode == "send-input")
             {

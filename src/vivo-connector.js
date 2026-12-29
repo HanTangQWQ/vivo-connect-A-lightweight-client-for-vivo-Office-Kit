@@ -7,7 +7,7 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const { SimpleWebSocket } = require('./ws-client');
-const { inferAdbDeviceType, isPadModelHint } = require('./adb-manager');
+const { inferAdbDeviceType, inferDeviceFormFactor, isPadModelHint } = require('./adb-manager');
 
 const ERROR_CODE_MAP = {
   '0000': '成功',
@@ -446,6 +446,18 @@ class VivoConnector extends EventEmitter {
         this.deviceInfo = info;
         const resolvedType = String(info.deviceType || deviceType || '').toLowerCase();
         this.deviceType = resolvedType === 'pad' || resolvedType === 'tablet' ? 'pad' : 'phone';
+        if (!this.deviceInfo.formFactor) {
+          const formInfo = inferDeviceFormFactor({
+            vivoDeviceType: resolvedType,
+            marketName: this.deviceInfo.mobileDeviceName || '',
+            model: this.deviceInfo.product || '',
+            product: this.deviceInfo.product || '',
+            widthPixels: this.deviceInfo.widthPixels || 0,
+            heightPixels: this.deviceInfo.heightPixels || 0,
+          });
+          this.deviceInfo.formFactor = formInfo.formFactor;
+          this.deviceInfo.foldState = formInfo.foldState;
+        }
         this.capabilities = {
           protocol: 'adb',
           adb: true,
@@ -736,6 +748,18 @@ class VivoConnector extends EventEmitter {
               heightPixels: (this.deviceInfo && this.deviceInfo.heightPixels) || 0,
             }) === 'pad'));
       this.deviceType = isPadDevice ? 'pad' : 'phone';
+      if (this.deviceInfo && !this.deviceInfo.formFactor) {
+        const formInfo = inferDeviceFormFactor({
+          vivoDeviceType: resolvedDeviceType,
+          marketName: this.deviceInfo.mobileDeviceName || '',
+          model: productCode,
+          product: productCode,
+          widthPixels: this.deviceInfo.widthPixels || 0,
+          heightPixels: this.deviceInfo.heightPixels || 0,
+        });
+        this.deviceInfo.formFactor = formInfo.formFactor;
+        this.deviceInfo.foldState = formInfo.foldState;
+      }
       if (this.ws && this.ws.readyState === 1 && !isPadDevice) {
         try {
           this.ws.send('PC_GET_CAMERA_CONFIG:');

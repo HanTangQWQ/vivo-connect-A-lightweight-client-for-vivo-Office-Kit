@@ -7606,7 +7606,100 @@ async function testAdbTaskRelayAndWebCodecsExtScreen() {
 
     const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     assert.ok(indexHtml.includes('id="webExtScreenModal"'));
+    assert.ok(indexHtml.includes('id="chkWebExtAllowTouch"'));
+    assert.ok(indexHtml.includes('id="webExtBitrateSelect"'));
+    assert.ok(indexHtml.includes('id="webExtSourceThumb"'));
+    assert.ok(indexHtml.includes('ADB扩展'));
+    assert.ok(indexHtml.includes('startBackgroundCapture'));
     assert.ok(indexHtml.includes('id="btnFmBatchZip"'));
+    assert.ok(htmlRes.body.includes('wakeLock'));
+    assert.ok(htmlRes.body.includes('btnTouch'));
+    assert.ok(htmlRes.body.includes('btnRightClick'));
+
+    // ext-capture.html served properly
+    const capRes = await new Promise((resolve, reject) => {
+      http.get(`http://127.0.0.1:${port}/ext-capture.html`, (res) => {
+        let raw = '';
+        res.on('data', (c) => (raw += c));
+        res.on('end', () => resolve({ statusCode: res.statusCode, body: raw }));
+      }).on('error', reject);
+    });
+    assert.strictEqual(capRes.statusCode, 200);
+    assert.ok(capRes.body.includes('VideoEncoder'));
+
+    // /api/extscreen/web/reopen endpoint
+    const reopenRes = await new Promise((resolve, reject) => {
+      const data = JSON.stringify({ slot: 'pad' });
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: '/api/extscreen/web/reopen', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } },
+        (res) => {
+          let raw = '';
+          res.on('data', (c) => (raw += c));
+          res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(raw) }));
+        }
+      );
+      req.on('error', reject);
+      req.end(data);
+    });
+    assert.strictEqual(reopenRes.statusCode, 200);
+    assert.strictEqual(reopenRes.data.ok, true);
+    assert.strictEqual(reopenRes.data.openedOnDevice, true);
+
+    // ext-touch-input unit tests: HWND parse, coordinate mapping (incl. negative secondary monitor offset), mock bridge
+    const { parseWindowHwndFromSourceId, mapNormalizedToTargetPx, ExtTouchInputBridge } = require('../src/ext-touch-input');
+    assert.strictEqual(parseWindowHwndFromSourceId('window:123456:0'), 123456);
+    assert.strictEqual(parseWindowHwndFromSourceId('screen:0:0'), 0);
+    assert.deepStrictEqual(mapNormalizedToTargetPx(0.5, 0.5, { x: -1920, y: 0, width: 1920, height: 1080 }), { x: -960, y: 540 });
+    assert.deepStrictEqual(mapNormalizedToTargetPx(-0.5, 2, { x: 100, y: 200, width: 1000, height: 500 }), { x: 100, y: 699 });
+    assert.strictEqual(mapNormalizedToTargetPx(0.5, 0.5, { x: 0, y: 0, width: 0, height: 1080 }), null);
+
+    const { EventEmitter: EE } = require('events');
+    const { Writable: Wr } = require('stream');
+    const tmpTouchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-ext-touch-'));
+    try {
+      const fakeTouchHelper = path.join(tmpTouchDir, 'fake.exe');
+      fs.writeFileSync(fakeTouchHelper, 'stub');
+      const sentCmds = [];
+      let mockChild = null;
+      const bridge = new ExtTouchInputBridge({
+        helperPath: fakeTouchHelper,
+        spawnFn: () => {
+          const c = new EE();
+          c.stdout = new EE();
+          c.stderr = new EE();
+          c.killed = false;
+          c.kill = () => { c.killed = true; };
+          c.stdin = new Wr({
+            write(chunk, _enc, cb) {
+              const line = chunk.toString('utf8').trim();
+              sentCmds.push(line);
+              if (line.startsWith('WINRECT ')) {
+                const hwnd = Number(line.split(' ')[1]);
+                setImmediate(() => {
+                  c.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'winrect', hwnd, ok: true, x: 200, y: 100, w: 800, h: 600 }) + '\n'));
+                });
+              }
+              cb();
+            },
+          });
+          c.stdin.writable = true;
+          mockChild = c;
+          return c;
+        },
+      });
+      await bridge.handleTouchEvent('pad', { allowTouch: true, sourceId: 'screen:0:0', targetBounds: { x: 0, y: 0, width: 1920, height: 1080 } }, { action: 'down', x: 0.5, y: 0.5, button: 'left' });
+      await bridge.handleTouchEvent('pad', { allowTouch: true, sourceId: 'screen:0:0', targetBounds: { x: 0, y: 0, width: 1920, height: 1080 } }, { action: 'wheel', x: 0.5, y: 0.5, delta: -120 });
+      await bridge.handleTouchEvent('pad', { allowTouch: true, sourceId: 'window:777:0', windowHwnd: 777, targetBounds: null }, { action: 'rightclick', x: 0.5, y: 0.5 });
+      assert.ok(sentCmds.includes('DOWN 960 540 left'));
+      assert.ok(sentCmds.includes('WHEEL 960 540 -120'));
+      assert.ok(sentCmds.includes('WINRECT 777'));
+      assert.ok(sentCmds.includes('DOWN 600 400 right'));
+      assert.ok(sentCmds.includes('UP 600 400 right'));
+      bridge.stop();
+      assert.ok(mockChild);
+    } finally {
+      fs.rmSync(tmpTouchDir, { recursive: true, force: true });
+    }
   } finally {
     app.webExtScreen.stop('all');
     await app.callbackServer.stop();
@@ -14080,6 +14173,60 @@ async function testSlashCommandsAndAiWindowRightPlacement() {
     assert.strictEqual(resetRes.data.prefs.fontFamily, '');
     assert.strictEqual(resetRes.data.prefs.demoMode, false);
     assert.ok(!fs.existsSync(wpDir), 'wallpaper dir should be cleared');
+
+    // 4. inferDeviceFormFactor + /api/app/command/demo-device + Hero UI / slash command guards
+    const { inferDeviceFormFactor } = require('../src/adb-manager');
+    assert.deepStrictEqual(inferDeviceFormFactor({ marketName: 'vivo X200 Pro', widthPixels: 1260, heightPixels: 2800 }), { formFactor: 'phone', foldState: '' });
+    assert.deepStrictEqual(inferDeviceFormFactor({ marketName: 'iQOO Pad5 Pro', widthPixels: 3096, heightPixels: 2064 }), { formFactor: 'pad', foldState: '' });
+    assert.deepStrictEqual(inferDeviceFormFactor({ marketName: 'vivo X Fold5', widthPixels: 2200, heightPixels: 2480 }), { formFactor: 'fold', foldState: 'open' });
+    assert.deepStrictEqual(inferDeviceFormFactor({ marketName: 'vivo X Fold5', widthPixels: 1172, heightPixels: 2748 }), { formFactor: 'fold', foldState: 'closed' });
+    assert.deepStrictEqual(inferDeviceFormFactor({ marketName: 'vivo X Flip', widthPixels: 1080, heightPixels: 2520 }), { formFactor: 'flip', foldState: 'open' });
+    assert.deepStrictEqual(inferDeviceFormFactor({ marketName: 'vivo X Fold5', foldState: 'off', widthPixels: 2200, heightPixels: 2480 }), { formFactor: 'fold', foldState: 'closed' });
+
+    const dPhone = await reqJson('POST', '/api/app/command/demo-device', { action: 'add', kind: 'phone' });
+    assert.strictEqual(dPhone.status, 200);
+    assert.strictEqual(dPhone.data.device.formFactor, 'phone');
+    const demoFmList = await reqJson('POST', '/api/fm/list', { slot: dPhone.data.slot, type: 'REQUEST_POSTS_FILELIST', path: '/' });
+    assert.strictEqual(demoFmList.status, 200);
+    assert.strictEqual(demoFmList.data.ok, true);
+    assert.strictEqual(demoFmList.data.demo, true);
+    assert.deepStrictEqual(demoFmList.data.items, []);
+    const demoFmSearch = await reqJson('GET', `/api/fm/search?slot=${encodeURIComponent(dPhone.data.slot)}&key=test`);
+    assert.strictEqual(demoFmSearch.status, 200);
+    assert.strictEqual(demoFmSearch.data.ok, true);
+    assert.strictEqual(demoFmSearch.data.demo, true);
+    assert.deepStrictEqual(demoFmSearch.data.items, []);
+    const dPad = await reqJson('POST', '/api/app/command/demo-device', { action: 'add', kind: 'pad' });
+    assert.strictEqual(dPad.status, 200);
+    assert.strictEqual(dPad.data.device.formFactor, 'pad');
+    const dFoldOn = await reqJson('POST', '/api/app/command/demo-device', { action: 'add', kind: 'fold', foldState: 'open' });
+    assert.strictEqual(dFoldOn.status, 200);
+    assert.strictEqual(dFoldOn.data.device.formFactor, 'fold');
+    assert.strictEqual(dFoldOn.data.device.foldState, 'open');
+    const dFoldOff = await reqJson('POST', '/api/app/command/demo-device', { action: 'add', kind: 'fold', foldState: 'closed' });
+    assert.strictEqual(dFoldOff.status, 200);
+    assert.strictEqual(dFoldOff.data.device.formFactor, 'fold');
+    assert.strictEqual(dFoldOff.data.device.foldState, 'closed');
+    assert.notStrictEqual(dFoldOn.data.slot, dFoldOff.data.slot);
+
+    const dRm = await reqJson('POST', '/api/app/command/demo-device', { action: 'remove', target: 'all' });
+    assert.strictEqual(dRm.status, 200);
+    assert.ok(dRm.data.removedSlots.length >= 4);
+
+    const heroIdxHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+    for (const needle of [
+      'function computeHeroArtGeometry(',
+      'function parseDeviceSlashCommand(',
+      'art-crease',
+      'fold-open',
+      'fold-closed',
+      '/device add fold "fold on"',
+      '/device add fold "fold off"',
+      '/device remove all',
+      '/api/app/command/demo-device',
+    ]) {
+      assert.ok(heroIdxHtml.includes(needle), `index.html missing ${needle}`);
+    }
     assert.ok(!fs.existsSync(fontDir), 'font dir should be cleared');
     assert.ok(!fs.existsSync(relayConfigPath), 'relay config should be cleared');
     assert.ok(!fs.existsSync(aiConfigPath), 'ai config should be cleared');
@@ -18287,6 +18434,27 @@ async function testStylusAdbParsingMonitorAndUiGuards() {
   assert.ok(navBtn.getAttribute('data-tip').includes('93%'));
   assert.strictEqual(elements.stylusModalGrid.children[1], infoCells[1]);
   assert.strictEqual(infoCells[1]._subMap['.info-v'].textContent, '93%');
+
+  // Disconnected BLE stylus with saved lastMac must NOT appear in sidebar device list
+  mockItems = [];
+  ctx.state = { features: { stylus: { connected: false, connecting: false, mac: '1C:11:2F:9B:47:9B', config: { lastMac: '1C:11:2F:9B:47:9B' } } } };
+  assert.strictEqual(ctx.getConnectedStylusItems().length, 0);
+  ctx.renderNavStylusList();
+  assert.strictEqual(elements.navStylusList.innerHTML, '');
+
+  // Disconnected ADB stylus (hasConnected=true, connected=false, attached=false) must NOT appear in sidebar device list
+  ctx.state = {};
+  mockItems = [{
+    slot: 'pad',
+    status: 'connected',
+    deviceInfo: {
+      mobileDeviceName: 'iQOO Pad5 Pro',
+      stylus: { ...parsed, connected: false, attached: false, hasConnected: true },
+    },
+  }];
+  assert.strictEqual(ctx.getConnectedStylusItems().length, 0);
+  ctx.renderNavStylusList();
+  assert.strictEqual(elements.navStylusList.innerHTML, '');
 }
 
 async function testStylusBleManagerRoutesAndMirrorLinkage() {
@@ -18879,6 +19047,10 @@ async function testStylusBleManagerRoutesAndMirrorLinkage() {
   assert.ok(indexHtml.includes('id="stylusAppSwitchCard"'));
   assert.ok(indexHtml.includes('id="stylusOverlayCard"'));
   assert.ok(indexHtml.includes('id="stylusHardwareCard"'));
+  assert.ok(indexHtml.includes('id="stylusConnectedPanel"'));
+  assert.ok(indexHtml.includes('id="stylusAlertBanner"'));
+  assert.ok(indexHtml.includes('id="stylusDiscoveryTitle"'));
+  assert.ok(indexHtml.includes('id="stylusOtherDevicesDetails"'));
   assert.ok(indexHtml.includes('id="stylusDemoSelect"'));
   assert.ok(indexHtml.includes('id="btnStylusDemo"'));
   assert.ok(indexHtml.includes('id="stylusDemoSimBar"'));

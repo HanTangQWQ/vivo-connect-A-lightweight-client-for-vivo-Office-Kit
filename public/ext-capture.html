@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>vivo 轻连 · 扩展屏后台采集</title>
+</head>
+<body>
+  <script>
+    'use strict';
+
+    const captures = new Map(); // slot -> { stream, ws, encoder, timer, stopped }
+
+    function stopCapture(slot) {
+      const targets = slot && slot !== 'all' ? [String(slot)] : Array.from(captures.keys());
+      for (const s of targets) {
+        const cap = captures.get(s);
+        if (!cap) continue;
+        cap.stopped = true;
+        captures.delete(s);
+        if (cap.timer) clearInterval(cap.timer);
+        if (cap.encoder) {
+          try { cap.encoder.close(); } catch (_) {}
+        }
+        if (cap.stream) {
+          try { cap.stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        }
+        if (cap.ws && cap.ws.readyState < 2) {
+          try { cap.ws.close(); } catch (_) {}
+        }
+      }
+    }
+
+    async function startCapture({ slot, sourceId, sourceName, width = 1920, height = 1080, fps = 60, bitrate = 8000000 }) {
+      const cleanSlot = String(slot || 'pad').trim();
+      stopCapture(cleanSlot);
+
+      const maxW = Math.max(320, Math.min(3840, Number(width) || 1920));
+      const maxH = Math.max(240, Math.min(2160, Number(height) || 1080));
+      const targetFps = Math.max(15, Math.min(60, Number(fps) || 60));
+      const targetBitrate = Math.max(1000000, Math.min(30000000, Number(bitrate) || 8000000));
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: 'desktop',
+            chromeMediaSourceId: String(sourceId || ''),
+            maxWidth: maxW,
+            maxHeight: maxH,
+            maxFrameRate: targetFps,
+          },
+        },
+      });
+
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProto}//${location.host}/api/extscreen/ingest?slot=${encodeURIComponent(cleanSlot)}`);
+      ws.binaryType = 'arraybuffer';
+      const cap = { stream, ws, encoder: null, timer: null, stopped: false };
+      captures.set(cleanSlot, cap);
+
+      await new Promise((resolve, reject) => {
+        ws.onopen = resolve;
+        ws.onerror = () => reject(new Error('扩展屏后台推流通道连接失败'));
+      });
+      if (cap.stopped) {
+        stopCapture(cleanSlot);
+        return;
+      }
+
+      ws.send(JSON.stringify({ type: 'meta', sourceName: String(sourceName || '桌面扩展屏'), width: maxW, height: maxH, fps: targetFps }));
+
+      const track = stream.getVideoTracks()[0];
+      const settings = track.getSettings ? track.getSettings() : {};
+      const encW = Math.max(320, Math.min(maxW, Number(settings.width) || maxW)) & ~1;
+      const encH = Math.max(240, Math.min(maxH, Number(settings.height) || maxH)) & ~1;
+
+      if (typeof VideoEncoder !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined') {
+        const codec = 'avc1.42002a';
+        ws.send(JSON.stringify({ type: 'config', codec, width: encW, height: encH, sourceName: String(sourceName || '桌面扩展屏') }));
+        const encoder = new VideoEncoder({
+          output(chunk) {
+            if (cap.stopped || ws.readyState !== 1) return;
+            const buf = new Uint8Array(1 + chunk.byteLength);
+            buf[0] = chunk.type === 'key' ? 1 : 0;
+            chunk.copyTo(buf.subarray(1));
+            ws.send(buf);
+          },
+          error() {},
+        });
+        encoder.configure({
+          codec,
+          width: encW,
+          height: encH,
+          bitrate: targetBitrate,
+          framerate: targetFps,
+          avc: { format: 'annexb' },
+          latencyMode: 'realtime',
+        });
+        cap.encoder = encoder;
+        const processor = new MediaStreamTrackProcessor({ track });
+        const reader = processor.readable.getReader();
+        let frameIdx = 0;
+        let forceKey = true;
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg && msg.type === 'request-keyframe') forceKey = true;
+            } catch (_) {}
+          }
+        };
+        (async () => {
+          while (!cap.stopped) {
+            const { value: frame, done } = await reader.read();
+            if (done || !frame) break;
+            if (cap.stopped) { frame.close(); break; }
+            if (encoder.encodeQueueSize <= 3) {
+              const isKey = forceKey || (frameIdx % (targetFps * 2) === 0);
+              forceKey = false;
+              encoder.encode(frame, { keyFrame: isKey });
+              frameIdx += 1;
+            }
+            frame.close();
+          }
+        })().catch(() => {});
+      } else {
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        video.muted = true;
+        await video.play();
+        const cvs = document.createElement('canvas');
+        cvs.width = encW;
+        cvs.height = encH;
+        const ctx2d = cvs.getContext('2d');
+        cap.timer = setInterval(() => {
+          if (cap.stopped || ws.readyState !== 1) return;
+          ctx2d.drawImage(video, 0, 0, encW, encH);
+          cvs.toBlob((blob) => {
+            if (!blob || cap.stopped || ws.readyState !== 1) return;
+            blob.arrayBuffer().then((ab) => {
+              const out = new Uint8Array(1 + ab.byteLength);
+              out[0] = 3;
+              out.set(new Uint8Array(ab), 1);
+              ws.send(out);
+            });
+          }, 'image/jpeg', 0.8);
+        }, Math.round(1000 / Math.min(30, targetFps)));
+      }
+    }
+
+    if (window.vivoExt && typeof window.vivoExt.onCaptureCommand === 'function') {
+      window.vivoExt.onCaptureCommand((payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        if (payload.cmd === 'start') {
+          startCapture(payload).catch(() => {});
+        } else if (payload.cmd === 'stop') {
+          stopCapture(payload.slot || 'all');
+        }
+      });
+    }
+    window.addEventListener('beforeunload', () => stopCapture('all'));
+  </script>
+</body>
+</html>

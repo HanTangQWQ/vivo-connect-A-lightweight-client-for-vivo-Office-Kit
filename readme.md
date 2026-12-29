@@ -57,7 +57,7 @@
 | ADB 通道与多品牌适配 | 自动识别并标注「有线 ADB / 无线 ADB」，同设备双通道在线默认优先有线、同机去重并自动清理离线无线 ADB；为通用 Android 设备提供投屏、双向剪贴板、任务接力与 Web 扩展屏 |
 | 投屏 | 三种引擎：WebCodecs（`10381` 官方通道，硬解优先，失败自动软解）、ADB 低延迟（`scrcpy-server` v5.0.1 / `screenrecord`）、原生 `vivoScreen.exe`；无边框等比锁窗、**一设备多应用窗口**（WebCodecs `BG_CAST` + ADB `new_display`）、电源键硬件熄屏保控（`EvdevGrab` 防误触）、**投屏隐私保护**（右上角 `⋮` 菜单一键隐藏通知、来电、控制中心与状态栏，WebCodecs `10381` 原生实时生效）、**设置支持连接设备后自动投屏（默认关闭）及默认投屏方式/画质**、**完整窗口快捷键**（`F11` 全屏、`Alt+F4` 退出、`Ctrl+H` 桌面、`Ctrl+M` 近期应用、`Esc` 返回、`Ctrl+Shift+S` 手机截屏、`Ctrl+Shift+A` 电脑截屏、`Ctrl+↑/↓` 音量、`Ctrl+A/C/V/X`）、自动隐藏顶底栏（贴边唤醒）、屏幕方向切换、双模式截屏与窗口置顶 |
 | 手机端电脑模式 | 仅限手机端，封装 `PCMode.exe` 与 `pc_mode_authrity` 授权握手，在设置中支持切换声音输出设备（电脑/手机）与文件打开方式 |
-| 扩展屏 | 支持原生 `VivoExtScreen.exe`（单实例虚拟显示器，手机/平板切换自动接管）及面向通用 Android 设备的 Web 扩展屏（`ext-client.html`） |
+| 扩展屏 | 支持原生 `VivoExtScreen.exe`（单实例虚拟显示器，手机/平板切换自动接管）及面向 **vivo 与通用 Android 全设备** 的 **免驱动 ADB 扩展屏**（`adb reverse` 隧道 + 后台无降频采集窗 `ext-capture.html` + `ext-client.html` 接收端，支持防熄屏、多屏/单窗口触控拖拽、长按右键、双指滚轮反控与缩略图/码率选择，零驱动零 APK） |
 | 任务接力 | 支持来电接力（WebCodecs AAC-ADTS 通话语音）、验证码识别与自动复制、应用通知图标缓存与同账号多端聚合去重、截图/拍照图片接力，以及 ADB 通用安卓接力适配；提供独立悬浮弹窗与分设备开关 |
 | 键鼠协同 | 封装 `vivorelay.exe`（`:8904`）与 `:9199` 全双工 WS，支持平板跨屏键鼠移动、屏幕位置拖拽排列及与 `:10380` 剪贴板的互斥切换（自动隐藏不支持的手机端入口） |
 | 共享摄像头 | 封装 `vCamera.exe` 与 DirectShow 虚拟摄像头驱动（`vivo办公套件摄像头`），支持多镜头、1080P/720P（及 4K）、60/30 FPS、三档码率、水平镜像、暂停/恢复、驱动一键注册与取消注册及客户端实时预览 |
@@ -71,7 +71,7 @@
 | 日历同步 | 年/月/周/日程列表四视图、中国农历/节日/二十四节气、**设置内时区选择（默认跟随系统，周视图/列表/新建日程同步换算）**、**Windows 日程到期通知提醒（可开关、可配置默认提前时间并支持点击直达日历）**、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
 | 录音机同步 | 整合 vivo 云端录音（含**音频 `206 Range` 在线播放/下载**与转写/纪要）与已连接设备 `/Recordings/Record` 直读扫描，支持在线试听、下载与删除 |
 | 音乐显示 | 顶部居中左侧集成跨端音乐胶囊与展开面板（Android 16+ AppFunctions / ADB MediaSession / Windows 本机 SMTC），支持封面/歌名/歌手/专辑/实时歌词/进度/红心/循环模式、详细/简洁切换、歌名/歌词切换、实时可视化波浪、径向渐晕与底部双槽交替舞台歌词（定时速流星轨迹） |
-| AI 助手与 `/` 命令 | 独立窗口默认贴靠主窗口右侧（紧凑宽度 `440px`，最小 `360px`），兼容 OpenAI 接口，支持 SSE 流式输出、随时中断、多会话持久化、**一键清除全部聊天记录（保留 API 配置）**、快捷工作流与敏感操作人工确认；全局搜索栏输入 `/` 可直接执行 `/debug`、`/restart`、`/disconnect`、`/factory reset`、`/update` |
+| AI 助手与 `/` 命令 | 独立窗口默认贴靠主窗口右侧（紧凑宽度 `440px`，最小 `360px`），兼容 OpenAI 接口，支持 SSE 流式输出、随时中断、多会话持久化、**一键清除全部聊天记录（保留 API 配置）**、快捷工作流与敏感操作人工确认；全局搜索栏输入 `/` 可直接执行 `/debug`、`/restart`、`/disconnect`、`/factory reset`、`/update` 以及测试机身形态用的 **`/device add phone`、`/device add pad`、`/device add fold "fold on"`、`/device add fold "fold off"`、`/device add flip`、`/device remove all`**（首页机身按真实分辨率比例渲染直板/平板/大折叠开合/小折叠款式） |
 | 外观、壁纸与性能设置 | vivo 账号登录与昵称/头像展示、**首次使用教程向导（亮/暗色、开机自启、关闭主面板行为、无线 ADB 提示，可跳过并在「关于」内支持测试预览）**、深/浅色模式 + 手动/壁纸/封面/Windows 强调色取色 + **自定义背景壁纸预设持久化**、本地字体导入与字号缩放、无壁纸氛围光球与触摸光效、二级分类设置页、**性能开关（软件动画 / 触摸光效 / 禁用 GPU 加速）**、**同步数据与缓存存储位置可更改（默认软件安装路径 `data` 目录，修改自动迁移）**、自定义标题栏与侧边栏显示及排序、常驻系统托盘与低电量/耳机充满提醒、记住窗口大小、启动自动检测更新与 `v1.3.5` 关于页 |
 
 ---
@@ -143,7 +143,8 @@ vivo-connect-v1/
 │  ├─ mirror-topbar.html       投屏独立贴边悬浮顶栏
 │  ├─ mirror-navbar.html       投屏独立贴边悬浮虚拟导航栏（与顶栏统一动画）
 │  ├─ stylus-overlay.html      手写笔全屏透明穿透指示器叠加层（激光红点 / 聚光灯 / 演讲计时器）
-│  ├─ ext-client.html          通用 Android Web 扩展屏客户端页面
+│  ├─ ext-client.html          通用 Android / ADB 扩展屏接收端页面（WebCodecs 解码、防熄屏、触控/长按右键/双指滚轮反控）
+│  ├─ ext-capture.html         免驱动 ADB 扩展屏后台无降频采集编码页
 │  └─ relay-popup.html         任务接力悬浮通知 / 来电语音弹窗
 ├─ src/
 │  ├─ server.js                本地 HTTP / WS / SSE 服务与全部 API
@@ -162,7 +163,8 @@ vivo-connect-v1/
 │  ├─ screen-mirror.js         原生 vivoScreen 投屏封装
 │  ├─ pc-mode.js               手机端电脑模式管理器（PCMode.exe + 授权/IPC）
 │  ├─ ext-screen.js            原生 VivoExtScreen 扩展屏封装
-│  ├─ web-ext-screen.js        通用 Android Web 扩展屏管理器
+│  ├─ web-ext-screen.js        免驱动 ADB / WebCodecs 扩展屏管理器（`adb reverse`、触控转发与重新打开）
+│  ├─ ext-touch-input.js       ADB 扩展屏多显示器/单窗口触控坐标映射与 Win32 `mouse-bridge` 注入桥接
 │  ├─ task-relay.js            任务接力引擎（来电、验证码、通知聚合、图片接力）
 │  ├─ adb-task-relay.js        通用 Android ADB 通知/接力桥接
 │  ├─ keymouse-manager.js      键鼠协同控制器（vivorelay.exe + SHADOW_LIKE）

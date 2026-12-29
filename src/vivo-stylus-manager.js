@@ -2064,6 +2064,7 @@ module.exports = {
   decodeStylusPressureCode,
   detectStylusCapabilities,
   resolveStylusActionSpec,
+  resolveStylusHelperPath,
   normalizeMac,
   VivoStylusManager,
 };

@@ -3,11 +3,13 @@
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const { buildWsServerFrame, parseWsClientFrames } = require('./web-mirror');
+const { parseWindowHwndFromSourceId, sanitizeBounds } = require('./ext-touch-input');
 
 class WebExtScreenManager {
-  constructor({ onLog = () => {}, onStateChange = () => {} } = {}) {
+  constructor({ onLog = () => {}, onStateChange = () => {}, onTouchEvent = null } = {}) {
     this.onLog = typeof onLog === 'function' ? onLog : () => {};
     this.onStateChange = typeof onStateChange === 'function' ? onStateChange : () => {};
+    this.onTouchEvent = typeof onTouchEvent === 'function' ? onTouchEvent : null;
     this.sessions = new Map(); // slot -> session
     this.pendingViewers = new Map(); // slot -> Set<socket>
   }
@@ -56,11 +58,14 @@ class WebExtScreenManager {
       localIps = [],
       sourceId = '',
       sourceName = '桌面扩展屏',
+      sourceKind = '',
+      targetBounds = null,
+      windowHwnd = 0,
       width = 1920,
       height = 1080,
       fps = 60,
       bitrate = 8000000,
-      allowTouch = false,
+      allowTouch = true,
       autoOpenBrowserOnDevice = true,
     } = {}
   ) {
@@ -104,18 +109,25 @@ class WebExtScreenManager {
       }
     }
 
+    const cleanSourceId = String(sourceId || '');
+    const inferredKind = sourceKind === 'window' || /^window:/i.test(cleanSourceId) ? 'window' : 'screen';
+    const inferredHwnd = Number(windowHwnd) > 0 ? Math.floor(Number(windowHwnd)) : parseWindowHwndFromSourceId(cleanSourceId);
+    const cleanBitrate = Math.max(1000000, Math.min(30000000, Number(bitrate) || 8000000));
     const session = {
       slot: cleanSlot,
       running: true,
       mode: 'webcodecs',
       deviceName,
-      sourceId: String(sourceId || ''),
+      sourceId: cleanSourceId,
       sourceName: String(sourceName || '桌面扩展屏'),
+      sourceKind: inferredKind,
+      targetBounds: sanitizeBounds(targetBounds),
+      windowHwnd: inferredHwnd,
       width: Number(width) || 1920,
       height: Number(height) || 1080,
       fps: Number(fps) || 60,
-      bitrate: Number(bitrate) || 8000000,
-      allowTouch: Boolean(allowTouch),
+      bitrate: cleanBitrate,
+      allowTouch: allowTouch !== false,
       adbManager: adbManager || null,
       adbSerial: effectiveSerial,
       adbReversed,
@@ -144,6 +156,37 @@ class WebExtScreenManager {
     this.onLog('info', `已启动通用 WebCodecs 扩展屏 (${cleanSlot}): ${session.sourceName} -> ${session.url}`);
     this._emitState();
     return this.getStatus();
+  }
+
+  async reopenOnDevice(slot) {
+    const cleanSlot = String(slot || '').trim() || 'pad';
+    const session = this.sessions.get(cleanSlot);
+    if (!session || !session.running) {
+      return { ok: false, error: '当前没有运行中的 ADB 扩展屏会话' };
+    }
+    let adbReversed = Boolean(session.adbReversed);
+    let openedOnDevice = false;
+    if (session.adbManager && session.adbSerial) {
+      try {
+        await session.adbManager.runAdb(['-s', session.adbSerial, 'reverse', `tcp:${session.serverPort}`, `tcp:${session.serverPort}`], 5000);
+        adbReversed = true;
+        session.adbReversed = true;
+        session.url = session.adbUrl;
+        const safeAdbUrl = `'${String(session.adbUrl).replace(/'/g, "'\\''")}'`;
+        await session.adbManager.runAdb(
+          ['-s', session.adbSerial, 'shell', `am start -a android.intent.action.VIEW -d ${safeAdbUrl}`],
+          6000
+        );
+        openedOnDevice = true;
+        session.openedOnDevice = true;
+      } catch (err) {
+        this.onLog('warn', `ADB 重新打开扩展屏接收页失败 (${cleanSlot}): ${err.message}`);
+        return { ok: false, error: err.message, adbReversed, url: session.url };
+      }
+      this._emitState();
+      return { ok: true, openedOnDevice, adbReversed, url: session.url };
+    }
+    return { ok: false, error: '当前设备未连接 ADB，请扫码或手动打开局域网地址', adbReversed: false, url: session.lanUrl };
   }
 
   _upgradeWs(req, socket) {
@@ -250,6 +293,7 @@ class WebExtScreenManager {
               height: session.height,
               fps: session.fps,
               allowTouch: session.allowTouch,
+              transport: session.adbReversed ? 'adb' : 'lan',
             }),
             'utf8'
           )
@@ -282,10 +326,18 @@ class WebExtScreenManager {
         }
         if (opcode === 0x1) {
           const s = this.sessions.get(cleanSlot);
-          if (s && s.allowTouch && s.ingestSocket && !s.ingestSocket.destroyed && s.ingestSocket.writable) {
+          if (s && s.allowTouch) {
             try {
-              s.ingestSocket.write(buildWsServerFrame(0x1, payload));
+              const evt = JSON.parse(payload.toString('utf8'));
+              if (evt && evt.type === 'touch' && this.onTouchEvent) {
+                this.onTouchEvent(cleanSlot, s, evt);
+              }
             } catch (_) {}
+            if (s.ingestSocket && !s.ingestSocket.destroyed && s.ingestSocket.writable) {
+              try {
+                s.ingestSocket.write(buildWsServerFrame(0x1, payload));
+              } catch (_) {}
+            }
           }
         }
       });
@@ -341,9 +393,14 @@ class WebExtScreenManager {
         deviceName: s.deviceName,
         sourceId: s.sourceId,
         sourceName: s.sourceName,
+        sourceKind: s.sourceKind,
+        targetBounds: s.targetBounds,
+        windowHwnd: s.windowHwnd,
         width: s.width,
         height: s.height,
         fps: s.fps,
+        bitrate: s.bitrate,
+        allowTouch: s.allowTouch,
         viewers: s.viewers.size,
         url: s.url,
         lanUrl: s.lanUrl,

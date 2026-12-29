@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>vivo 轻连 · 扩展屏接收端</title>
+  <title>vivo 轻连 · ADB 扩展屏接收端</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -15,6 +15,7 @@
       overflow: hidden;
       touch-action: none;
       user-select: none;
+      -webkit-user-select: none;
     }
     .stage {
       position: fixed;
@@ -37,14 +38,18 @@
       transform: translateX(-50%);
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 8px 14px;
+      gap: 8px;
+      flex-wrap: nowrap;
+      max-width: calc(100vw - 24px);
+      overflow-x: auto;
+      padding: 7px 12px;
       border-radius: 999px;
-      background: rgba(15, 22, 36, 0.85);
+      background: rgba(15, 22, 36, 0.86);
       border: 1px solid rgba(255, 255, 255, 0.14);
       backdrop-filter: blur(10px);
       font-size: 12px;
       z-index: 20;
+      white-space: nowrap;
       transition: opacity 0.25s ease, transform 0.25s ease;
     }
     .hud.hidden {
@@ -57,9 +62,18 @@
       height: 8px;
       border-radius: 50%;
       background: #f59e0b;
+      flex-shrink: 0;
     }
     .dot.live { background: #22c55e; }
     .dot.err { background: #ef4444; }
+    .pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: rgba(59, 130, 246, 0.22);
+      border: 1px solid rgba(96, 165, 250, 0.36);
+      color: #bfdbfe;
+    }
     button {
       border: 1px solid rgba(255,255,255,0.2);
       background: rgba(255,255,255,0.1);
@@ -68,6 +82,12 @@
       padding: 4px 10px;
       font-size: 12px;
       cursor: pointer;
+      flex-shrink: 0;
+    }
+    button.active {
+      background: #3b82f6;
+      border-color: #60a5fa;
+      color: #fff;
     }
     .overlay {
       position: fixed;
@@ -84,13 +104,32 @@
       text-align: center;
       padding: 20px;
     }
+    .ripple {
+      position: fixed;
+      width: 28px;
+      height: 28px;
+      margin: -14px 0 0 -14px;
+      border-radius: 50%;
+      border: 2px solid rgba(96, 165, 250, 0.9);
+      background: rgba(59, 130, 246, 0.22);
+      pointer-events: none;
+      z-index: 15;
+      animation: rippleOut 0.38s ease-out forwards;
+    }
+    @keyframes rippleOut {
+      from { transform: scale(0.4); opacity: 0.95; }
+      to { transform: scale(1.6); opacity: 0; }
+    }
   </style>
 </head>
 <body>
   <div class="hud" id="hudBar">
     <span class="dot" id="statusDot"></span>
     <span id="hudTitle">正在连接扩展屏…</span>
+    <span class="pill" id="hudTransport" style="display:none;"></span>
     <span id="hudMeta" style="opacity:.75;"></span>
+    <button type="button" onclick="toggleTouchEnabled()" id="btnTouch" class="active">触控: 开</button>
+    <button type="button" onclick="toggleRightClickMode()" id="btnRightClick">右键</button>
     <button type="button" onclick="toggleFillMode()" id="btnFit">适配: 等比</button>
     <button type="button" onclick="toggleFullscreen()">全屏</button>
   </div>
@@ -107,15 +146,22 @@
     const slot = params.get('slot') || 'pad';
     const canvas = document.getElementById('extCanvas');
     const ctx = canvas.getContext('2d');
+    const stage = document.getElementById('stage');
     const hudBar = document.getElementById('hudBar');
     const statusDot = document.getElementById('statusDot');
     const hudTitle = document.getElementById('hudTitle');
+    const hudTransport = document.getElementById('hudTransport');
     const hudMeta = document.getElementById('hudMeta');
     const overlay = document.getElementById('overlay');
     const overlayText = document.getElementById('overlayText');
     const btnFit = document.getElementById('btnFit');
+    const btnTouch = document.getElementById('btnTouch');
+    const btnRightClick = document.getElementById('btnRightClick');
 
     let fillMode = false;
+    let serverAllowTouch = true;
+    let localTouchEnabled = true;
+    let rightClickOnce = false;
     let decoder = null;
     let currentCodec = 'avc1.42e01f';
     let waitingForKey = true;
@@ -124,13 +170,56 @@
     let lastFpsAt = Date.now();
     let hudTimer = null;
     let ws = null;
+    let wakeLock = null;
+
+    async function acquireWakeLock() {
+      if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+      if (wakeLock && !wakeLock.released) return;
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } catch (_) {}
+    }
+    function releaseWakeLock() {
+      if (wakeLock) {
+        try { wakeLock.release(); } catch (_) {}
+        wakeLock = null;
+      }
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && hasFrame) acquireWakeLock();
+    });
+    window.addEventListener('beforeunload', releaseWakeLock);
 
     function showHudTemporarily() {
       hudBar.classList.remove('hidden');
       clearTimeout(hudTimer);
       hudTimer = setTimeout(() => {
         if (hasFrame) hudBar.classList.add('hidden');
-      }, 3000);
+      }, 3200);
+    }
+
+    function syncTouchButtons() {
+      const enabled = serverAllowTouch && localTouchEnabled;
+      btnTouch.style.display = serverAllowTouch ? '' : 'none';
+      btnRightClick.style.display = serverAllowTouch ? '' : 'none';
+      btnTouch.textContent = enabled ? '触控: 开' : '触控: 关';
+      btnTouch.classList.toggle('active', enabled);
+      btnRightClick.classList.toggle('active', rightClickOnce);
+    }
+
+    function toggleTouchEnabled() {
+      localTouchEnabled = !localTouchEnabled;
+      if (!localTouchEnabled) rightClickOnce = false;
+      syncTouchButtons();
+      showHudTemporarily();
+    }
+
+    function toggleRightClickMode() {
+      if (!serverAllowTouch || !localTouchEnabled) return;
+      rightClickOnce = !rightClickOnce;
+      syncTouchButtons();
+      showHudTemporarily();
     }
 
     function toggleFillMode() {
@@ -150,6 +239,15 @@
         document.exitFullscreen().catch(() => {});
       }
       showHudTemporarily();
+    }
+
+    function spawnRipple(clientX, clientY) {
+      const el = document.createElement('div');
+      el.className = 'ripple';
+      el.style.left = `${clientX}px`;
+      el.style.top = `${clientY}px`;
+      document.body.appendChild(el);
+      setTimeout(() => { try { el.remove(); } catch (_) {} }, 420);
     }
 
     function ensureDecoder(codec) {
@@ -177,6 +275,7 @@
             hasFrame = true;
             overlay.style.display = 'none';
             statusDot.className = 'dot live';
+            acquireWakeLock();
             showHudTemporarily();
           }
           fpsCount += 1;
@@ -213,6 +312,14 @@
             if (msg.type === 'meta' || msg.type === 'config') {
               if (msg.sourceName) hudTitle.textContent = msg.sourceName;
               if (msg.codec) ensureDecoder(msg.codec);
+              if (typeof msg.allowTouch === 'boolean') {
+                serverAllowTouch = msg.allowTouch;
+                syncTouchButtons();
+              }
+              if (msg.transport) {
+                hudTransport.textContent = msg.transport === 'adb' ? 'ADB 直连' : '局域网';
+                hudTransport.style.display = '';
+              }
             }
           } catch (_) {}
           return;
@@ -233,6 +340,7 @@
             if (!hasFrame) {
               hasFrame = true;
               overlay.style.display = 'none';
+              acquireWakeLock();
               showHudTemporarily();
             }
           }).catch(() => {});
@@ -259,20 +367,194 @@
         overlay.style.display = 'flex';
         overlayText.textContent = '扩展屏连接已断开，正在尝试重连…';
         hasFrame = false;
+        releaseWakeLock();
         setTimeout(connect, 1800);
       };
     }
 
-    document.getElementById('stage').addEventListener('pointerdown', (e) => {
-      showHudTemporarily();
-      if (!ws || ws.readyState !== 1 || !canvas.width || !canvas.height) return;
+    function sendTouch(payload) {
+      if (!serverAllowTouch || !localTouchEnabled) return;
+      if (!ws || ws.readyState !== 1) return;
+      ws.send(JSON.stringify({ type: 'touch', ...payload }));
+    }
+
+    function toNorm(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-      ws.send(JSON.stringify({ type: 'touch', action: 'down', x: nx, y: ny }));
+      if (!rect.width || !rect.height) return null;
+      return {
+        x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+      };
+    }
+
+    const activePointers = new Map();
+    let longPressTimer = null;
+    let longPressFired = false;
+    let leftDownSent = false;
+    let lastMoveTs = 0;
+    let twoFingerMeta = null;
+
+    function clearLongPress() {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    }
+
+    stage.addEventListener('pointerdown', (e) => {
+      // Tapping top edge reveals HUD without clicking PC
+      if (e.clientY <= 28) {
+        showHudTemporarily();
+        return;
+      }
+      if (!canvas.width || !canvas.height) {
+        showHudTemporarily();
+        return;
+      }
+      activePointers.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        time: Date.now(),
+      });
+
+      if (activePointers.size >= 3) {
+        clearLongPress();
+        if (leftDownSent) {
+          const n = toNorm(e.clientX, e.clientY);
+          if (n) sendTouch({ action: 'up', x: n.x, y: n.y, button: 'left' });
+          leftDownSent = false;
+        }
+        showHudTemporarily();
+        return;
+      }
+
+      if (activePointers.size === 2) {
+        clearLongPress();
+        if (leftDownSent) {
+          const first = Array.from(activePointers.values())[0];
+          const n = toNorm(first.x, first.y);
+          if (n) sendTouch({ action: 'up', x: n.x, y: n.y, button: 'left' });
+          leftDownSent = false;
+        }
+        const pts = Array.from(activePointers.values());
+        twoFingerMeta = {
+          startTime: Date.now(),
+          lastAvgY: (pts[0].y + pts[1].y) / 2,
+          maxMove: 0,
+        };
+        return;
+      }
+
+      if (!serverAllowTouch || !localTouchEnabled) {
+        showHudTemporarily();
+        return;
+      }
+      const n = toNorm(e.clientX, e.clientY);
+      if (!n) return;
+      spawnRipple(e.clientX, e.clientY);
+      longPressFired = false;
+
+      if (rightClickOnce) {
+        sendTouch({ action: 'rightclick', x: n.x, y: n.y });
+        rightClickOnce = false;
+        syncTouchButtons();
+        leftDownSent = false;
+        return;
+      }
+
+      const btn = e.button === 2 ? 'right' : (e.button === 1 ? 'middle' : 'left');
+      sendTouch({ action: 'down', x: n.x, y: n.y, button: btn });
+      leftDownSent = btn === 'left';
+      clearLongPress();
+      if (btn === 'left') {
+        const sx = e.clientX;
+        const sy = e.clientY;
+        longPressTimer = setTimeout(() => {
+          longPressTimer = null;
+          const p = activePointers.get(e.pointerId);
+          if (!p || activePointers.size !== 1) return;
+          if (Math.hypot(p.x - sx, p.y - sy) < 10) {
+            longPressFired = true;
+            if (leftDownSent) {
+              sendTouch({ action: 'up', x: n.x, y: n.y, button: 'left' });
+              leftDownSent = false;
+            }
+            sendTouch({ action: 'rightclick', x: n.x, y: n.y });
+            spawnRipple(p.x, p.y);
+          }
+        }, 550);
+      }
     });
 
+    stage.addEventListener('pointermove', (e) => {
+      const p = activePointers.get(e.pointerId);
+      if (!p) return;
+      p.x = e.clientX;
+      p.y = e.clientY;
+
+      if (activePointers.size === 2 && twoFingerMeta) {
+        const pts = Array.from(activePointers.values());
+        const avgX = (pts[0].x + pts[1].x) / 2;
+        const avgY = (pts[0].y + pts[1].y) / 2;
+        const dy = avgY - twoFingerMeta.lastAvgY;
+        twoFingerMeta.maxMove = Math.max(twoFingerMeta.maxMove, Math.abs(dy));
+        if (Math.abs(dy) >= 4) {
+          twoFingerMeta.lastAvgY = avgY;
+          const n = toNorm(avgX, avgY);
+          if (n) sendTouch({ action: 'wheel', x: n.x, y: n.y, delta: Math.round(dy * 3) });
+        }
+        return;
+      }
+
+      if (activePointers.size === 1 && leftDownSent && !longPressFired) {
+        if (Math.hypot(p.x - p.startX, p.y - p.startY) >= 10) {
+          clearLongPress();
+        }
+        const now = Date.now();
+        if (now - lastMoveTs >= 16) {
+          lastMoveTs = now;
+          const n = toNorm(e.clientX, e.clientY);
+          if (n) sendTouch({ action: 'move', x: n.x, y: n.y });
+        }
+      }
+    });
+
+    function onPointerEnd(e) {
+      const p = activePointers.get(e.pointerId);
+      activePointers.delete(e.pointerId);
+      clearLongPress();
+
+      if (twoFingerMeta && activePointers.size < 2) {
+        const dt = Date.now() - twoFingerMeta.startTime;
+        if (dt < 250 && twoFingerMeta.maxMove < 14 && p) {
+          const n = toNorm(p.x, p.y);
+          if (n) sendTouch({ action: 'rightclick', x: n.x, y: n.y });
+        }
+        twoFingerMeta = null;
+        return;
+      }
+
+      if (leftDownSent && !longPressFired) {
+        const n = toNorm(e.clientX, e.clientY);
+        if (n) sendTouch({ action: 'up', x: n.x, y: n.y, button: 'left' });
+      }
+      leftDownSent = false;
+      longPressFired = false;
+    }
+
+    stage.addEventListener('pointerup', onPointerEnd);
+    stage.addEventListener('pointercancel', onPointerEnd);
+    stage.addEventListener('contextmenu', (e) => e.preventDefault());
+    stage.addEventListener('wheel', (e) => {
+      if (!serverAllowTouch || !localTouchEnabled) return;
+      e.preventDefault();
+      const n = toNorm(e.clientX, e.clientY);
+      if (n) sendTouch({ action: 'wheel', x: n.x, y: n.y, delta: Math.round(-e.deltaY) });
+    }, { passive: false });
+
+    syncTouchButtons();
     connect();
   </script>
 </body>

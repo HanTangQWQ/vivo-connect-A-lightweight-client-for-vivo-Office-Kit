@@ -2762,21 +2762,73 @@
     .hero-actions { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
     .storage-bar { height: 6px; width: 220px; border-radius: 3px; background: var(--md-surface-highest); overflow: hidden; }
     .storage-bar i { display: block; height: 100%; width: 0; background: var(--md-primary); border-radius: 3px; transition: width .5s var(--ease); }
-    .hero-art { position: absolute; right: 56px; top: 36px; z-index: 0; }
+    .hero-art {
+      position: absolute;
+      right: 56px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 0;
+      pointer-events: none;
+    }
     .art-phone {
-      width: 150px; height: 300px; border-radius: 30px; padding: 8px;
+      position: relative;
+      width: 96px; height: 204px; border-radius: 22px; padding: 6px;
       background: linear-gradient(160deg, #3a3f4b, #14161b);
-      box-shadow: 0 20px 50px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.08);
-      transition: all .35s var(--ease);
+      box-shadow: 0 18px 44px rgba(0,0,0,.46), inset 0 0 0 1px rgba(255,255,255,.09);
+      transition: width .35s var(--ease), height .35s var(--ease), border-radius .32s var(--ease), background .3s ease, box-shadow .3s ease;
     }
     .art-phone i {
-      display: block; width: 100%; height: 100%; border-radius: 23px;
+      position: relative;
+      display: block; width: 100%; height: 100%; border-radius: 17px;
+      overflow: hidden;
       background: radial-gradient(circle at 30% 20%, var(--md-primary), transparent 55%), radial-gradient(circle at 80% 90%, var(--md-tertiary), transparent 55%), #1a1c22;
-      opacity: .85;
+      opacity: .88;
+      transition: border-radius .32s var(--ease), opacity .3s ease, background .3s ease;
     }
-    .art-phone.pad { width: 270px; height: 190px; border-radius: 22px; margin-top: 50px; }
-    .art-phone.pad i { border-radius: 16px; }
+    .art-phone.pad { width: 236px; height: 164px; border-radius: 18px; padding: 6px; }
+    .art-phone.pad i { border-radius: 13px; }
+    .art-phone.fold-open { width: 174px; height: 196px; border-radius: 18px; padding: 6px; }
+    .art-phone.fold-open i { border-radius: 13px; }
+    .art-phone.fold-closed {
+      width: 88px; height: 204px;
+      border-radius: 10px 22px 22px 10px;
+      padding: 6px 6px 6px 8px;
+      box-shadow: -3px 0 0 -1px rgba(155, 164, 182, 0.28), 0 18px 44px rgba(0,0,0,.46), inset 2px 0 4px rgba(255,255,255,.1), inset 0 0 0 1px rgba(255,255,255,.09);
+    }
+    .art-phone.fold-closed i { border-radius: 5px 17px 17px 5px; }
+    .art-phone.flip { width: 88px; height: 204px; border-radius: 22px; padding: 6px; }
+    .art-phone.flip i { border-radius: 17px; }
     .art-phone.off i { background: #15171c; opacity: 1; }
+    .art-crease {
+      position: absolute;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 2;
+      transition: opacity .25s ease;
+    }
+    .art-phone.fold-open .art-crease {
+      opacity: 1;
+      top: 0; bottom: 0; left: 50%;
+      width: 1px;
+      transform: translateX(-50%);
+      background: rgba(255,255,255,.22);
+      box-shadow: 0 0 3px rgba(0,0,0,.14);
+    }
+    .art-phone.flip .art-crease {
+      opacity: 1;
+      left: 0; right: 0; top: 50%;
+      height: 1px;
+      transform: translateY(-50%);
+      background: rgba(255,255,255,.22);
+      box-shadow: 0 0 3px rgba(0,0,0,.14);
+    }
+    :root[data-theme="light"] .art-crease {
+      background: rgba(28, 42, 70, 0.14);
+      box-shadow: 0 0 2px rgba(255,255,255,.5);
+    }
+    :root[data-theme="light"] .art-phone.fold-closed {
+      box-shadow: -3px 0 0 -1px rgba(98, 114, 146, 0.24), 0 18px 40px color-mix(in srgb, var(--md-primary) 14%, rgba(36,52,84,0.14)), inset 2px 0 4px rgba(255,255,255,.72), inset 0 0 0 1px color-mix(in srgb, var(--md-primary) 16%, rgba(255,255,255,.72));
+    }
     @media (max-width: 900px) { .hero-art { display: none; } .hero-main { max-width: 100%; } }
 
     .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
@@ -6619,7 +6671,11 @@
               <button class="big" id="heroKeyMouseSettingsBtn" onclick="openKeyMouseSettingsModal()" style="display:none;"><svg class="ic sm"><use href="#i-settings"/></svg>协同设置</button>
             </div>
           </div>
-          <div class="hero-art"><div class="art-phone off" id="heroArt"><i></i></div></div>
+          <div class="hero-art">
+            <div class="art-phone off" id="heroArt" data-form="phone">
+              <i><span class="art-crease"></span></i>
+            </div>
+          </div>
         </div>
         <div id="heroDropZone" class="drop-zone" data-drop-slot="active">
           <span>拖拽任意电脑文件到此处、左侧设备或下方设备卡片，直接发送到设备 <code>/Download/vivo办公套件</code></span>
@@ -7884,6 +7940,7 @@
           </div>
           <div class="row" style="gap:8px; flex-wrap:wrap;">
             <span id="stylusPageStatusBadge" class="tag">未连接</span>
+            <button id="btnStylusBleScan" type="button" class="sm" onclick="scanStylusBle()">扫描手写笔</button>
             <select id="stylusDemoSelect" class="sm" style="height:32px; border-radius:999px; padding:0 10px;" title="选择演示手写笔型号">
               <option value="vivo_pencil3">vivo Pencil3（旗舰）</option>
               <option value="iqoo_pencil3">iQOO Pencil3（旗舰）</option>
@@ -7892,12 +7949,18 @@
               <option value="third_party_ble">第三方 BLE 笔（学习）</option>
             </select>
             <button id="btnStylusDemo" type="button" class="sm" onclick="connectStylusDemo()">演示模式</button>
-            <button id="btnStylusBleScan" type="button" class="sm" onclick="scanStylusBle()">扫描手写笔</button>
-            <button id="btnStylusBleToggle" type="button" class="sm primary" onclick="toggleStylusBleConnect()" style="display:none;">连接已保存笔</button>
-            <button id="btnStylusPageRefresh" type="button" class="sm" onclick="refreshStylusPage()">刷新状态</button>
+            <button id="btnStylusPageRefresh" type="button" class="sm" onclick="refreshStylusPage()" style="display:none;">刷新状态</button>
+            <button id="btnStylusBleToggle" type="button" class="sm danger" onclick="toggleStylusBleConnect()" style="display:none;">断开控制</button>
           </div>
         </div>
 
+        <div id="stylusAlertBanner" class="cam-alert">
+          <span id="stylusAlertText"></span>
+          <button type="button" class="sm" onclick="scanStylusBle()">重新扫描</button>
+        </div>
+
+        <!-- 已连接 / 连接中主控制区 -->
+        <div id="stylusConnectedPanel" style="display:none;">
         <div class="card tws-hero-card">
           <div class="tws-hero">
             <div class="tws-hero-left">
@@ -8181,21 +8244,28 @@
 
           <div id="stylusLearnedList" class="stylus-gesture-grid" style="margin-top:12px;"></div>
         </div>
+        </div>
 
+        <!-- 附近手写笔发现与连接入口 -->
         <div class="card" style="margin-top:16px;" id="stylusBleSection">
           <div class="card-head">
-            <h2 class="card-title"><svg class="ic"><use href="#i-near"/></svg>附近手写笔（BLE 免系统配对）</h2>
-            <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap;">
-              <label class="lead" style="gap:6px; cursor:pointer; user-select:none; font-size:12px; color:var(--md-on-surface-variant);">
-                <input id="chkStylusScanAll" type="checkbox" />
-                <span>包含全部 BLE 设备</span>
-              </label>
-              <span id="stylusBleStatusTag" class="tag">未连接</span>
-            </div>
+            <h2 class="card-title"><svg class="ic"><use href="#i-stylus"/></svg><span id="stylusDiscoveryTitle">附近手写笔（BLE 免系统配对）</span></h2>
+            <span id="stylusRadioSummary" class="hint" style="margin:0;">将手写笔脱离平板磁吸靠近电脑，点击「扫描手写笔」直连</span>
           </div>
-          <div class="hint" style="margin:0 0 10px;">将手写笔脱离平板磁吸并靠近电脑；若曾连接平板，建议先关闭平板蓝牙再点击「扫描手写笔」。</div>
           <div id="stylusBleErr" class="hint" style="color:var(--md-err, #f2b8b5); margin:0 0 8px; display:none;"></div>
           <div id="stylusBleDiscList" class="tws-dev-list"></div>
+
+          <details id="stylusOtherDevicesDetails" style="margin-top:14px;">
+            <summary class="hint" style="cursor:pointer; user-select:none;">更多扫描选项（含全部 BLE 设备 / 助手状态）</summary>
+            <div class="row" style="gap:10px; margin-top:10px; align-items:center; flex-wrap:wrap;">
+              <label class="lead" style="gap:6px; cursor:pointer; user-select:none; font-size:12px; color:var(--md-on-surface-variant);">
+                <input id="chkStylusScanAll" type="checkbox" />
+                <span>包含全部 BLE 设备（第三方手写笔 / 改名笔兜底）</span>
+              </label>
+              <button type="button" class="sm" onclick="scanStylusBle()">重新扫描</button>
+              <span id="stylusBleStatusTag" class="tag">未连接</span>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -9149,33 +9219,53 @@
     </div>
   </div>
 
-  <!-- WebCodecs 通用扩展屏弹窗 -->
+  <!-- ADB 扩展屏（免驱动）弹窗 -->
   <div class="modal-back" id="webExtScreenModal" onclick="if(event.target===this)closeWebExtScreenModal()">
-    <div class="modal" style="max-width:620px;">
+    <div class="modal" style="max-width:640px;">
       <div class="row" style="justify-content:space-between; align-items:center;">
-        <h2 style="margin:0;">WebCodecs 通用扩展屏 <span id="webExtTargetLabel" class="tag" style="margin-left:6px;"></span></h2>
+        <h2 style="margin:0;">ADB 扩展屏（免驱动） <span id="webExtTargetLabel" class="tag" style="margin-left:6px;"></span></h2>
         <button class="sm text" type="button" onclick="refreshWebExtSources()">刷新画面源</button>
       </div>
-      <div class="hint" style="margin:8px 0 12px;">免装手机端 APK：通过 ADB 反向通道或局域网在手机/平板全屏接收电脑屏幕或指定应用窗口。若需真正多出一块 Windows 扩展显示器，可配合开源 Virtual-Display-Driver 使用。</div>
-      <div class="row" style="gap:8px; margin-bottom:10px;">
-        <select id="webExtSourceSelect" style="flex:1; min-width:220px;"></select>
-        <select id="webExtResSelect" title="分辨率">
-          <option value="1280x720">720P (1280×720)</option>
-          <option value="1920x1080" selected>1080P (1920×1080)</option>
-          <option value="2560x1440">2K (2560×1440)</option>
-        </select>
-        <select id="webExtFpsSelect" title="帧率">
-          <option value="30">30 FPS</option>
-          <option value="60" selected>60 FPS</option>
-        </select>
+      <div class="hint" style="margin:8px 0 12px;">免安装虚拟显示器驱动、免安装手机端 APK：通过 ADB 反向隧道（无 ADB 时自动回退局域网）将电脑显示器或指定应用窗口高速投送至手机/平板，并支持触控、拖拽、长按右键与双指滚轮反控电脑。</div>
+      <div class="row" style="gap:10px; align-items:flex-start; margin-bottom:10px; flex-wrap:wrap;">
+        <div style="flex:1 1 260px; min-width:220px;">
+          <select id="webExtSourceSelect" style="width:100%; margin-bottom:8px;" onchange="updateWebExtSourceThumb()"></select>
+          <div class="row" style="gap:8px; flex-wrap:wrap;">
+            <select id="webExtResSelect" title="分辨率">
+              <option value="1280x720">720P (1280×720)</option>
+              <option value="1920x1080" selected>1080P (1920×1080)</option>
+              <option value="2560x1440">2K (2560×1440)</option>
+              <option value="3840x2160">原画 (最高 4K)</option>
+            </select>
+            <select id="webExtFpsSelect" title="帧率">
+              <option value="30">30 FPS</option>
+              <option value="60" selected>60 FPS</option>
+            </select>
+            <select id="webExtBitrateSelect" title="码率">
+              <option value="4000000">4 Mbps</option>
+              <option value="8000000" selected>8 Mbps</option>
+              <option value="12000000">12 Mbps</option>
+              <option value="16000000">16 Mbps</option>
+            </select>
+          </div>
+          <label class="lead" style="margin-top:10px; font-size:13px;">
+            <span class="switch"><input id="chkWebExtAllowTouch" type="checkbox" checked /><span class="track"></span></span>
+            <span>允许触控反控电脑（点击 / 拖拽 / 长按右键 / 双指滚轮）</span>
+          </label>
+        </div>
+        <img id="webExtSourceThumb" alt="画面源预览" style="width:168px; height:105px; object-fit:cover; border-radius:10px; background:var(--md-surface-container-high); border:1px solid var(--md-outline-variant, rgba(128,128,128,.2)); display:none; flex-shrink:0;" />
       </div>
       <div id="webExtActivePanel" style="display:none; padding:12px; border-radius:12px; background:var(--md-surface-container-high); margin-bottom:12px;">
-        <div class="row" style="justify-content:space-between; align-items:center;">
-          <div>
-            <div style="font-weight:600; font-size:13px;" id="webExtStatusText">扩展屏推流中</div>
-            <div class="hint" style="margin:4px 0 0; word-break:break-all;" id="webExtUrlText"></div>
+        <div class="row" style="justify-content:space-between; align-items:center; gap:10px;">
+          <div style="min-width:0; flex:1;">
+            <div class="row" style="gap:6px; align-items:center; flex-wrap:wrap;">
+              <span style="font-weight:600; font-size:13px;" id="webExtStatusText">扩展屏推流中</span>
+              <span id="webExtTransportBadge" class="tag ok" style="display:none;">ADB 隧道直连</span>
+            </div>
+            <div class="hint" style="margin:4px 0 6px; word-break:break-all;" id="webExtUrlText"></div>
+            <button type="button" class="sm" onclick="reopenWebExtOnDevice()">在设备上重新打开</button>
           </div>
-          <img id="webExtQrImg" alt="扩展屏二维码" style="width:92px; height:92px; border-radius:8px; background:#fff; padding:4px; display:none;" />
+          <img id="webExtQrImg" alt="扩展屏二维码" style="width:92px; height:92px; border-radius:8px; background:#fff; padding:4px; display:none; flex-shrink:0;" />
         </div>
       </div>
       <div class="row" style="margin-top:14px; justify-content:flex-end; gap:8px;">
@@ -15171,7 +15261,9 @@
                   ${kmActive ? `<button class="sm" onclick="openKeyMouseSettingsModal()">协同设置</button>` : ''}` : '';
             const pcModeButtons = (!adbOnly && !pad) ? `
                   <button class="sm ${pcRun ? 'km-active' : ''}" onclick="${pcRun ? `stopPcMode('${escapeHtml(slot)}')` : `startPcMode('${escapeHtml(slot)}')`}" ${pcStarting || (!ok && !pcRun) ? 'disabled' : ''}>${pcStarting ? '启动中…' : pcRun ? '关闭电脑模式' : '电脑模式'}</button>` : '';
-            const extClick = adbOnly ? `openWebExtScreenModal('${escapeHtml(slot)}')` : `startExtScreen('${escapeHtml(slot)}')`;
+            const extBtns = adbOnly
+              ? `<button class="sm" onclick="openWebExtScreenModal('${escapeHtml(slot)}')" ${(!ok && !adbMatch) || eRun ? 'disabled' : ''}>ADB扩展</button>`
+              : `<button class="sm" onclick="startExtScreen('${escapeHtml(slot)}')" ${!ok || eRun ? 'disabled' : ''}>扩展屏</button><button class="sm" onclick="openWebExtScreenModal('${escapeHtml(slot)}')" ${(!ok && !adbMatch) || eRun ? 'disabled' : ''}>ADB扩展</button>`;
             const innerHtml = `
                 <div class="feature-label">${escapeHtml(badgeText)} ${subTag}</div>
                 <div class="toolbar" style="margin:0;">
@@ -15179,7 +15271,7 @@
                   <button class="sm" data-adb-mirror-btn="${escapeHtml(slot)}" onclick="startMirror('${escapeHtml(slot)}', true)" ${mRun ? 'disabled' : ''}>ADB直投</button>
                   <button class="danger sm" onclick="stopMirror('${escapeHtml(slot)}')" style="display:${mRun ? 'inline-block' : 'none'};">关闭投屏</button>
                   <span style="width:1px; height:22px; background:var(--border);"></span>
-                  <button class="sm" onclick="${extClick}" ${!ok || eRun ? 'disabled' : ''}>扩展屏</button>
+                  ${extBtns}
                   <button class="danger sm" onclick="stopExtScreen('${escapeHtml(slot)}')" style="display:${eRun ? 'inline-block' : 'none'};">关闭扩展</button>${kmButtons}${pcModeButtons}
                 </div>
             `;
@@ -16136,20 +16228,43 @@
     }
 
     let _webExtModalSlot = 'pad';
+    let _webExtSourcesCache = [];
     const _webExtCaptures = new Map(); // slot -> { stream, ws, encoder, timer, stopped }
+
+    function updateWebExtSourceThumb() {
+      const sel = document.getElementById('webExtSourceSelect');
+      const img = document.getElementById('webExtSourceThumb');
+      if (!sel || !img) return;
+      const found = _webExtSourcesCache.find((s) => s && s.id === sel.value);
+      if (found && found.thumbnail) {
+        img.src = found.thumbnail;
+        img.style.display = 'block';
+      } else {
+        img.style.display = 'none';
+      }
+    }
 
     async function refreshWebExtSources() {
       const sel = document.getElementById('webExtSourceSelect');
       if (!sel) return;
       if (!window.vivoExt || typeof window.vivoExt.getCaptureSources !== 'function') {
+        _webExtSourcesCache = [];
         sel.innerHTML = '<option value="">当前浏览器模式不支持桌面捕获（请使用客户端 .exe）</option>';
+        updateWebExtSourceThumb();
         return;
       }
       try {
         const data = await window.vivoExt.getCaptureSources();
         const sources = (data && data.sources) || [];
         const displays = (data && data.displays) || [];
-        sel.innerHTML = sources.map((s) => {
+        _webExtSourcesCache = sources.map((s) => {
+          const disp = s.kind === 'screen' ? displays.find((d) => String(d.id) === String(s.displayId)) : null;
+          return {
+            ...s,
+            physicalBounds: s.physicalBounds || (disp && disp.physicalBounds) || null,
+          };
+        });
+        sel.innerHTML = _webExtSourcesCache.map((s) => {
           let label = s.name || s.id;
           if (s.kind === 'screen') {
             const disp = displays.find((d) => String(d.id) === String(s.displayId));
@@ -16160,8 +16275,11 @@
           }
           return `<option value="${escapeHtml(s.id)}">${escapeHtml(label)}</option>`;
         }).join('');
+        updateWebExtSourceThumb();
       } catch (err) {
+        _webExtSourcesCache = [];
         sel.innerHTML = `<option value="">获取画面源失败: ${escapeHtml(err.message)}</option>`;
+        updateWebExtSourceThumb();
       }
     }
 
@@ -16185,14 +16303,22 @@
       const btnStart = document.getElementById('btnStartWebExt');
       const btnStop = document.getElementById('btnStopWebExt');
       const statusTxt = document.getElementById('webExtStatusText');
+      const transBadge = document.getElementById('webExtTransportBadge');
       const urlTxt = document.getElementById('webExtUrlText');
       const qrImg = document.getElementById('webExtQrImg');
+      const chkTouch = document.getElementById('chkWebExtAllowTouch');
       if (panel) panel.style.display = running ? 'block' : 'none';
       if (btnStop) btnStop.style.display = running ? 'inline-block' : 'none';
       if (btnStart) btnStart.textContent = running ? '切换画面源' : '开始扩展投送';
       if (running) {
-        if (statusTxt) statusTxt.textContent = `扩展屏运行中 (${extSt.sourceName || '桌面'}) · 已连接接收端: ${extSt.viewers || 0}`;
-        if (urlTxt) urlTxt.textContent = `设备访问地址: ${extSt.lanUrl || extSt.url || ''}`;
+        if (chkTouch) chkTouch.checked = extSt.allowTouch !== false;
+        if (statusTxt) statusTxt.textContent = `扩展屏运行中 (${extSt.sourceName || '桌面'}) · 接收端: ${extSt.viewers || 0}`;
+        if (transBadge) {
+          transBadge.style.display = '';
+          transBadge.textContent = extSt.adbReversed ? 'ADB 隧道直连' : '局域网';
+          transBadge.className = `tag ${extSt.adbReversed ? 'ok' : ''}`;
+        }
+        if (urlTxt) urlTxt.textContent = `设备访问地址: ${extSt.url || extSt.lanUrl || ''}`;
         if (qrImg) {
           if (extSt.qrDataUrl) {
             qrImg.src = extSt.qrDataUrl;
@@ -16205,6 +16331,9 @@
     }
 
     function stopWebExtCapture(slot) {
+      if (window.vivoExt && typeof window.vivoExt.stopBackgroundCapture === 'function') {
+        window.vivoExt.stopBackgroundCapture(slot || 'all').catch(() => {});
+      }
       const target = slot && slot !== 'all' ? [slot] : Array.from(_webExtCaptures.keys());
       for (const s of target) {
         const cap = _webExtCaptures.get(s);
@@ -16323,7 +16452,10 @@
       const sel = document.getElementById('webExtSourceSelect');
       const resSel = document.getElementById('webExtResSelect');
       const fpsSel = document.getElementById('webExtFpsSelect');
+      const brSel = document.getElementById('webExtBitrateSelect');
+      const chkTouch = document.getElementById('chkWebExtAllowTouch');
       const sourceId = sel ? sel.value : '';
+      const sourceObj = _webExtSourcesCache.find((s) => s && s.id === sourceId) || null;
       const sourceName = sel && sel.selectedOptions && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '桌面扩展屏';
       if (!sourceId) {
         showToast('请先选择要投送的显示器或应用窗口');
@@ -16331,22 +16463,53 @@
       }
       const [w, h] = String((resSel && resSel.value) || '1920x1080').split('x').map(Number);
       const fps = Number((fpsSel && fpsSel.value) || 60);
+      const bitrate = Number((brSel && brSel.value) || 8000000);
+      const allowTouch = chkTouch ? Boolean(chkTouch.checked) : true;
+      const sourceKind = sourceObj ? sourceObj.kind : (/^window:/i.test(sourceId) ? 'window' : 'screen');
+      const targetBounds = sourceObj && sourceObj.physicalBounds ? sourceObj.physicalBounds : null;
       try {
         const res = await api('/api/extscreen/web/start', 'POST', {
           slot: _webExtModalSlot,
           sourceId,
           sourceName,
+          sourceKind,
+          targetBounds,
           width: w || 1920,
           height: h || 1080,
           fps,
+          bitrate,
+          allowTouch,
         });
         state.features.extScreen = res.extScreen;
-        await startWebExtCapture(_webExtModalSlot, { sourceId, sourceName, width: w || 1920, height: h || 1080, fps });
+        if (window.vivoExt && typeof window.vivoExt.startBackgroundCapture === 'function') {
+          await window.vivoExt.startBackgroundCapture({
+            slot: _webExtModalSlot,
+            sourceId,
+            sourceName,
+            width: w || 1920,
+            height: h || 1080,
+            fps,
+            bitrate,
+          });
+        } else {
+          await startWebExtCapture(_webExtModalSlot, { sourceId, sourceName, width: w || 1920, height: h || 1080, fps });
+        }
         renderFeatureButtons();
         syncWebExtModalUi();
-        showToast('WebCodecs 扩展屏已启动，手机/平板正在自动打开接收端', '', null, 'success');
+        showToast('ADB 扩展屏已启动，手机/平板正在自动打开接收端', '', null, 'success');
       } catch (err) {
-        showToast(`启动 WebCodecs 扩展屏失败: ${err.message}`);
+        showToast(`启动 ADB 扩展屏失败: ${err.message}`);
+      }
+    }
+
+    async function reopenWebExtOnDevice() {
+      try {
+        const res = await api('/api/extscreen/web/reopen', 'POST', { slot: _webExtModalSlot });
+        if (res && res.extScreen) state.features.extScreen = res.extScreen;
+        syncWebExtModalUi();
+        showToast(res && res.ok ? '已在设备上重新打开扩展屏接收页' : ((res && res.error) || '重新打开失败'), '', null, res && res.ok ? 'success' : 'error');
+      } catch (err) {
+        showToast(`重新打开失败: ${err.message}`, '', null, 'error');
       }
     }
 
@@ -18501,10 +18664,12 @@
         renderDeviceInfoGrid(cells);
       } else if (ok && protoBadge && driveSuffix) {
         const baseProto = isDemoMode()
-          ? (adbOnly ? 'ADB · 通用安卓' : `${(conn.mode || '').toUpperCase() || 'LAN'} · 已连接`)
-          : (adbOnly
-            ? `ADB · 通用安卓 · ${conn.serial || '-'}`
-            : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`);
+          ? (adbOnly ? 'ADB · 通用安卓' : conn.mode === 'demo' ? '演示设备' : `${(conn.mode || '').toUpperCase() || 'LAN'} · 已连接`)
+          : (conn.mode === 'demo'
+            ? '演示设备'
+            : adbOnly
+              ? `ADB · 通用安卓 · ${conn.serial || '-'}`
+              : `${(conn.mode || '').toUpperCase()} · ${conn.scheme}/${conn.wsScheme} · ${conn.ip}:${conn.port}`);
         protoBadge.style.display = 'inline-flex';
         protoBadge.textContent = `${baseProto}${driveSuffix}`;
         renderHomeBatteryBadge(hbBadge, d, true);
@@ -18550,7 +18715,9 @@
         bar.style.width = '0';
       }
       const art = document.getElementById('heroArt');
-      if (art) { art.classList.toggle('pad', isPad); art.classList.toggle('off', !effOk); }
+      if (art) {
+        renderHeroArt(art, { effOk, isPad, deviceInfo: d });
+      }
       const mBtn = document.getElementById('heroMirrorBtn');
       if (mBtn) {
         const sl = state.features && state.features.screenMirror && state.features.screenMirror.slots;
@@ -27872,7 +28039,7 @@
     function getConnectedStylusItems() {
       const entries = typeof getAllDeviceEntries === 'function' ? getAllDeviceEntries() : [];
       const ble = getBleStylusState();
-      const bleVisible = Boolean(ble && (ble.connected || ble.connecting || (ble.mac && ble.config && ble.config.lastMac)));
+      const bleVisible = Boolean(ble && (ble.connected || ble.connecting));
       const bleTail = ble && ble.mac ? String(ble.mac).replace(/[^0-9a-fA-F]/g, '').toUpperCase().slice(-4) : '';
       const bleName = ble && (ble.name || ble.model) ? String(ble.name || ble.model).trim().toLowerCase() : '';
       let bleMatched = false;
@@ -27882,7 +28049,7 @@
         if (!d || d.status !== 'connected') continue;
         const st = d.deviceInfo && d.deviceInfo.stylus;
         if (!st || typeof st !== 'object') continue;
-        if (!(st.connected || st.attached || (st.hasConnected && st.name))) continue;
+        if (!(st.connected || st.attached)) continue;
         const adbTail = st.address ? String(st.address).replace(/[^0-9a-fA-F]/g, '').toUpperCase().slice(-4) : '';
         const adbName = st.name ? String(st.name).trim().toLowerCase() : '';
         const isMatch = bleVisible && Boolean((bleTail && adbTail && bleTail === adbTail) || (bleName && adbName && bleName === adbName));
@@ -28016,6 +28183,7 @@
           }
         }
       }
+      if (typeof syncNav === 'function') syncNav();
       if (typeof renderStylusPage === 'function') {
         renderStylusPage();
       }
@@ -28130,11 +28298,11 @@
         if (scanBtn.textContent !== sTxt) scanBtn.textContent = sTxt;
       }
       if (toggleBtn) {
-        const hasTarget = Boolean(safeBle.connected || safeBle.connecting || safeBle.mac || cfg.lastMac);
-        toggleBtn.style.display = hasTarget ? '' : 'none';
+        const showToggle = Boolean(safeBle.connected || safeBle.connecting);
+        toggleBtn.style.display = showToggle ? '' : 'none';
         const btnTxt = (safeBle.isDemo && safeBle.connected)
           ? '退出演示'
-          : (safeBle.connected ? '断开直连' : safeBle.connecting ? '连接中…' : '连接已保存笔');
+          : (safeBle.connected ? '断开控制' : safeBle.connecting ? '连接中…' : '断开控制');
         if (toggleBtn.textContent !== btnTxt) toggleBtn.textContent = btnTxt;
         toggleBtn.disabled = Boolean(safeBle.connecting);
       }
@@ -28174,17 +28342,31 @@
       renderStylusGestureFeedback(safeBle.lastGesture || null);
 
       if (discBox) {
-        const list = Array.isArray(safeBle.discoveredDevices) ? safeBle.discoveredDevices : [];
-        const dSig = JSON.stringify([safeBle.connected ? safeBle.mac : '', list.map((d) => [d.mac, d.name, d.rssi, d.isLikelyStylus])]);
+        const rawList = Array.isArray(safeBle.discoveredDevices) ? safeBle.discoveredDevices : [];
+        const list = rawList.slice();
+        const savedMac = String(cfg.lastMac || '').trim();
+        const curMac = safeBle.connected ? String(safeBle.mac || '').trim() : '';
+        if (savedMac && savedMac !== curMac && !list.some((d) => d && d.mac === savedMac)) {
+          list.unshift({
+            mac: savedMac,
+            name: cfg.lastName || '已保存手写笔',
+            rssi: null,
+            isLikelyStylus: true,
+            isSaved: true,
+          });
+        }
+        const dSig = JSON.stringify([curMac, list.map((d) => [d.mac, d.name, d.rssi, d.isLikelyStylus, d.isSaved ? 1 : 0])]);
         if (dSig !== _lastStylusBleDiscSig) {
           _lastStylusBleDiscSig = dSig;
           if (!list.length) {
-            setHtmlIfChanged(discBox, '<div class="empty">点击右上角「扫描手写笔」搜索附近的 vivo / iQOO 手写笔</div>');
+            setHtmlIfChanged(discBox, '<div class="empty">点击上方「扫描手写笔」搜索附近的 vivo / iQOO 手写笔，或使用「演示模式」体验全部功能</div>');
           } else {
             const html = list.map((d) => {
               const isCur = Boolean(safeBle.connected && safeBle.mac === d.mac);
-              const meta = `${d.mac}${d.rssi !== null && d.rssi !== undefined ? ` · ${d.rssi} dBm` : ''}${d.isLikelyStylus ? ' · 疑似手写笔' : ''}`;
-              return `<div class="tws-dev-item"><div style="min-width:0;"><div style="font-weight:500;">${escapeHtml(d.name || 'vivo/iQOO 手写笔')}</div><div class="hint" style="margin:2px 0 0;font-size:12px;">${escapeHtml(meta)}</div></div><button type="button" class="sm${isCur ? '' : ' primary'}" onclick="connectStylusBle('${escapeHtml(d.mac)}','${escapeHtml(d.name || '')}')">${isCur ? '已连接' : '连接'}</button></div>`;
+              const meta = d.isSaved
+                ? `上次直连 · ${d.mac}`
+                : `${d.mac}${d.rssi !== null && d.rssi !== undefined ? ` · ${d.rssi} dBm` : ''}${d.isLikelyStylus ? ' · 疑似手写笔' : ''}`;
+              return `<div class="tws-dev-row"><div style="min-width:0;"><div style="font-weight:500;">${escapeHtml(d.name || 'vivo/iQOO 手写笔')}</div><div class="hint" style="margin:2px 0 0;font-size:12px;">${escapeHtml(meta)}</div></div><button type="button" class="sm${isCur ? '' : ' primary'}" onclick="connectStylusBle('${escapeHtml(d.mac)}','${escapeHtml(d.name || '')}')">${isCur ? '已连接' : '连接'}</button></div>`;
             }).join('');
             discBox.__lastRenderedHtml = html;
             discBox.innerHTML = html;
@@ -28200,11 +28382,46 @@
       const ble = getBleStylusState() || {};
       const primary = items.find((it) => it.ble) || items[0] || null;
       const isAnyConnected = Boolean(ble.connected || (primary && primary.stylus && primary.stylus.connected));
+      const showPanel = Boolean(ble.connected || ble.connecting || (primary && primary.stylus && (primary.stylus.connected || primary.stylus.attached)));
 
       if (navDot && navDot.classList) {
         navDot.classList.toggle('on', isAnyConnected);
+        navDot.classList.toggle('busy', Boolean(ble.connecting && !isAnyConnected));
       }
       if (!pageEl) return;
+
+      const refreshBtn = document.getElementById('btnStylusPageRefresh');
+      if (refreshBtn) refreshBtn.style.display = isAnyConnected ? '' : 'none';
+
+      const alertBox = document.getElementById('stylusAlertBanner');
+      const alertText = document.getElementById('stylusAlertText');
+      if (alertBox && alertText) {
+        if (ble.lastError) {
+          alertBox.className = 'cam-alert show err';
+          alertText.textContent = ble.lastError;
+        } else if (ble.available === false) {
+          alertBox.className = 'cam-alert show';
+          alertText.textContent = '未检测到手写笔蓝牙助手 vivo-stylus-helper.exe，当前可使用「演示模式」体验全部功能。';
+        } else {
+          alertBox.className = 'cam-alert';
+        }
+      }
+
+      const mainPanel = document.getElementById('stylusConnectedPanel');
+      if (mainPanel) {
+        const wasHidden = mainPanel.style.display === 'none';
+        mainPanel.style.display = showPanel ? '' : 'none';
+        if (wasHidden && showPanel && currentPage === 'stylus' && typeof mainPanel.querySelectorAll === 'function' && typeof animateSpringElements === 'function') {
+          const revealedCards = Array.from(mainPanel.querySelectorAll('.card')).filter((el) => el && el.style && el.style.display !== 'none');
+          animateSpringElements(revealedCards);
+        }
+      }
+
+      const discTitle = document.getElementById('stylusDiscoveryTitle');
+      if (discTitle) {
+        const nextTitle = showPanel ? '切换其他附近手写笔（BLE 免系统配对）' : '附近手写笔（BLE 免系统配对）';
+        if (discTitle.textContent !== nextTitle) discTitle.textContent = nextTitle;
+      }
 
       const demoMode = isDemoMode();
       const st = primary ? primary.stylus : null;
@@ -30356,9 +30573,100 @@
       { key: 'logs', title: '运行日志', sub: '协议日志与连通性调试', icon: 'i-log', kw: 'logs rizhi 日志 调试 报错', run: () => navTo('logs') },
     ];
 
+    function computeHeroArtGeometry({ formFactor = '', foldState = '', widthPixels = 0, heightPixels = 0, isPad = false } = {}) {
+      const w = Number(widthPixels) || 0;
+      const h = Number(heightPixels) || 0;
+      const hasDims = w > 0 && h > 0;
+      const rawRatio = hasDims ? Math.max(w, h) / Math.min(w, h) : 0;
+
+      let form = String(formFactor || '').trim().toLowerCase();
+      if (!form) form = isPad ? 'pad' : 'phone';
+      let fs = String(foldState || '').trim().toLowerCase();
+      if (form === 'fold' && !fs) {
+        fs = (hasDims && rawRatio > 1.38) ? 'closed' : 'open';
+      }
+
+      if (form === 'pad') {
+        const r = Math.max(1.22, Math.min(1.88, rawRatio || 1.48));
+        const maxW = 236;
+        const maxH = 164;
+        let width = maxW;
+        let height = Math.round(width / r);
+        if (height > maxH) {
+          height = maxH;
+          width = Math.round(height * r);
+        }
+        return { form: 'pad', foldState: '', width, height, radius: 18 };
+      }
+
+      if (form === 'fold' && fs === 'open') {
+        const r = Math.max(1.0, Math.min(1.36, rawRatio || 1.13));
+        const maxH = 196;
+        const maxW = 212;
+        let height = maxH;
+        let width = Math.round(height / r);
+        if (width > maxW) {
+          width = maxW;
+          height = Math.round(width * r);
+        }
+        return { form: 'fold-open', foldState: 'open', width, height, radius: 18 };
+      }
+
+      if (form === 'fold' && fs === 'closed') {
+        const r = Math.max(1.85, Math.min(2.45, rawRatio || 2.34));
+        const height = 204;
+        const width = Math.round(Math.max(80, Math.min(114, height / r)));
+        return { form: 'fold-closed', foldState: 'closed', width, height, radius: 22 };
+      }
+
+      if (form === 'flip') {
+        const r = Math.max(2.05, Math.min(2.45, rawRatio || 2.33));
+        const height = 204;
+        const width = Math.round(Math.max(80, Math.min(112, height / r)));
+        return { form: 'flip', foldState: fs || 'open', width, height, radius: 22 };
+      }
+
+      const r = Math.max(1.75, Math.min(2.45, rawRatio || 2.15));
+      const height = 204;
+      const width = Math.round(Math.max(82, Math.min(124, height / r)));
+      return { form: 'phone', foldState: '', width, height, radius: 22 };
+    }
+
+    function renderHeroArt(art, { effOk = false, isPad = false, deviceInfo = {} } = {}) {
+      if (!art) return;
+      const d = deviceInfo || {};
+      const geo = computeHeroArtGeometry({
+        formFactor: d.formFactor || '',
+        foldState: d.foldState || '',
+        widthPixels: d.widthPixels || 0,
+        heightPixels: d.heightPixels || 0,
+        isPad,
+      });
+      art.classList.toggle('off', !effOk);
+      art.classList.toggle('pad', geo.form === 'pad');
+      art.classList.toggle('fold-open', geo.form === 'fold-open');
+      art.classList.toggle('fold-closed', geo.form === 'fold-closed');
+      art.classList.toggle('flip', geo.form === 'flip');
+      art.setAttribute('data-form', geo.form);
+      art.style.width = `${geo.width}px`;
+      art.style.height = `${geo.height}px`;
+      art.style.borderRadius = geo.form === 'fold-closed' ? '10px 22px 22px 10px' : `${geo.radius}px`;
+      const screenEl = art.querySelector('i');
+      if (screenEl) {
+        const innerR = Math.max(8, geo.radius - 5);
+        screenEl.style.borderRadius = geo.form === 'fold-closed' ? '5px 17px 17px 5px' : `${innerR}px`;
+      }
+    }
+
     const GLOBAL_SLASH_COMMANDS = [
       { cmd: '/debug on', title: '开启调试模式', sub: '开启日志显示和演示模式', kw: 'debug on 调试 日志 演示 开启', tag: '回车执行' },
       { cmd: '/debug off', title: '关闭调试模式', sub: '关闭日志显示和演示模式', kw: 'debug off 调试 日志 演示 关闭', tag: '回车执行' },
+      { cmd: '/device add phone', title: '添加演示手机', sub: '在首页新增一台直板手机（默认 20:9）测试比例样式', kw: 'device add phone 演示 手机 直板 添加', tag: '回车执行' },
+      { cmd: '/device add pad', title: '添加演示平板', sub: '在首页新增一台平板（默认 3:2）测试比例样式', kw: 'device add pad 演示 平板 添加', tag: '回车执行' },
+      { cmd: '/device add fold "fold on"', title: '添加演示大折叠（展开）', sub: '测试大折叠屏展开内屏款式与中轴折痕', kw: 'device add fold on 演示 折叠屏 展开 大折叠', tag: '回车执行' },
+      { cmd: '/device add fold "fold off"', title: '添加演示大折叠（折叠）', sub: '测试大折叠屏合上外屏与左侧铰链脊线款式', kw: 'device add fold off 演示 折叠屏 折叠 合上', tag: '回车执行' },
+      { cmd: '/device add flip', title: '添加演示小折叠', sub: '测试上下小折叠屏款式与横向折痕', kw: 'device add flip 演示 小折叠', tag: '回车执行' },
+      { cmd: '/device remove all', title: '移除全部演示设备', sub: '清理所有通过 /device add 添加的演示设备', kw: 'device remove all 移除 清空 删除 演示 设备', tag: '回车执行' },
       { cmd: '/restart', title: '重启软件', sub: '重新启动 vivo 轻连主程序', kw: 'restart 重启', tag: '回车执行' },
       { cmd: '/restart all', title: '重启全部组件与依赖', sub: '断开设备并重启 ADB / 本地服务 / 鉴权桥接后重启软件', kw: 'restart all 全部 组件 依赖 重启 adb', tag: '回车执行' },
       { cmd: '/disconnect', title: '断开所有设备', sub: '断开全部已连接设备与无线 ADB，并暂时停止自动连接', kw: 'disconnect 断开 所有 设备 停止自动连接', tag: '回车执行' },
@@ -30411,7 +30719,55 @@
       }
     }
 
+    function parseDeviceSlashCommand(rawCmd) {
+      const normalized = String(rawCmd || '')
+        .trim()
+        .replace(/[\u201C\u201D\u2018\u2019]/g, '"')
+        .replace(/\s+/g, ' ');
+      const lower = normalized.toLowerCase();
+      if (/^\/device\s+remove\s+all$/.test(lower)) {
+        return { action: 'remove', target: 'all' };
+      }
+      const addMatch = lower.match(/^\/device\s+add\s+(phone|pad|fold|flip)(?:\s+(?:"([^"]+)"|'([^']+)'|(\S+(?:\s+(?:on|off))?)))?(?:\s+(\d+(?:\.\d+)?[:x/]\d+(?:\.\d+)?))?$/i);
+      if (!addMatch) return null;
+      const kind = addMatch[1].toLowerCase();
+      const arg = String(addMatch[2] || addMatch[3] || addMatch[4] || '').trim().toLowerCase();
+      let ratio = addMatch[5] || '';
+      let foldState = '';
+      if (/^\d+(?:\.\d+)?[:x/]\d+(?:\.\d+)?$/.test(arg)) {
+        ratio = arg;
+      } else if (kind === 'fold' || kind === 'flip') {
+        if (/off|close|closed/.test(arg)) foldState = 'closed';
+        else if (/on|open|opened/.test(arg)) foldState = 'open';
+        else foldState = 'open';
+      }
+      return { action: 'add', kind, foldState, ratio };
+    }
+
     async function executeSlashCommand(rawCmd) {
+      const devPayload = parseDeviceSlashCommand(rawCmd);
+      if (devPayload) {
+        try {
+          const res = await api('/api/app/command/demo-device', 'POST', devPayload);
+          if (res && res.connections && typeof renderConnections === 'function') {
+            renderConnections(res.connections);
+          }
+          if (res && res.activeSlot && typeof switchActiveSlot === 'function') {
+            switchActiveSlot(res.activeSlot);
+          }
+          if (typeof navTo === 'function') navTo('home');
+          if (devPayload.action === 'remove') {
+            const cnt = (res && Array.isArray(res.removedSlots)) ? res.removedSlots.length : 0;
+            showToast(cnt > 0 ? `已移除 ${cnt} 台演示设备` : '当前没有演示设备可移除', '', null, 'success', 3000);
+          } else {
+            const name = (res && res.device && res.device.mobileDeviceName) || devPayload.kind;
+            showToast(`已添加演示设备：${name}`, '', null, 'success', 3000);
+          }
+        } catch (err) {
+          showErrorToast('执行 /device 命令失败', err);
+        }
+        return true;
+      }
       const norm = String(rawCmd || '').trim().toLowerCase().replace(/\s+/g, ' ');
       if (norm === '/debug on' || norm === '/debug off') {
         const on = norm === '/debug on';
@@ -31091,7 +31447,17 @@
         } else if (ev.key === 'Enter') {
           ev.preventDefault();
           if (globalSearchState.slashMode) {
-            const norm = String(input.value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const rawVal = String(input.value || '');
+            if (typeof parseDeviceSlashCommand === 'function' && parseDeviceSlashCommand(rawVal)) {
+              closeGlobalSearch();
+              input.value = '';
+              input.blur();
+              globalSearchState.query = '';
+              globalSearchState.slashMode = false;
+              executeSlashCommand(rawVal);
+              return;
+            }
+            const norm = rawVal.trim().toLowerCase().replace(/\s+/g, ' ');
             const exactIdx = globalSearchState.flatItems.findIndex((it) => it && it.kind === 'commands' && it.item && it.item.cmd === norm);
             if (exactIdx >= 0) {
               activateGlobalSearchItem(exactIdx);

@@ -20,6 +20,7 @@ const { ScreenMirrorManager } = require('./screen-mirror');
 const { WebMirrorManager } = require('./web-mirror');
 const { ExtScreenManager } = require('./ext-screen');
 const { WebExtScreenManager } = require('./web-ext-screen');
+const { ExtTouchInputBridge } = require('./ext-touch-input');
 const { AdbClipboardManager } = require('./adb-clipboard');
 const { AdbTaskRelayMonitor } = require('./adb-task-relay');
 const { AdbMusicMonitor } = require('./adb-music');
@@ -71,6 +72,7 @@ const MIRROR_NAVBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
 const STYLUS_OVERLAY_HTML_PATH = path.resolve(__dirname, '..', 'public', 'stylus-overlay.html');
 const EXT_CLIENT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-client.html');
+const EXT_CAPTURE_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-capture.html');
 const AI_ASSISTANT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ai-assistant.html');
 const CAMERA_PREVIEW_HTML_PATH = path.resolve(__dirname, '..', 'public', 'camera-preview.html');
 const PUBLIC_ICON_SVG_PATH = path.resolve(__dirname, '..', 'public', 'icon.svg');
@@ -987,9 +989,13 @@ function createAppServer({
     onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'ADB-RELAY', message }),
   });
 
+  const extTouchInput = new ExtTouchInputBridge({
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'EXT-TOUCH', message }),
+  });
   const webExtScreen = new WebExtScreenManager({
     onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'WEB-EXT', message }),
     onStateChange: () => broadcastFeatures(),
+    onTouchEvent: (slot, session, evt) => extTouchInput.handleTouchEvent(slot, session, evt),
   });
 
   taskRelay.on('config', (cfg) => broadcastSse('relay-config', cfg));
@@ -3049,6 +3055,16 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/ext-capture.html') {
+        const html = await fs.promises.readFile(EXT_CAPTURE_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/events') {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -3506,6 +3522,8 @@ function createAppServer({
         try { if (webMirror && typeof webMirror.stop === 'function') webMirror.stop('all'); } catch (_) {}
         try { if (screenMirror && typeof screenMirror.stop === 'function') screenMirror.stop('all'); } catch (_) {}
         try { if (extScreen && typeof extScreen.stop === 'function') extScreen.stop('all'); } catch (_) {}
+        try { if (webExtScreen && typeof webExtScreen.stop === 'function') webExtScreen.stop('all'); } catch (_) {}
+        try { if (extTouchInput && typeof extTouchInput.stop === 'function') extTouchInput.stop(); } catch (_) {}
         try { if (qrConnect && typeof qrConnect.cancel === 'function') qrConnect.cancel(); } catch (_) {}
         try { if (vivoTws && typeof vivoTws.disconnect === 'function') await vivoTws.disconnect(); } catch (_) {}
 
@@ -3532,6 +3550,194 @@ function createAppServer({
         broadcastSse('saved-devices', savedDevices.list());
         return { disconnectedSlots, disconnectedWireless };
       };
+
+      const resetDemoConnector = (slotKey, c) => {
+        if (!c) return false;
+        const isDemo = c.mode === 'demo' || Boolean(c.deviceInfo && c.deviceInfo.isDemoDevice);
+        if (!isDemo) return false;
+        c.status = 'idle';
+        c.mode = '';
+        c.scheme = '';
+        c.wsScheme = '';
+        c.isAdbOnly = false;
+        c.ip = '';
+        c.port = 0;
+        c.serial = '';
+        c.hardwareId = '';
+        c.connectedDeviceId = '';
+        c.connectedAt = 0;
+        c.deviceInfo = null;
+        c.deviceType = registry.inferBaseType({ slot: slotKey });
+        registry.removeExtraSlot(slotKey);
+        return true;
+      };
+
+      if (req.method === 'POST' && pathname === '/api/app/command/demo-device') {
+        const body = await readJsonBody(req);
+        const action = String((body && body.action) || 'add').trim().toLowerCase();
+        if (action === 'remove') {
+          const removedSlots = [];
+          for (const [slotKey, c] of registry.entries()) {
+            if (resetDemoConnector(slotKey, c)) removedSlots.push(slotKey);
+          }
+          if (!registry.has(activeSlot) || removedSlots.includes(activeSlot)) {
+            const nextConnected = registry.entries().find(([, c]) => c && c.status === 'connected');
+            activeSlot = nextConnected ? nextConnected[0] : 'phone';
+          }
+          broadcastConnections();
+          sendJson(res, 200, {
+            ok: true,
+            action: 'remove',
+            removedSlots,
+            activeSlot,
+            connections: getConnectionsPayload(),
+          });
+          return;
+        }
+
+        const rawKind = String((body && body.kind) || 'phone').trim().toLowerCase();
+        const kind = (rawKind === 'pad' || rawKind === 'fold' || rawKind === 'flip') ? rawKind : 'phone';
+        const rawFs = String((body && body.foldState) || '').trim().toLowerCase();
+        const foldState = kind === 'fold'
+          ? (rawFs === 'closed' || rawFs === 'close' || rawFs === 'off' || rawFs === 'folded' ? 'closed' : 'open')
+          : (kind === 'flip' ? (rawFs === 'closed' || rawFs === 'close' || rawFs === 'off' ? 'closed' : 'open') : '');
+
+        const GB = 1024 * 1024 * 1024;
+        const presets = {
+          phone: {
+            mobileDeviceName: 'vivo X200 Pro（演示）',
+            mobileBrand: 'vivo',
+            brand: 'vivo',
+            brandLabel: 'vivo',
+            product: 'V2405A',
+            androidVersion: '15',
+            deviceType: 'phone',
+            formFactor: 'phone',
+            foldState: '',
+            widthPixels: 1260,
+            heightPixels: 2800,
+            batteryLevel: 86,
+            batteryCharging: false,
+            totalByte: 512 * GB,
+            availableByte: 298 * GB,
+          },
+          pad: {
+            mobileDeviceName: 'iQOO Pad5 Pro（演示）',
+            mobileBrand: 'iQOO',
+            brand: 'iQOO',
+            brandLabel: 'iQOO',
+            product: 'iPA2575',
+            androidVersion: '15',
+            deviceType: 'pad',
+            formFactor: 'pad',
+            foldState: '',
+            widthPixels: 3096,
+            heightPixels: 2064,
+            batteryLevel: 78,
+            batteryCharging: false,
+            totalByte: 256 * GB,
+            availableByte: 164 * GB,
+          },
+          fold_open: {
+            mobileDeviceName: 'vivo X Fold5（展开 · 演示）',
+            mobileBrand: 'vivo',
+            brand: 'vivo',
+            brandLabel: 'vivo',
+            product: 'V2436A',
+            androidVersion: '15',
+            deviceType: 'phone',
+            formFactor: 'fold',
+            foldState: 'open',
+            widthPixels: 2200,
+            heightPixels: 2480,
+            batteryLevel: 91,
+            batteryCharging: false,
+            totalByte: 512 * GB,
+            availableByte: 340 * GB,
+          },
+          fold_closed: {
+            mobileDeviceName: 'vivo X Fold5（折叠 · 演示）',
+            mobileBrand: 'vivo',
+            brand: 'vivo',
+            brandLabel: 'vivo',
+            product: 'V2436A',
+            androidVersion: '15',
+            deviceType: 'phone',
+            formFactor: 'fold',
+            foldState: 'closed',
+            widthPixels: 1172,
+            heightPixels: 2748,
+            batteryLevel: 91,
+            batteryCharging: false,
+            totalByte: 512 * GB,
+            availableByte: 340 * GB,
+          },
+          flip: {
+            mobileDeviceName: 'vivo X Flip（演示）',
+            mobileBrand: 'vivo',
+            brand: 'vivo',
+            brandLabel: 'vivo',
+            product: 'V2256A',
+            androidVersion: '15',
+            deviceType: 'phone',
+            formFactor: 'flip',
+            foldState: 'open',
+            widthPixels: 1080,
+            heightPixels: 2520,
+            batteryLevel: 82,
+            batteryCharging: false,
+            totalByte: 256 * GB,
+            availableByte: 148 * GB,
+          },
+        };
+        const presetKey = kind === 'fold' ? (foldState === 'closed' ? 'fold_closed' : 'fold_open') : kind;
+        const info = { ...presets[presetKey], isDemoDevice: true };
+
+        const ratioRaw = String((body && body.ratio) || '').trim();
+        const rm = ratioRaw.match(/^(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)$/i);
+        if (rm) {
+          const a = Number(rm[1]);
+          const b = Number(rm[2]);
+          if (a > 0 && b > 0) {
+            const minR = Math.min(a, b);
+            const maxR = Math.max(a, b);
+            const aspect = Math.max(1.0, Math.min(2.6, maxR / minR));
+            if (kind === 'pad') {
+              info.heightPixels = 2000;
+              info.widthPixels = Math.round(2000 * aspect);
+            } else {
+              info.widthPixels = 1080;
+              info.heightPixels = Math.round(1080 * aspect);
+            }
+          }
+        }
+
+        const { slot, connector: demoConn } = registry.allocateSlot({ deviceType: info.deviceType });
+        demoConn.status = 'connected';
+        demoConn.mode = 'demo';
+        demoConn.scheme = 'demo';
+        demoConn.wsScheme = 'demo';
+        demoConn.isAdbOnly = false;
+        demoConn.deviceType = info.deviceType;
+        demoConn.ip = '127.0.0.1';
+        demoConn.port = 0;
+        demoConn.serial = '';
+        demoConn.hardwareId = '';
+        demoConn.connectedAt = Date.now();
+        demoConn.connectedDeviceId = `demo_${slot}_${Date.now()}`;
+        demoConn.deviceInfo = info;
+        activeSlot = slot;
+        broadcastConnections();
+        sendJson(res, 200, {
+          ok: true,
+          action: 'add',
+          slot,
+          activeSlot,
+          device: info,
+          connections: getConnectionsPayload(),
+        });
+        return;
+      }
 
       if (req.method === 'POST' && pathname === '/api/app/command/disconnect-all') {
         autoConnectSuspended = true;
@@ -4489,6 +4695,7 @@ function createAppServer({
         const stopSlot = body.slot || 'all';
         extScreen.stop(stopSlot);
         webExtScreen.stop(stopSlot);
+        if (webExtScreen.sessions.size === 0) extTouchInput.stop();
         broadcastFeatures();
         sendJson(res, 200, { ok: true, extScreen: getCombinedExtScreenStatus() });
         return;
@@ -4516,11 +4723,14 @@ function createAppServer({
           localIps: getLocalIpv4s(),
           sourceId: (body && body.sourceId) || '',
           sourceName: (body && body.sourceName) || '桌面扩展屏',
+          sourceKind: (body && body.sourceKind) || '',
+          targetBounds: (body && body.targetBounds) || null,
+          windowHwnd: Number((body && body.windowHwnd) || 0),
           width: Number((body && body.width) || 1920),
           height: Number((body && body.height) || 1080),
           fps: Number((body && body.fps) || 60),
           bitrate: Number((body && body.bitrate) || 8000000),
-          allowTouch: Boolean(body && body.allowTouch),
+          allowTouch: body && body.allowTouch !== undefined ? Boolean(body.allowTouch) : true,
           autoOpenBrowserOnDevice: body && body.autoOpenBrowserOnDevice !== undefined ? Boolean(body.autoOpenBrowserOnDevice) : true,
         });
         broadcastFeatures();
@@ -4528,9 +4738,19 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/extscreen/web/reopen') {
+        const body = await readJsonBody(req);
+        const slot = String((body && body.slot) || activeSlot || 'pad').trim();
+        const result = await webExtScreen.reopenOnDevice(slot);
+        broadcastFeatures();
+        sendJson(res, result.ok ? 200 : 400, { ...result, webExtScreen: webExtScreen.getStatus(), extScreen: getCombinedExtScreenStatus() });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/extscreen/web/stop') {
         const body = await readJsonBody(req);
         webExtScreen.stop((body && body.slot) || 'all');
+        if (webExtScreen.sessions.size === 0) extTouchInput.stop();
         broadcastFeatures();
         sendJson(res, 200, { ok: true, webExtScreen: webExtScreen.getStatus(), extScreen: getCombinedExtScreenStatus() });
         return;
@@ -5127,9 +5347,16 @@ function createAppServer({
         return;
       }
 
+      const isDemoConnector = (conn) => Boolean(conn && (conn.mode === 'demo' || (conn.deviceInfo && conn.deviceInfo.isDemoDevice)));
+
       if (req.method === 'POST' && pathname === '/api/fm/auth') {
         const body = await readJsonBody(req);
-        const authRes = await fileManager.requestPermission(getTargetConnector(body.slot));
+        const targetConn = getTargetConnector(body.slot);
+        if (isDemoConnector(targetConn)) {
+          sendJson(res, 200, { ok: true, granted: true, demo: true });
+          return;
+        }
+        const authRes = await fileManager.requestPermission(targetConn);
         sendJson(res, 200, { ok: true, ...authRes });
         return;
       }
@@ -5137,6 +5364,19 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/fm/list') {
         const body = await readJsonBody(req);
         const targetConn = getTargetConnector(body.slot);
+        if (isDemoConnector(targetConn)) {
+          sendJson(res, 200, {
+            ok: true,
+            items: [],
+            raw: null,
+            listSource: 'demo',
+            resolvedPath: String(body.path || body.data || '/'),
+            innerRoot: '/storage/emulated/0',
+            adbBound: false,
+            demo: true,
+          });
+          return;
+        }
         const targetSlot =
           String(body.slot || '').trim() ||
           (registry.entries().find(([, c]) => c === targetConn) || [])[0] ||
@@ -5213,6 +5453,10 @@ function createAppServer({
         const key = urlObj.searchParams.get('key') || '';
         const slot = urlObj.searchParams.get('slot') || activeSlot || 'phone';
         const targetConn = getTargetConnector(slot);
+        if (isDemoConnector(targetConn)) {
+          sendJson(res, 200, { ok: true, items: [], raw: null, demo: true });
+          return;
+        }
         const searchRes = await fileManager.searchFiles(targetConn, key, 100, {
           adbManager,
           adbSerial: resolveSlotAdbSerial(slot, targetConn),
@@ -6808,8 +7052,9 @@ function createAppServer({
           if (matched && matched.id) manualDisconnectedIds.add(matched.id);
         };
         if (body.slot === 'all') {
-          for (const c of registry.values()) {
+          for (const [k, c] of registry.entries()) {
             if (c && c.status === 'connected') markManualDisconnect(c);
+            resetDemoConnector(k, c);
           }
           await Promise.all(registry.values().map((c) => c.disconnect(false)));
           for (const key of registry.keys()) {
@@ -6824,7 +7069,7 @@ function createAppServer({
         const targetConn = getTargetConnector(targetSlot);
         if (targetConn && targetConn.status === 'connected') markManualDisconnect(targetConn);
         const snapBefore = targetConn ? targetConn.getSnapshot() : { status: 'disconnected' };
-        if (targetConn) {
+        if (targetConn && !resetDemoConnector(targetSlot, targetConn)) {
           await targetConn.disconnect(false);
           registry.removeExtraSlot(targetSlot);
         }
@@ -7565,6 +7810,7 @@ function createAppServer({
     webMirror,
     extScreen,
     webExtScreen,
+    extTouchInput,
     fileManager,
     clipboardSync,
     adbClipboard,
@@ -7669,6 +7915,7 @@ async function main() {
       if (adbMusicVisualizer) adbMusicVisualizer.stop();
       if (adbMusic) adbMusic.stop();
       if (webExtScreen) webExtScreen.stop('all');
+      if (extTouchInput) extTouchInput.stop();
       if (taskRelay) taskRelay.stop();
       await Promise.all(registry.values().map((c) => c.disconnect(true)));
       if (typeof disconnectWirelessAdbOnExit === 'function') {

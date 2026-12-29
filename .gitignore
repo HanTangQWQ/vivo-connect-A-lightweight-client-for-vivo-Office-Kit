@@ -16,6 +16,7 @@ resources/
 *.zip
 *.7z
 *.sha256
+*.pdb
 
 # 日志、缓存与临时文件
 *.log
@@ -42,6 +43,14 @@ data/
 saved-devices.json
 cloud-devices.json
 app-prefs.json
+ai-config.json
+ai-sessions.json
+stylus-config.json
+relay-config.json
+keymouse-positions.json
+camera-config.json
+pcmode-config.json
+storage-location.json
 wallpaper*
 *.db
 *.db-wal
@@ -56,6 +65,8 @@ vendor/vdfs/
 .codegraph/
 .claude/
 .cursor/
+.gemini/
+.agents/
 
 # 本地截图与备份
 screenshots/

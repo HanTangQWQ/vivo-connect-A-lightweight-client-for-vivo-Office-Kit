@@ -31,6 +31,15 @@ contextBridge.exposeInMainWorld('vivoFiles', {
 
 contextBridge.exposeInMainWorld('vivoExt', {
   getCaptureSources: () => ipcRenderer.invoke('ext-get-capture-sources'),
+  startBackgroundCapture: (opts) => ipcRenderer.invoke('ext-start-bg-capture', opts || {}),
+  stopBackgroundCapture: (slot) => ipcRenderer.invoke('ext-stop-bg-capture', slot || 'all'),
+  onCaptureCommand: (cb) => {
+    const handler = (_e, data) => {
+      if (typeof cb === 'function') cb(data);
+    };
+    ipcRenderer.on('ext-capture-cmd', handler);
+    return () => ipcRenderer.removeListener('ext-capture-cmd', handler);
+  },
 });
 
 contextBridge.exposeInMainWorld('vivoCloudWebview', {

@@ -2257,26 +2257,110 @@ ipcMain.handle('cloud-webview-download', async (_event, { fileName = 'download',
 });
 
 ipcMain.handle('ext-get-capture-sources', async () => {
-  const displays = screen.getAllDisplays().map((d, idx) => ({
-    id: String(d.id),
-    label: d.label || `显示器 ${idx + 1}`,
-    bounds: d.bounds,
-    size: d.size,
-    scaleFactor: d.scaleFactor || 1,
-    primary: Boolean(screen.getPrimaryDisplay().id === d.id),
-  }));
+  const displays = screen.getAllDisplays().map((d, idx) => {
+    const sf = d.scaleFactor || 1;
+    let physicalBounds = null;
+    try {
+      if (typeof screen.dipToScreenRect === 'function') {
+        physicalBounds = screen.dipToScreenRect(null, d.bounds);
+      }
+    } catch (_) {}
+    if (!physicalBounds) {
+      physicalBounds = {
+        x: Math.round(d.bounds.x * sf),
+        y: Math.round(d.bounds.y * sf),
+        width: Math.round(d.bounds.width * sf),
+        height: Math.round(d.bounds.height * sf),
+      };
+    }
+    return {
+      id: String(d.id),
+      label: d.label || `显示器 ${idx + 1}`,
+      bounds: d.bounds,
+      physicalBounds,
+      size: d.size,
+      scaleFactor: sf,
+      primary: Boolean(screen.getPrimaryDisplay().id === d.id),
+    };
+  });
   const rawSources = await desktopCapturer.getSources({
     types: ['screen', 'window'],
-    thumbnailSize: { width: 240, height: 150 },
+    thumbnailSize: { width: 320, height: 200 },
   });
-  const sources = rawSources.map((s) => ({
-    id: s.id,
-    name: s.name,
-    displayId: s.display_id || '',
-    kind: String(s.id || '').startsWith('screen:') ? 'screen' : 'window',
-    thumbnail: s.thumbnail ? s.thumbnail.toDataURL() : '',
-  }));
+  const sources = rawSources.map((s) => {
+    const isScreen = String(s.id || '').startsWith('screen:');
+    const displayId = s.display_id || '';
+    const matchedDisp = isScreen ? displays.find((d) => String(d.id) === String(displayId)) : null;
+    return {
+      id: s.id,
+      name: s.name,
+      displayId,
+      kind: isScreen ? 'screen' : 'window',
+      physicalBounds: matchedDisp ? matchedDisp.physicalBounds : null,
+      thumbnail: s.thumbnail ? s.thumbnail.toDataURL() : '',
+    };
+  });
   return { displays, sources };
+});
+
+let extCaptureWin = null;
+const extCaptureActiveSlots = new Set();
+
+function closeExtCaptureWindow() {
+  extCaptureActiveSlots.clear();
+  if (extCaptureWin && !extCaptureWin.isDestroyed()) {
+    try { extCaptureWin.close(); } catch (_) {}
+  }
+  extCaptureWin = null;
+}
+
+async function ensureExtCaptureWindow() {
+  if (extCaptureWin && !extCaptureWin.isDestroyed()) return extCaptureWin;
+  const addr = runtime && runtime.server && runtime.server.address ? runtime.server.address() : null;
+  const portNum = (addr && typeof addr === 'object' && addr.port) ? addr.port : 18380;
+  extCaptureWin = new BrowserWindow({
+    show: false,
+    width: 320,
+    height: 180,
+    webPreferences: {
+      preload: path.join(__dirname, 'main-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  extCaptureWin.on('closed', () => {
+    extCaptureWin = null;
+    extCaptureActiveSlots.clear();
+  });
+  await extCaptureWin.loadURL(`http://127.0.0.1:${portNum}/ext-capture.html`);
+  return extCaptureWin;
+}
+
+ipcMain.handle('ext-start-bg-capture', async (_event, opts = {}) => {
+  const slot = String((opts && opts.slot) || 'pad').trim();
+  const win = await ensureExtCaptureWindow();
+  extCaptureActiveSlots.add(slot);
+  win.webContents.send('ext-capture-cmd', { cmd: 'start', ...opts, slot });
+  return { ok: true, slot, background: true };
+});
+
+ipcMain.handle('ext-stop-bg-capture', async (_event, slot = 'all') => {
+  const clean = String(slot || 'all').trim();
+  if (extCaptureWin && !extCaptureWin.isDestroyed()) {
+    try {
+      extCaptureWin.webContents.send('ext-capture-cmd', { cmd: 'stop', slot: clean });
+    } catch (_) {}
+  }
+  if (clean === 'all') {
+    extCaptureActiveSlots.clear();
+  } else {
+    extCaptureActiveSlots.delete(clean);
+  }
+  if (extCaptureActiveSlots.size === 0) {
+    closeExtCaptureWindow();
+  }
+  return { ok: true };
 });
 
 ipcMain.handle('fm-start-drag-out', (event, { files = [] } = {}) => {
@@ -2646,6 +2730,8 @@ app.on('before-quit', async (event) => {
       if (runtime.clipboardSync) runtime.clipboardSync.stop();
       if (runtime.webMirror) runtime.webMirror.stop('all');
       if (runtime.webExtScreen) runtime.webExtScreen.stop('all');
+      if (runtime.extTouchInput) runtime.extTouchInput.stop();
+      closeExtCaptureWindow();
       if (runtime.adbTaskRelay) runtime.adbTaskRelay.stopAll();
       if (runtime.adbClipboard) runtime.adbClipboard.stopAll();
       if (runtime.adbMusicVisualizer) runtime.adbMusicVisualizer.stop();

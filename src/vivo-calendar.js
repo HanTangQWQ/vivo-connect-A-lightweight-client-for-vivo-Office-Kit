@@ -498,7 +498,9 @@ class VivoCalendarManager {
         birthFebAddDays: existingMod.birthFebAddDays || 0,
         birthLeapMonth: existingMod.birthLeapMonth || 0,
         isShowLunar: existingMod.isShowLunar || 0,
-        timezone: existingMod.timezone || 'Asia/Shanghai',
+        timezone: (typeof input.timezone === 'string' && input.timezone.trim())
+          ? input.timezone.trim()
+          : (existingMod.timezone || 'Asia/Shanghai'),
         allDay,
         rule: ruleStr,
         duration: ruleStr ? existingMod.duration || buildDurationString(dtStart, dtEnd, allDay) : '',

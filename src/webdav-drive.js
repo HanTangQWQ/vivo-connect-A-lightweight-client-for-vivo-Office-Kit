@@ -119,6 +119,23 @@ function normalizeDriveLetter(raw) {
   return m ? `${m[1]}:` : '';
 }
 
+function sanitizeDriveLabel(raw, fallback = 'vivo 设备') {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = String(raw || '')
+    .replace(/[\x00-\x1f\x7f]/g, ' ')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
+  return cleaned || String(fallback || 'vivo 设备');
+}
+
+function buildMountPoints2Key(port, slot) {
+  const p = Number(port) || 0;
+  const s = String(slot || 'phone').trim() || 'phone';
+  return `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##127.0.0.1@${p}#DavWWWRoot#${s}`;
+}
+
 function extractLockToken(rawHeader) {
   const m = String(rawHeader || '').match(/opaquelocktoken:[^\s>)]+/i);
   return m ? m[0] : '';
@@ -213,6 +230,7 @@ class WebDavDriveManager extends EventEmitter {
         mounting: false,
         serverReady: false,
         driveLetter: '',
+        driveLabel: '',
         mountPath: '',
         webdavUrl: '',
         uncPath: '',
@@ -220,6 +238,7 @@ class WebDavDriveManager extends EventEmitter {
         cloudDeviceId: '',
         needsWebClientElevation: false,
         lastError: '',
+        _mountLabelRegKey: '',
       };
     }
     return this.slots[key];
@@ -254,6 +273,37 @@ class WebDavDriveManager extends EventEmitter {
       return { mode: 'cloud', conn: null, cloudPeer };
     }
     return null;
+  }
+
+  _resolveDeviceLabel(slot, target) {
+    const key = String(slot || 'phone').trim() || 'phone';
+    const fallback = /^pad/i.test(key) ? 'vivo 平板' : 'vivo 手机';
+    if (!target) return fallback;
+    if (target.mode === 'near' && target.conn) {
+      const conn = target.conn;
+      const d = conn.deviceInfo || {};
+      const candidate = d.mobileDeviceName || conn.deviceName || d.model || d.product || '';
+      return sanitizeDriveLabel(candidate, fallback);
+    }
+    if (target.mode === 'cloud' && target.cloudPeer) {
+      const peer = target.cloudPeer;
+      const candidate = peer.deviceName || peer.mobileDeviceId || peer.cloudDeviceId || '';
+      return sanitizeDriveLabel(candidate, fallback);
+    }
+    return fallback;
+  }
+
+  async _applyDriveLabel({ letter, port, slot, label }) {
+    if (process.platform !== 'win32') return '';
+    const cleanLetter = normalizeDriveLetter(letter);
+    const cleanLabel = sanitizeDriveLabel(label, '');
+    if (!cleanLetter || !port || !cleanLabel) return '';
+    const regKey = buildMountPoints2Key(port, slot);
+    await this._execCmdFn('reg.exe', ['add', regKey, '/v', '_LabelFromReg', '/t', 'REG_SZ', '/d', cleanLabel, '/f'], 4000).catch(() => {});
+    const psLabel = cleanLabel.replace(/'/g, "''");
+    const psCmd = `$n=(New-Object -ComObject Shell.Application).NameSpace('${cleanLetter}\\'); if($n){ $n.Self.Name = '${psLabel}' }`;
+    await this._execCmdFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], 3500).catch(() => {});
+    return regKey;
   }
 
   _getInnerRoot(connOrTarget) {
@@ -1017,12 +1067,17 @@ class WebDavDriveManager extends EventEmitter {
           this._emitState();
           throw new Error(st.lastError);
         }
+        const label = this._resolveDeviceLabel(key, target);
+        const regKey = buildMountPoints2Key(port, key);
         st.mounted = true;
         st.driveLetter = letter;
+        st.driveLabel = label;
+        st._mountLabelRegKey = regKey;
         st.mountPath = `${letter}\\`;
         st.needsWebClientElevation = false;
         st.lastError = '';
-        this._log('info', `${key} 已映射为可浏览虚拟盘 ${letter}\\ (${webdavUrl})`);
+        await this._applyDriveLabel({ letter, port, slot: key, label });
+        this._log('info', `${key} (${label}) 已映射为可浏览虚拟盘 ${letter}\\ (${webdavUrl})`);
       }
 
       st.mounting = false;
@@ -1053,10 +1108,16 @@ class WebDavDriveManager extends EventEmitter {
       await this._execCmdFn('net', ['use', letter, '/delete', '/y'], 6000);
       this._log('info', `${key} 虚拟盘 ${letter}\\ 已卸载`);
     }
+    const labelRegKey = st._mountLabelRegKey;
+    if (labelRegKey && process.platform === 'win32') {
+      await this._execCmdFn('reg.exe', ['delete', labelRegKey, '/f'], 3000).catch(() => {});
+    }
     this._invalidateCache(key);
     st.mounted = false;
     st.mounting = false;
     st.driveLetter = '';
+    st.driveLabel = '';
+    st._mountLabelRegKey = '';
     st.mountPath = '';
     st.transport = '';
     st.cloudDeviceId = '';
@@ -1139,7 +1200,9 @@ class WebDavDriveManager extends EventEmitter {
   getStatus() {
     const slotsCopy = {};
     for (const [k, v] of Object.entries(this.slots)) {
-      slotsCopy[k] = { ...v };
+      const { _mountLabelRegKey, ...pub } = v;
+      void _mountLabelRegKey;
+      slotsCopy[k] = { ...pub };
     }
     return {
       running: Boolean(this.server && this.port > 0),
@@ -1153,4 +1216,6 @@ module.exports = {
   WebDavDriveManager,
   DEFAULT_DRIVE_LETTERS,
   normalizeDriveLetter,
+  sanitizeDriveLabel,
+  buildMountPoints2Key,
 };

@@ -5691,10 +5691,10 @@ async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
 
 async function testAppUpdaterAndPrefsEndpoints() {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.3.0');
+  assert.strictEqual(pkg.version, '1.3.5');
 
   const updater = require('../src/app-updater');
-  assert.strictEqual(updater.compareSemver('1.3.0', '1.2.5'), 1);
+  assert.strictEqual(updater.compareSemver('1.3.5', '1.3.0'), 1);
   assert.strictEqual(updater.compareSemver('v1.1.0', '1.1.0'), 0);
   assert.strictEqual(updater.compareSemver('1.1.0', '1.1.0-beta.1'), 1);
   assert.strictEqual(updater.compareSemver('1.0.9', '1.1.0'), -1);
@@ -5710,9 +5710,9 @@ async function testAppUpdaterAndPrefsEndpoints() {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          tag_name: mode === 'same' ? 'v1.3.0' : 'v1.4.0',
-          name: mode === 'same' ? 'v1.3.0' : 'v1.4.0 Release',
-          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.3.0' : 'v1.4.0'}`,
+          tag_name: mode === 'same' ? 'v1.3.5' : 'v1.4.0',
+          name: mode === 'same' ? 'v1.3.5' : 'v1.4.0 Release',
+          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.3.5' : 'v1.4.0'}`,
           published_at: '2026-12-18T12:00:00Z',
           body: 'Fix & polish',
         })
@@ -5721,7 +5721,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     }
     if (req.url.includes('/tags')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.3.1' }, { name: 'v1.0.0' }]));
+      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.3.6' }, { name: 'v1.0.0' }]));
       return;
     }
     res.writeHead(404);
@@ -5764,7 +5764,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     // 1. /api/app/info + /api/status version & links
     const infoRes = await reqJson('GET', '/api/app/info');
     assert.strictEqual(infoRes.status, 200);
-    assert.strictEqual(infoRes.data.version, '1.3.0');
+    assert.strictEqual(infoRes.data.version, '1.3.5');
     assert.strictEqual(infoRes.data.repoUrl, 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit');
     assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
 
@@ -5818,6 +5818,17 @@ async function testAppUpdaterAndPrefsEndpoints() {
       titlebarSearchWidth: 380,
       titlebarAiVisible: true,
       titlebarMusicVisible: true,
+      mirrorScreenPrivacy: false,
+      autoMirrorOnConnect: false,
+      defaultMirrorEngine: 'web',
+      defaultMirrorQuality: 2,
+      noteFontSize: 15,
+      noteSortBy: 'update',
+      noteSortOrder: 'desc',
+      calendarTimezone: 'auto',
+      calendarNotifyEnabled: true,
+      calendarNotifyLeadMinutes: 15,
+      onboardingCompleted: false,
     };
     const p0 = await reqJson('GET', '/api/app/prefs');
     assert.deepStrictEqual(p0.data.prefs, { closeBehavior: 'exit', mirrorAlwaysOnTop: false, largeFileWarnEnabled: true, ...wpDefaults });
@@ -5850,7 +5861,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const uTag = await reqJson('GET', '/api/app/check-update');
     assert.strictEqual(uTag.data.ok, true);
     assert.strictEqual(uTag.data.source, 'tag');
-    assert.strictEqual(uTag.data.latestVersion, '1.3.1');
+    assert.strictEqual(uTag.data.latestVersion, '1.3.6');
     assert.strictEqual(uTag.data.hasUpdate, true);
 
     mode = '404-empty';
@@ -5899,7 +5910,7 @@ async function testV110UiAndElectronGuards() {
   assert.ok(indexHtml.includes('id="btnCheckUpdate"'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ'));
-  assert.ok(indexHtml.includes('v1.3.0'));
+  assert.ok(indexHtml.includes('v1.3.5'));
 
   // Earbud noise card symmetry & hover tooltip cleanup
   assert.ok(indexHtml.includes('.tws-grid > .card { margin: 0 !important; display: flex; flex-direction: column; }'));
@@ -6992,13 +7003,13 @@ async function testInnoInstallerAndLocalePruning() {
   }
 
   // 2. Verify Inno Setup script generation for public (nobin) and full installers
-  assert.strictEqual(toNumericVersion('v1.3.0'), '1.3.0.0');
+  assert.strictEqual(toNumericVersion('v1.3.5'), '1.3.5.0');
   const nobinIss = generateInnoScript({
-    appVersion: '1.3.0',
-    tag: 'v1.3.0',
+    appVersion: '1.3.5',
+    tag: 'v1.3.5',
     sourceDir: 'C:\\stage\\nobin',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.3.0-win32-x64-setup-nobin',
+    outputBaseName: 'vivo-connect-v1.3.5-win32-x64-setup-nobin',
     licenseFile: 'C:\\repo\\LICENSE',
     isFull: false,
   });
@@ -7006,7 +7017,7 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('Compression=lzma2/ultra64'));
   assert.ok(nobinIss.includes('SolidCompression=yes'));
   assert.ok(nobinIss.includes('PrivilegesRequired=lowest'));
-  assert.ok(nobinIss.includes('VersionInfoVersion=1.3.0.0'));
+  assert.ok(nobinIss.includes('VersionInfoVersion=1.3.5.0'));
   assert.ok(nobinIss.includes('Name: "syncpcsuite"'));
   assert.ok(nobinIss.includes('setup-components.ps1'));
   assert.ok(nobinIss.includes('-FromInstaller'));
@@ -7014,16 +7025,16 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('[Messages]'));
 
   const fullIss = generateInnoScript({
-    appVersion: '1.3.0',
-    tag: 'v1.3.0',
+    appVersion: '1.3.5',
+    tag: 'v1.3.5',
     sourceDir: 'C:\\dist\\full',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.3.0-win32-x64-setup-full',
+    outputBaseName: 'vivo-connect-v1.3.5-win32-x64-setup-full',
     isFull: true,
     chineseIslPath: 'C:\\Inno\\Languages\\ChineseSimplified.isl',
   });
   assert.ok(fullIss.includes('SolidCompression=yes'));
-  assert.ok(fullIss.includes('VersionInfoVersion=1.3.0.0'));
+  assert.ok(fullIss.includes('VersionInfoVersion=1.3.5.0'));
   assert.ok(fullIss.includes('ChineseSimplified.isl'));
   assert.ok(!fullIss.includes('syncpcsuite'));
   assert.ok(!fullIss.includes('setup-components.ps1'));
@@ -8855,7 +8866,23 @@ async function run() {
   console.log('[PASS] testPeriodicRerenderPreservesTouchGlowNodes');
   await testCameraPreviewWindowAndAutoPreviewPref();
   console.log('[PASS] testCameraPreviewWindowAndAutoPreviewPref');
-  console.log('ALL TESTS PASSED (103/103)');
+  await testNotesFindReplaceSortWordCountAndFontSize();
+  console.log('[PASS] testNotesFindReplaceSortWordCountAndFontSize');
+  await testMirrorScreenPrivacyProtocolAndMenu();
+  console.log('[PASS] testMirrorScreenPrivacyProtocolAndMenu');
+  await testVirtualDriveLabelCloudTrafficAndCloudRecorderAudio();
+  console.log('[PASS] testVirtualDriveLabelCloudTrafficAndCloudRecorderAudio');
+  await testMirrorSettingsShortcutsAndDataDirStorage();
+  console.log('[PASS] testMirrorSettingsShortcutsAndDataDirStorage');
+  await testCalendarTimezoneRemindersAiClearAndHomeCleanup();
+  console.log('[PASS] testCalendarTimezoneRemindersAiClearAndHomeCleanup');
+  await testFastFiveRoundConnectOnboardingAndDragOutFix();
+  console.log('[PASS] testFastFiveRoundConnectOnboardingAndDragOutFix');
+  await testStylusAdbParsingMonitorAndUiGuards();
+  console.log('[PASS] testStylusAdbParsingMonitorAndUiGuards');
+  await testStylusBleManagerRoutesAndMirrorLinkage();
+  console.log('[PASS] testStylusBleManagerRoutesAndMirrorLinkage');
+  console.log('ALL TESTS PASSED (112/112)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -12033,7 +12060,8 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
     assert.ok(indexHtml.includes('id="showLogsCheck" data-sidebar-toggle="logs"') || (indexHtml.includes('id="sidebarCustomizeModal"') && indexHtml.indexOf('id="showLogsCheck"') > indexHtml.indexOf('id="sidebarCustomizeModal"')));
     assert.ok(indexHtml.includes('id="sidebarProfileBtn"') && indexHtml.includes('handleSidebarProfileClick()'));
     assert.ok(indexHtml.includes('id="logoutConfirmModal"'));
-    assert.ok(indexHtml.includes('id="logoutBtn" class="sm" onclick="openLogoutConfirmModal()"'));
+    const homeSlice = indexHtml.slice(indexHtml.indexOf('id="page-home"'), indexHtml.indexOf('id="serviceWarnBanner"'));
+    assert.ok(!homeSlice.includes('id="loginBtn"') && !homeSlice.includes('id="logoutBtn"') && !homeSlice.includes('id="accountBadge"'));
     assert.ok(indexHtml.includes('function formatDeviceStorageText('));
 
     // 8. Regression checks: no startup PowerShell, no -WindowStyle Hidden, modal .open class, STUN guard & cloud permissions
@@ -12128,12 +12156,12 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
 
     // 10. Fast ES /version failover (2 attempts, unlock prompt) & file manager hint outside scroll table
     const vcSrc = fs.readFileSync(path.join(rootDir, 'src', 'vivo-connector.js'), 'utf8');
-    assert.ok(vcSrc.includes('isEsMode ? 2'));
+    assert.ok(vcSrc.includes('isEsMode ? 1'));
     assert.ok(vcSrc.includes('请先解锁手机屏幕后重试'));
     const fmHintIdx = indexHtml.indexOf('class="hint fm-usage-hint"');
     const fmWrapIdx = indexHtml.indexOf('id="fmDropWrap"');
     assert.ok(fmHintIdx > 0 && fmWrapIdx > fmHintIdx, 'fm-usage-hint must appear outside and above fmDropWrap');
-    assert.ok(indexHtml.includes('autoConnectPreconnectDevices(targets, { maxRounds: 3, retryDelayMs: 1000 })'));
+    assert.ok(indexHtml.includes('autoConnectPreconnectDevices(targets, { maxRounds: 5, retryDelayMs: 0 })'));
 
     // 11. Card spring transform-origin, docs table rounded glass style & cloud sub-service transition
     const springOutBlock = indexHtml.slice(indexHtml.indexOf('.spring-card-out {'), indexHtml.indexOf('.topbar-fade-out {'));
@@ -13932,7 +13960,7 @@ async function testTypographySettingsFontImportAndAiTitlebarGuards() {
 
     const mainJs = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
     const aiWinSlice = mainJs.slice(mainJs.indexOf('function computeAiAssistantWindowBounds('), mainJs.indexOf('function closeMirrorWindow('));
-    assert.ok((aiWinSlice.includes('preferredWidth = 620') || aiWinSlice.includes('width: 620')) && aiWinSlice.includes('minWidth: 460'));
+    assert.ok((aiWinSlice.includes('preferredWidth = 440') || aiWinSlice.includes('width: 440')) && aiWinSlice.includes('minWidth: 360'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -15838,8 +15866,8 @@ async function testAppIconAssetsSplashAndPackaging() {
 
   const { generateInnoScript } = require('../scripts/pack-installer');
   const issWithIcon = generateInnoScript({
-    appVersion: '1.3.0',
-    tag: 'v1.3.0',
+    appVersion: '1.3.5',
+    tag: 'v1.3.5',
     sourceDir: 'C:\\src',
     outputDir: 'C:\\out',
     outputBaseName: 'setup',
@@ -16799,6 +16827,2075 @@ async function testCameraPreviewWindowAndAutoPreviewPref() {
     }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+async function testNotesFindReplaceSortWordCountAndFontSize() {
+  const {
+    AppPrefsStore,
+    DEFAULT_NOTE_FONT_SIZE,
+    MIN_NOTE_FONT_SIZE,
+    MAX_NOTE_FONT_SIZE,
+  } = require('../src/app-prefs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-note-feats-test-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+
+  // 1. AppPrefsStore defaults, clamping, validation, persistence & reset
+  const store = new AppPrefsStore({ configPath: prefsPath });
+  assert.strictEqual(store.get().noteFontSize, DEFAULT_NOTE_FONT_SIZE);
+  assert.strictEqual(store.get().noteFontSize, 15);
+  assert.strictEqual(store.get().noteSortBy, 'update');
+  assert.strictEqual(store.get().noteSortOrder, 'desc');
+
+  store.update({ noteFontSize: 4, noteSortBy: 'create', noteSortOrder: 'asc' });
+  assert.strictEqual(store.get().noteFontSize, MIN_NOTE_FONT_SIZE);
+  assert.strictEqual(store.get().noteSortBy, 'create');
+  assert.strictEqual(store.get().noteSortOrder, 'asc');
+
+  store.update({ noteFontSize: 99, noteSortBy: 'invalid', noteSortOrder: 'random' });
+  assert.strictEqual(store.get().noteFontSize, MAX_NOTE_FONT_SIZE);
+  assert.strictEqual(store.get().noteSortBy, 'create', 'invalid noteSortBy must keep previous valid value');
+  assert.strictEqual(store.get().noteSortOrder, 'asc', 'invalid noteSortOrder must keep previous valid value');
+
+  const reloaded = new AppPrefsStore({ configPath: prefsPath }).get();
+  assert.strictEqual(reloaded.noteFontSize, MAX_NOTE_FONT_SIZE);
+  assert.strictEqual(reloaded.noteSortBy, 'create');
+  assert.strictEqual(reloaded.noteSortOrder, 'asc');
+
+  store.reset();
+  assert.strictEqual(store.get().noteFontSize, 15);
+  assert.strictEqual(store.get().noteSortBy, 'update');
+  assert.strictEqual(store.get().noteSortOrder, 'desc');
+
+  // 2. compareNotesForDisplay across update/create & desc/asc with pinned notes
+  const sampleNotes = [
+    { guid: 'n-old-upd-new-cre', createTime: 300, updateTime: 100, isPinned: false },
+    { guid: 'n-new-upd-old-cre', createTime: 100, updateTime: 300, isPinned: false },
+    { guid: 'n-mid', createTime: 200, updateTime: 200, isPinned: false },
+    { guid: 'n-pin', createTime: 50, updateTime: 50, isPinned: true, stickTop: 1, stickTopTime: 999 },
+    { guid: 'n-pin-2', createTime: 60, updateTime: 60, isPinned: true, stickTop: 1, stickTopTime: 1000 },
+  ];
+  const sortIds = (opts) => [...sampleNotes].sort((a, b) => compareNotesForDisplay(a, b, opts)).map((n) => n.guid);
+  assert.deepStrictEqual(sortIds({ sortBy: 'update', sortOrder: 'desc' }), [
+    'n-pin-2', 'n-pin', 'n-new-upd-old-cre', 'n-mid', 'n-old-upd-new-cre',
+  ]);
+  assert.deepStrictEqual(sortIds({ sortBy: 'update', sortOrder: 'asc' }), [
+    'n-pin-2', 'n-pin', 'n-old-upd-new-cre', 'n-mid', 'n-new-upd-old-cre',
+  ]);
+  assert.deepStrictEqual(sortIds({ sortBy: 'create', sortOrder: 'desc' }), [
+    'n-pin-2', 'n-pin', 'n-old-upd-new-cre', 'n-mid', 'n-new-upd-old-cre',
+  ]);
+  assert.deepStrictEqual(sortIds({ sortBy: 'create', sortOrder: 'asc' }), [
+    'n-pin-2', 'n-pin', 'n-new-upd-old-cre', 'n-mid', 'n-old-upd-new-cre',
+  ]);
+
+  // 3. HTTP /api/app/prefs end-to-end persistence
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: prefsPath,
+    savedDevicesPath: path.join(tmpDir, 'saved.json'),
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const reqJson = (method, reqPath, bodyObj = null) => new Promise((resolve, reject) => {
+    const body = bodyObj !== null ? JSON.stringify(bodyObj) : null;
+    const r = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method,
+      headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    r.on('error', reject);
+    if (body) r.end(body);
+    else r.end();
+  });
+
+  try {
+    const upd = await reqJson('POST', '/api/app/prefs', { noteFontSize: 20, noteSortBy: 'create', noteSortOrder: 'asc' });
+    assert.strictEqual(upd.statusCode, 200);
+    assert.strictEqual(upd.data.prefs.noteFontSize, 20);
+    assert.strictEqual(upd.data.prefs.noteSortBy, 'create');
+    assert.strictEqual(upd.data.prefs.noteSortOrder, 'asc');
+
+    const getRes = await reqJson('GET', '/api/app/prefs');
+    assert.strictEqual(getRes.statusCode, 200);
+    assert.strictEqual(getRes.data.prefs.noteFontSize, 20);
+    assert.strictEqual(getRes.data.prefs.noteSortBy, 'create');
+    assert.strictEqual(getRes.data.prefs.noteSortOrder, 'asc');
+
+    const clamped = await reqJson('POST', '/api/app/prefs', { noteFontSize: 100 });
+    assert.strictEqual(clamped.data.prefs.noteFontSize, 28);
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. public/index.html structure, serialization guards & pure helper behavior
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  for (const needle of [
+    '--note-font-size: 15px;',
+    'id="noteSortSelect"',
+    'id="btnNoteSortOrder"',
+    'id="btnNoteFindReplace"',
+    'id="noteFindBar"',
+    'id="noteFindInput"',
+    'id="noteFindCount"',
+    'id="btnNoteFindCase"',
+    'id="noteReplaceInput"',
+    'id="btnNoteReplaceOne"',
+    'id="btnNoteReplaceAll"',
+    'id="noteStatusBar"',
+    'id="noteWordCountTotal"',
+    'id="noteWordCountDetail"',
+    'id="btnNoteFontSizeHint"',
+    'data-settings-open="notes"',
+    'data-settings-cat="notes"',
+    'id="noteFontSizeRange"',
+    'id="noteFontSizePreview"',
+    'id="settingsNoteSortBySelect"',
+    'id="settingsNoteSortDesc"',
+    'id="settingsNoteSortAsc"',
+    'mark[data-vnote-find="1"]',
+    '[data-vnote-orig-fs]',
+    'scaleInlineFontSize: false',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing required marker: ${needle}`);
+  }
+
+  // Pure function extraction via vm
+  const vm = require('vm');
+  const extractFn = (src, name) => {
+    const start = src.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Could not find ${name}`);
+    const sigEnd = src.indexOf(') {', start);
+    const open = sigEnd >= 0 ? sigEnd + 2 : src.indexOf('{', start);
+    let depth = 0;
+    for (let i = open; i < src.length; i += 1) {
+      if (src[i] === '{') depth += 1;
+      else if (src[i] === '}') {
+        depth -= 1;
+        if (depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unclosed ${name}`);
+  };
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    [
+      extractFn(indexHtml, 'countNoteTextStats'),
+      extractFn(indexHtml, 'findLiteralRanges'),
+    ].join('\n'),
+    ctx
+  );
+
+  // Word count checks (CJK + English + whitespace + zero-width chars + empty)
+  assert.deepStrictEqual({ ...ctx.countNoteTextStats('') }, { chars: 0, charsWithSpaces: 0 });
+  assert.deepStrictEqual({ ...ctx.countNoteTextStats('   \n\t\u200B\uFEFF ') }, { chars: 0, charsWithSpaces: 5 });
+  assert.deepStrictEqual({ ...ctx.countNoteTextStats('你好\u200B世界 Hello 123') }, { chars: 12, charsWithSpaces: 14 });
+
+  // Literal find ranges (case-insensitive / sensitive / empty / overlapping / special regex chars)
+  const normRanges = (arr) => Array.from(arr, (r) => ({ start: r.start, end: r.end }));
+  assert.deepStrictEqual(normRanges(ctx.findLiteralRanges('Hello hello HELLO', 'hello', false)), [
+    { start: 0, end: 5 },
+    { start: 6, end: 11 },
+    { start: 12, end: 17 },
+  ]);
+  assert.deepStrictEqual(normRanges(ctx.findLiteralRanges('Hello hello HELLO', 'hello', true)), [
+    { start: 6, end: 11 },
+  ]);
+  assert.deepStrictEqual(normRanges(ctx.findLiteralRanges('a.b*c a.b*c', 'a.b*c', true)), [
+    { start: 0, end: 5 },
+    { start: 6, end: 11 },
+  ]);
+  assert.deepStrictEqual(normRanges(ctx.findLiteralRanges('aaaa', 'aa', false)), [
+    { start: 0, end: 2 },
+    { start: 2, end: 4 },
+  ]);
+  assert.deepStrictEqual(normRanges(ctx.findLiteralRanges('abc', '', false)), []);
+}
+
+async function testMirrorScreenPrivacyProtocolAndMenu() {
+  const { AppPrefsStore } = require('../src/app-prefs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-mirror-privacy-test-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+
+  // 1. AppPrefsStore default, toggle, persistence & reset
+  const store = new AppPrefsStore({ configPath: prefsPath });
+  assert.strictEqual(store.get().mirrorScreenPrivacy, false);
+  store.update({ mirrorScreenPrivacy: true });
+  assert.strictEqual(new AppPrefsStore({ configPath: prefsPath }).get().mirrorScreenPrivacy, true);
+  store.update({ mirrorScreenPrivacy: false });
+  assert.strictEqual(new AppPrefsStore({ configPath: prefsPath }).get().mirrorScreenPrivacy, false);
+  store.update({ mirrorScreenPrivacy: true });
+  store.reset();
+  assert.strictEqual(store.get().mirrorScreenPrivacy, false);
+
+  // 2. ScreenMirrorManager.buildArgs screenPrivacy arg
+  const nativeMirror = new ScreenMirrorManager();
+  const snap = { ip: '192.168.1.2', mirrorPort: 10381, mode: 'wifi', deviceInfo: { deviceType: 'phone', mobileDeviceName: 'vivo X' } };
+  const argsOff = nativeMirror.buildArgs(snap, { slot: 'phone' });
+  const argsOn = nativeMirror.buildArgs(snap, { slot: 'phone', screenPrivacy: true });
+  assert.ok(argsOff.includes('screenPrivacy:0'), 'default native mirror args must include screenPrivacy:0');
+  assert.ok(argsOn.includes('screenPrivacy:1'), 'enabled native mirror args must include screenPrivacy:1');
+
+  // 3. WebMirrorManager 10381 SCREEN_START + PC_MIRROR_CONFIG + reconfigure + subwindow + ADB guard
+  const wm = new WebMirrorManager();
+  const sentVideo = [];
+  const sentCtrl = [];
+  const viewerFrames = [];
+  const makeFakeWs = (sentArr) => {
+    const { EventEmitter } = require('events');
+    const em = new EventEmitter();
+    em.readyState = 1;
+    em.protocol = 'v1.hc.vivo.com.cn';
+    em.send = (msg) => sentArr.push(String(msg));
+    em.close = () => {
+      em.readyState = 3;
+      em.emit('close', { code: 1000, reason: 'closed' });
+    };
+    return em;
+  };
+  wm._waitForAuthority = async () => true;
+  wm._connectDeviceWsWithFallback = async ({ path: wsPath }) => {
+    if (wsPath === '/mirror/screen' || wsPath === '/mirror/app_screens') {
+      return { ws: makeFakeWs(sentVideo), scheme: 'ws', url: `ws://mock${wsPath}` };
+    }
+    return { ws: makeFakeWs(sentCtrl), scheme: 'ws', url: 'ws://mock/mirror/control' };
+  };
+  const fakeConnector = {
+    status: 'connected',
+    mode: 'wifi',
+    getSnapshot: () => ({ ip: '192.168.1.2', mirrorPort: 10381, token: 'tok', deviceInfo: { deviceType: 'phone', mobileDeviceName: 'vivo X', widthPixels: 1260, heightPixels: 2800 } }),
+  };
+
+  await wm.start(fakeConnector, { slot: 'phone', quality: 2, fps: 60, screenPrivacy: true });
+  assert.ok(sentVideo.length >= 1 && sentVideo[0].startsWith('SCREEN_START:'));
+  const startJson = JSON.parse(sentVideo[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(startJson.screenPrivacy, true, 'SCREEN_START must encode screenPrivacy as boolean true');
+  assert.strictEqual(wm.getStatus().slots.phone.screenPrivacy, true);
+
+  const sess = wm.sessions.get('phone');
+  sess.sessionId = 42;
+  sess.viewers.add({
+    destroyed: false,
+    writable: true,
+    write: (buf) => viewerFrames.push(buf),
+    end: () => {},
+  });
+
+  // Toggle off via setScreenPrivacy -> sends exact PC_MIRROR_CONFIG string boolean
+  await wm.setScreenPrivacy('phone', false);
+  assert.strictEqual(sentCtrl[0], 'PC_MIRROR_CONFIG:{"screenPrivacy":"false","sessionId":42}');
+  assert.strictEqual(wm.getStatus().slots.phone.screenPrivacy, false);
+  assert.ok(viewerFrames.some((b) => b.toString('utf8').includes('"screenPrivacy":false')));
+
+  // Toggle on via setScreenPrivacy
+  await wm.setScreenPrivacy('phone', true);
+  assert.strictEqual(sentCtrl[1], 'PC_MIRROR_CONFIG:{"screenPrivacy":"true","sessionId":42}');
+  assert.strictEqual(wm.getStatus().slots.phone.screenPrivacy, true);
+
+  // sendControl direct protocol check
+  assert.strictEqual(wm.sendControl('phone', { type: 'screen_privacy', enabled: false }), true);
+  assert.strictEqual(sentCtrl[2], 'PC_MIRROR_CONFIG:{"screenPrivacy":"false","sessionId":42}');
+  assert.strictEqual(wm.sessions.get('phone').screenPrivacy, false);
+
+  // Reconfigure preserves screenPrivacy state on 10381 reconnect
+  await wm.setScreenPrivacy('phone', true);
+  sentVideo.length = 0;
+  await wm.reconfigure('phone', { quality: 3, fps: 60 });
+  const reconJson = JSON.parse(sentVideo[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(reconJson.screenPrivacy, true, 'reconfigure must preserve screenPrivacy');
+
+  // openSubWindow inherits parent screenPrivacy
+  sentVideo.length = 0;
+  await wm.openSubWindow('phone', { packageName: 'com.example.app', appName: '示例' });
+  const subJson = JSON.parse(sentVideo[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(subJson.screenPrivacy, true, '10381 subwindow must inherit parent screenPrivacy');
+  wm.stop('all');
+
+  // ADB session rejects setScreenPrivacy with clear Chinese error
+  wm.sessions.set('phone', { slot: 'phone', running: true, source: 'adb', screenPrivacy: false, viewers: new Set() });
+  await assert.rejects(
+    () => wm.setScreenPrivacy('phone', true),
+    /ADB 投屏通道.*WebCodecs \(10381\)/
+  );
+  wm.sessions.delete('phone');
+
+  // 4. HTTP /api/mirror/screen-privacy & /api/app/prefs end-to-end
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: prefsPath,
+    savedDevicesPath: path.join(tmpDir, 'saved.json'),
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const reqJson = (method, reqPath, bodyObj = null) => new Promise((resolve, reject) => {
+    const body = bodyObj !== null ? JSON.stringify(bodyObj) : null;
+    const r = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method,
+      headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    r.on('error', reject);
+    if (body) r.end(body);
+    else r.end();
+  });
+
+  try {
+    const ctrlSent = [];
+    app.webMirror.sessions.set('phone', {
+      slot: 'phone',
+      running: true,
+      source: '10381',
+      quality: 2,
+      targetFps: 60,
+      sessionId: 7,
+      screenOff: false,
+      screenOffMode: '',
+      screenPrivacy: false,
+      audioOutput: 'phone',
+      deviceName: 'vivo X',
+      width: 1260,
+      height: 2800,
+      codec: 'avc1.42e01f',
+      controlWs: makeFakeWs(ctrlSent),
+      viewers: new Set(),
+    });
+    const resOn = await reqJson('POST', '/api/mirror/screen-privacy', { slot: 'phone', enabled: true });
+    assert.strictEqual(resOn.statusCode, 200);
+    assert.strictEqual(resOn.data.ok, true);
+    assert.strictEqual(resOn.data.screenPrivacy, true);
+    assert.strictEqual(ctrlSent[0], 'PC_MIRROR_CONFIG:{"screenPrivacy":"true","sessionId":7}');
+    assert.strictEqual(new AppPrefsStore({ configPath: prefsPath }).get().mirrorScreenPrivacy, true);
+
+    const resOff = await reqJson('POST', '/api/mirror/screen-privacy', { slot: 'phone', enabled: false });
+    assert.strictEqual(resOff.statusCode, 200);
+    assert.strictEqual(resOff.data.screenPrivacy, false);
+    assert.strictEqual(ctrlSent[1], 'PC_MIRROR_CONFIG:{"screenPrivacy":"false","sessionId":7}');
+    assert.strictEqual(new AppPrefsStore({ configPath: prefsPath }).get().mirrorScreenPrivacy, false);
+    app.webMirror.sessions.delete('phone');
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. public/mirror.html & public/index.html structure guards
+  const mirrorHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'mirror.html'), 'utf8');
+  const menuStart = mirrorHtml.indexOf('id="moreMenu"');
+  const menuEnd = mirrorHtml.indexOf('id="mirrorWinCtls"');
+  assert.ok(menuStart > 0 && menuEnd > menuStart, 'moreMenu block must exist in mirror.html');
+  const menuHtml = mirrorHtml.slice(menuStart, menuEnd);
+  for (const needle of [
+    'id="screenPrivacyRow"',
+    'id="screenPrivacyCheck"',
+    'id="screenPrivacyHint"',
+    'onScreenPrivacyChange()',
+    '隐藏通知/来电/状态栏',
+  ]) {
+    assert.ok(menuHtml.includes(needle), `mirror.html #moreMenu missing ${needle}`);
+  }
+  assert.ok(mirrorHtml.includes('/api/mirror/screen-privacy'));
+  assert.ok(mirrorHtml.includes('function syncScreenPrivacyUi()'));
+
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('mirrorScreenPrivacy'));
+  assert.ok(indexHtml.includes('vivo_mirror_screen_privacy'));
+}
+
+async function testVirtualDriveLabelCloudTrafficAndCloudRecorderAudio() {
+  const { WebDavDriveManager, sanitizeDriveLabel, buildMountPoints2Key } = require('../src/webdav-drive');
+  const { CloudConnectManager } = require('../src/cloud-connect');
+  const { VivoRecorderManager, inferRecorderAudioMime, assertAllowedRecorderDomain } = require('../src/vivo-recorder');
+  const { VivoAccountManager } = require('../src/vivo-account');
+  const proto = require('../src/cloud-proto');
+
+  // 1. Virtual drive label sanitization, MountPoints2 reg write & cleanup on unmount
+  assert.strictEqual(sanitizeDriveLabel('vivo X200: Pro/Test*?', 'fallback'), 'vivo X200 Pro Test');
+  assert.strictEqual(sanitizeDriveLabel('   /\\:*?   ', 'vivo 手机'), 'vivo 手机');
+  assert.strictEqual(
+    buildMountPoints2Key(51234, 'phone'),
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##127.0.0.1@51234#DavWWWRoot#phone'
+  );
+
+  const labelExecs = [];
+  const labelDav = new WebDavDriveManager({
+    connectors: {
+      phone: {
+        status: 'connected',
+        mode: 'lan',
+        deviceInfo: { innerRoot: '/storage/emulated/0', mobileDeviceName: 'vivo X300 Pro' },
+      },
+    },
+    cloudManager: {
+      peers: new Map([
+        ['CLOUD-PAD-1', { cloudDeviceId: 'CLOUD-PAD-1', deviceName: 'iQOO Pad5 Pro', deviceType: 'pad', status: 'connected' }],
+      ]),
+      resolveCloudPeer(id) { return this.peers.get(id) || null; },
+    },
+    execCmdFn: async (cmd, args) => {
+      labelExecs.push({ cmd, args });
+      return { ok: true, code: 0, stdout: 'The command completed successfully.', stderr: '' };
+    },
+  });
+  try {
+    const mPhone = await labelDav.mount('phone', { driveLetter: 'V:', allowElevation: true });
+    assert.strictEqual(mPhone.slots.phone.driveLabel, 'vivo X300 Pro');
+    assert.strictEqual(mPhone.slots.phone._mountLabelRegKey, undefined, 'internal reg key must not leak in getStatus()');
+    const regAddPhone = labelExecs.find((e) => e.cmd === 'reg.exe' && e.args[0] === 'add');
+    if (process.platform === 'win32') {
+      assert.ok(regAddPhone, 'win32 mount must write _LabelFromReg via reg.exe add');
+      assert.strictEqual(regAddPhone.args[1], buildMountPoints2Key(labelDav.port, 'phone'));
+      assert.strictEqual(regAddPhone.args[3], '_LabelFromReg');
+      assert.strictEqual(regAddPhone.args[7], 'vivo X300 Pro');
+    }
+
+    const mPad = await labelDav.mount('pad', { driveLetter: 'W:', cloudDeviceId: 'CLOUD-PAD-1', allowElevation: true });
+    assert.strictEqual(mPad.slots.pad.driveLabel, 'iQOO Pad5 Pro');
+
+    await labelDav.unmount('phone');
+    assert.strictEqual(labelDav.getStatus().slots.phone.driveLabel, '');
+    if (process.platform === 'win32') {
+      const regDelPhone = labelExecs.find((e) => e.cmd === 'reg.exe' && e.args[0] === 'delete' && e.args[1] === buildMountPoints2Key(labelDav.port, 'phone'));
+      assert.ok(regDelPhone, 'win32 unmount must delete temporary MountPoints2 key');
+    }
+  } finally {
+    await labelDav.stopAll();
+  }
+
+  // 2. Cloud cross-network transfer completion reports used & remaining traffic quota
+  const filePayload = Buffer.from('CROSS_NETWORK_PAYLOAD_1234567890', 'utf8');
+  const mockForwardSrv = http.createServer((req, res) => {
+    if (req.url && req.url.startsWith('/forward?')) {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': filePayload.length,
+      });
+      res.end(filePayload);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const fwPort = await listenWithRetry(mockForwardSrv, 0);
+  const cloudMgr = new CloudConnectManager({
+    wsUrl: `ws://127.0.0.1:${fwPort}/trans/v2/ws`,
+    accountManager: {
+      getRawAccount: () => ({ openId: 'OID_TF', token: 'TOK_TF', loggedIn: true }),
+    },
+    pcDeviceId: 'PC-TF-1',
+    proxyResolver: () => '',
+  });
+  cloudMgr.peers.set('DEV-TF-1', {
+    cloudDeviceId: 'DEV-TF-1',
+    deviceName: 'vivo X200 Ultra',
+    deviceType: 'phone',
+    status: 'connected',
+  });
+  cloudMgr._wsState = 'connected';
+  let queryTrafficCalls = 0;
+  cloudMgr._ws = {
+    readyState: 1,
+    send: (frame) => {
+      const base = proto.decodeMessageBase(frame);
+      if (base.type === proto.MessageType.QUERY_TRAFFIC_REQUEST) {
+        queryTrafficCalls += 1;
+        setImmediate(() => {
+          const w = cloudMgr._trafficWaiters.shift();
+          if (w) {
+            clearTimeout(w.timer);
+            cloudMgr.traffic = {
+              module: 'vdfs',
+              used: 2048,
+              total: 10240,
+              fileTotal: 5120,
+              updatedAt: Date.now(),
+            };
+            w.resolve(cloudMgr.traffic);
+          }
+        });
+      }
+    },
+  };
+  let localRecvSrv = null;
+  try {
+    const transferDonePromise = new Promise((resolve) => {
+      cloudMgr.once('transfer-complete', resolve);
+    });
+    localRecvSrv = http.createServer((_req, res) => {
+      cloudMgr.streamForwardFile('DEV-TF-1', '/storage/emulated/0/Docs/report.pdf', res, { inline: false });
+    });
+    const lrPort = await listenWithRetry(localRecvSrv, 0);
+    const dlBuf = await new Promise((resolve, reject) => {
+      http.get(`http://127.0.0.1:${lrPort}/dl`, (resp) => {
+        const chunks = [];
+        resp.on('data', (c) => chunks.push(c));
+        resp.on('end', () => resolve(Buffer.concat(chunks)));
+      }).on('error', reject);
+    });
+    assert.ok(dlBuf.equals(filePayload));
+    const evt = await transferDonePromise;
+    assert.strictEqual(queryTrafficCalls, 1, 'streamForwardFile must refresh traffic quota after transfer finishes');
+    assert.strictEqual(evt.fileName, 'report.pdf');
+    assert.strictEqual(evt.bytes, filePayload.length);
+    assert.strictEqual(evt.used, 2048);
+    assert.strictEqual(evt.total, 10240);
+    assert.strictEqual(evt.remaining, 8192);
+    assert.strictEqual(evt.hasTraffic, true);
+    assert.strictEqual(cloudMgr.getStatus().traffic.remaining, 8192);
+    assert.strictEqual(cloudMgr.getStatus().lastTransfer.fileName, 'report.pdf');
+    assert.strictEqual(cloudMgr.getStatus().lastTransfer.remaining, 8192);
+  } finally {
+    if (localRecvSrv) {
+      if (typeof localRecvSrv.closeAllConnections === 'function') localRecvSrv.closeAllConnections();
+      await new Promise((r) => localRecvSrv.close(r));
+    }
+    if (typeof mockForwardSrv.closeAllConnections === 'function') mockForwardSrv.closeAllConnections();
+    await new Promise((r) => mockForwardSrv.close(r));
+  }
+
+  // 3. Cloud Recorder audio playback & download (fileDomain.do + getStsToken tokenType=2 + Range + 401 refresh)
+  assert.strictEqual(inferRecorderAudioMime('meeting.flac', 'application/octet-stream'), 'audio/flac');
+  assert.strictEqual(inferRecorderAudioMime('call.mp3', ''), 'audio/mpeg');
+  assert.throws(() => assertAllowedRecorderDomain('https://evil.example.com', 'https://psuite.vivo.com.cn'), /不支持/);
+  assert.strictEqual(assertAllowedRecorderDomain('https://yun-cdn.vivo.com.cn/foo', 'https://psuite.vivo.com.cn'), 'https://yun-cdn.vivo.com.cn');
+
+  const audioBytes = Buffer.from('0123456789ABCDEF_AUDIO_CONTENT_END', 'utf8');
+  let stsIssued = 0;
+  let stsSawCookie = false;
+  let domainCalls = 0;
+  const seenAudioTokens = [];
+  const mockRecSrv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (req.method === 'POST' && u.pathname === '/vclouddisk/api/suite/web/meta/fileDomain.do') {
+      domainCalls += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        code: 0,
+        data: { fileDomain: [{ metaId: 'META_REC_1', domain: `http://127.0.0.1:${mockRecPort}` }] },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/vclouddisk/api/suite/web/meta/getStsToken.do') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        assert.strictEqual(body.tokenType, 2, 'cloud recorder STS request must pass tokenType: 2');
+        if (req.headers.cookie) stsSawCookie = true;
+        stsIssued += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          code: 0,
+          data: { stsToken: `STS_REC_${stsIssued}`, stsRemaining: 600000 },
+        }));
+      });
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/file/webdisk/download.do') {
+      assert.strictEqual(u.searchParams.get('asMedia'), 'true');
+      const tok = String(req.headers['x-yun-ststoken'] || '');
+      seenAudioTokens.push(tok);
+      assert.strictEqual(req.headers['x-yun-openid'], 'OID_REC_PLAY');
+      assert.strictEqual(req.headers['x-yun-metaid'], 'META_REC_1');
+      if (tok === 'STS_REC_1') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 401 }));
+        return;
+      }
+      const range = String(req.headers.range || '');
+      if (range === 'bytes=0-9') {
+        const slice = audioBytes.subarray(0, 10);
+        res.writeHead(206, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Range': `bytes 0-9/${audioBytes.length}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': slice.length,
+        });
+        res.end(slice);
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Content-Length': audioBytes.length,
+      });
+      res.end(audioBytes);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const mockRecPort = await listenWithRetry(mockRecSrv, 0);
+
+  const tmpRecDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-rec-audio-test-'));
+  const recAcc = new VivoAccountManager({ storePath: path.join(tmpRecDir, 'acct.json') });
+  recAcc.account = { openId: 'OID_REC_PLAY', token: 'TOK_REC_PLAY', userId: 'UID_REC_PLAY', loggedIn: true };
+  recAcc.buildCookieHeader = () => 'cloudChecksum=null';
+
+  const recMgr = new VivoRecorderManager({
+    gatewayOrigin: `http://127.0.0.1:${mockRecPort}`,
+    accountManager: recAcc,
+  });
+  const norm = recMgr._normalizeCloudItem({
+    guid: 'g1',
+    localId: 'l1',
+    metaList: [{ metaId: 'META_REC_1', file_name: '会议录音.m4a' }],
+    moduleData: JSON.stringify({ mAudioBean: { mTitle: '会议录音', mSize: audioBytes.length, mDateModified: 1765340000 } }),
+  });
+  assert.strictEqual(norm.metaId, 'META_REC_1');
+  assert.ok(norm.streamUrl.includes('/api/recorder/cloud-audio?') && norm.streamUrl.includes('inline=1'));
+  assert.ok(norm.downloadUrl.includes('/api/recorder/cloud-audio?') && norm.downloadUrl.includes('inline=0'));
+
+  const app = createAppServer({
+    callbackPort: 0,
+    accountManager: recAcc,
+    recorderManager: recMgr,
+  });
+  const appPort = await listenWithRetry(app.server, 0);
+  const httpGetRaw = (urlPath, headers = {}) => new Promise((resolve, reject) => {
+    http.get({ hostname: '127.0.0.1', port: appPort, path: urlPath, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+
+  try {
+    // Inline playback with Range triggers 401 refresh & returns 206 partial audio
+    const rPlay = await httpGetRaw(norm.streamUrl, { Range: 'bytes=0-9' });
+    assert.strictEqual(rPlay.status, 206);
+    assert.strictEqual(rPlay.headers['content-type'], 'audio/mp4');
+    assert.strictEqual(rPlay.headers['content-range'], `bytes 0-9/${audioBytes.length}`);
+    assert.strictEqual(rPlay.headers['content-disposition'], undefined);
+    assert.ok(rPlay.body.equals(audioBytes.subarray(0, 10)));
+    assert.strictEqual(stsSawCookie, false, 'getStsToken must not send Cookie header');
+    assert.strictEqual(domainCalls, 1);
+    assert.deepStrictEqual(seenAudioTokens, ['STS_REC_1', 'STS_REC_2']);
+
+    // Attachment download reuses cached domain & refreshed STS token
+    const rDl = await httpGetRaw(norm.downloadUrl);
+    assert.strictEqual(rDl.status, 200);
+    assert.ok(String(rDl.headers['content-disposition'] || '').startsWith('attachment;'));
+    assert.ok(rDl.body.equals(audioBytes));
+    assert.strictEqual(domainCalls, 1, 'domain should be cached after first resolve');
+
+    // UI markers check
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes("es.addEventListener('cloud-transfer-complete'"));
+    assert.ok(indexHtml.includes('driveSlot.driveLabel'));
+    assert.ok(indexHtml.includes('正在下载云端录音：'));
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    if (typeof mockRecSrv.closeAllConnections === 'function') mockRecSrv.closeAllConnections();
+    await new Promise((r) => mockRecSrv.close(r));
+    fs.rmSync(tmpRecDir, { recursive: true, force: true });
+  }
+}
+
+async function testMirrorSettingsShortcutsAndDataDirStorage() {
+  const { AppPrefsStore } = require('../src/app-prefs');
+  const {
+    DataDirManager,
+    resolveDefaultInstallDataDir,
+    POINTER_FILE_NAME,
+  } = require('../src/data-dir');
+
+  // 1. AppPrefsStore defaults, valid updates, and invalid value rejection
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-mirror-datadir-test-'));
+  const bootstrapDir = path.join(tmpDir, 'bootstrap');
+  const installDir = path.join(tmpDir, 'install-data');
+  const customDir = path.join(tmpDir, 'custom-data');
+  fs.mkdirSync(bootstrapDir, { recursive: true });
+  // Seed legacy data in bootstrapDir to verify first-run non-destructive migration to installDir
+  fs.writeFileSync(path.join(bootstrapDir, 'app-prefs.json'), JSON.stringify({ closeBehavior: 'minimize' }), 'utf8');
+  fs.writeFileSync(path.join(bootstrapDir, 'account.json'), JSON.stringify({ openId: 'OID_MIG' }), 'utf8');
+  fs.mkdirSync(path.join(bootstrapDir, 'wallpapers'), { recursive: true });
+  fs.writeFileSync(path.join(bootstrapDir, 'wallpapers', 'bg.png'), 'IMG_BYTES', 'utf8');
+
+  let app = null;
+  try {
+    const prefsStore = new AppPrefsStore({ configPath: path.join(tmpDir, 'prefs-unit.json') });
+    const d0 = prefsStore.get();
+    assert.strictEqual(d0.autoMirrorOnConnect, false);
+    assert.strictEqual(d0.defaultMirrorEngine, 'web');
+    assert.strictEqual(d0.defaultMirrorQuality, 2);
+
+    const d1 = prefsStore.update({
+      autoMirrorOnConnect: true,
+      defaultMirrorEngine: 'adb',
+      defaultMirrorQuality: 3,
+    });
+    assert.strictEqual(d1.autoMirrorOnConnect, true);
+    assert.strictEqual(d1.defaultMirrorEngine, 'adb');
+    assert.strictEqual(d1.defaultMirrorQuality, 3);
+
+    const dBad = prefsStore.update({
+      defaultMirrorEngine: 'invalid-engine',
+      defaultMirrorQuality: 99,
+    });
+    assert.strictEqual(dBad.defaultMirrorEngine, 'adb');
+    assert.strictEqual(dBad.defaultMirrorQuality, 3);
+
+    // 2. DataDirManager default resolution & migration
+    assert.strictEqual(
+      resolveDefaultInstallDataDir({ isPackaged: true, execPath: 'C:\\Apps\\vivo\\vivo-connect.exe' }),
+      path.join('C:\\Apps\\vivo', 'data'),
+    );
+    const mgr = new DataDirManager({
+      bootstrapDir,
+      defaultInstallDir: installDir,
+      fallbackDir: bootstrapDir,
+    });
+    const st0 = mgr.resolveAtStartup();
+    assert.strictEqual(st0.source, 'install-dir');
+    assert.strictEqual(path.resolve(st0.activeDir), path.resolve(installDir));
+    assert.strictEqual(st0.needsRestart, false);
+    // Legacy data migrated non-destructively into installDir
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(installDir, 'app-prefs.json'), 'utf8')).closeBehavior, 'minimize');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(installDir, 'account.json'), 'utf8')).openId, 'OID_MIG');
+    assert.strictEqual(fs.readFileSync(path.join(installDir, 'wallpapers', 'bg.png'), 'utf8'), 'IMG_BYTES');
+
+    // Create cache files under activeDir before migrating to customDir
+    const paths0 = mgr.getPaths();
+    fs.mkdirSync(paths0.openCacheDir, { recursive: true });
+    fs.writeFileSync(path.join(paths0.openCacheDir, 'sample.txt'), 'CACHE_OK', 'utf8');
+    fs.mkdirSync(paths0.dragOutRoot, { recursive: true });
+    fs.writeFileSync(path.join(paths0.dragOutRoot, 'drag.txt'), 'DRAG_OK', 'utf8');
+
+    // 3. HTTP API for /api/app/data-dir
+    app = createAppServer({
+      callbackPort: 0,
+      dataDirManager: mgr,
+      appPrefsPath: paths0.appPrefsPath,
+      dragOutRoot: paths0.dragOutRoot,
+      openCacheDir: paths0.openCacheDir,
+      savedDevicesPath: paths0.savedDevicesPath,
+    });
+    const port = await listenWithRetry(app.server, 0);
+    const reqJson = (method, urlPath, body) => new Promise((resolve, reject) => {
+      const payload = body === undefined ? null : JSON.stringify(body);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: urlPath,
+        method,
+        headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {},
+      }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+        });
+      });
+      req.on('error', reject);
+      if (payload) req.write(payload);
+      req.end();
+    });
+
+    const g0 = await reqJson('GET', '/api/app/data-dir');
+    assert.strictEqual(g0.status, 200);
+    assert.strictEqual(g0.data.source, 'install-dir');
+    assert.strictEqual(path.resolve(g0.data.activeDir), path.resolve(installDir));
+
+    // Reject relative path without changing pointer
+    const badRes = await reqJson('POST', '/api/app/data-dir', { dirPath: 'relative/path' });
+    assert.strictEqual(badRes.status, 400);
+    assert.strictEqual(badRes.data.ok, false);
+    assert.strictEqual(fs.existsSync(path.join(bootstrapDir, POINTER_FILE_NAME)), false);
+
+    // Move to customDir with migration
+    const setRes = await reqJson('POST', '/api/app/data-dir', { dirPath: customDir, migrate: true });
+    assert.strictEqual(setRes.status, 200);
+    assert.strictEqual(setRes.data.ok, true);
+    assert.strictEqual(setRes.data.needsRestart, true);
+    assert.strictEqual(path.resolve(setRes.data.customDir), path.resolve(customDir));
+    assert.strictEqual(path.resolve(setRes.data.pendingDir), path.resolve(customDir));
+    assert.strictEqual(fs.readFileSync(path.join(customDir, 'cache', 'open', 'sample.txt'), 'utf8'), 'CACHE_OK');
+    assert.strictEqual(fs.readFileSync(path.join(customDir, 'cache', 'dragout', 'drag.txt'), 'utf8'), 'DRAG_OK');
+    assert.strictEqual(fs.readFileSync(path.join(customDir, 'wallpapers', 'bg.png'), 'utf8'), 'IMG_BYTES');
+
+    // Re-instantiating DataDirManager resolves customDir directly
+    const mgr2 = new DataDirManager({
+      bootstrapDir,
+      defaultInstallDir: installDir,
+      fallbackDir: bootstrapDir,
+    });
+    const st2 = mgr2.resolveAtStartup();
+    assert.strictEqual(st2.source, 'custom');
+    assert.strictEqual(path.resolve(st2.activeDir), path.resolve(customDir));
+    assert.strictEqual(st2.needsRestart, false);
+
+    // Reset to default install dir
+    const resetRes = mgr2.setCustomDir('', { migrate: true });
+    assert.strictEqual(resetRes.ok, true);
+    assert.strictEqual(resetRes.customDir, '');
+    assert.strictEqual(path.resolve(resetRes.pendingDir), path.resolve(installDir));
+    assert.strictEqual(resetRes.needsRestart, true);
+
+    // 4. Electron IPC & shortcut guards
+    const rootDir = path.resolve(__dirname, '..');
+    const mirrorHtml = fs.readFileSync(path.join(rootDir, 'public', 'mirror.html'), 'utf8');
+    const mirrorPreload = fs.readFileSync(path.join(rootDir, 'electron', 'mirror-preload.js'), 'utf8');
+    const mainPreload = fs.readFileSync(path.join(rootDir, 'electron', 'main-preload.js'), 'utf8');
+    const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+
+    assert.ok(mirrorPreload.includes("toggleFullscreen: () => ipcRenderer.send('win-ctl', 'toggle-fullscreen')"));
+    assert.ok(mainPreload.includes("selectDirectory: (opts) => ipcRenderer.invoke('win-select-directory'"));
+    assert.ok(mainJs.includes("action === 'toggle-fullscreen'"));
+    assert.ok(mainJs.includes("win.setFullScreen(!win.isFullScreen())"));
+    assert.ok(mainJs.includes("ipcMain.handle('win-select-directory'"));
+    assert.ok(mainJs.includes('win.removeMenu()'));
+    assert.ok(mainJs.includes('DataDirManager'));
+
+    // Mirror shortcuts behavioral checks
+    assert.ok(mirrorHtml.includes("key === 'F11'"));
+    assert.ok(mirrorHtml.includes('toggleMirrorFullscreen()'));
+    assert.ok(mirrorHtml.includes("key === 'F4'"));
+    assert.ok(mirrorHtml.includes('closeMirrorWindowShortcut()'));
+    assert.ok(mirrorHtml.includes("lk === 'h'") && mirrorHtml.includes('tapKey(3)'));
+    assert.ok(mirrorHtml.includes("lk === 'm'") && mirrorHtml.includes('tapKey(187)'));
+    assert.ok(mirrorHtml.includes("key === 'Escape'") && mirrorHtml.includes('tapKey(4)'));
+    assert.ok(mirrorHtml.includes("lk === 's'") && mirrorHtml.includes('takePhoneScreenshot()'));
+    assert.ok(mirrorHtml.includes("lk === 'a'") && mirrorHtml.includes('takePcScreenshot()'));
+    assert.ok(mirrorHtml.includes("key === 'ArrowUp'") && mirrorHtml.includes('tapKey(24)'));
+    assert.ok(mirrorHtml.includes("key === 'ArrowDown'") && mirrorHtml.includes('tapKey(25)'));
+    assert.ok(mirrorHtml.includes('a: 29, c: 31, x: 52, z: 54'));
+    assert.ok(mirrorHtml.includes('sendCtrlComboKey(50)'));
+
+    // Settings UI & auto-mirror guards
+    assert.ok(indexHtml.includes('id="autoMirrorOnConnectCheck"'));
+    assert.ok(indexHtml.includes('id="defaultMirrorEngineSelect"'));
+    assert.ok(indexHtml.includes('id="defaultMirrorQualitySelect"'));
+    assert.ok(indexHtml.includes('id="mirrorShortcutsInfo"'));
+    assert.ok(indexHtml.includes('function maybeAutoMirrorOnConnect('));
+    assert.ok(indexHtml.includes('id="dataDirInput"'));
+    assert.ok(indexHtml.includes('async function saveDataDir()'));
+    assert.ok(indexHtml.includes('async function resetDataDir()'));
+    assert.ok(!indexHtml.includes('id="mirrorAudioSelect"'));
+  } finally {
+    if (app) {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testCalendarTimezoneRemindersAiClearAndHomeCleanup() {
+  const { AppPrefsStore } = require('../src/app-prefs');
+  const { CalendarReminderScheduler, formatTimeInTimeZone } = require('../src/calendar-reminder');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-cal-tz-ai-clear-test-'));
+  let app = null;
+  try {
+    // 1. AppPrefsStore calendar timezone & reminder prefs validation
+    const store = new AppPrefsStore({ configPath: path.join(tmpDir, 'prefs.json') });
+    const d0 = store.get();
+    assert.strictEqual(d0.calendarTimezone, 'auto');
+    assert.strictEqual(d0.calendarNotifyEnabled, true);
+    assert.strictEqual(d0.calendarNotifyLeadMinutes, 15);
+
+    const d1 = store.update({
+      calendarTimezone: 'Asia/Tokyo',
+      calendarNotifyEnabled: false,
+      calendarNotifyLeadMinutes: 30,
+    });
+    assert.strictEqual(d1.calendarTimezone, 'Asia/Tokyo');
+    assert.strictEqual(d1.calendarNotifyEnabled, false);
+    assert.strictEqual(d1.calendarNotifyLeadMinutes, 30);
+
+    const dBad = store.update({
+      calendarTimezone: 'Mars/Olympus',
+      calendarNotifyLeadMinutes: 17,
+    });
+    assert.strictEqual(dBad.calendarTimezone, 'Asia/Tokyo');
+    assert.strictEqual(dBad.calendarNotifyLeadMinutes, 30);
+
+    // 2. CalendarReminderScheduler behavior
+    const sched = new CalendarReminderScheduler({ fireGraceWindowMs: 90000 });
+    const baseMs = Date.UTC(2026, 11, 28, 10, 0, 0); // 10:00 UTC = 19:00 Asia/Tokyo
+    const events = [
+      {
+        guid: 'ev-1',
+        title: '产品评审会',
+        location: '302 会议室',
+        dtStart: baseMs + 15 * 60000, // 10:15 UTC = 19:15 Tokyo
+        dtEnd: baseMs + 75 * 60000,
+        allDay: false,
+        hasAlarm: false,
+        reminderList: [],
+      },
+      {
+        guid: 'ev-2',
+        title: '自定义提前提醒',
+        dtStart: baseMs + 10 * 60000,
+        dtEnd: baseMs + 40 * 60000,
+        allDay: false,
+        hasAlarm: true,
+        reminderList: [{ minutes: 10, method: 1 }],
+      },
+      {
+        guid: 'ev-daily',
+        title: '每日站会',
+        dtStart: baseMs - 2 * 86400000 + 15 * 60000,
+        dtEnd: baseMs - 2 * 86400000 + 45 * 60000,
+        allDay: false,
+        rule: 'FREQ=DAILY;INTERVAL=1',
+      },
+    ];
+    // Suppressed when disabled or demoMode
+    assert.strictEqual(sched.checkNow({ events, nowMs: baseMs, enabled: false, timezone: 'Asia/Tokyo' }).length, 0);
+    assert.strictEqual(sched.checkNow({ events, nowMs: baseMs, demoMode: true, timezone: 'Asia/Tokyo' }).length, 0);
+
+    const alerts = sched.checkNow({ events, nowMs: baseMs, enabled: true, defaultLeadMinutes: 15, timezone: 'Asia/Tokyo' });
+    assert.strictEqual(alerts.length, 3);
+    const ev1Alert = alerts.find((a) => a.guid === 'ev-1');
+    assert.ok(ev1Alert);
+    assert.strictEqual(ev1Alert.kind, 'calendar-reminder');
+    assert.ok(ev1Alert.title.includes('产品评审会'));
+    assert.ok(ev1Alert.body.includes('19:15–20:15'));
+    assert.ok(ev1Alert.body.includes('302 会议室'));
+    assert.strictEqual(formatTimeInTimeZone(baseMs + 15 * 60000, 'Asia/Tokyo'), '19:15');
+    // Deduplication
+    assert.strictEqual(sched.checkNow({ events, nowMs: baseMs + 1000, enabled: true, defaultLeadMinutes: 15, timezone: 'Asia/Tokyo' }).length, 0);
+
+    // 3. Server APIs: DELETE /api/ai/sessions & POST /api/calendar/reminder/test
+    const notified = [];
+    app = createAppServer({
+      callbackPort: 0,
+      appPrefsPath: path.join(tmpDir, 'srv-prefs.json'),
+      aiConfigPath: path.join(tmpDir, 'ai-config.json'),
+      onDesktopNotify: (alert) => notified.push(alert),
+    });
+    app.appPrefs.update({ calendarTimezone: 'Asia/Tokyo' });
+    app.aiAssistant.updateConfig({ baseUrl: 'https://example.invalid/v1', apiKey: 'sk-keep-me', model: 'gpt-test' });
+    app.aiAssistant.createSession({ title: '旧会话 A' });
+    app.aiAssistant.createSession({ title: '旧会话 B' });
+    assert.ok(app.aiAssistant.listSessions().length >= 2);
+
+    const port = await listenWithRetry(app.server, 0);
+    const reqJson = (method, urlPath, body) => new Promise((resolve, reject) => {
+      const payload = body === undefined ? null : JSON.stringify(body);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: urlPath,
+        method,
+        headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {},
+      }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      });
+      req.on('error', reject);
+      if (payload) req.write(payload);
+      req.end();
+    });
+
+    const clearRes = await reqJson('DELETE', '/api/ai/sessions');
+    assert.strictEqual(clearRes.status, 200);
+    assert.strictEqual(clearRes.data.ok, true);
+    assert.ok(clearRes.data.clearedCount >= 2);
+    assert.strictEqual(app.aiAssistant.listSessions().length, 1);
+    assert.strictEqual(clearRes.data.displayItems.length, 0);
+    // API config must be preserved!
+    assert.strictEqual(app.aiAssistant.configStore.getRaw().apiKey, 'sk-keep-me');
+    assert.strictEqual(app.aiAssistant.configStore.getRaw().model, 'gpt-test');
+
+    const testNotifyRes = await reqJson('POST', '/api/calendar/reminder/test', {});
+    assert.strictEqual(testNotifyRes.status, 200);
+    assert.strictEqual(testNotifyRes.data.ok, true);
+    assert.strictEqual(testNotifyRes.data.nativeNotified, true);
+    assert.strictEqual(notified.length, 1);
+    assert.strictEqual(notified[0].kind, 'calendar-reminder');
+    assert.strictEqual(notified[0].timezone, 'Asia/Tokyo');
+
+    // 4. UI & Electron guards
+    const rootDir = path.resolve(__dirname, '..');
+    const aiHtml = fs.readFileSync(path.join(rootDir, 'public', 'ai-assistant.html'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+    const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+    const mainPreload = fs.readFileSync(path.join(rootDir, 'electron', 'main-preload.js'), 'utf8');
+
+    assert.ok(aiHtml.includes('id="btnClearAllChats"') && aiHtml.includes('async function clearAllChats()'));
+    assert.ok(aiHtml.includes("api('/api/ai/sessions', 'DELETE')"));
+    assert.ok(aiHtml.includes('@media (max-width: 460px)'));
+    assert.ok(indexHtml.includes('id="calTimezoneSelect"'));
+    assert.ok(indexHtml.includes('id="calNotifyEnabledCheck"'));
+    assert.ok(indexHtml.includes('id="calNotifyLeadMinutesSelect"'));
+    assert.ok(indexHtml.includes('id="btnTestCalNotify"'));
+    assert.ok(indexHtml.includes("es.addEventListener('calendar-reminder'"));
+    assert.ok(mainJs.includes("alert.kind === 'calendar-reminder'") && mainJs.includes("'app-navigate', 'calendar'"));
+    assert.ok(mainPreload.includes("onNavigate: (cb) => ipcRenderer.on('app-navigate'"));
+    assert.ok(indexHtml.includes('if (badge)') && indexHtml.includes('if (loginBtn)') && indexHtml.includes('if (logoutBtn)'));
+  } finally {
+    if (app) {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testFastFiveRoundConnectOnboardingAndDragOutFix() {
+  const vm = require('vm');
+  const { AppPrefsStore } = require('../src/app-prefs');
+  const { filterAllowedDragOutFiles } = require('../src/data-dir');
+  const { SavedDevicesStore } = require('../src/device-history');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-5round-ob-drag-test-'));
+  let app = null;
+  try {
+    // 1. Drag-out path allowlist across custom dataDir/cache/dragout + ADB dirs + traversal guard
+    const customDragRoot = path.join(tmpDir, 'custom-data', 'cache', 'dragout');
+    const legacyDragRoot = path.join(tmpDir, 'legacy-dragout');
+    const siblingRoot = path.join(tmpDir, 'custom-data', 'cache', 'dragout2');
+    const validFile = path.join(customDragRoot, 'batch1', 'photo.jpg');
+    const validDir = path.join(customDragRoot, 'batch2', 'MyFolder');
+    const legacyFile = path.join(legacyDragRoot, 'b', 'doc.pdf');
+    const siblingFile = path.join(siblingRoot, 'evil.txt');
+    const missingFile = path.join(customDragRoot, 'batch1', 'missing.jpg');
+
+    fs.mkdirSync(path.dirname(validFile), { recursive: true });
+    fs.writeFileSync(validFile, 'img');
+    fs.mkdirSync(validDir, { recursive: true });
+    fs.mkdirSync(path.dirname(legacyFile), { recursive: true });
+    fs.writeFileSync(legacyFile, 'pdf');
+    fs.mkdirSync(path.dirname(siblingFile), { recursive: true });
+    fs.writeFileSync(siblingFile, 'evil');
+
+    const testCandidates = [
+      validFile,
+      validDir,
+      legacyFile,
+      siblingFile,
+      path.join(customDragRoot, '..', 'dragout2', 'evil.txt'),
+      missingFile,
+    ];
+    if (process.platform === 'win32') {
+      testCandidates.push(validFile.toLowerCase());
+    }
+    const allowed = filterAllowedDragOutFiles(testCandidates, [customDragRoot, legacyDragRoot]);
+    assert.ok(allowed.includes(path.resolve(validFile)));
+    assert.ok(allowed.includes(path.resolve(validDir)));
+    assert.ok(allowed.includes(path.resolve(legacyFile)));
+    assert.ok(!allowed.includes(path.resolve(siblingFile)));
+    assert.ok(!allowed.includes(path.resolve(missingFile)));
+
+    // 2. Onboarding preference default & update
+    const prefStore = new AppPrefsStore({ configPath: path.join(tmpDir, 'prefs.json') });
+    assert.strictEqual(prefStore.get().onboardingCompleted, false);
+    assert.strictEqual(prefStore.update({ onboardingCompleted: true }).onboardingCompleted, true);
+
+    // 3. 5-round zero-delay round-robin in index.html
+    const rootDir = path.resolve(__dirname, '..');
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+    const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+    const vcSrc = fs.readFileSync(path.join(rootDir, 'src', 'vivo-connector.js'), 'utf8');
+
+    assert.ok(mainJs.includes('filterAllowedDragOutFiles(') && mainJs.includes('runtime && runtime.dragOutRoot'));
+    assert.ok(vcSrc.includes('isEsMode ? 1'));
+
+    const fnStart = indexHtml.indexOf('async function tryConnectPreconnectTargetOnce(');
+    const fnEnd = indexHtml.indexOf('async function scanLanDevices(');
+    assert.ok(fnStart > 0 && fnEnd > fnStart);
+    const idxCtx = {
+      state: { autoConnectSuspended: false },
+      isPreconnectTargetConnected: () => false,
+      appendLog: () => {},
+      connectEs: async () => ({ ok: false, error: 'busy' }),
+      Date,
+      Set,
+      Array,
+      Promise,
+      setTimeout,
+    };
+    vm.createContext(idxCtx);
+    vm.runInContext(indexHtml.slice(fnStart, fnEnd), idxCtx);
+    const rrSeq = [];
+    const rrHits = {};
+    idxCtx.connectEs = async (_src, id) => {
+      rrSeq.push(id);
+      rrHits[id] = (rrHits[id] || 0) + 1;
+      if (id === 'p-b' && rrHits[id] === 3) return { ok: true, connection: { status: 'connected' } };
+      return { ok: false, error: 'busy' };
+    };
+    const t0 = Date.now();
+    const res5 = await idxCtx.autoConnectPreconnectDevices([
+      { deviceId: 'p-a', deviceName: 'Phone A', deviceType: 'phone', source: 'es-preconnect' },
+      { deviceId: 'p-b', deviceName: 'Phone B', deviceType: 'phone', source: 'es-preconnect' },
+    ]);
+    const elapsed = Date.now() - t0;
+    assert.deepStrictEqual(rrSeq, ['p-a', 'p-b', 'p-a', 'p-b', 'p-a', 'p-b', 'p-a', 'p-a']);
+    assert.strictEqual(res5.roundsRun, 5);
+    assert.deepStrictEqual(Array.from(res5.failedNames), ['Phone A']);
+    assert.ok(elapsed < 500, `5-round zero-delay loop should finish immediately, took ${elapsed}ms`);
+
+    // 4. Server POST /api/devices/auto-reconnect round-robin 5 rounds
+    const savedPath = path.join(tmpDir, 'saved-devices.json');
+    const savedStore = new SavedDevicesStore({ configPath: savedPath });
+    savedStore.recordConnected({ status: 'connected', mode: 'adb', ip: '192.168.1.21', deviceType: 'phone', serial: '192.168.1.21:5555', deviceInfo: { mobileDeviceName: 'Dev1', hardwareId: 'HW-1', brand: 'xiaomi', pcsuiteInstalled: false } });
+    savedStore.recordConnected({ status: 'connected', mode: 'adb', ip: '192.168.1.22', deviceType: 'pad', serial: '192.168.1.22:5555', deviceInfo: { mobileDeviceName: 'Dev2', hardwareId: 'HW-2', brand: 'oppo', pcsuiteInstalled: false } });
+
+    const calls = [];
+    app = createAppServer({
+      callbackPort: 0,
+      savedDevicesPath: savedPath,
+      appPrefsPath: path.join(tmpDir, 'srv-prefs.json'),
+    });
+    app.adbManager.listDevices = async () => [];
+    app.adbManager.findMdnsWirelessEndpoints = async () => {
+      calls.push('scan');
+      throw new Error('offline');
+    };
+    const port = await listenWithRetry(app.server, 0);
+    const arRes = await new Promise((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port, path: '/api/devices/auto-reconnect', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': 2 } }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      });
+      req.on('error', reject);
+      req.write('{}');
+      req.end();
+    });
+    assert.strictEqual(arRes.status, 200);
+    assert.strictEqual(arRes.data.roundsRun, 5);
+    assert.strictEqual(arRes.data.results.length, 2);
+
+    // 5. Onboarding UI & About test button guards
+    assert.ok(indexHtml.includes('id="onboardingModal"'));
+    assert.ok(indexHtml.includes('id="btnTestOnboarding"'));
+    assert.ok(indexHtml.includes('id="btnOnboardingSkip"'));
+    assert.ok(indexHtml.includes('id="obThemeDark"') && indexHtml.includes('id="obThemeLight"'));
+    assert.ok(indexHtml.includes('id="obAutoLaunchCheck"') && indexHtml.includes('id="obAutoLaunchMinCheck"'));
+    assert.ok(indexHtml.includes('id="obCloseExit"') && indexHtml.includes('id="obCloseMinimize"'));
+    assert.ok(indexHtml.includes('无线调试') && indexHtml.includes('连接中心'));
+    assert.ok(indexHtml.includes('function openOnboardingTutorial('));
+    assert.ok(indexHtml.includes('button.ob-choice-card, .ob-choice-card'));
+    const obChoiceBlockMatch = indexHtml.match(/button\.ob-choice-card,\s*\.ob-choice-card\s*\{([\s\S]*?)\}/);
+    assert.ok(obChoiceBlockMatch, 'expected .ob-choice-card override block');
+    assert.ok(obChoiceBlockMatch[1].includes('height: auto;'), '.ob-choice-card must override global button height');
+    assert.ok(obChoiceBlockMatch[1].includes('white-space: normal;'), '.ob-choice-card must allow wrapping');
+  } finally {
+    if (app) {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testStylusAdbParsingMonitorAndUiGuards() {
+  const { parseStylusOutput } = require('../src/adb-manager');
+  const { BatteryAlertTracker, buildTrayBatterySummary } = require('../src/battery-monitor');
+  const { createAppServer } = require('../src/server');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+
+  // 1. parseStylusOutput: real iQOO Pencil 2s sample
+  const parsed = parseStylusOutput([
+    'name=iQOO Pencil 2s',
+    'addr=47:9B',
+    'state=5',
+    'has=1',
+    'typeId=4113',
+    'fw=v1.0.18',
+    'minBat=94',
+    'bat=94',
+    'batInfo=',
+    'txEn=0',
+  ].join('\n'));
+  assert.ok(parsed);
+  assert.strictEqual(parsed.name, 'iQOO Pencil 2s');
+  assert.strictEqual(parsed.address, '47:9B');
+  assert.strictEqual(parsed.connected, true);
+  assert.strictEqual(parsed.active, false);
+  assert.strictEqual(parsed.attached, true);
+  assert.strictEqual(parsed.charging, false);
+  assert.strictEqual(parsed.batteryLevel, 94);
+  assert.strictEqual(parsed.dailyMinBattery, 94);
+  assert.strictEqual(parsed.firmwareVersion, 'v1.0.18');
+  assert.strictEqual(parsed.typeId, '4113');
+
+  // 2. Charging state via txEn=1
+  const chg = parseStylusOutput('name=vivo Pencil3\nstate=5\nbat=45\ntxEn=1\n');
+  assert.ok(chg);
+  assert.strictEqual(chg.charging, true);
+  assert.strictEqual(chg.batteryLevel, 45);
+
+  // 3. Offline paired stylus
+  const off = parseStylusOutput('name=vivo Pencil2\naddr=AA:BB\nstate=0\nhas=0\nbat=null\n');
+  assert.ok(off);
+  assert.strictEqual(off.connected, false);
+  assert.strictEqual(off.attached, false);
+  assert.strictEqual(off.batteryLevel, null);
+
+  // 4. Empty / no stylus device returns null
+  assert.strictEqual(parseStylusOutput('name=null\naddr=null\nstate=null\nhas=null\nbat=\n'), null);
+
+  // 5. BatteryAlertTracker & buildTrayBatterySummary
+  const tracker = new BatteryAlertTracker();
+  const lowAlerts = tracker.evaluateDevices([{
+    slot: 'pad',
+    connected: true,
+    deviceType: 'pad',
+    deviceName: 'iQOO Pad5 Pro',
+    deviceInfo: {
+      batteryLevel: 80,
+      batteryCharging: false,
+      stylus: { name: 'iQOO Pencil 2s', connected: true, batteryLevel: 15, charging: false },
+    },
+  }], { demoMode: false });
+  assert.strictEqual(lowAlerts.length, 1);
+  assert.strictEqual(lowAlerts[0].kind, 'stylus-low-battery');
+  assert.ok(lowAlerts[0].title.includes('iQOO Pencil 2s'));
+  // Hysteresis: still low => no duplicate
+  const dupAlerts = tracker.evaluateDevices([{
+    slot: 'pad',
+    connected: true,
+    deviceType: 'pad',
+    deviceName: 'iQOO Pad5 Pro',
+    deviceInfo: {
+      batteryLevel: 80,
+      batteryCharging: false,
+      stylus: { name: 'iQOO Pencil 2s', connected: true, batteryLevel: 18, charging: false },
+    },
+  }], { demoMode: false });
+  assert.strictEqual(dupAlerts.length, 0);
+  // Demo mode tray masking
+  const summary = buildTrayBatterySummary({
+    devices: [{
+      slot: 'pad',
+      connected: true,
+      deviceType: 'pad',
+      deviceName: 'iQOO Pad5 Pro',
+      deviceInfo: {
+        batteryLevel: 60,
+        batteryCharging: false,
+        stylus: { name: 'iQOO Pencil 2s', connected: true, batteryLevel: 94, charging: true },
+      },
+    }],
+    demoMode: true,
+  });
+  assert.ok(summary.lines.includes('演示平板: 60%'));
+  assert.ok(summary.lines.includes('手写笔: 94% ⚡'));
+
+  // 6. Server polling fills deviceInfo.stylus, POST /api/adb/stylus/refresh works, and ADB drop clears it
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-stylus-'));
+  let app = null;
+  try {
+    app = createAppServer({
+      callbackPort: 0,
+      savedDevicesPath: path.join(tmpDir, 'saved-devices.json'),
+      appPrefsPath: path.join(tmpDir, 'srv-prefs.json'),
+    });
+    const padConn = app.registry.get('pad');
+    padConn.status = 'connected';
+    padConn.mode = 'lan';
+    padConn.ip = '192.168.6.240';
+    padConn.deviceInfo = { mobileDeviceName: 'iQOO Pad5 Pro', deviceType: 'pad' };
+
+    let adbList = [{
+      serial: '192.168.6.240:43423',
+      state: 'device',
+      transport: 'wireless',
+      hardwareId: 'HW_PAD_1',
+      deviceType: 'pad',
+      model: 'iPA2575',
+      marketName: 'iQOO Pad5 Pro',
+      brandLabel: 'iQOO',
+      ip: '192.168.6.240',
+    }];
+    let currentStylus = { ...parsed };
+    app.adbManager.getBatteryStatus = async () => ({ batteryLevel: 58, batteryCharging: false });
+    app.adbManager.getStylusStatus = async () => currentStylus;
+    app.applyAdbDevices(adbList);
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.ok(padConn.deviceInfo.stylus);
+    assert.strictEqual(padConn.deviceInfo.stylus.name, 'iQOO Pencil 2s');
+    assert.strictEqual(padConn.deviceInfo.stylus.batteryLevel, 94);
+    assert.strictEqual(padConn.deviceInfo._stylusSource, 'adb');
+
+    // Refresh endpoint picks up updated level
+    currentStylus = { ...parsed, batteryLevel: 92, charging: true, txEnabled: true };
+    const port = await listenWithRetry(app.server, 0);
+    const res = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/adb/stylus/refresh',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      }, (resp) => {
+        let raw = '';
+        resp.on('data', (c) => { raw += c; });
+        resp.on('end', () => resolve({ status: resp.statusCode, data: JSON.parse(raw) }));
+      });
+      req.on('error', reject);
+      req.write(JSON.stringify({ slot: 'pad' }));
+      req.end();
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.data.ok, true);
+    assert.strictEqual(res.data.connections.pad.deviceInfo.stylus.batteryLevel, 92);
+    assert.strictEqual(res.data.connections.pad.deviceInfo.stylus.charging, true);
+
+    // ADB drop clears stylus
+    app.applyAdbDevices([]);
+    assert.strictEqual(padConn.deviceInfo.stylus, undefined);
+    assert.strictEqual(padConn.deviceInfo._stylusSource, undefined);
+  } finally {
+    if (app) {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 7. UI guards (shown directly inside existing device list, no separate nav section)
+  assert.ok(indexHtml.includes('id="navStylusList"'));
+  assert.ok(indexHtml.includes('id="i-stylus"'));
+  assert.ok(indexHtml.includes('id="stylusDetailModal"'));
+  assert.ok(indexHtml.includes('function openStylusDetailModal('));
+  assert.ok(indexHtml.includes('function renderNavStylusList('));
+
+  // 8. Touch Glow node preservation: in-place DOM patching for stylus modal grid & sidebar list
+  const vm = require('vm');
+  const extractFn = (name) => {
+    const start = indexHtml.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Could not find function ${name}`);
+    const open = indexHtml.indexOf('{', start);
+    let depth = 0;
+    for (let i = open; i < indexHtml.length; i += 1) {
+      if (indexHtml[i] === '{') depth += 1;
+      else if (indexHtml[i] === '}') {
+        depth -= 1;
+        if (depth === 0) return indexHtml.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unclosed function ${name}`);
+  };
+  function makeMockNode(cls = '', attrs = {}) {
+    const attrMap = { ...attrs };
+    const subMap = {};
+    const node = {
+      className: cls,
+      textContent: '',
+      style: {},
+      children: [],
+      __html: '',
+      __innerHtmlWrites: 0,
+      classList: {
+        contains: (c) => String(node.className || '').split(/\s+/).includes(c),
+      },
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrMap, k) ? attrMap[k] : null),
+      setAttribute: (k, v) => { attrMap[k] = String(v); },
+      querySelector: (sel) => subMap[sel] || null,
+      _subMap: subMap,
+      get innerHTML() { return this.__html; },
+      set innerHTML(val) {
+        this.__innerHtmlWrites += 1;
+        this.__html = String(val);
+      },
+    };
+    return node;
+  }
+  const elements = {
+    navStylusList: makeMockNode(),
+    stylusModalName: makeMockNode(),
+    stylusModalBadge: makeMockNode('tag'),
+    stylusModalPct: makeMockNode(),
+    stylusModalSub: makeMockNode(),
+    stylusModalBar: makeMockNode(),
+    stylusModalGrid: makeMockNode(),
+  };
+  let mockItems = [{
+    slot: 'pad',
+    status: 'connected',
+    deviceInfo: {
+      mobileDeviceName: 'iQOO Pad5 Pro',
+      stylus: { ...parsed },
+    },
+  }];
+  const ctx = {
+    document: { getElementById: (id) => elements[id] || null },
+    isDemoMode: () => false,
+    getAllDeviceEntries: () => mockItems,
+    escapeHtml: (s) => String(s ?? ''),
+    scheduleNavAnimCleanup: () => {},
+    prevNavStylusSig: '',
+    _stylusModalSlot: 'pad',
+    _lastStylusModalSig: '',
+  };
+  vm.createContext(ctx);
+  vm.runInContext(
+    `${extractFn('setHtmlIfChanged')}\n${extractFn('getBleStylusState')}\n${extractFn('getConnectedStylusItems')}\n${extractFn('renderNavStylusList')}\n${extractFn('renderStylusDetailModal')}`,
+    ctx,
+  );
+  // First render creates innerHTML once for sidebar and modal grid
+  ctx.renderNavStylusList();
+  assert.strictEqual(elements.navStylusList.__innerHtmlWrites, 1);
+  assert.strictEqual(elements.stylusModalGrid.__innerHtmlWrites, 1);
+
+  // Populate mock child nodes to simulate mounted DOM for in-place patching
+  const navBtn = makeMockNode('nav', { 'data-stylus-slot': 'pad', 'data-full-name': 'iQOO Pencil 2s', 'data-tip': '' });
+  navBtn._subMap['.grow'] = makeMockNode('grow');
+  navBtn._subMap['.nav-meta-pill'] = makeMockNode('nav-meta-pill');
+  navBtn._subMap['.nav-dot'] = makeMockNode('nav-dot on');
+  elements.navStylusList.children.push(navBtn);
+
+  const infoCells = Array.from({ length: 6 }, () => {
+    const cell = makeMockNode('info-cell');
+    cell._subMap['.info-k'] = makeMockNode('info-k');
+    cell._subMap['.info-v'] = makeMockNode('info-v');
+    return cell;
+  });
+  elements.stylusModalGrid.children.push(...infoCells);
+
+  // Repeat identical render => zero innerHTML writes
+  ctx.renderNavStylusList();
+  assert.strictEqual(elements.navStylusList.__innerHtmlWrites, 1);
+  assert.strictEqual(elements.stylusModalGrid.__innerHtmlWrites, 1);
+
+  // Battery changes 94 -> 93 => still zero extra innerHTML writes, nodes patched in place
+  mockItems[0].deviceInfo.stylus = { ...parsed, batteryLevel: 93, dailyMinBattery: 93 };
+  ctx.renderNavStylusList();
+  assert.strictEqual(elements.navStylusList.__innerHtmlWrites, 1, 'navStylusList must patch in place without rewriting innerHTML');
+  assert.strictEqual(elements.stylusModalGrid.__innerHtmlWrites, 1, 'stylusModalGrid must patch in place without rewriting innerHTML');
+  assert.strictEqual(elements.navStylusList.children[0], navBtn);
+  assert.strictEqual(navBtn._subMap['.nav-meta-pill'].textContent, '93%');
+  assert.ok(navBtn.getAttribute('data-tip').includes('93%'));
+  assert.strictEqual(elements.stylusModalGrid.children[1], infoCells[1]);
+  assert.strictEqual(infoCells[1]._subMap['.info-v'].textContent, '93%');
+}
+
+async function testStylusBleManagerRoutesAndMirrorLinkage() {
+  const { EventEmitter } = require('events');
+  const { Writable } = require('stream');
+  const {
+    VivoStylusManager,
+    decodeStylusButtonCode,
+    resolveStylusActionSpec,
+    normalizeCustomHotkeyAction,
+    formatHotkeyLabel,
+    detectStylusCapabilities,
+    STYLUS_PRESETS,
+  } = require('../src/vivo-stylus-manager');
+  const { BatteryAlertTracker, buildTrayBatterySummary } = require('../src/battery-monitor');
+  const { createAppServer } = require('../src/server');
+  const rootDir = path.join(__dirname, '..');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  const mirrorHtml = fs.readFileSync(path.join(rootDir, 'public', 'mirror.html'), 'utf8');
+  const mirrorPreload = fs.readFileSync(path.join(rootDir, 'electron', 'mirror-preload.js'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+
+  // 1. Live-verified button codes + legacy aliases
+  assert.strictEqual(decodeStylusButtonCode(0x20), 'release');
+  assert.strictEqual(decodeStylusButtonCode(0x21), 'btn1_single');
+  assert.strictEqual(decodeStylusButtonCode(0x22), 'btn2_single');
+  assert.strictEqual(decodeStylusButtonCode(0x23), 'btn1_double');
+  assert.strictEqual(decodeStylusButtonCode(0x24), 'btn2_double');
+  assert.strictEqual(decodeStylusButtonCode(0x25), 'btn1_long');
+  assert.strictEqual(decodeStylusButtonCode(0x26), 'btn2_long');
+  assert.strictEqual(decodeStylusButtonCode(0x11), 'btn1_single');
+  assert.strictEqual(decodeStylusButtonCode(0x10), 'btn2_single');
+  assert.strictEqual(decodeStylusButtonCode(0x19), 'btn1_long');
+  assert.strictEqual(decodeStylusButtonCode(0x18), 'btn2_long');
+  assert.strictEqual(decodeStylusButtonCode(0x1a), 'btn2_double');
+  assert.strictEqual(decodeStylusButtonCode(0x99), '');
+
+  const np = resolveStylusActionSpec('next_page');
+  assert.strictEqual(np.winSpec, 'KEY:PAGEDOWN');
+  assert.strictEqual(np.mirrorAction, 'next_page');
+
+  // Custom single-key & multi-key hotkey normalization, formatting, and resolution
+  assert.strictEqual(normalizeCustomHotkeyAction('hotkey:f8'), 'hotkey:F8');
+  assert.strictEqual(normalizeCustomHotkeyAction('hotkey:p+shift+control'), 'hotkey:CTRL+SHIFT+P');
+  assert.strictEqual(normalizeCustomHotkeyAction('hotkey:a+s'), 'hotkey:A+S');
+  assert.strictEqual(normalizeCustomHotkeyAction('hotkey:ctrl+oem_4'), 'hotkey:CTRL+OEM_4');
+  assert.strictEqual(normalizeCustomHotkeyAction('hotkey:meta+d'), 'hotkey:WIN+D');
+  assert.strictEqual(normalizeCustomHotkeyAction('hotkey:'), '');
+  assert.strictEqual(normalizeCustomHotkeyAction('hotkey:BADKEY'), '');
+  assert.strictEqual(formatHotkeyLabel('hotkey:CTRL+SHIFT+P'), 'Ctrl + Shift + P');
+  assert.strictEqual(formatHotkeyLabel('hotkey:CTRL+OEM_4'), 'Ctrl + [');
+  const hkSpec = resolveStylusActionSpec('hotkey:CTRL+SHIFT+P');
+  assert.strictEqual(hkSpec.winSpec, 'KEY:CTRL+SHIFT+P');
+  assert.ok(hkSpec.label.includes('Ctrl + Shift + P'));
+  const hkMirror = resolveStylusActionSpec('hotkey:pagedown');
+  assert.strictEqual(hkMirror.mirrorAction, 'next_page');
+
+  // Capability detection across vivo / iQOO models
+  assert.deepStrictEqual(
+    detectStylusCapabilities({ name: 'iQOO Pencil 2s', hasImuService: true, hasPressureChar: false }),
+    { supportsMotor: false, supportsPressure: false, supportsImu: false },
+  );
+  assert.deepStrictEqual(
+    detectStylusCapabilities({ name: 'vivo Pencil3', hasImuService: true, hasPressureChar: true }),
+    { supportsMotor: true, supportsPressure: true, supportsImu: true },
+  );
+  assert.deepStrictEqual(
+    detectStylusCapabilities({ name: 'vivo Pencil2', hasImuService: true, hasPressureChar: false }),
+    { supportsMotor: true, supportsPressure: false, supportsImu: true },
+  );
+
+  // 2. VivoStylusManager mock helper lifecycle: connect, telemetry, PC SendInput, focused mirror routing, config persistence, stop
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-stylus-ble-'));
+  const cfgPath = path.join(tmpDir, 'stylus-config.json');
+  const fakeHelper = path.join(tmpDir, 'vivo-stylus-helper.exe');
+  fs.writeFileSync(fakeHelper, 'stub');
+
+  const writtenLines = [];
+  let lastChild = null;
+  let focusedMirror = '';
+  const mirrorEvents = [];
+
+  const mockSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.killed = false;
+    child.kill = () => { child.killed = true; };
+    child.stdin = new Writable({
+      write(chunk, _enc, cb) {
+        writtenLines.push(chunk.toString('utf8').trim());
+        cb();
+      },
+    });
+    child.stdin.writable = true;
+    lastChild = child;
+    setImmediate(() => {
+      child.stdout.emit('data', Buffer.from(JSON.stringify({
+        event: 'connected',
+        mac: '1C:11:2F:9B:47:9B',
+        name: 'iQOO Pencil 2s',
+        model: 'iQOO Pencil 2s',
+        serial: '1E1ECZ028C00815',
+        firmwareVersion: '1.0.18',
+        manufacturer: 'Maxeye',
+        batteryLevel: 99,
+        charging: false,
+        hasImuService: true,
+      }) + '\n'));
+    });
+    return child;
+  };
+
+  try {
+    const mgr = new VivoStylusManager({
+      configPath: cfgPath,
+      helperPath: fakeHelper,
+      spawnFn: mockSpawn,
+      execFileFn: (_exe, args, _opts, cb) => {
+        if (args[0] === 'scan') {
+          cb(null, JSON.stringify({
+            event: 'scan-result',
+            devices: [{ mac: '1C:11:2F:9B:47:9B', name: 'iQOO Pencil 2s', rssi: -58, mfgId: 0x0837, mfgHex: '03000001', isLikelyStylus: true }],
+          }) + '\n', '');
+        } else if (args[0] === 'send-input') {
+          cb(null, JSON.stringify({ event: 'input-ok', spec: args[1] }) + '\n', '');
+        }
+      },
+      getFocusedMirrorSlot: () => focusedMirror,
+      onMirrorStylusAction: (slot, payload) => {
+        mirrorEvents.push({ slot, payload });
+        return true;
+      },
+      reconnectBackoffMs: [30],
+    });
+
+    const scanRes = await mgr.scan(1500);
+    assert.strictEqual(scanRes.ok, true);
+    assert.strictEqual(scanRes.devices.length, 1);
+    assert.strictEqual(scanRes.devices[0].isLikelyStylus, true);
+
+    const st = await mgr.connect({ mac: '1C:11:2F:9B:47:9B' });
+    assert.strictEqual(st.connected, true);
+    assert.strictEqual(st.batteryLevel, 99);
+    assert.strictEqual(st.firmwareVersion, '1.0.18');
+    assert.strictEqual(st.hasImuService, true);
+
+    // Telemetry + battery update
+    lastChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'telemetry', battery: 98, voltageMv: 4240, tempC: 29 }) + '\n'));
+    assert.strictEqual(mgr.getStatus().batteryLevel, 98);
+    assert.strictEqual(mgr.getStatus().voltageMv, 4240);
+    assert.strictEqual(mgr.getStatus().tempC, 29);
+
+    // Default preset is PPT: btn1_single -> next_page (KEY:PAGEDOWN) when no mirror focused
+    const g1 = mgr.handleButtonCode(0x21);
+    assert.strictEqual(g1.handled, true);
+    assert.strictEqual(g1.target, 'pc');
+    assert.ok(writtenLines.includes('SEND_INPUT KEY:PAGEDOWN'));
+
+    // Release event is ignored
+    const gRel = mgr.handleButtonCode(0x20);
+    assert.strictEqual(gRel.handled, false);
+
+    // Focused mirror routes to mirror window instead of Win32 SendInput
+    focusedMirror = 'pad';
+    const countBefore = writtenLines.length;
+    const gMirror = mgr.handleButtonCode(0x22);
+    assert.strictEqual(gMirror.handled, true);
+    assert.strictEqual(gMirror.target, 'mirror');
+    assert.strictEqual(writtenLines.length, countBefore);
+    assert.strictEqual(mirrorEvents.length, 1);
+    assert.strictEqual(mirrorEvents[0].slot, 'pad');
+    assert.strictEqual(mirrorEvents[0].payload.mirrorAction, 'prev_page');
+
+    // Preset switch & custom bindings (including arbitrary multi-key hotkeys) persist across reload
+    mgr.updateConfig({ preset: 'browse' });
+    assert.strictEqual(mgr.getStatus().effectiveBindings.btn1_double, STYLUS_PRESETS.browse.bindings.btn1_double);
+    mgr.updateConfig({
+      preset: 'custom',
+      customBindings: { btn1_single: 'hotkey:p+shift+ctrl', btn2_single: 'hotkey:win+d' },
+      mirrorFlipMode: 'swipe_horizontal',
+    });
+    const reloaded = new VivoStylusManager({ configPath: cfgPath, helperPath: fakeHelper });
+    assert.strictEqual(reloaded.getStatus().config.preset, 'custom');
+    assert.strictEqual(reloaded.getStatus().effectiveBindings.btn1_single, 'hotkey:CTRL+SHIFT+P');
+    assert.strictEqual(reloaded.getStatus().effectiveBindings.btn2_single, 'hotkey:WIN+D');
+    assert.strictEqual(reloaded.getStatus().config.mirrorFlipMode, 'swipe_horizontal');
+
+    // Triggering button 0x21 with custom multi-key hotkey sends KEY:CTRL+SHIFT+P
+    focusedMirror = '';
+    const gHk = mgr.handleButtonCode(0x21);
+    assert.strictEqual(gHk.handled, true);
+    assert.strictEqual(gHk.target, 'pc');
+    assert.ok(writtenLines.includes('SEND_INPUT KEY:CTRL+SHIFT+P'));
+    const tHk = await mgr.testAction('hotkey:CTRL+SHIFT+P');
+    assert.strictEqual(tHk.ok, true);
+    assert.strictEqual(tHk.via, 'active-helper');
+
+    // Manual disconnect does not trigger reconnect
+    mgr.disconnect();
+    assert.strictEqual(mgr.getStatus().connected, false);
+
+    // 2b. Self-service button learning mode, noise ignores, dynamic learned gestures & profile export/import
+    await mgr.connect({ mac: '1C:11:2F:9B:47:9B' });
+    const countBeforeLearn = writtenLines.length;
+    mgr.setLearnMode(true);
+    assert.ok(writtenLines.includes('LEARN ON'));
+    assert.strictEqual(mgr.getStatus().learn.active, true);
+
+    // Raw notify events are captured with mute flags, and button actions are suppressed during learn mode
+    const sentBeforeRaw = writtenLines.length;
+    lastChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'raw-notify', svc: '165b0001-b5a3-f393-e0a9-e50e24dcca9e', char: '165b0006-b5a3-f393-e0a9-e50e24dcca9e', hex: '21', len: 1 }) + '\n'));
+    lastChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'raw-notify', svc: '165b0001-b5a3-f393-e0a9-e50e24dcca9e', char: '165b0004-b5a3-f393-e0a9-e50e24dcca9e', hex: '20', len: 1 }) + '\n'));
+    lastChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'raw-notify', svc: '165b0001-b5a3-f393-e0a9-e50e24dcca9e', char: '165b0005-b5a3-f393-e0a9-e50e24dcca9e', hex: '40', len: 1 }) + '\n'));
+    lastChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'button', code: 0x21, hex: '21' }) + '\n'));
+    assert.strictEqual(writtenLines.length, sentBeforeRaw, 'must not emit SEND_INPUT during learn mode');
+    const learnEvs = mgr.getStatus().learn.events;
+    assert.strictEqual(learnEvs.length, 3);
+    assert.strictEqual(learnEvs.find((e) => e.charUuid.startsWith('165b0006')).muted, true);
+    assert.strictEqual(learnEvs.find((e) => e.charUuid.startsWith('165b0004') && e.hex === '20').muted, true);
+    assert.strictEqual(learnEvs.find((e) => e.charUuid.startsWith('165b0005') && e.hex === '40').muted, false);
+
+    // Save learned gesture on non-default char 165b0005 -> sends SUBSCRIBE + persists
+    const savedLearn = mgr.upsertLearnedGesture({
+      label: '笔杆长捏',
+      charUuid: '165b0005-b5a3-f393-e0a9-e50e24dcca9e',
+      matchHex: '40',
+      action: 'hotkey:CTRL+SHIFT+K',
+    });
+    assert.strictEqual(savedLearn.ok, true);
+    assert.ok(writtenLines.includes('SUBSCRIBE 165b0005-b5a3-f393-e0a9-e50e24dcca9e'));
+
+    // Exit learn mode: raw-notify on 165b0005 dispatches custom hotkey
+    mgr.setLearnMode(false);
+    assert.ok(writtenLines.includes('LEARN OFF'));
+    lastChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'raw-notify', svc: '165b0001-b5a3-f393-e0a9-e50e24dcca9e', char: '165b0005-b5a3-f393-e0a9-e50e24dcca9e', hex: '40', len: 1 }) + '\n'));
+    assert.ok(writtenLines.includes('SEND_INPUT KEY:CTRL+SHIFT+K'));
+
+    // Learned gesture on default button char 165b0004 overrides built-in mapping
+    mgr.upsertLearnedGesture({
+      label: '覆盖主键单击',
+      charUuid: '165b0004-b5a3-f393-e0a9-e50e24dcca9e',
+      matchHex: '21',
+      action: 'hotkey:F9',
+    });
+    lastChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'button', code: 0x21, hex: '21' }) + '\n'));
+    assert.ok(writtenLines.includes('SEND_INPUT KEY:F9'));
+
+    // Export / import profile round-trip & delete
+    const exported = mgr.exportProfile();
+    assert.strictEqual(exported.version, 1);
+    assert.strictEqual(exported.learnedGestures.length, 2);
+    const otherMgr = new VivoStylusManager({ configPath: path.join(tmpDir, 'other-stylus.json'), helperPath: fakeHelper });
+    const imp = otherMgr.importProfile(exported);
+    assert.strictEqual(imp.ok, true);
+    assert.strictEqual(imp.importedCount, 2);
+    assert.strictEqual(otherMgr.getStatus().learnedGestures.length, 2);
+    otherMgr.deleteLearnedGesture(savedLearn.gesture.id);
+    assert.strictEqual(otherMgr.getStatus().learnedGestures.length, 1);
+    assert.ok(countBeforeLearn >= 0);
+
+    // 2c. App-aware auto switch, overlay/IMU/timer, and motor/pressure capabilities
+    const overlayUpdates = [];
+    const imuDeltas = [];
+    const proMgr = new VivoStylusManager({
+      configPath: path.join(tmpDir, 'pro-stylus.json'),
+      helperPath: fakeHelper,
+      spawnFn: () => {
+        const c = new EventEmitter();
+        c.stdout = new EventEmitter();
+        c.stderr = new EventEmitter();
+        c.killed = false;
+        c.kill = () => { c.killed = true; };
+        c.stdin = new Writable({ write(chunk, _enc, cb) { writtenLines.push(chunk.toString('utf8').trim()); cb(); } });
+        c.stdin.writable = true;
+        setImmediate(() => {
+          c.stdout.emit('data', Buffer.from(JSON.stringify({
+            event: 'connected',
+            mac: 'AA:BB:CC:DD:EE:FF',
+            name: 'vivo Pencil3',
+            model: 'vivo Pencil3',
+            hasImuService: true,
+            hasPressureChar: true,
+          }) + '\n'));
+        });
+        c._emit = (obj) => c.stdout.emit('data', Buffer.from(JSON.stringify(obj) + '\n'));
+        proMgr._testChild = c;
+        return c;
+      },
+      onOverlayChange: (st) => overlayUpdates.push(st),
+      onImuDelta: (d) => imuDeltas.push(d),
+    });
+    await proMgr.connect({ mac: 'AA:BB:CC:DD:EE:FF' });
+    assert.strictEqual(proMgr.getStatus().capabilities.supportsMotor, true);
+    assert.strictEqual(proMgr.getStatus().capabilities.supportsPressure, true);
+    assert.strictEqual(proMgr.getStatus().capabilities.supportsImu, true);
+
+    proMgr.updateAppProfileRules({ autoAppSwitchEnabled: true });
+    assert.ok(writtenLines.includes('FG_WATCH ON'));
+    proMgr._testChild._emit({ event: 'fg-app', process: 'POWERPNT', title: 'Deck.pptx' });
+    assert.strictEqual(proMgr.getStatus().activePreset, 'ppt');
+    proMgr._testChild._emit({ event: 'fg-app', process: 'chrome', title: 'Docs' });
+    assert.strictEqual(proMgr.getStatus().activePreset, 'browse');
+    proMgr._testChild._emit({ event: 'fg-app', process: 'vivo-connect', title: 'Settings' });
+    assert.strictEqual(proMgr.getStatus().activePreset, 'browse', 'must ignore self window focus');
+    proMgr._testChild._emit({ event: 'fg-app', process: 'cloudmusic', title: 'Song' });
+    assert.strictEqual(proMgr.getStatus().activePreset, 'media');
+
+    // Overlay, timer, recenter & IMU stream
+    proMgr.setOverlayState({ mode: 'laser', timerRunning: true, spotlightRadius: 150 });
+    assert.strictEqual(proMgr.getStatus().overlay.mode, 'laser');
+    assert.strictEqual(proMgr.getStatus().overlay.timerRunning, true);
+    assert.strictEqual(proMgr.getStatus().overlay.spotlightRadius, 150);
+    assert.ok(overlayUpdates.length >= 1);
+
+    proMgr.setHardwareOptions({ motorMode: 2, pressureLevel: 4, vibrationIntensity: 100, imuPointerEnabled: true, pressureBindings: { pinch_long: 'overlay_spotlight' } });
+    assert.ok(writtenLines.includes('SET_MOTOR 2'));
+    assert.ok(writtenLines.includes('SET_PRESSURE_LEVEL 4'));
+    assert.ok(writtenLines.includes('SET_VIBRATION 100'));
+    assert.ok(writtenLines.includes('IMU ON'));
+    proMgr._testChild._emit({ event: 'imu', dx: 6, dy: -4 });
+    assert.strictEqual(imuDeltas.length, 1);
+    assert.strictEqual(imuDeltas[0].dx, 6);
+    assert.strictEqual(imuDeltas[0].dy, -4);
+    proMgr._testChild._emit({ event: 'pressure', code: 0x40, hex: '40' });
+    assert.strictEqual(proMgr.getStatus().overlay.mode, 'spotlight');
+
+    const proExp = proMgr.exportProfile();
+    assert.strictEqual(proExp.autoAppSwitchEnabled, true);
+    assert.strictEqual(proExp.pressureBindings.pinch_long, 'overlay_spotlight');
+    proMgr.stop();
+
+    // 2d. Stylus Demo Mode: models, no helper needed, does not pollute lastMac, simulateDemoEvent, clean disconnect
+    const demoImuDeltas = [];
+    const demoOverlayUpdates = [];
+    const demoMgr = new VivoStylusManager({
+      configPath: path.join(tmpDir, 'demo-stylus.json'),
+      helperPath: path.join(tmpDir, 'nonexistent-helper.exe'),
+      onOverlayChange: (st) => demoOverlayUpdates.push(st),
+      onImuDelta: (d) => demoImuDeltas.push(d),
+    });
+    demoMgr.updateConfig({ lastMac: '11:22:33:44:55:66', lastName: 'Real Stylus' });
+    const vp3 = await demoMgr.connect({ demo: true, demoModel: 'vivo_pencil3' });
+    assert.strictEqual(vp3.isDemo, true);
+    assert.strictEqual(vp3.demoModel, 'vivo_pencil3');
+    assert.strictEqual(vp3.connected, true);
+    assert.strictEqual(vp3.capabilities.supportsMotor, true);
+    assert.strictEqual(vp3.capabilities.supportsPressure, true);
+    assert.strictEqual(vp3.capabilities.supportsImu, true);
+    assert.strictEqual(vp3.config.lastMac, '11:22:33:44:55:66', 'demo mode must not overwrite saved lastMac');
+    assert.strictEqual(vp3.config.lastName, 'Real Stylus', 'demo mode must not overwrite saved lastName');
+    assert.ok(Array.isArray(vp3.demoModels) && vp3.demoModels.length === 5);
+
+    const demoBtnRes = demoMgr.simulateDemoEvent({ kind: 'button', code: 0x21 });
+    assert.strictEqual(demoBtnRes.ok, true);
+    assert.strictEqual(demoBtnRes.stylus.lastGesture.target, 'demo');
+
+    const demoPinchRes = demoMgr.simulateDemoEvent({ kind: 'pressure', code: 0x01 });
+    assert.strictEqual(demoPinchRes.ok, true);
+    assert.strictEqual(demoPinchRes.stylus.overlay.mode, 'laser');
+
+    const demoImuRes = demoMgr.simulateDemoEvent({ kind: 'imu-sweep' });
+    assert.strictEqual(demoImuRes.ok, true);
+    assert.ok(demoImuDeltas.length >= 1);
+    assert.ok(demoOverlayUpdates.length >= 1);
+
+    const demoFgPpt = demoMgr.simulateDemoEvent({ kind: 'fg-app', process: 'powerpnt' });
+    assert.strictEqual(demoFgPpt.ok, true);
+    assert.strictEqual(demoFgPpt.stylus.activePreset, 'ppt');
+    const demoFgChrome = demoMgr.simulateDemoEvent({ kind: 'fg-app', process: 'chrome' });
+    assert.strictEqual(demoFgChrome.ok, true);
+    assert.strictEqual(demoFgChrome.stylus.activePreset, 'browse');
+
+    const demoTestRes = await demoMgr.testAction('next_page');
+    assert.strictEqual(demoTestRes.ok, true);
+    assert.strictEqual(demoTestRes.via, 'demo');
+
+    const vp2 = await demoMgr.connect({ demo: true, demoModel: 'vivo_pencil2' });
+    assert.strictEqual(vp2.capabilities.supportsMotor, true);
+    assert.strictEqual(vp2.capabilities.supportsPressure, false);
+    assert.strictEqual(vp2.capabilities.supportsImu, true);
+
+    const tp = await demoMgr.connect({ demo: true, demoModel: 'third_party_ble' });
+    assert.strictEqual(tp.capabilities.supportsMotor, false);
+    assert.strictEqual(tp.capabilities.supportsPressure, false);
+    assert.strictEqual(tp.capabilities.supportsImu, false);
+    const tpImuBlocked = demoMgr.simulateDemoEvent({ kind: 'imu-sweep' });
+    assert.strictEqual(tpImuBlocked.ok, false);
+    const tpLearn = demoMgr.simulateDemoEvent({ kind: 'learn-packet' });
+    assert.strictEqual(tpLearn.ok, true);
+    assert.strictEqual(tpLearn.stylus.learn.active, true);
+    assert.ok(tpLearn.stylus.learn.events.length >= 1);
+    assert.strictEqual(tpLearn.stylus.learn.events[0].hex, 'A1');
+
+    const demoExited = demoMgr.disconnect();
+    assert.strictEqual(demoExited.isDemo, false);
+    assert.strictEqual(demoExited.connected, false);
+    assert.strictEqual(demoExited.mac, '11:22:33:44:55:66');
+    assert.strictEqual(demoExited.capabilities.supportsMotor, false);
+    assert.strictEqual(demoMgr.simulateDemoEvent({ kind: 'button', code: 0x21 }).ok, false);
+    demoMgr.stop();
+
+    mgr.disconnect();
+    mgr.stop();
+
+    // 3. BatteryAlertTracker.evaluateBleStylus + buildTrayBatterySummary deduplication
+    const bt = new BatteryAlertTracker();
+    assert.strictEqual(bt.evaluateBleStylus({ connected: true, isDemo: true, name: 'vivo Pencil3', batteryLevel: 10, charging: false }).length, 0);
+    const lowBle = bt.evaluateBleStylus({ connected: true, name: 'iQOO Pencil 2s', batteryLevel: 12, charging: false });
+    assert.strictEqual(lowBle.length, 1);
+    assert.strictEqual(lowBle[0].slot, '__ble__');
+    assert.strictEqual(bt.evaluateBleStylus({ connected: true, name: 'iQOO Pencil 2s', batteryLevel: 14, charging: false }).length, 0);
+    assert.strictEqual(bt.evaluateBleStylus({ connected: true, name: 'iQOO Pencil 2s', batteryLevel: 30, charging: false }).length, 0);
+    assert.strictEqual(bt.evaluateBleStylus({ connected: true, name: 'iQOO Pencil 2s', batteryLevel: 15, charging: false }).length, 1);
+
+    const dedupTray = buildTrayBatterySummary({
+      devices: [{
+        slot: 'pad',
+        connected: true,
+        deviceType: 'pad',
+        deviceName: 'iQOO Pad5 Pro',
+        deviceInfo: { batteryLevel: 60, stylus: { name: 'iQOO Pencil 2s', address: '47:9B', connected: true, batteryLevel: 94 } },
+      }],
+      bleStylus: { connected: true, mac: '1C:11:2F:9B:47:9B', name: 'iQOO Pencil 2s', batteryLevel: 98 },
+    });
+    assert.strictEqual(dedupTray.lines.filter((l) => l.includes('iQOO Pencil 2s')).length, 1);
+
+    const bleOnlyTray = buildTrayBatterySummary({
+      devices: [],
+      bleStylus: { connected: true, mac: '1C:11:2F:9B:47:9B', name: 'iQOO Pencil 2s', batteryLevel: 98 },
+    });
+    assert.ok(bleOnlyTray.lines.includes('iQOO Pencil 2s: 98%'));
+
+    // 4. Server routes: /api/stylus/status, /api/stylus/config, /api/stylus/connect, /api/stylus/disconnect
+    const app = createAppServer({
+      callbackPort: 0,
+      savedDevicesPath: path.join(tmpDir, 'saved-devices.json'),
+      appPrefsPath: path.join(tmpDir, 'srv-prefs.json'),
+      stylusOptions: { configPath: path.join(tmpDir, 'srv-stylus.json'), helperPath: fakeHelper, spawnFn: mockSpawn },
+    });
+    try {
+      const port = await listenWithRetry(app.server, 0);
+      const reqJson = (method, urlPath, body) => new Promise((resolve, reject) => {
+        const req = http.request({
+          hostname: '127.0.0.1',
+          port,
+          path: urlPath,
+          method,
+          headers: body ? { 'Content-Type': 'application/json' } : {},
+        }, (resp) => {
+          let raw = '';
+          resp.on('data', (c) => { raw += c; });
+          resp.on('end', () => resolve({ status: resp.statusCode, data: JSON.parse(raw) }));
+        });
+        req.on('error', reject);
+        if (body) req.write(JSON.stringify(body));
+        req.end();
+      });
+
+      const s0 = await reqJson('GET', '/api/stylus/status');
+      assert.strictEqual(s0.status, 200);
+      assert.strictEqual(s0.data.ok, true);
+      assert.strictEqual(s0.data.stylus.config.preset, 'ppt');
+
+      const sc = await reqJson('POST', '/api/stylus/config', { preset: 'media', mirrorFlipMode: 'keycode' });
+      assert.strictEqual(sc.status, 200);
+      assert.strictEqual(sc.data.stylus.config.preset, 'media');
+      assert.strictEqual(sc.data.stylus.config.mirrorFlipMode, 'keycode');
+
+      const scon = await reqJson('POST', '/api/stylus/connect', { mac: '1C:11:2F:9B:47:9B' });
+      assert.strictEqual(scon.status, 200);
+      assert.strictEqual(scon.data.stylus.connected, true);
+
+      const sdis = await reqJson('POST', '/api/stylus/disconnect');
+      assert.strictEqual(sdis.status, 200);
+      assert.strictEqual(sdis.data.stylus.connected, false);
+
+      // Learn / ignore / learned CRUD / export / import routes
+      const sln = await reqJson('POST', '/api/stylus/learn', { active: true });
+      assert.strictEqual(sln.status, 200);
+      assert.strictEqual(sln.data.stylus.learn.active, true);
+
+      const sig = await reqJson('POST', '/api/stylus/learn/ignore', { charUuid: '165b0003-b5a3-f393-e0a9-e50e24dcca9e', hex: '01' });
+      assert.strictEqual(sig.status, 200);
+      assert.ok(sig.data.stylus.config.ignoredLearnPayloads.includes('165b0003-b5a3-f393-e0a9-e50e24dcca9e:01'));
+
+      const lsave = await reqJson('POST', '/api/stylus/learned/save', {
+        label: '新笔侧键',
+        charUuid: '165b0005-b5a3-f393-e0a9-e50e24dcca9e',
+        matchHex: '40',
+        action: 'hotkey:CTRL+B',
+      });
+      assert.strictEqual(lsave.status, 200);
+      assert.strictEqual(lsave.data.ok, true);
+      assert.strictEqual(lsave.data.gesture.action, 'hotkey:CTRL+B');
+
+      const lexp = await reqJson('GET', '/api/stylus/profile/export');
+      assert.strictEqual(lexp.status, 200);
+      assert.strictEqual(lexp.data.profile.learnedGestures.length, 1);
+
+      const limp = await reqJson('POST', '/api/stylus/profile/import', { profile: lexp.data.profile });
+      assert.strictEqual(limp.status, 200);
+      assert.strictEqual(limp.data.importedCount, 1);
+
+      const ldel = await reqJson('POST', '/api/stylus/learned/delete', { id: lsave.data.gesture.id });
+      assert.strictEqual(ldel.status, 200);
+      assert.strictEqual(ldel.data.stylus.learnedGestures.length, 0);
+
+      // Extended overlay, hardware, app-rules endpoints & static overlay HTML
+      const sov = await reqJson('POST', '/api/stylus/overlay', { mode: 'spotlight', timerRunning: true, spotlightRadius: 160 });
+      assert.strictEqual(sov.status, 200);
+      assert.strictEqual(sov.data.stylus.overlay.mode, 'spotlight');
+      assert.strictEqual(sov.data.stylus.overlay.spotlightRadius, 160);
+
+      const shw = await reqJson('POST', '/api/stylus/hardware', { motorMode: 2, pressureLevel: 4, imuSensitivity: 7 });
+      assert.strictEqual(shw.status, 200);
+      assert.strictEqual(shw.data.stylus.config.motorMode, 2);
+      assert.strictEqual(shw.data.stylus.config.imuSensitivity, 7);
+
+      const sar = await reqJson('POST', '/api/stylus/app-rules', {
+        autoAppSwitchEnabled: true,
+        appProfileRules: [{ process: 'powerpnt', preset: 'ppt', label: 'PPT' }],
+      });
+      assert.strictEqual(sar.status, 200);
+      assert.strictEqual(sar.data.stylus.config.autoAppSwitchEnabled, true);
+      assert.strictEqual(sar.data.stylus.config.appProfileRules.length, 1);
+
+      const ovHtml = await new Promise((resolve, reject) => {
+        http.get(`http://127.0.0.1:${port}/stylus-overlay.html`, (resp) => {
+          let raw = '';
+          resp.on('data', (c) => { raw += c; });
+          resp.on('end', () => resolve({ status: resp.statusCode, raw }));
+        }).on('error', reject);
+      });
+      assert.strictEqual(ovHtml.status, 200);
+      assert.ok(ovHtml.raw.includes('laserDot') && ovHtml.raw.includes('spotlightMask') && ovHtml.raw.includes('timerPill'));
+
+      // Demo mode HTTP endpoints
+      const sdemo = await reqJson('POST', '/api/stylus/connect', { demo: true, demoModel: 'vivo_pencil3' });
+      assert.strictEqual(sdemo.status, 200);
+      assert.strictEqual(sdemo.data.stylus.isDemo, true);
+      assert.strictEqual(sdemo.data.stylus.capabilities.supportsPressure, true);
+
+      const ssim = await reqJson('POST', '/api/stylus/demo-simulate', { kind: 'pressure', code: 0x01 });
+      assert.strictEqual(ssim.status, 200);
+      assert.strictEqual(ssim.data.ok, true);
+      assert.strictEqual(ssim.data.stylus.overlay.mode, 'laser');
+
+      const sdemoExit = await reqJson('POST', '/api/stylus/disconnect');
+      assert.strictEqual(sdemoExit.status, 200);
+      assert.strictEqual(sdemoExit.data.stylus.isDemo, false);
+    } finally {
+      if (app.vivoStylus) app.vivoStylus.stop();
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. UI / Electron / Mirror preload wiring guards (dedicated 手写笔专区 page + fixed api() calls)
+  const { DEFAULT_SIDEBAR_VISIBLE, DEFAULT_SIDEBAR_ORDER } = require('../src/app-prefs');
+  assert.strictEqual(DEFAULT_SIDEBAR_VISIBLE.stylus, true);
+  assert.ok(DEFAULT_SIDEBAR_ORDER.items.tools.includes('stylus'));
+  assert.ok(indexHtml.includes('id="page-stylus"'));
+  assert.ok(indexHtml.includes('data-page="stylus"'));
+  assert.ok(indexHtml.includes('data-sidebar-key="stylus"'));
+  assert.ok(indexHtml.includes('data-sidebar-toggle="stylus"'));
+  assert.ok(indexHtml.includes('id="navStylusPageDot"'));
+  assert.ok(indexHtml.includes('function renderStylusPage('));
+  assert.ok(indexHtml.includes('function loadStylusStatus('));
+  assert.ok(indexHtml.includes('id="stylusBleSection"'));
+  assert.ok(indexHtml.includes('id="stylusControlSection"'));
+  assert.ok(indexHtml.includes('id="stylusHotkeyCaptureBar"'));
+  assert.ok(indexHtml.includes('id="btnStylusRec_btn1_single"'));
+  assert.ok(indexHtml.includes('id="btnStylusRec_pinch_single"'));
+  assert.ok(indexHtml.includes('id="btnStylusCapConfirm"'));
+  assert.ok(indexHtml.includes('id="btnStylusCapUndo"'));
+  assert.ok(indexHtml.includes('id="btnStylusCapClear"'));
+  assert.ok(indexHtml.includes('label.lead { display: inline-flex; align-items: center;'));
+  assert.ok(indexHtml.includes('function toggleStylusHotkeyCapture('));
+  assert.ok(indexHtml.includes('function confirmStylusCapturedHotkey('));
+  assert.ok(indexHtml.includes('function undoStylusCaptureLastKey('));
+  assert.ok(indexHtml.includes('function mapKeyboardEventToStylusToken('));
+  assert.ok(indexHtml.includes('id="stylusLearnCard"'));
+  assert.ok(indexHtml.includes('id="btnStylusLearnToggle"'));
+  assert.ok(indexHtml.includes('id="stylusLearnedList"'));
+  assert.ok(indexHtml.includes('id="chkStylusScanAll"'));
+  assert.ok(indexHtml.includes('id="stylusAppSwitchCard"'));
+  assert.ok(indexHtml.includes('id="stylusOverlayCard"'));
+  assert.ok(indexHtml.includes('id="stylusHardwareCard"'));
+  assert.ok(indexHtml.includes('id="stylusDemoSelect"'));
+  assert.ok(indexHtml.includes('id="btnStylusDemo"'));
+  assert.ok(indexHtml.includes('id="stylusDemoSimBar"'));
+  assert.ok(indexHtml.includes('function connectStylusDemo('));
+  assert.ok(indexHtml.includes('function simulateStylusDemo('));
+  assert.ok(indexHtml.includes('/api/stylus/demo-simulate'));
+  assert.ok(indexHtml.includes("es.addEventListener('stylus-learn'"));
+  assert.ok(indexHtml.includes('id="stylusMirrorSection"'));
+  assert.ok(indexHtml.includes("es.addEventListener('stylus-status'"));
+  assert.ok(indexHtml.includes("es.addEventListener('stylus-gesture'"));
+  assert.ok(!/api\(\s*['"]\/api\/stylus\/[^'"]+['"]\s*,\s*\{/.test(indexHtml), 'stylus api() calls must pass method string, not fetch options object');
+  assert.ok(!/api\(\s*['"]\/api\/adb\/stylus\/refresh['"]\s*,\s*\{/.test(indexHtml), 'adb stylus refresh api() call must pass method string, not fetch options object');
+  assert.ok(mirrorPreload.includes('onStylusAction:'));
+  assert.ok(mirrorHtml.includes('handleMirrorStylusAction'));
+  assert.ok(mirrorHtml.includes('performStylusSwipe'));
+  assert.ok(mainJs.includes('getFocusedMirrorSlot'));
+  assert.ok(mainJs.includes('dispatchMirrorStylusAction'));
 }
 
 run().catch((err) => {

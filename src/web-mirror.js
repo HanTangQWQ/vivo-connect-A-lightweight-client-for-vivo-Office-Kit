@@ -461,6 +461,7 @@ class WebMirrorManager {
       targetFps: fps,
       screenOff: Boolean(screenOff),
       screenOffMode: '',
+      screenPrivacy: false,
       audioOutput: normAudioOutput,
       connector: connector || null,
       adbManager,
@@ -527,6 +528,7 @@ class WebMirrorManager {
           fps: session.targetFps,
           screenOff: Boolean(session.screenOff),
           screenOffMode: session.screenOffMode || '',
+          screenPrivacy: false,
           audioOutput: session.audioOutput || 'phone',
           deviceName: session.deviceName,
           width: session.width,
@@ -597,6 +599,7 @@ class WebMirrorManager {
       fps = 60,
       preferAdb = false,
       screenOff = false,
+      screenPrivacy = false,
       audioOutput = 'phone',
       adbManager = null,
       adbSerial = '',
@@ -761,6 +764,7 @@ class WebMirrorManager {
       targetFps: normFps,
       screenOff: Boolean(screenOff),
       screenOffMode: screenOff ? '10381' : '',
+      screenPrivacy: Boolean(screenPrivacy),
       connector,
       adbManager,
       adbSerial,
@@ -808,6 +812,7 @@ class WebMirrorManager {
               fps: session.targetFps,
               screenOff: Boolean(session.screenOff),
               screenOffMode: session.screenOffMode || '',
+              screenPrivacy: Boolean(session.screenPrivacy),
               audioOutput: session.audioOutput || 'phone',
               deviceName: session.deviceName,
               width: session.width,
@@ -906,7 +911,7 @@ class WebMirrorManager {
       pc_version: '703',
       refresh_rate: normFps,
       screenOffMirroringEnabled: Boolean(screenOff),
-      screenPrivacy: false,
+      screenPrivacy: Boolean(screenPrivacy),
       show_touch_spot: false,
       split_frame: false,
       support_drag: true,
@@ -1097,6 +1102,7 @@ class WebMirrorManager {
           fps: curSession.targetFps,
           screenOff: Boolean(curSession.screenOff),
           screenOffMode: curSession.screenOffMode || '',
+          screenPrivacy: Boolean(curSession.screenPrivacy),
           audioOutput: curSession.audioOutput,
           deviceName: curSession.deviceName,
           width: curSession.width,
@@ -1174,6 +1180,7 @@ class WebMirrorManager {
       const savedAdbMgr = curSession.adbManager;
       const savedAdbSerial = curSession.adbSerial;
       const savedScreenOff = Boolean(curSession.screenOff);
+      const savedScreenPrivacy = Boolean(curSession.screenPrivacy);
       const savedAudioOutput = nextAudioOutput;
       const savedOnLog = curSession._onLog || (() => {});
       const savedOnStateChange = this._onStateChange || (() => {});
@@ -1197,6 +1204,7 @@ class WebMirrorManager {
         quality: nextQuality,
         fps: nextFps,
         screenOff: savedScreenOff,
+        screenPrivacy: savedScreenPrivacy,
         audioOutput: savedAudioOutput,
         adbManager: savedAdbMgr,
         adbSerial: savedAdbSerial,
@@ -1239,6 +1247,7 @@ class WebMirrorManager {
             fps: session.targetFps,
             screenOff: session.screenOff,
             screenOffMode: session.screenOffMode,
+            screenPrivacy: Boolean(session.screenPrivacy),
             audioOutput: session.audioOutput || 'phone',
             deviceName: session.deviceName,
             width: session.width,
@@ -1294,11 +1303,53 @@ class WebMirrorManager {
       quality: session.quality,
       fps: session.targetFps,
       screenOff: next,
+      screenPrivacy: Boolean(session.screenPrivacy),
       adbManager: savedAdbMgr,
       adbSerial: savedAdbSerial,
       onLog: savedOnLog,
       onStateChange: savedOnStateChange,
     });
+  }
+
+  async setScreenPrivacy(slot, enabled) {
+    const effectiveSlot = String(slot || '').trim() || 'phone';
+    const session = this.sessions.get(effectiveSlot);
+    if (!session || !session.running) {
+      throw new Error('当前设备未开启投屏');
+    }
+    if (session.source === 'adb') {
+      throw new Error('当前为 ADB 投屏通道，不显示通知、来电、控制中心和状态栏仅支持 WebCodecs (10381) 投屏引擎');
+    }
+    if (!session.controlWs || session.controlWs.readyState !== 1) {
+      throw new Error('控制通道未就绪，无法切换投屏隐私保护');
+    }
+    const next = Boolean(enabled);
+    const payload = {
+      screenPrivacy: next ? 'true' : 'false',
+      sessionId: session.sessionId || 0,
+    };
+    session.controlWs.send(`PC_MIRROR_CONFIG:${JSON.stringify(payload)}`);
+    session.screenPrivacy = next;
+    if (typeof session._onLog === 'function') {
+      session._onLog('info', `已${next ? '开启' : '关闭'}投屏隐私保护（隐藏通知、来电、控制中心与状态栏）(${effectiveSlot})`);
+    }
+    this._broadcastJson(session, {
+      type: 'meta',
+      slot: effectiveSlot,
+      source: session.source || '10381',
+      quality: session.quality,
+      fps: session.targetFps,
+      screenOff: Boolean(session.screenOff),
+      screenOffMode: session.screenOffMode || '',
+      screenPrivacy: next,
+      audioOutput: session.audioOutput || 'phone',
+      deviceName: session.deviceName,
+      width: session.width,
+      height: session.height,
+      codec: session.codec,
+    });
+    if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
+    return this.getStatus();
   }
 
   attachViewer(slot, req, socket, head) {
@@ -1348,6 +1399,7 @@ class WebMirrorManager {
               fps: session.targetFps,
               screenOff: Boolean(session.screenOff),
               screenOffMode: session.screenOffMode || '',
+              screenPrivacy: Boolean(session.screenPrivacy),
               audioOutput: session.audioOutput || 'phone',
               deviceName: session.deviceName,
               width: session.width,
@@ -1419,6 +1471,37 @@ class WebMirrorManager {
                 const s = this.sessions.get(effectiveSlot);
                 if (s && typeof s._onLog === 'function') {
                   s._onLog('warn', `切换熄屏控制失败 (${effectiveSlot}): ${err.message}`);
+                }
+              });
+              return;
+            }
+            if (cmd && cmd.type === 'screen_privacy') {
+              this.setScreenPrivacy(effectiveSlot, Boolean(cmd.enabled)).catch((err) => {
+                const s = this.sessions.get(effectiveSlot);
+                if (s && typeof s._onLog === 'function') {
+                  s._onLog('warn', `切换投屏隐私保护失败 (${effectiveSlot}): ${err.message}`);
+                }
+                if (s) {
+                  this._broadcastJson(s, {
+                    type: 'notice',
+                    level: 'warn',
+                    message: err.message || '切换投屏隐私保护失败',
+                  });
+                  this._broadcastJson(s, {
+                    type: 'meta',
+                    slot: effectiveSlot,
+                    source: s.source || '10381',
+                    quality: s.quality,
+                    fps: s.targetFps,
+                    screenOff: Boolean(s.screenOff),
+                    screenOffMode: s.screenOffMode || '',
+                    screenPrivacy: Boolean(s.screenPrivacy),
+                    audioOutput: s.audioOutput || 'phone',
+                    deviceName: s.deviceName,
+                    width: s.width,
+                    height: s.height,
+                    codec: s.codec,
+                  });
                 }
               });
               return;
@@ -1736,6 +1819,17 @@ class WebMirrorManager {
         sessionId: sid,
       };
       session.controlWs.send(`RESOLUTION_SETTINGS:${JSON.stringify(payload)}`);
+      return true;
+    }
+
+    if (cmd.type === 'screen_privacy') {
+      const next = Boolean(cmd.enabled);
+      const payload = {
+        screenPrivacy: next ? 'true' : 'false',
+        sessionId: sid,
+      };
+      session.controlWs.send(`PC_MIRROR_CONFIG:${JSON.stringify(payload)}`);
+      session.screenPrivacy = next;
       return true;
     }
 
@@ -2142,7 +2236,7 @@ class WebMirrorManager {
       pc_version: '721',
       refresh_rate: parent.targetFps,
       screenOffMirroringEnabled: false,
-      screenPrivacy: false,
+      screenPrivacy: Boolean(parent.screenPrivacy),
       show_touch_spot: false,
       split_frame: false,
       support_drag: true,
@@ -2218,6 +2312,7 @@ class WebMirrorManager {
         targetFps: sess ? sess.targetFps : 60,
         screenOff: Boolean(sess && sess.screenOff),
         screenOffMode: sess ? sess.screenOffMode || '' : '',
+        screenPrivacy: Boolean(sess && sess.screenPrivacy),
         audioOutput: sess ? sess.audioOutput || 'phone' : 'phone',
         deviceName: sess ? sess.deviceName : '',
         width: sess ? sess.width : 0,

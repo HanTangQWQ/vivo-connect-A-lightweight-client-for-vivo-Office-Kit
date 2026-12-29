@@ -11,6 +11,43 @@ const VALID_MUSIC_PILL_STYLES = new Set(['detailed', 'compact']);
 const DEFAULT_FONT_SIZE = 14;
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 20;
+const DEFAULT_NOTE_FONT_SIZE = 15;
+const MIN_NOTE_FONT_SIZE = 12;
+const MAX_NOTE_FONT_SIZE = 28;
+const VALID_NOTE_SORT_BY = new Set(['update', 'create']);
+const VALID_NOTE_SORT_ORDERS = new Set(['desc', 'asc']);
+const DEFAULT_CALENDAR_TIMEZONE = 'auto';
+const DEFAULT_CALENDAR_NOTIFY_LEAD_MINUTES = 15;
+const VALID_CALENDAR_NOTIFY_LEAD_MINUTES = new Set([0, 5, 10, 15, 30, 60]);
+
+function normalizeCalendarTimezone(val, fallback = DEFAULT_CALENDAR_TIMEZONE) {
+  if (val === undefined || val === null) return fallback;
+  const cleaned = String(val).trim();
+  if (!cleaned || cleaned === 'auto') return 'auto';
+  if (cleaned.length > 64) return fallback;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: cleaned });
+    return cleaned;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function normalizeCalendarNotifyLeadMinutes(val, fallback = DEFAULT_CALENDAR_NOTIFY_LEAD_MINUTES) {
+  const n = Number(val);
+  if (!Number.isInteger(n) || !VALID_CALENDAR_NOTIFY_LEAD_MINUTES.has(n)) return fallback;
+  return n;
+}
+const VALID_MIRROR_ENGINES = new Set(['web', 'adb', 'native']);
+const VALID_MIRROR_QUALITIES = new Set([0, 1, 2, 3]);
+const DEFAULT_MIRROR_ENGINE = 'web';
+const DEFAULT_MIRROR_QUALITY = 2;
+
+function normalizeMirrorQuality(val, fallback = DEFAULT_MIRROR_QUALITY) {
+  const n = Number(val);
+  if (!Number.isInteger(n) || !VALID_MIRROR_QUALITIES.has(n)) return fallback;
+  return n;
+}
 const DEFAULT_MUSIC_PILL_WIDTH = 240;
 const MIN_MUSIC_PILL_WIDTH = 160;
 const MAX_MUSIC_PILL_WIDTH = 380;
@@ -74,6 +111,7 @@ const DEFAULT_SIDEBAR_VISIBLE = Object.freeze({
   relay: true,
   camera: true,
   earbuds: true,
+  stylus: true,
   logs: false,
   clouddisk: true,
   findphone: true,
@@ -85,7 +123,7 @@ const DEFAULT_SIDEBAR_ORDER = Object.freeze({
   items: Object.freeze({
     devices: Object.freeze(['devices']),
     apps: Object.freeze(['notes', 'docs', 'album', 'calendar', 'recorder']),
-    tools: Object.freeze(['connect', 'relay', 'camera', 'earbuds', 'logs']),
+    tools: Object.freeze(['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs']),
     cloud: Object.freeze(['clouddisk', 'findphone', 'remotepc']),
   }),
 });
@@ -198,9 +236,14 @@ function normalizePrefs(raw) {
   return {
     closeBehavior: VALID_CLOSE_BEHAVIORS.has(obj.closeBehavior) ? obj.closeBehavior : 'exit',
     mirrorAlwaysOnTop: Boolean(obj.mirrorAlwaysOnTop),
+    mirrorScreenPrivacy: Boolean(obj.mirrorScreenPrivacy),
+    autoMirrorOnConnect: Boolean(obj.autoMirrorOnConnect),
+    defaultMirrorEngine: VALID_MIRROR_ENGINES.has(obj.defaultMirrorEngine) ? obj.defaultMirrorEngine : DEFAULT_MIRROR_ENGINE,
+    defaultMirrorQuality: normalizeMirrorQuality(obj.defaultMirrorQuality, DEFAULT_MIRROR_QUALITY),
     cameraAutoPreviewOnStart: obj.cameraAutoPreviewOnStart !== false,
     largeFileWarnEnabled: obj.largeFileWarnEnabled !== false,
     autoCheckUpdate: obj.autoCheckUpdate !== false,
+    onboardingCompleted: Boolean(obj.onboardingCompleted),
     autoLaunch: Boolean(obj.autoLaunch),
     autoLaunchMinimized: Boolean(obj.autoLaunchMinimized),
     autoWirelessAdb: obj.autoWirelessAdb !== false,
@@ -243,6 +286,12 @@ function normalizePrefs(raw) {
     wallpaperPreset: normalizeWallpaperPreset(obj.wallpaperPreset),
     fontFamily,
     fontSize: Math.round(clampNumber(obj.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE, DEFAULT_FONT_SIZE)),
+    noteFontSize: Math.round(clampNumber(obj.noteFontSize, MIN_NOTE_FONT_SIZE, MAX_NOTE_FONT_SIZE, DEFAULT_NOTE_FONT_SIZE)),
+    noteSortBy: VALID_NOTE_SORT_BY.has(obj.noteSortBy) ? obj.noteSortBy : 'update',
+    noteSortOrder: VALID_NOTE_SORT_ORDERS.has(obj.noteSortOrder) ? obj.noteSortOrder : 'desc',
+    calendarTimezone: normalizeCalendarTimezone(obj.calendarTimezone, DEFAULT_CALENDAR_TIMEZONE),
+    calendarNotifyEnabled: obj.calendarNotifyEnabled !== false,
+    calendarNotifyLeadMinutes: normalizeCalendarNotifyLeadMinutes(obj.calendarNotifyLeadMinutes, DEFAULT_CALENDAR_NOTIFY_LEAD_MINUTES),
     customFontFile,
     customFontName: normalizeFontDisplayName(obj.customFontName),
     customFontMime: typeof obj.customFontMime === 'string' ? obj.customFontMime.trim() : '',
@@ -301,6 +350,18 @@ class AppPrefsStore {
     if (src.mirrorAlwaysOnTop !== undefined) {
       next.mirrorAlwaysOnTop = Boolean(src.mirrorAlwaysOnTop);
     }
+    if (src.mirrorScreenPrivacy !== undefined) {
+      next.mirrorScreenPrivacy = Boolean(src.mirrorScreenPrivacy);
+    }
+    if (src.autoMirrorOnConnect !== undefined) {
+      next.autoMirrorOnConnect = Boolean(src.autoMirrorOnConnect);
+    }
+    if (src.defaultMirrorEngine !== undefined && VALID_MIRROR_ENGINES.has(src.defaultMirrorEngine)) {
+      next.defaultMirrorEngine = src.defaultMirrorEngine;
+    }
+    if (src.defaultMirrorQuality !== undefined) {
+      next.defaultMirrorQuality = normalizeMirrorQuality(src.defaultMirrorQuality, next.defaultMirrorQuality);
+    }
     if (src.cameraAutoPreviewOnStart !== undefined) {
       next.cameraAutoPreviewOnStart = Boolean(src.cameraAutoPreviewOnStart);
     }
@@ -309,6 +370,9 @@ class AppPrefsStore {
     }
     if (src.autoCheckUpdate !== undefined) {
       next.autoCheckUpdate = Boolean(src.autoCheckUpdate);
+    }
+    if (src.onboardingCompleted !== undefined) {
+      next.onboardingCompleted = Boolean(src.onboardingCompleted);
     }
     if (src.autoLaunch !== undefined) {
       next.autoLaunch = Boolean(src.autoLaunch);
@@ -424,6 +488,24 @@ class AppPrefsStore {
     }
     if (src.fontSize !== undefined) {
       next.fontSize = Math.round(clampNumber(src.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE, next.fontSize));
+    }
+    if (src.noteFontSize !== undefined) {
+      next.noteFontSize = Math.round(clampNumber(src.noteFontSize, MIN_NOTE_FONT_SIZE, MAX_NOTE_FONT_SIZE, next.noteFontSize));
+    }
+    if (src.noteSortBy !== undefined && VALID_NOTE_SORT_BY.has(src.noteSortBy)) {
+      next.noteSortBy = src.noteSortBy;
+    }
+    if (src.noteSortOrder !== undefined && VALID_NOTE_SORT_ORDERS.has(src.noteSortOrder)) {
+      next.noteSortOrder = src.noteSortOrder;
+    }
+    if (src.calendarTimezone !== undefined) {
+      next.calendarTimezone = normalizeCalendarTimezone(src.calendarTimezone, next.calendarTimezone);
+    }
+    if (src.calendarNotifyEnabled !== undefined) {
+      next.calendarNotifyEnabled = Boolean(src.calendarNotifyEnabled);
+    }
+    if (src.calendarNotifyLeadMinutes !== undefined) {
+      next.calendarNotifyLeadMinutes = normalizeCalendarNotifyLeadMinutes(src.calendarNotifyLeadMinutes, next.calendarNotifyLeadMinutes);
     }
     if (src.musicPillWidth !== undefined) {
       next.musicPillWidth = Math.round(clampNumber(src.musicPillWidth, MIN_MUSIC_PILL_WIDTH, MAX_MUSIC_PILL_WIDTH, next.musicPillWidth));
@@ -555,6 +637,19 @@ module.exports = {
   DEFAULT_FONT_SIZE,
   MIN_FONT_SIZE,
   MAX_FONT_SIZE,
+  DEFAULT_NOTE_FONT_SIZE,
+  MIN_NOTE_FONT_SIZE,
+  MAX_NOTE_FONT_SIZE,
+  VALID_NOTE_SORT_BY,
+  VALID_NOTE_SORT_ORDERS,
+  DEFAULT_CALENDAR_TIMEZONE,
+  DEFAULT_CALENDAR_NOTIFY_LEAD_MINUTES,
+  VALID_CALENDAR_NOTIFY_LEAD_MINUTES,
+  normalizeCalendarTimezone,
+  VALID_MIRROR_ENGINES,
+  VALID_MIRROR_QUALITIES,
+  DEFAULT_MIRROR_ENGINE,
+  DEFAULT_MIRROR_QUALITY,
   normalizeFontFamily,
   normalizeSidebarVisible,
   normalizeSidebarOrder,

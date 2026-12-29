@@ -314,7 +314,7 @@
         visibility 0ms;
     }
     .more-menu-inner { overflow: hidden; min-height: 0; }
-    .more-menu-body { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+    .more-menu-body { display: flex; flex-direction: column; gap: 10px; padding: 10px; max-height: calc(100vh - 58px); overflow-y: auto; }
     .ui-select-menu {
       position: fixed;
       z-index: 220;
@@ -554,6 +554,14 @@
       transform: translateX(16px);
       background: #fff;
     }
+    .more-toggle.disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .more-switch input:disabled + .more-switch-track {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
     body.auto-hide-topbar.auto-hide-navbar .stage { padding: 0; }
     .mirror-toast {
       position: fixed;
@@ -782,11 +790,19 @@
                   <span class="more-switch-track"></span>
                 </span>
               </label>
+              <label id="screenPrivacyRow" class="more-toggle" title="投屏时不显示设备的悬浮通知、来电、通知栏、控制中心和状态栏">
+                <span>隐藏通知/来电/状态栏</span>
+                <span class="more-switch">
+                  <input id="screenPrivacyCheck" type="checkbox" onchange="onScreenPrivacyChange()" />
+                  <span class="more-switch-track"></span>
+                </span>
+              </label>
+              <div id="screenPrivacyHint" class="more-hint">投屏时不显示通知、来电、控制中心与状态栏</div>
               <div class="more-divider"></div>
               <button id="btnRefreshOrient" class="more-btn-full" type="button" onclick="refreshOrientation(); closeMoreMenu();" title="同步设备横竖屏方向" style="display:none;">↻ 适配横竖屏方向</button>
               <div class="more-btn-pair">
-                <button id="btnPcScreenshot" type="button" onclick="takePcScreenshot(); closeMoreMenu();" title="截取当前投屏画面并保存到电脑">💻 电脑截图</button>
-                <button id="btnPhoneScreenshot" type="button" onclick="takePhoneScreenshot(); closeMoreMenu();" title="触发手机原生系统截屏并保存到手机相册">📱 手机截屏</button>
+                <button id="btnPcScreenshot" type="button" onclick="takePcScreenshot(); closeMoreMenu();" title="截取当前投屏画面并保存到电脑 (Ctrl+Shift+A)">💻 电脑截图</button>
+                <button id="btnPhoneScreenshot" type="button" onclick="takePhoneScreenshot(); closeMoreMenu();" title="触发手机原生系统截屏并保存到手机相册 (Ctrl+Shift+S)">📱 手机截屏</button>
               </div>
             </div>
           </div>
@@ -809,11 +825,11 @@
   </main>
 
   <footer class="navbar">
-    <button class="nav-vol-btn" type="button" onclick="tapKey(25)" title="音量减">🔉 −</button>
-    <button type="button" onclick="tapKey(4)" title="返回 (Back)">◀ 返回</button>
-    <button type="button" onclick="tapKey(3)" title="主页 (Home)">● 主页</button>
-    <button type="button" onclick="tapKey(187)" title="多任务 (Recents)">▢ 任务</button>
-    <button class="nav-vol-btn" type="button" onclick="tapKey(24)" title="音量加">🔊 +</button>
+    <button class="nav-vol-btn" type="button" onclick="tapKey(25)" title="音量减 (Ctrl+↓)">🔉 −</button>
+    <button type="button" onclick="tapKey(4)" title="返回 (Esc)">◀ 返回</button>
+    <button type="button" onclick="tapKey(3)" title="主页 (Ctrl+H)">● 主页</button>
+    <button type="button" onclick="tapKey(187)" title="多任务 / 近期应用 (Ctrl+M)">▢ 任务</button>
+    <button class="nav-vol-btn" type="button" onclick="tapKey(24)" title="音量加 (Ctrl+↑)">🔊 +</button>
   </footer>
   <div id="mirrorToast" class="mirror-toast" role="status" aria-live="polite"></div>
 
@@ -855,6 +871,9 @@
     const orientationSelect = document.getElementById('orientationSelect');
     const autoHideTopbarCheck = document.getElementById('autoHideTopbarCheck');
     const autoHideNavbarCheck = document.getElementById('autoHideNavbarCheck');
+    const screenPrivacyRow = document.getElementById('screenPrivacyRow');
+    const screenPrivacyCheck = document.getElementById('screenPrivacyCheck');
+    const screenPrivacyHint = document.getElementById('screenPrivacyHint');
     const mirrorToastEl = document.getElementById('mirrorToast');
     const btnMoreMenu = document.getElementById('btnMoreMenu');
     const moreMenu = document.getElementById('moreMenu');
@@ -887,6 +906,11 @@
     let currentSource = '10381';
     let currentAudioOutput = 'phone';
     let screenOffActive = false;
+    let screenPrivacyActive = false;
+    let screenPrivacyBusy = false;
+    try {
+      screenPrivacyActive = localStorage.getItem('vivo_mirror_screen_privacy') === '1';
+    } catch (_) {}
     let orientationMode = 'default'; // 'default' | 'left' | 'right'
     let autoHideTopbar = false;
     let autoHideNavbar = false;
@@ -983,12 +1007,62 @@
       }, 2400);
     }
 
+    function syncScreenPrivacyUi() {
+      const isWeb10381 = currentSource === '10381';
+      if (screenPrivacyCheck) {
+        screenPrivacyCheck.checked = isWeb10381 && Boolean(screenPrivacyActive);
+        screenPrivacyCheck.disabled = !isWeb10381 || screenPrivacyBusy;
+      }
+      if (screenPrivacyRow && screenPrivacyRow.classList) {
+        screenPrivacyRow.classList.toggle('disabled', !isWeb10381);
+      }
+      if (screenPrivacyHint) {
+        screenPrivacyHint.textContent = isWeb10381
+          ? '不显示通知、来电、控制中心与状态栏'
+          : '仅 WebCodecs (10381) 投屏支持隐藏通知、来电、控制中心与状态栏';
+      }
+    }
+
+    async function onScreenPrivacyChange() {
+      if (currentSource !== '10381') {
+        if (screenPrivacyCheck) screenPrivacyCheck.checked = false;
+        showMirrorToast('仅 WebCodecs (10381) 投屏支持隐藏通知、来电、控制中心与状态栏', true);
+        return;
+      }
+      const next = Boolean(screenPrivacyCheck && screenPrivacyCheck.checked);
+      const prev = screenPrivacyActive;
+      screenPrivacyBusy = true;
+      syncScreenPrivacyUi();
+      try {
+        const res = await fetch('/api/mirror/screen-privacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot, enabled: next }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error((data && data.error) || `HTTP ${res.status}`);
+        }
+        screenPrivacyActive = next;
+        try { localStorage.setItem('vivo_mirror_screen_privacy', next ? '1' : '0'); } catch (_) {}
+        showMirrorToast(next ? '已隐藏通知、来电、控制中心与状态栏' : '已恢复显示通知、来电、控制中心与状态栏');
+      } catch (err) {
+        screenPrivacyActive = prev;
+        showMirrorToast(`设置失败：${(err && err.message) || err}`, true);
+      } finally {
+        screenPrivacyBusy = false;
+        syncScreenPrivacyUi();
+        updateMetaText();
+      }
+    }
+
     function updateMetaText() {
       const srcTag = currentSource === 'adb' ? ' · ADB' : '';
       const audTag = currentSource === 'adb' && currentAudioOutput === 'pc' ? ' · 电脑音频' : '';
       const offTag = currentSource === 'adb' && screenOffActive ? ' · 已熄屏' : '';
+      const privTag = currentSource === '10381' && screenPrivacyActive ? ' · 隐私保护' : '';
       const oriTag = orientationMode === 'left' ? ' · 左横屏' : orientationMode === 'right' ? ' · 右横屏' : '';
-      metaBadge.textContent = `${canvas.width}×${canvas.height}${fpsDisplay ? ` · ${fpsDisplay} FPS` : ''}${srcTag}${audTag}${offTag}${oriTag}`;
+      metaBadge.textContent = `${canvas.width}×${canvas.height}${fpsDisplay ? ` · ${fpsDisplay} FPS` : ''}${srcTag}${audTag}${offTag}${privTag}${oriTag}`;
       syncDetachedTopbarState();
     }
 
@@ -2185,6 +2259,8 @@
         imeInput.value = '';
         if (pasted) {
           sendCtrl({ type: 'text', text: pasted });
+        } else {
+          sendCtrlComboKey(50);
         }
       });
     }
@@ -2361,46 +2437,148 @@
       ArrowRight: 22,
       Delete: 112,
       Home: 3,
+      PageUp: 92,
+      PageDown: 93,
+      ' ': 62,
     };
+
+    function closeAllMirrorMenus() {
+      let closed = false;
+      if (moreMenu && moreMenu.classList.contains('open')) {
+        closeMoreMenu();
+        closed = true;
+      }
+      if (appWindowMenu && appWindowMenu.classList.contains('open')) {
+        closeAppWindowMenu();
+        closed = true;
+      }
+      const selMenu = document.getElementById('animatedSelectMenu');
+      if (selMenu && selMenu.classList.contains('open')) {
+        selMenu.classList.remove('open');
+        closed = true;
+      }
+      return closed;
+    }
+
+    function sendCtrlComboKey(keycode) {
+      sendCtrl({ type: 'keycode', action: 0, keycode, metastate: 0x1000 });
+      sendCtrl({ type: 'keycode', action: 1, keycode, metastate: 0x1000 });
+    }
+
+    function toggleMirrorFullscreen() {
+      if (window.vivoMirrorWin && typeof window.vivoMirrorWin.toggleFullscreen === 'function') {
+        window.vivoMirrorWin.toggleFullscreen();
+        return;
+      }
+      try {
+        if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+          document.exitFullscreen().catch(() => {});
+        } else if (document.documentElement && typeof document.documentElement.requestFullscreen === 'function') {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    function closeMirrorWindowShortcut() {
+      if (window.vivoMirrorWin && typeof window.vivoMirrorWin.close === 'function') {
+        mirrorWinCtl('close');
+        return;
+      }
+      try { window.close(); } catch (_) {}
+    }
 
     window.addEventListener('keydown', (ev) => {
       if (imeComposing || ev.isComposing || ev.key === 'Process' || ev.keyCode === 229) {
         return;
       }
+      const key = String(ev.key || '');
+      if (key === 'F11' && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+        ev.preventDefault();
+        toggleMirrorFullscreen();
+        return;
+      }
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && key === 'F4') {
+        ev.preventDefault();
+        closeMirrorWindowShortcut();
+        return;
+      }
+      if (key === 'Escape' && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+        ev.preventDefault();
+        if (closeAllMirrorMenus()) {
+          return;
+        }
+        if (ev.target && ev.target.id === 'appSearchInput') {
+          if (typeof ev.target.blur === 'function') ev.target.blur();
+          closeAppWindowMenu();
+          return;
+        }
+        tapKey(4);
+        return;
+      }
       if (ev.target && (ev.target.id === 'appSearchInput' || ev.target.tagName === 'SELECT')) {
         return;
       }
-      if (ev.key === 'Escape' && ((moreMenu && moreMenu.classList.contains('open')) || (appWindowMenu && appWindowMenu.classList.contains('open')))) {
-        ev.preventDefault();
-        closeMoreMenu();
-        closeAppWindowMenu();
-        return;
-      }
       if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
-        const lk = String(ev.key || '').toLowerCase();
-        const ctrlKeyMap = { a: 29, c: 31, x: 52, z: 54 };
-        if (ctrlKeyMap[lk] !== undefined) {
-          ev.preventDefault();
-          const kc = ctrlKeyMap[lk];
-          sendCtrl({ type: 'keycode', action: 0, keycode: kc, metastate: 0x1000 });
-          sendCtrl({ type: 'keycode', action: 1, keycode: kc, metastate: 0x1000 });
-          return;
-        }
-        if (lk === 'v') {
-          focusMirrorIme({ force: true });
-          return;
+        const lk = key.toLowerCase();
+        if (ev.shiftKey) {
+          if (lk === 's') {
+            ev.preventDefault();
+            takePhoneScreenshot();
+            return;
+          }
+          if (lk === 'a') {
+            ev.preventDefault();
+            takePcScreenshot();
+            return;
+          }
+        } else {
+          if (lk === 'h') {
+            ev.preventDefault();
+            tapKey(3);
+            return;
+          }
+          if (lk === 'm') {
+            ev.preventDefault();
+            tapKey(187);
+            return;
+          }
+          if (key === 'ArrowUp') {
+            ev.preventDefault();
+            tapKey(24);
+            return;
+          }
+          if (key === 'ArrowDown') {
+            ev.preventDefault();
+            tapKey(25);
+            return;
+          }
+          const ctrlKeyMap = { a: 29, c: 31, x: 52, z: 54 };
+          if (ctrlKeyMap[lk] !== undefined) {
+            ev.preventDefault();
+            sendCtrlComboKey(ctrlKeyMap[lk]);
+            return;
+          }
+          if (lk === 'v') {
+            if (imeInput) {
+              focusMirrorIme({ force: true });
+            } else {
+              ev.preventDefault();
+              sendCtrlComboKey(50);
+            }
+            return;
+          }
         }
       }
-      if (keyMap[ev.key] !== undefined) {
+      if (keyMap[key] !== undefined) {
         ev.preventDefault();
-        const kc = keyMap[ev.key];
+        const kc = keyMap[key];
         sendCtrl({ type: 'keycode', action: 0, keycode: kc });
         sendCtrl({ type: 'keycode', action: 1, keycode: kc });
-      } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      } else if (key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
         if (imeInput && document.activeElement === imeInput) {
           return;
         }
-        sendCtrl({ type: 'text', text: ev.key });
+        sendCtrl({ type: 'text', text: key });
       }
     });
 
@@ -2475,7 +2653,114 @@
       if (typeof window.vivoMirrorWin.onAlwaysOnTopChange === 'function') {
         window.vivoMirrorWin.onAlwaysOnTopChange(syncAlwaysOnTopUi);
       }
+      if (typeof window.vivoMirrorWin.onStylusAction === 'function') {
+        window.vivoMirrorWin.onStylusAction(handleMirrorStylusAction);
+      }
     })();
+
+    function getCurrentDeviceScreenDims() {
+      const srcW = rawW || (orientationMode === 'default' ? canvas.width : canvas.height) || 1260;
+      const srcH = rawH || (orientationMode === 'default' ? canvas.height : canvas.width) || 2800;
+      let w = deviceWidth || srcW;
+      let h = deviceHeight || srcH;
+      const frameLandscape = srcW > srcH;
+      const deviceLandscape = w > h;
+      if (frameLandscape !== deviceLandscape) {
+        const tmp = w;
+        w = h;
+        h = tmp;
+      }
+      return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+    }
+
+    function performStylusSwipe(direction) {
+      const { w, h } = getCurrentDeviceScreenDims();
+      let x0 = 0.5;
+      let y0 = 0.72;
+      let x1 = 0.5;
+      let y1 = 0.28;
+      if (direction === 'down') {
+        y0 = 0.28; y1 = 0.72;
+      } else if (direction === 'left') {
+        x0 = 0.80; y0 = 0.5; x1 = 0.20; y1 = 0.5;
+      } else if (direction === 'right') {
+        x0 = 0.20; y0 = 0.5; x1 = 0.80; y1 = 0.5;
+      }
+      const steps = 6;
+      const makePoint = (t) => {
+        const px = Math.round((x0 + (x1 - x0) * t) * w);
+        const py = Math.round((y0 + (y1 - y0) * t) * h);
+        return { point_x: px, point_y: py, screen_width: w, screen_height: h };
+      };
+      sendCtrl({ type: 'mouse', action: 0, buttons: 1, id: 0, ...makePoint(0) });
+      for (let i = 1; i <= steps; i += 1) {
+        const t = i / steps;
+        setTimeout(() => {
+          sendCtrl({ type: 'mouse', action: 2, buttons: 1, id: 0, ...makePoint(t) });
+          if (i === steps) {
+            setTimeout(() => {
+              sendCtrl({ type: 'mouse', action: 1, buttons: 0, id: 0, ...makePoint(1) });
+            }, 16);
+          }
+        }, i * 18);
+      }
+    }
+
+    function handleMirrorStylusAction(payload) {
+      if (!payload || typeof payload !== 'object') return;
+      const act = String(payload.mirrorAction || payload.action || '').trim();
+      const flipMode = String(payload.flipMode || 'swipe_vertical').trim();
+      const label = String(payload.label || act || '').trim();
+      if (!act) return;
+      if (act === 'next_page') {
+        if (flipMode === 'swipe_horizontal') performStylusSwipe('left');
+        else if (flipMode === 'keycode') tapKey(93);
+        else performStylusSwipe('up');
+      } else if (act === 'prev_page') {
+        if (flipMode === 'swipe_horizontal') performStylusSwipe('right');
+        else if (flipMode === 'keycode') tapKey(92);
+        else performStylusSwipe('down');
+      } else if (act === 'left') {
+        tapKey(21);
+      } else if (act === 'right') {
+        tapKey(22);
+      } else if (act === 'up') {
+        tapKey(19);
+      } else if (act === 'down') {
+        tapKey(20);
+      } else if (act === 'scroll_down') {
+        const { w, h } = getCurrentDeviceScreenDims();
+        sendCtrl({ type: 'scroll', hscroll: 0, vscroll: -3, wheel_ratio: 1, point_x: Math.round(w * 0.5), point_y: Math.round(h * 0.5), screen_width: w, screen_height: h });
+      } else if (act === 'scroll_up') {
+        const { w, h } = getCurrentDeviceScreenDims();
+        sendCtrl({ type: 'scroll', hscroll: 0, vscroll: 3, wheel_ratio: 1, point_x: Math.round(w * 0.5), point_y: Math.round(h * 0.5), screen_width: w, screen_height: h });
+      } else if (act === 'back') {
+        tapKey(4);
+      } else if (act === 'home') {
+        tapKey(3);
+      } else if (act === 'space') {
+        tapKey(62);
+      } else if (act === 'enter') {
+        tapKey(66);
+      } else if (act === 'play_pause') {
+        tapKey(85);
+      } else if (act === 'media_next') {
+        tapKey(87);
+      } else if (act === 'media_prev') {
+        tapKey(88);
+      } else if (act === 'vol_up') {
+        tapKey(24);
+      } else if (act === 'vol_down') {
+        tapKey(25);
+      } else if (act === 'screenshot') {
+        takePhoneScreenshot();
+      } else if (act === 'fullscreen') {
+        toggleMirrorFullscreen();
+      } else {
+        return;
+      }
+      if (label) showMirrorToast(`手写笔 · ${label}`);
+    }
 
     function connectStream() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -2559,9 +2844,13 @@
               if (msg.screenOff !== undefined) {
                 screenOffActive = Boolean(msg.screenOff);
               }
+              if (msg.screenPrivacy !== undefined) {
+                screenPrivacyActive = Boolean(msg.screenPrivacy);
+              }
               if (msg.quality !== undefined) qualitySelect.value = String(msg.quality);
               if (msg.fps !== undefined) fpsSelect.value = String(msg.fps);
               if (msg.codec) ensureDecoder(msg.codec);
+              syncScreenPrivacyUi();
               updatePowerButton();
               updateMetaText();
             } else if (msg.type === 'stream_reset') {
@@ -2571,6 +2860,10 @@
                 if (audioOutputSelect) audioOutputSelect.value = currentAudioOutput;
                 if (currentAudioOutput === 'pc') ensureAudioContext();
               }
+              if (msg.screenPrivacy !== undefined) {
+                screenPrivacyActive = Boolean(msg.screenPrivacy);
+              }
+              syncScreenPrivacyUi();
               audioNextTime = 0;
               if (msg.quality !== undefined) qualitySelect.value = String(msg.quality);
               if (msg.fps !== undefined) fpsSelect.value = String(msg.fps);
@@ -2688,6 +2981,7 @@
       };
     }
 
+    syncScreenPrivacyUi();
     connectStream();
   </script>
 </body>

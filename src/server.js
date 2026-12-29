@@ -40,6 +40,7 @@ const {
   guessImageExtFromMime,
 } = require('./note-export');
 const { VivoCalendarManager } = require('./vivo-calendar');
+const { CalendarReminderScheduler, formatTimeInTimeZone, resolveEffectiveTimeZone } = require('./calendar-reminder');
 const { VivoRecorderManager } = require('./vivo-recorder');
 const { VivoAlbumManager } = require('./vivo-album');
 const { TaskRelayManager, DEFAULT_RELAY_CONFIG } = require('./task-relay');
@@ -49,8 +50,10 @@ const { PcModeManager } = require('./pc-mode');
 const { VdfsManager } = require('./vdfs-manager');
 const { WebDavDriveManager } = require('./webdav-drive');
 const { CloudConnectManager, CLOUD_MODULES } = require('./cloud-connect');
+const { DataDirManager } = require('./data-dir');
 const { normalizeFileItems, normalizeListPath } = require('./file-manager');
 const { VivoTwsManager } = require('./vivo-tws-manager');
+const { VivoStylusManager } = require('./vivo-stylus-manager');
 const { AppPrefsStore } = require('./app-prefs');
 const { SavedDevicesStore } = require('./device-history');
 const { REPO_URL, AUTHOR_URL, checkForUpdates } = require('./app-updater');
@@ -59,13 +62,14 @@ const { performGlobalSearch } = require('./global-search');
 const { AiAssistantService } = require('./ai-assistant');
 const { BatteryAlertTracker, buildTrayBatterySummary } = require('./battery-monitor');
 
-const APP_VERSION = String((require('../package.json') || {}).version || '1.3.0');
+const APP_VERSION = String((require('../package.json') || {}).version || '1.3.5');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
 const MIRROR_TOPBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-topbar.html');
 const MIRROR_NAVBAR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror-navbar.html');
 const RELAY_POPUP_HTML_PATH = path.resolve(__dirname, '..', 'public', 'relay-popup.html');
+const STYLUS_OVERLAY_HTML_PATH = path.resolve(__dirname, '..', 'public', 'stylus-overlay.html');
 const EXT_CLIENT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ext-client.html');
 const AI_ASSISTANT_HTML_PATH = path.resolve(__dirname, '..', 'public', 'ai-assistant.html');
 const CAMERA_PREVIEW_HTML_PATH = path.resolve(__dirname, '..', 'public', 'camera-preview.html');
@@ -442,6 +446,11 @@ function createAppServer({
   cameraShareOptions = null,
   pcModeOptions = null,
   twsOptions = null,
+  stylusOptions = null,
+  getFocusedMirrorSlot = null,
+  onMirrorStylusAction = null,
+  onStylusOverlayChange = null,
+  onStylusImuDelta = null,
   cloudManager: injectedCloudManager = null,
   vdfsManager: injectedVdfsManager = null,
   webdavDrive: injectedWebdavDrive = null,
@@ -449,6 +458,9 @@ function createAppServer({
   vdfsOptions = null,
   webdavOptions = null,
   appPrefsPath = '',
+  dataDirManager = null,
+  dragOutRoot: customDragOutRoot = '',
+  openCacheDir: customOpenCacheDir = '',
   gpuDisabledAtLaunch = false,
   canToggleGpuAcceleration = false,
   aiConfigPath = '',
@@ -481,6 +493,7 @@ function createAppServer({
   adbMusicOptions = null,
   adbMusicVisualizerOptions = null,
   albumManager: injectedAlbumManager = null,
+  recorderManager: injectedRecorderManager = null,
 } = {}) {
   const adbManager = new AdbManager();
   const remotePcDetector = new VivoRemotePcDetector({
@@ -506,7 +519,26 @@ function createAppServer({
   const manualDisconnectedIds = new Set();
   let autoConnectSuspended = false;
   const pendingIncomingTransfers = new Map();
-  const dragOutRoot = path.join(os.tmpdir(), 'vivo-connect-dragout');
+  const dragOutRoot = customDragOutRoot || path.join(os.tmpdir(), 'vivo-connect-dragout');
+  const openCacheDir = customOpenCacheDir || path.join(os.tmpdir(), 'vivo-connect-open-cache');
+  const getDataDirStatus = () => {
+    if (dataDirManager && typeof dataDirManager.getStatus === 'function') {
+      return dataDirManager.getStatus();
+    }
+    const fallbackActive = appPrefsPath
+      ? path.dirname(path.resolve(appPrefsPath))
+      : path.join(__dirname, '..', 'data');
+    return {
+      activeDir: fallbackActive,
+      defaultDir: path.join(__dirname, '..', 'data'),
+      customDir: '',
+      configuredDir: fallbackActive,
+      pendingDir: '',
+      source: 'default',
+      needsRestart: false,
+      fallbackReason: '',
+    };
+  };
   const dragPrepareInFlight = new Map();
   const thumbCache = new Map(); // key -> { buf, contentType }
   const thumbInFlight = new Map(); // key -> Promise<{ buf, contentType }>
@@ -571,7 +603,49 @@ function createAppServer({
   const fileManager = new FileManagerClient();
   const notesManager = new VivoNotesManager({ accountManager: activeAccountMgr });
   const calendarManager = new VivoCalendarManager({ accountManager: activeAccountMgr });
-  const recorderManager = new VivoRecorderManager({ accountManager: activeAccountMgr, fileManager });
+  const calendarReminder = new CalendarReminderScheduler();
+  function evaluateCalendarReminders(nowMs = Date.now()) {
+    const prefs = appPrefs.get();
+    const alerts = calendarReminder.checkNow({
+      events: calendarManager.events,
+      nowMs,
+      enabled: prefs.calendarNotifyEnabled !== false,
+      defaultLeadMinutes: prefs.calendarNotifyLeadMinutes,
+      timezone: prefs.calendarTimezone,
+      demoMode: Boolean(prefs.demoMode),
+    });
+    for (const alert of alerts) {
+      if (typeof onDesktopNotify === 'function') {
+        try { onDesktopNotify(alert); } catch (_) {}
+      }
+      broadcastSse('calendar-reminder', alert);
+    }
+    return alerts;
+  }
+  const calReminderTimer = setInterval(() => {
+    try { evaluateCalendarReminders(); } catch (_) {}
+  }, 30000);
+  if (typeof calReminderTimer.unref === 'function') calReminderTimer.unref();
+  let calBgSyncInFlight = false;
+  const runBgCalendarSync = () => {
+    if (calBgSyncInFlight) return;
+    const prefs = appPrefs.get();
+    if (prefs.calendarNotifyEnabled === false || prefs.demoMode) return;
+    const acct = activeAccountMgr && typeof activeAccountMgr.getStatus === 'function' ? activeAccountMgr.getStatus() : null;
+    if (!acct || !acct.loggedIn) return;
+    calBgSyncInFlight = true;
+    calendarManager.syncAll()
+      .then(() => {
+        try { evaluateCalendarReminders(); } catch (_) {}
+      })
+      .catch(() => {})
+      .finally(() => { calBgSyncInFlight = false; });
+  };
+  const calBgInitTimer = setTimeout(runBgCalendarSync, 8000);
+  if (typeof calBgInitTimer.unref === 'function') calBgInitTimer.unref();
+  const calBgSyncTimer = setInterval(runBgCalendarSync, 15 * 60 * 1000);
+  if (typeof calBgSyncTimer.unref === 'function') calBgSyncTimer.unref();
+  const recorderManager = injectedRecorderManager || new VivoRecorderManager({ accountManager: activeAccountMgr, fileManager });
   const albumManager = injectedAlbumManager || new VivoAlbumManager({ accountManager: activeAccountMgr });
 
   const logs = [];
@@ -1005,6 +1079,30 @@ function createAppServer({
     ...(twsOptions || {}),
   });
 
+  const defaultStylusConfigPath = appPrefsPath
+    ? path.join(path.dirname(appPrefsPath), 'stylus-config.json')
+    : '';
+  const vivoStylus = new VivoStylusManager({
+    configPath: defaultStylusConfigPath,
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'STYLUS', message }),
+    onStateChange: (st) => {
+      broadcastSse('stylus-status', st);
+      broadcastFeatures();
+      if (typeof evaluateBatteryAndTray === 'function') evaluateBatteryAndTray();
+    },
+    onGesture: (rec) => {
+      broadcastSse('stylus-gesture', rec);
+    },
+    onLearnEvent: (ev) => {
+      broadcastSse('stylus-learn', ev);
+    },
+    onOverlayChange: onStylusOverlayChange,
+    onImuDelta: onStylusImuDelta,
+    getFocusedMirrorSlot,
+    onMirrorStylusAction,
+    ...(stylusOptions || {}),
+  });
+
   function resolveMusicAdbSerials() {
     const isOnlineSerial = (serial) => {
       if (!serial) return false;
@@ -1150,6 +1248,9 @@ function createAppServer({
   cloudManager.on('status', (st) => {
     broadcastSse('cloud-status', st);
     broadcastFeatures();
+  });
+  cloudManager.on('transfer-complete', (info) => {
+    broadcastSse('cloud-transfer-complete', info);
   });
   vdfsManager.on('state', (st) => {
     broadcastSse('vdfs-status', st);
@@ -1492,6 +1593,17 @@ function createAppServer({
           delete conn.deviceInfo._batterySource;
           batteryCleared = true;
         }
+        if (
+          conn &&
+          conn.mode !== 'adb' &&
+          conn.status === 'connected' &&
+          conn.deviceInfo &&
+          conn.deviceInfo._stylusSource === 'adb'
+        ) {
+          delete conn.deviceInfo.stylus;
+          delete conn.deviceInfo._stylusSource;
+          batteryCleared = true;
+        }
         if (conn && conn.mode === 'adb' && conn.status === 'connected') {
           const isWirelessDrop = AdbManager.classifyTransport(conn.serial) === 'wireless';
           const devLabel = (conn.deviceInfo && conn.deviceInfo.mobileDeviceName) || conn.serial || slot;
@@ -1821,6 +1933,41 @@ function createAppServer({
     return false;
   }
 
+  function stylusSig(st) {
+    if (!st || typeof st !== 'object') return '';
+    return [
+      st.name || '',
+      st.address || '',
+      st.connected ? '1' : '0',
+      st.attached ? '1' : '0',
+      st.charging ? '1' : '0',
+      st.connectState == null ? '' : st.connectState,
+      st.batteryLevel == null ? '' : st.batteryLevel,
+      st.dailyMinBattery == null ? '' : st.dailyMinBattery,
+      st.firmwareVersion || '',
+      st.typeId || '',
+      st.txEnabled ? '1' : '0',
+    ].join('|');
+  }
+
+  function applyAdbStylusToConnector(conn, stylus) {
+    if (!conn) return false;
+    if (!conn.deviceInfo || typeof conn.deviceInfo !== 'object') conn.deviceInfo = {};
+    const prev = conn.deviceInfo.stylus || null;
+    if (!stylus || typeof stylus !== 'object') {
+      if (prev && conn.deviceInfo._stylusSource === 'adb') {
+        delete conn.deviceInfo.stylus;
+        delete conn.deviceInfo._stylusSource;
+        return true;
+      }
+      return false;
+    }
+    const changed = stylusSig(prev) !== stylusSig(stylus);
+    conn.deviceInfo.stylus = stylus;
+    conn.deviceInfo._stylusSource = 'adb';
+    return changed;
+  }
+
   async function _runAdbBatteryPass({ force = false, slots = null } = {}) {
     if (typeof adbManager.getBatteryStatus !== 'function') return;
     const slotFilter = Array.isArray(slots) && slots.length > 0 ? new Set(slots) : null;
@@ -1844,6 +1991,12 @@ function createAppServer({
       const st = await adbManager.getBatteryStatus(serial).catch(() => null);
       if (applyAdbBatteryToConnector(conn, st)) {
         changed = true;
+      }
+      if (typeof adbManager.getStylusStatus === 'function') {
+        const stylus = await adbManager.getStylusStatus(serial).catch(() => null);
+        if (applyAdbStylusToConnector(conn, stylus)) {
+          changed = true;
+        }
       }
     }
     if (changed) broadcastConnections();
@@ -1898,9 +2051,11 @@ function createAppServer({
       };
     });
     const earbuds = vivoTws ? vivoTws.getStatus() : null;
+    const bleStylus = vivoStylus ? vivoStylus.getStatus() : null;
     const deviceAlerts = batteryTracker.evaluateDevices(devices, { demoMode });
+    const bleStylusAlerts = batteryTracker.evaluateBleStylus(bleStylus, { demoMode });
     const earbudAlerts = batteryTracker.evaluateEarbuds(earbuds, { demoMode });
-    const alerts = [...deviceAlerts, ...earbudAlerts];
+    const alerts = [...deviceAlerts, ...bleStylusAlerts, ...earbudAlerts];
     if (typeof onDesktopNotify === 'function') {
       for (const alert of alerts) {
         try {
@@ -1910,7 +2065,7 @@ function createAppServer({
         }
       }
     }
-    const summary = buildTrayBatterySummary({ devices, earbuds, demoMode });
+    const summary = buildTrayBatterySummary({ devices, earbuds, bleStylus, demoMode });
     const sig = JSON.stringify(summary);
     if (sig !== lastTraySummarySig) {
       lastTraySummarySig = sig;
@@ -2266,6 +2421,7 @@ function createAppServer({
       cameraShare: cameraShare.getStatus(),
       pcMode: pcMode.getStatus(),
       tws: vivoTws.getStatus(),
+      stylus: vivoStylus.getStatus(),
       vdfs: vdfsManager.getStatus(),
       drive: webdavDrive.getStatus(),
       cloud: cloudManager.getStatus(),
@@ -2654,6 +2810,16 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/stylus-overlay.html') {
+        const html = await fs.promises.readFile(STYLUS_OVERLAY_HTML_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/ai-assistant.html') {
         const html = await fs.promises.readFile(AI_ASSISTANT_HTML_PATH, 'utf8');
         res.writeHead(200, {
@@ -2737,6 +2903,12 @@ function createAppServer({
         } catch (err) {
           sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
         }
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/ai/sessions') {
+        const result = aiAssistant.clearAllSessions();
+        sendJson(res, 200, { ok: true, ...result });
         return;
       }
 
@@ -2904,6 +3076,7 @@ function createAppServer({
             cameraShare: cameraShare.getStatus(),
             pcMode: pcMode.getStatus(),
             tws: vivoTws.getStatus(),
+            stylus: vivoStylus.getStatus(),
             vdfs: vdfsManager.getStatus(),
             drive: webdavDrive.getStatus(),
             cloud: cloudManager.getStatus(),
@@ -2913,6 +3086,7 @@ function createAppServer({
         res.write(`event: camera-status\ndata: ${JSON.stringify(cameraShare.getStatus())}\n\n`);
         res.write(`event: pcmode-status\ndata: ${JSON.stringify(pcMode.getStatus())}\n\n`);
         res.write(`event: tws-status\ndata: ${JSON.stringify(vivoTws.getStatus())}\n\n`);
+        res.write(`event: stylus-status\ndata: ${JSON.stringify(vivoStylus.getStatus())}\n\n`);
         res.write(`event: vdfs-status\ndata: ${JSON.stringify(vdfsManager.getStatus())}\n\n`);
         res.write(`event: drive-status\ndata: ${JSON.stringify(webdavDrive.getStatus())}\n\n`);
         res.write(`event: cloud-status\ndata: ${JSON.stringify(cloudManager.getStatus())}\n\n`);
@@ -2975,6 +3149,7 @@ function createAppServer({
             cameraShare: cameraShare.getStatus(),
             pcMode: pcMode.getStatus(),
             tws: vivoTws.getStatus(),
+            stylus: vivoStylus.getStatus(),
             vdfs: vdfsManager.getStatus(),
             drive: webdavDrive.getStatus(),
             cloud: cloudManager.getStatus(),
@@ -3441,6 +3616,50 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/app/data-dir') {
+        sendJson(res, 200, { ok: true, ...getDataDirStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/data-dir') {
+        const body = await readJsonBody(req);
+        if (!dataDirManager || typeof dataDirManager.setCustomDir !== 'function') {
+          sendJson(res, 501, { ok: false, error: '当前运行模式不支持修改存储目录' });
+          return;
+        }
+        const dirPath = String((body && body.dirPath) || '').trim();
+        const migrate = body && body.migrate === false ? false : true;
+        const result = dataDirManager.setCustomDir(dirPath, { migrate });
+        if (!result.ok) {
+          sendJson(res, 400, result);
+          return;
+        }
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'STORAGE',
+          message: result.customDir
+            ? `已设置同步数据与缓存目录为: ${result.customDir}（重启后生效）`
+            : `已恢复同步数据与缓存目录为默认安装目录: ${result.defaultDir}（重启后生效）`,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/app/data-dir/open') {
+        const body = await readJsonBody(req);
+        const targetDir = String((body && body.dirPath) || '').trim() || getDataDirStatus().activeDir;
+        try {
+          fs.mkdirSync(targetDir, { recursive: true });
+          const child = spawn('explorer.exe', [targetDir], { detached: true, stdio: 'ignore' });
+          child.unref();
+          sendJson(res, 200, { ok: true, dirPath: targetDir });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+        }
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/app/command/factory-reset') {
         const body = await readJsonBody(req);
         if (!body || body.confirm !== true) {
@@ -3452,6 +3671,7 @@ function createAppServer({
 
         await disconnectAllAndStopFeatures({ markManual: false });
         try { if (vivoTws && typeof vivoTws.stop === 'function') vivoTws.stop(); } catch (_) {}
+        try { if (vivoStylus && typeof vivoStylus.stop === 'function') vivoStylus.stop(); } catch (_) {}
 
         // Reset preferences, wallpapers, and imported fonts (NEVER touch transferred files!)
         appPrefs.reset();
@@ -3470,6 +3690,7 @@ function createAppServer({
         if (removeDirSafe(wallpaperDir)) cleared.push('wallpapers');
         if (removeDirSafe(fontDir)) cleared.push('fonts');
         if (removeDirSafe(dragOutRoot)) cleared.push('dragout-temp');
+        if (removeDirSafe(openCacheDir)) cleared.push('open-cache');
 
         // Clear saved devices & caches
         savedDevices.clear();
@@ -3505,6 +3726,7 @@ function createAppServer({
           } catch (_) {}
         };
         unlinkSafe(relayConfigPath, 'relay-config');
+        unlinkSafe(cloudOptions && cloudOptions.storePath, 'cloud-devices');
         unlinkSafe(keyMouseOptions && keyMouseOptions.configPath, 'keymouse-config');
         unlinkSafe(cameraShareOptions && cameraShareOptions.configPath, 'camera-config');
         unlinkSafe(pcModeOptions && pcModeOptions.configPath, 'pcmode-config');
@@ -3699,6 +3921,9 @@ function createAppServer({
         const quality = body.quality !== undefined ? Number(body.quality) : 2;
         const fps = body.fps !== undefined ? Number(body.fps) : 60;
         const screenOff = Boolean(body.screenOff);
+        const screenPrivacy = body.screenPrivacy !== undefined
+          ? Boolean(body.screenPrivacy)
+          : Boolean(appPrefs.get().mirrorScreenPrivacy);
         const audioOutput = body.audioOutput === 'pc' ? 'pc' : 'phone';
         const adbSerial = body.adbSerial ? String(body.adbSerial) : '';
         const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message });
@@ -3779,6 +4004,7 @@ function createAppServer({
             fps,
             preferAdb: useAdb,
             screenOff,
+            screenPrivacy,
             audioOutput,
             adbSerial: serial,
             adbManager,
@@ -3813,12 +4039,12 @@ function createAppServer({
               } catch (webErr) {
                 webMirror.stop(s);
                 onLog('warn', `[${s}] WebCodecs 投屏不可用：${webErr.message}，改用原生 vivoScreen 投屏`);
-                await screenMirror.start(targetConn, { slot: s, onLog, onStateChange: broadcastFeatures });
+                await screenMirror.start(targetConn, { slot: s, screenPrivacy, onLog, onStateChange: broadcastFeatures });
                 usedEngine = 'native';
               }
             }
           } else if (engine === 'native') {
-            await screenMirror.start(targetConn, { slot: s, onLog, onStateChange: broadcastFeatures });
+            await screenMirror.start(targetConn, { slot: s, screenPrivacy, onLog, onStateChange: broadcastFeatures });
           } else {
             await startWebMirror(s, targetConn, { preferAdb, adbSerial: resolvedSerial });
           }
@@ -3876,6 +4102,18 @@ function createAppServer({
         const status = await webMirror.setScreenOff(slot, Boolean(body.enabled));
         broadcastFeatures();
         sendJson(res, 200, { ok: true, screenMirror: getCombinedMirrorStatus(), webMirror: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mirror/screen-privacy') {
+        const body = await readJsonBody(req);
+        const slot = String(body.slot || '').trim() || activeSlot || 'phone';
+        const enabled = Boolean(body.enabled);
+        const status = await webMirror.setScreenPrivacy(slot, enabled);
+        const nextPrefs = appPrefs.update({ mirrorScreenPrivacy: enabled });
+        broadcastSse('app-prefs', nextPrefs);
+        broadcastFeatures();
+        sendJson(res, 200, { ok: true, screenPrivacy: enabled, screenMirror: getCombinedMirrorStatus(), webMirror: status });
         return;
       }
 
@@ -4098,6 +4336,14 @@ function createAppServer({
         applyAdbDevices(devices);
         pushLog({ time: new Date().toISOString(), level: 'info', tag: 'ADB', message: `无线 ADB 已断开: ${result.serial}` });
         sendJson(res, 200, { ...result, devices, connections: getConnectionsPayload() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/adb/stylus/refresh') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const slot = String((body && body.slot) || '').trim();
+        await pollAdbBatteryLevels({ force: true, slots: slot ? [slot] : null });
+        sendJson(res, 200, { ok: true, connections: getConnectionsPayload() });
         return;
       }
 
@@ -4751,6 +4997,136 @@ function createAppServer({
         return;
       }
 
+      // ===== 手写笔直连与按键遥控（Windows WinRT BLE GATT + SendInput） =====
+      if (req.method === 'GET' && pathname === '/api/stylus/status') {
+        sendJson(res, 200, { ok: true, stylus: vivoStylus.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/scan') {
+        const body = await readJsonBody(req);
+        const result = await vivoStylus.scan(
+          body && body.timeoutMs ? Number(body.timeoutMs) : 5000,
+          { includeAll: Boolean(body && body.includeAll) }
+        );
+        sendJson(res, 200, { ...result, stylus: vivoStylus.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/connect') {
+        const body = await readJsonBody(req);
+        const status = await vivoStylus.connect({
+          mac: (body && body.mac) || '',
+          name: (body && body.name) || '',
+          demo: Boolean(body && body.demo),
+          demoModel: (body && body.demoModel) ? String(body.demoModel) : '',
+        });
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/demo-simulate') {
+        const body = await readJsonBody(req);
+        const result = vivoStylus.simulateDemoEvent(body || {});
+        sendJson(res, result.ok ? 200 : 400, result.ok ? result : { ...result, stylus: vivoStylus.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/disconnect') {
+        const status = vivoStylus.disconnect();
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/refresh') {
+        const triggered = vivoStylus.refresh();
+        sendJson(res, 200, { ok: true, triggered, stylus: vivoStylus.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/config') {
+        const body = await readJsonBody(req);
+        const status = vivoStylus.updateConfig(body || {});
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/test-action') {
+        const body = await readJsonBody(req);
+        const result = await vivoStylus.testAction(body && body.action ? String(body.action) : '');
+        sendJson(res, result.ok ? 200 : 400, { ...result, stylus: vivoStylus.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/learn') {
+        const body = await readJsonBody(req);
+        const status = body && body.clear
+          ? vivoStylus.clearLearnEvents()
+          : vivoStylus.setLearnMode(Boolean(body && body.active));
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/learn/ignore') {
+        const body = await readJsonBody(req);
+        const status = vivoStylus.updateLearnIgnores({
+          charUuid: body && body.charUuid ? String(body.charUuid) : '',
+          hex: body && body.hex ? String(body.hex) : '',
+          remove: Boolean(body && body.remove),
+          reset: Boolean(body && body.reset),
+        });
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/learned/save') {
+        const body = await readJsonBody(req);
+        const result = vivoStylus.upsertLearnedGesture(body || {});
+        sendJson(res, result.ok ? 200 : 400, result.ok ? result : { ...result, stylus: vivoStylus.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/learned/delete') {
+        const body = await readJsonBody(req);
+        const result = vivoStylus.deleteLearnedGesture(body && body.id ? String(body.id) : '');
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/stylus/profile/export') {
+        sendJson(res, 200, { ok: true, profile: vivoStylus.exportProfile() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/profile/import') {
+        const body = await readJsonBody(req);
+        const payload = body && body.profile && typeof body.profile === 'object' ? body.profile : body;
+        const result = vivoStylus.importProfile(payload);
+        sendJson(res, result.ok ? 200 : 400, result.ok ? result : { ...result, stylus: vivoStylus.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/overlay') {
+        const body = await readJsonBody(req);
+        const status = vivoStylus.setOverlayState(body || {});
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/hardware') {
+        const body = await readJsonBody(req);
+        const status = vivoStylus.setHardwareOptions(body || {});
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/stylus/app-rules') {
+        const body = await readJsonBody(req);
+        const status = vivoStylus.updateAppProfileRules(body || {});
+        sendJson(res, 200, { ok: true, stylus: status });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/fm/auth') {
         const body = await readJsonBody(req);
         const authRes = await fileManager.requestPermission(getTargetConnector(body.slot));
@@ -4957,7 +5333,7 @@ function createAppServer({
         }
 
         // Tier 3: Temporary local cache download & open with default app
-        const cacheDir = path.join(os.tmpdir(), 'vivo-connect-open-cache');
+        const cacheDir = openCacheDir;
         fs.mkdirSync(cacheDir, { recursive: true });
         const safeBase = path.basename(filePath).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'file.bin';
         const hashPrefix = crypto.createHash('md5').update(`${slot}:${filePath}`).digest('hex').slice(0, 8);
@@ -5797,6 +6173,7 @@ function createAppServer({
       // ===== 日历同步 API =====
       if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/calendar/sync') {
         const data = await calendarManager.syncAll();
+        try { evaluateCalendarReminders(); } catch (_) {}
         sendJson(res, 200, { ok: true, ...data });
         return;
       }
@@ -5804,12 +6181,38 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/calendar/event/save') {
         const body = await readJsonBody(req);
         const result = await calendarManager.saveEvent(body);
+        try { evaluateCalendarReminders(); } catch (_) {}
         broadcastSse('calendar-updated', { action: 'save', guid: String((body && body.guid) || (result && result.guid) || '') });
         sendJson(res, 200, {
           ok: true,
           result,
           calendars: calendarManager.calendars,
           events: calendarManager.events,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/calendar/reminder/test') {
+        const prefs = appPrefs.get();
+        const tz = resolveEffectiveTimeZone(prefs.calendarTimezone);
+        const nowMs = Date.now();
+        const alert = {
+          kind: 'calendar-reminder',
+          guid: '',
+          title: '日程提醒测试 · vivo 轻连',
+          body: `当前时间 ${formatTimeInTimeZone(nowMs, tz)}（${tz}）· Windows 日程通知工作正常`,
+          startTime: nowMs,
+          leadMinutes: 0,
+          timezone: tz,
+        };
+        if (typeof onDesktopNotify === 'function') {
+          try { onDesktopNotify(alert); } catch (_) {}
+        }
+        broadcastSse('calendar-reminder', alert);
+        sendJson(res, 200, {
+          ok: true,
+          alert,
+          nativeNotified: typeof onDesktopNotify === 'function',
         });
         return;
       }
@@ -5852,6 +6255,55 @@ function createAppServer({
           deviceCount: recorderManager.deviceRecords.length,
           lastSyncAt: recorderManager.lastSyncAt,
         });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/recorder/cloud-audio') {
+        const metaId = String(urlObj.searchParams.get('metaId') || '').trim();
+        const name = String(urlObj.searchParams.get('name') || '').trim();
+        const domain = String(urlObj.searchParams.get('domain') || '').trim();
+        const inline = urlObj.searchParams.get('inline') !== '0';
+        if (!metaId) {
+          sendJson(res, 400, { ok: false, error: '缺少 metaId 参数' });
+          return;
+        }
+        try {
+          const { upstream, fileName, contentType } = await recorderManager.fetchCloudAudioStream(metaId, {
+            domain,
+            fileName: name,
+            rangeHeader: String(req.headers.range || ''),
+            asMedia: true,
+          });
+          const status = Number(upstream && upstream.statusCode) || 200;
+          const upHeaders = (upstream && upstream.headers) || {};
+          const safeName = String(fileName || `${metaId}.m4a`).replace(/[<>:"/\\|?*\r\n]/g, '_') || `${metaId}.m4a`;
+          const outHeaders = {
+            'Content-Type': contentType || guessInlineMimeType(safeName),
+            'Accept-Ranges': upHeaders['accept-ranges'] || 'bytes',
+          };
+          if (upHeaders['content-length']) outHeaders['Content-Length'] = upHeaders['content-length'];
+          if (upHeaders['content-range']) outHeaders['Content-Range'] = upHeaders['content-range'];
+          if (!inline) {
+            outHeaders['Content-Disposition'] = buildContentDisposition(safeName);
+          }
+          res.writeHead(status, outHeaders);
+          if (upstream && typeof upstream.pipe === 'function') {
+            upstream.on('error', () => {
+              if (!res.writableEnded) res.end();
+            });
+            res.on('close', () => {
+              if (upstream && !upstream.destroyed && typeof upstream.destroy === 'function') {
+                upstream.destroy();
+              }
+            });
+            upstream.pipe(res);
+          } else {
+            res.end();
+          }
+        } catch (err) {
+          const sc = err && err.statusCode ? Number(err.statusCode) : 502;
+          sendJson(res, sc, { ok: false, error: err && err.message ? err.message : String(err) });
+        }
         return;
       }
 
@@ -6697,30 +7149,57 @@ function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/devices/auto-reconnect') {
+        const body = await readJsonBody(req);
+        const maxRounds = Math.max(1, Math.min(10, Number(body && body.maxRounds) || 5));
         if (autoConnectSuspended) {
           sendJson(res, 200, {
             ok: true,
             suspended: true,
+            roundsRun: 0,
             results: [],
             connections: getConnectionsPayload(),
             savedDevices: savedDevices.list(),
           });
           return;
         }
-        const list = savedDevices
+        let pending = savedDevices
           .list()
           .filter((d) => d.autoReconnect !== false && !manualDisconnectedIds.has(d.id) && !isVivoSavedEntry(d));
-        const results = [];
-        for (const item of list) {
-          try {
-            const r = await quickConnectSavedDevice(item.id, { fastOnly: true });
-            results.push({ id: item.id, name: item.name, ...r });
-          } catch (err) {
-            results.push({ id: item.id, name: item.name, ok: false, error: err.message });
+        const finalResults = new Map();
+        let roundsRun = 0;
+        let suspended = false;
+        for (let round = 1; round <= maxRounds && pending.length > 0; round += 1) {
+          if (autoConnectSuspended) {
+            suspended = true;
+            break;
           }
+          roundsRun = round;
+          const nextPending = [];
+          for (const item of pending) {
+            if (autoConnectSuspended) {
+              suspended = true;
+              break;
+            }
+            try {
+              const r = await quickConnectSavedDevice(item.id, { fastOnly: true });
+              const entry = { id: item.id, name: item.name, ...r, rounds: round };
+              finalResults.set(item.id, entry);
+              if (!r || !r.ok) {
+                nextPending.push(item);
+              }
+            } catch (err) {
+              finalResults.set(item.id, { id: item.id, name: item.name, ok: false, error: err.message, rounds: round });
+              nextPending.push(item);
+            }
+          }
+          if (suspended) break;
+          pending = nextPending;
         }
+        const results = Array.from(finalResults.values());
         sendJson(res, 200, {
           ok: true,
+          suspended,
+          roundsRun,
           results,
           connections: getConnectionsPayload(),
           savedDevices: savedDevices.list(),
@@ -6991,6 +7470,9 @@ function createAppServer({
   startAdbPolling();
   evaluateBatteryAndTray();
   server.on('close', () => {
+    clearInterval(calReminderTimer);
+    clearTimeout(calBgInitTimer);
+    clearInterval(calBgSyncTimer);
     if (adbPollTimer) {
       clearInterval(adbPollTimer);
       adbPollTimer = null;
@@ -7092,12 +7574,15 @@ function createAppServer({
     cameraShare,
     pcMode,
     vivoTws,
+    vivoStylus,
     remotePcDetector,
     vdfsManager,
     webdavDrive,
     cloudManager,
     notesManager,
     calendarManager,
+    calendarReminder,
+    evaluateCalendarReminders,
     recorderManager,
     albumManager,
     appPrefs,
@@ -7131,9 +7616,28 @@ function listenWithRetry(server, startPort = 18380, maxRetries = 20) {
 
 async function main() {
   const serviceManager = new VivoEsServiceManager();
-  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, adbMusic, adbMusicVisualizer, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, remotePcDetector, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager, disconnectWirelessAdbOnExit } = createAppServer({
+  const installDataDir = path.join(__dirname, '..', 'data');
+  const dataDirManager = new DataDirManager({
+    bootstrapDir: path.join(process.env.APPDATA || os.homedir(), 'vivo-connect'),
+    defaultInstallDir: installDataDir,
+    fallbackDir: path.join(process.env.APPDATA || os.homedir(), 'vivo-connect'),
+  });
+  dataDirManager.resolveAtStartup();
+  const dataPaths = dataDirManager.getPaths();
+  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, adbMusic, adbMusicVisualizer, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, vivoStylus, remotePcDetector, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager, disconnectWirelessAdbOnExit } = createAppServer({
     serviceManager,
-    savedDevicesPath: path.join(__dirname, '..', 'data', 'saved-devices.json'),
+    dataDirManager,
+    appPrefsPath: dataPaths.appPrefsPath,
+    aiConfigPath: dataPaths.aiConfigPath,
+    savedDevicesPath: dataPaths.savedDevicesPath,
+    relayConfigPath: dataPaths.relayConfigPath,
+    cloudOptions: { storePath: dataPaths.cloudDevicesPath },
+    keyMouseOptions: { configPath: dataPaths.keyMouseConfigPath },
+    cameraShareOptions: { configPath: dataPaths.cameraConfigPath },
+    pcModeOptions: { configPath: dataPaths.pcModeConfigPath },
+    stylusOptions: { configPath: dataPaths.stylusConfigPath },
+    dragOutRoot: dataPaths.dragOutRoot,
+    openCacheDir: dataPaths.openCacheDir,
   });
   await vivoesAuthServer.start().catch(() => {});
   await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
@@ -7154,6 +7658,7 @@ async function main() {
     try {
       if (pcMode) pcMode.stop('all', 'shutdown');
       if (vivoTws) vivoTws.stop();
+      if (vivoStylus) vivoStylus.stop();
       if (vdfsManager) await vdfsManager.stopAll({ unmount: false });
       if (webdavDrive) await webdavDrive.stopAll();
       if (cloudManager) cloudManager.disconnectWs();

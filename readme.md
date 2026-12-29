@@ -1,5 +1,5 @@
 
-# vivo 轻连（vivo-connect-v1） — v1.3.0
+# vivo 轻连（vivo-connect-v1） — v1.3.5
 
 基于 vivo 办公套件（`pcsuite` v7.0.6 / v7.2.1）协议研究实现的轻量桌面客户端：**Electron + 本地 Node.js HTTP/WS 服务**，支持多台手机 / 平板与通用 Android ADB 设备并发互联，把投屏、手机端电脑模式、扩展屏、共享摄像头、键鼠协同、任务接力、剪贴板、文件互传、独立相册、云端跨网远程互联、虚拟磁盘（VDFS + WebDAV `V:\`）与原子笔记 / 日历 / 录音同步集中在一个 Material You 风格的磨砂玻璃界面里。相比官方套件，不再强制后台常驻与开机自启，实现了双端分设备剪贴板同步、ADB 低延迟并发投屏、LCD 熄屏背光恢复、手机屏幕扩展、v7.2.1 系统服务鉴权兼容与跨网远程互联。
 
@@ -11,31 +11,38 @@
 
 ---
 
-## v1.3.0 更新亮点
+## v1.3.5 更新亮点
+
+- **手写笔专区与免配对 BLE 直连**：
+  - 侧边栏新增独立「手写笔专区」（与「耳机专区」同级），支持**电脑 WinRT BLE 免系统配对直连**与**平板/手机 ADB 双通道**电量/磁吸同步（已实机适配 `iQOO Pencil 2s` 6 手势按键、电量/电压/温度遥测与移动状态）；
+  - 按键映射支持 PPT / 应用翻页 / 影音 / 自定义预设与**逐键录制多键快捷键（按完点击「确认保存」生效）**，并支持**前台应用自动切换预设**与**投屏窗口聚焦联动滑动翻页**；
+  - 新增透明穿透**屏幕激光红点 / 聚光灯 / 演讲计时器**（高阶型号支持 IMU 隔空指针）、**型号自适应线性马达与压感捏合手势**、**自助按键学习识别**（适配其他型号与第三方 BLE 手写笔，支持噪声屏蔽与配置导入导出）；
+  - 新增**多型号演示模式**（`vivo Pencil3` / `iQOO Pencil3` / `vivo Pencil2` / `iQOO Pencil 2s` / 第三方 BLE 笔）与快捷模拟栏，无需硬件即可体验全部能力；
+  - 修复独立开关/滑块对齐及周期刷新导致触摸光效边框闪烁的问题。
+- **原子笔记、投屏与云端跨网增强**：
+  - 原子笔记新增**查找与替换**、**按修改日期 / 创建时间排序**、**实时总字数统计**及设置内**自定义默认字号**；
+  - 投屏右上角 `⋮` 新增**隐私保护**（隐藏通知/来电/控制中心/状态栏），设置支持**连接设备后自动投屏（默认关闭）**与默认引擎/画质，补全投屏窗口快捷键；
+  - 虚拟磁盘自动以对应**手机/平板名称命名卷标**；云端跨网远程互联每次传输完成提示**已用与剩余流量**；云端录音机支持音频 **`206 Range` 在线播放与下载**。
+- **日历、AI 助手与桌面体验升级**：
+  - 设置新增**日历时区选择**与 **Windows 日程到期通知提醒**（含测试按钮）；
+  - AI 助手窗口紧凑化并新增**一键清空全部聊天记录**；首页精简移除冗余退出登录/账号按钮；
+  - 连接流程优化为**单设备单次失败立即切换下一设备、无延时轮询 5 轮**；
+  - 新增**首次使用教程向导**（亮/暗色、开机自启、关闭主面板行为、无线 ADB 提示，可跳过并在「关于」内测试预览）；
+  - 设置支持**更改同步数据与缓存存储位置**（默认软件安装路径 `data` 目录）；修复「没有可拖出的本地缓存文件」与共享摄像头横屏预览问题；
+  - **版本升级**：应用版本号由 `v1.3.0` 升级至 `v1.3.5`。
+
+<details>
+<summary>历史版本：v1.3.0 更新亮点</summary>
 
 （作者觉得本次更新达到了本软件的美化巅峰，一定要试试！）
-- **新图标和启动动画**：
-  - 全新绘制图标，更好看。
-- **「音乐显示」与动态歌词**：（仅ADB或电脑播放显示）
-  - 接入 **安卓 16+ AppFunctions**+ **ADB MediaSession** 兜底 + **Windows SMTC**，支持多设备/智能源切换与实时播放控制；
-  - 支持「详细 / 简洁」两种横条形态与「歌词 / 歌名」显示切换，展开面板提供专辑信息、**双槽交替舞台歌词**（设置里可调整）；
-  - 顶部横条宽度、展开面板全局缩放均可自定义。
-- **动态取色体系与界面视觉升级**：
-  - 全局取色新增「以音乐封面取色」与「Windows 强调色取色」，音乐显示区域支持独立跟随软件或封面取色并带过渡动画；
-  - 无自定义壁纸时启用柔和氛围光球；全界面按钮、横条、列表与表格支持主题色触摸光效；
-  - 设置新增「自定义标题栏功能」，支持调整全局搜索栏宽度；
-- **设置二级分类与「性能」设置**：
-  - 设置页升级为分类卡片二级进入结构；
-  - 新增「性能」：支持开关软件动画、开关触摸光效、以及禁用 GPU 硬件加速。
-- **AI 助手增强**：
-  - AI 助手独立窗口默认贴靠主窗口右侧，支持 SSE 流式输出、随时中断、多会话本地持久化与快捷工作流；
-- **桌面体验与稳定性修复**：
-  - 常驻 Windows 系统托盘实时汇总手机/平板/耳机电量，支持低电量与耳机充满桌面提醒；
-  - 优化连接设备逻辑，加快连接速度，记住并恢复主窗口大小，退出时自动断开无线 ADB；
-  - 修复任务接力弹窗多条通知并发时未逐条计时消失的问题，并新增应用过滤与勿扰时段设置；
-  - 修复文件管理重命名不了的问题；
-  - 修复相册读取不全的问题。
-  - **版本升级**：应用版本号由 `v1.2.5` 升级至 `v1.3.0`。
+- **新图标和启动动画**：全新绘制图标，更好看。
+- **「音乐显示」与动态歌词**：接入 **安卓 16+ AppFunctions** + **ADB MediaSession** 兜底 + **Windows SMTC**，支持多设备/智能源切换、双槽交替舞台歌词、横条宽度与展开面板缩放自定义。
+- **动态取色体系与界面视觉升级**：新增「以音乐封面取色」与「Windows 强调色取色」、柔和氛围光球、全局触摸光效与自定义标题栏。
+- **设置二级分类与「性能」设置**：新增软件动画、触摸光效与禁用 GPU 硬件加速开关。
+- **AI 助手增强**：默认贴靠主窗口右侧，支持 SSE 流式输出、随时中断、多会话本地持久化与快捷工作流。
+- **桌面体验与稳定性修复**：常驻系统托盘汇总电量与提醒、优化连接速度与窗体尺寸记忆、退出自动断开无线 ADB、修复接力弹窗逐条计时消失、文件重命名与相册读取不全问题。
+
+</details>
 
 ---
 
@@ -43,12 +50,12 @@
 
 | 模块 | 说明 |
 | :--- | :--- |
-| 多设备连接与常用历史 | 以 `phone` / `pad` 为主通道，后续同类型设备自动分配 `phone-2` / `pad-2` 等动态槽位；支持同时连接多台手机、平板及通用 Android ADB 设备；常用设备历史直接整合至连接中心近场发现列表 |
-| 连接方式 & v7.2.1 兼容 | 同账号自动预连接、扫码连接、USB（ADB）、局域网 SSDP / BLE 扫描、无线 ADB 配对、**云端跨网远程互联**；内置 `vivoes-auth` 命名管道与签名鉴权，启动自动检测并支持 UAC 提权拉起 `vivoesService_x64.exe` |
-| 云端跨网远程互联 | 基于 `wss://x-trans.vivo.com/trans/v2/ws` 与 Protobuf 3 `MessageBase` / `ForwardMessage`，自动适配 Windows 代理（`HTTP CONNECT` + `ALPN http/1.1`）与直连回退，支持 VPush 唤醒、设备信息展示、跨网文件浏览与下载 |
-| 虚拟磁盘（VDFS + WebDAV） | 双引擎互补：官方 `vdfs.exe` / `vdfsServer.exe`（Dokan2）支持按需直开路径；内置 RFC 4918 WebDAV 服务（`127.0.0.1:0`）挂载为 Windows 真实盘符 `V:\`，支持资源管理器直接浏览近场 vivo、ADB 与云端设备文件 |
+| 多设备连接与常用历史 | 以 `phone` / `pad` 为主通道，后续同类型设备自动分配 `phone-2` / `pad-2` 等动态槽位；支持同时连接多台手机、平板及通用 Android ADB 设备；**侧边栏新增独立「手写笔专区」（与「耳机专区」同级），支持双通道与多型号演示模式（vivo Pencil3 / iQOO Pencil3 / vivo Pencil2 / iQOO Pencil 2s / 第三方 BLE 笔）：已连平板/手机时经 ADB 轮询同步电量与磁吸状态，也可免系统配对 BLE 直连电脑蓝牙，实现实时电量/电压/温度遥测、6 手势预设及点击录键自定义任意单键/多键快捷键（`SendInput`）、前台应用自动切换预设、透明穿透屏幕激光红点/聚光灯/演讲计时器（含高阶型号 IMU 隔空指针）、型号自适应马达震动与压感捏合、自助按键学习识别（适配其他型号与第三方 BLE 手写笔，支持噪声屏蔽与配置导入导出）以及投屏窗口聚焦联动滑动翻页**；常用设备历史直接整合至连接中心近场发现列表 |
+| 连接方式 & v7.2.1 兼容 | 同账号自动预连接（**单设备单次尝试失败立即切换下一设备，无延时轮询 5 轮**）、扫码连接、USB（ADB）、局域网 SSDP / BLE 扫描、无线 ADB 配对、**云端跨网远程互联**；内置 `vivoes-auth` 命名管道与签名鉴权，启动自动检测并支持 UAC 提权拉起 `vivoesService_x64.exe` |
+| 云端跨网远程互联 | 基于 `wss://x-trans.vivo.com/trans/v2/ws` 与 Protobuf 3 `MessageBase` / `ForwardMessage`，自动适配 Windows 代理（`HTTP CONNECT` + `ALPN http/1.1`）与直连回退，支持 VPush 唤醒、设备信息展示、跨网文件浏览与下载，**每次传输完成后自动刷新并提示已用与剩余中转流量** |
+| 虚拟磁盘（VDFS + WebDAV） | 双引擎互补：官方 `vdfs.exe` / `vdfsServer.exe`（Dokan2）支持按需直开路径；内置 RFC 4918 WebDAV 服务（`127.0.0.1:0`）挂载为 Windows 真实盘符 `V:\`（**自动以对应手机/平板名称命名卷标**），支持资源管理器直接浏览近场 vivo、ADB 与云端设备文件 |
 | ADB 通道与多品牌适配 | 自动识别并标注「有线 ADB / 无线 ADB」，同设备双通道在线默认优先有线、同机去重并自动清理离线无线 ADB；为通用 Android 设备提供投屏、双向剪贴板、任务接力与 Web 扩展屏 |
-| 投屏 | 三种引擎：WebCodecs（`10381` 官方通道，硬解优先，失败自动软解）、ADB 低延迟（`scrcpy-server` v5.0.1 / `screenrecord`）、原生 `vivoScreen.exe`；无边框等比锁窗、**一设备多应用窗口**（WebCodecs `BG_CAST` + ADB `new_display`）、电源键硬件熄屏保控（`EvdevGrab` 防误触）、自动隐藏顶底栏（贴边唤醒）、屏幕方向切换、双模式截屏与窗口置顶 |
+| 投屏 | 三种引擎：WebCodecs（`10381` 官方通道，硬解优先，失败自动软解）、ADB 低延迟（`scrcpy-server` v5.0.1 / `screenrecord`）、原生 `vivoScreen.exe`；无边框等比锁窗、**一设备多应用窗口**（WebCodecs `BG_CAST` + ADB `new_display`）、电源键硬件熄屏保控（`EvdevGrab` 防误触）、**投屏隐私保护**（右上角 `⋮` 菜单一键隐藏通知、来电、控制中心与状态栏，WebCodecs `10381` 原生实时生效）、**设置支持连接设备后自动投屏（默认关闭）及默认投屏方式/画质**、**完整窗口快捷键**（`F11` 全屏、`Alt+F4` 退出、`Ctrl+H` 桌面、`Ctrl+M` 近期应用、`Esc` 返回、`Ctrl+Shift+S` 手机截屏、`Ctrl+Shift+A` 电脑截屏、`Ctrl+↑/↓` 音量、`Ctrl+A/C/V/X`）、自动隐藏顶底栏（贴边唤醒）、屏幕方向切换、双模式截屏与窗口置顶 |
 | 手机端电脑模式 | 仅限手机端，封装 `PCMode.exe` 与 `pc_mode_authrity` 授权握手，在设置中支持切换声音输出设备（电脑/手机）与文件打开方式 |
 | 扩展屏 | 支持原生 `VivoExtScreen.exe`（单实例虚拟显示器，手机/平板切换自动接管）及面向通用 Android 设备的 Web 扩展屏（`ext-client.html`） |
 | 任务接力 | 支持来电接力（WebCodecs AAC-ADTS 通话语音）、验证码识别与自动复制、应用通知图标缓存与同账号多端聚合去重、截图/拍照图片接力，以及 ADB 通用安卓接力适配；提供独立悬浮弹窗与分设备开关 |
@@ -58,14 +65,14 @@
 | 独立相册 | 独立相册分类卡片入口、按需懒加载缩略图与视频封面、灯箱预览与过渡动效、原生拖出至电脑目录或第三方应用、三层本机应用直开（VDFS → WebDAV → 临时缓存） |
 | 剪贴板 | 每台设备独立开关（含 ADB 常驻双向）、多设备之间跨端转发、手动推送，带防回环去重 |
 | 文件管理与互传 | 目录浏览/实时刷新（`UPDATE_STORAGE:` + ADB `stat -L` 直读真实文件系统）/上传/下载/新建目录/重命名/删除/全局搜索；**取消文件大小上限**（>5 GB 弹窗确认，设置可关）；支持拖拽双向互传及原生拖出到 Windows 应用；监听 `FILE_TRANS_TAG:` 自动接收并回传 `TRANS_FILE_SUCCESS` |
-| 原子笔记与云端文档 | 官方云端分类、OriginOS 富文本渲染与编辑（图标/分隔线/高亮/颜色/涂鸦/手写 `.hdw`/`206 Range` 音频试听）、Markdown 双向编辑与实时预览、多格式导出（`.png`/`.docx`/`.txt`/`.md`/`.zip`）、独立窗口编辑及「调用设备」连续互通；独立「文档」页支持 PDF/Word/Excel/PPT/TXT 云端筛选、上传下载与内嵌预览 |
+| 原子笔记与云端文档 | 官方云端分类、OriginOS 富文本渲染与编辑（图标/分隔线/高亮/颜色/涂鸦/手写 `.hdw`/`206 Range` 音频试听）、Markdown 双向编辑与实时预览、**内容查找与替换**（`Ctrl+F` / `Ctrl+H`，支持区分大小写与全部替换）、**按修改日期 / 创建时间排序**（支持升序 / 降序）、**实时总字数统计**、**设置中调整笔记默认字号**（12–28 px，实时缩放云端内联字号）、多格式导出（`.png`/`.docx`/`.txt`/`.md`/`.zip`）、独立窗口编辑及「调用设备」连续互通；独立「文档」页支持 PDF/Word/Excel/PPT/TXT 云端筛选、上传下载与内嵌预览 |
 | 更多云服务与远控联动 | 侧边栏「工具」下方集成 **vivo 云盘** 与 **查找设备**（官方 SSO 免密内嵌 Webview、自适应缩放与 STUN 过滤去噪）；检测到本机安装 `vivocontrol.exe` 时自动显示 **远控 PC**（原生启动 + `:9199` `/remoteControl` 心跳与 `close:` 优雅关闭握手） |
 | 全局搜索 | 顶部标题栏居中胶囊搜索框（`Ctrl+K`），聚合快捷功能、笔记、文档、已连接手机/平板文件（含「跳转到」/「进入」/「下载」）、日历、录音与相册 |
-| 日历同步 | 年/月/周/日程列表四视图、中国农历/节日/二十四节气、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
-| 录音机同步 | 整合 vivo 云端录音（含转写/纪要）与已连接设备 `/Recordings/Record` 直读扫描，支持 HTTP `206 Range` 在线试听与删除 |
+| 日历同步 | 年/月/周/日程列表四视图、中国农历/节日/二十四节气、**设置内时区选择（默认跟随系统，周视图/列表/新建日程同步换算）**、**Windows 日程到期通知提醒（可开关、可配置默认提前时间并支持点击直达日历）**、日历源颜色筛选、侧边详情抽屉、云端双向新建/编辑/删除及 `.ics` 导出 |
+| 录音机同步 | 整合 vivo 云端录音（含**音频 `206 Range` 在线播放/下载**与转写/纪要）与已连接设备 `/Recordings/Record` 直读扫描，支持在线试听、下载与删除 |
 | 音乐显示 | 顶部居中左侧集成跨端音乐胶囊与展开面板（Android 16+ AppFunctions / ADB MediaSession / Windows 本机 SMTC），支持封面/歌名/歌手/专辑/实时歌词/进度/红心/循环模式、详细/简洁切换、歌名/歌词切换、实时可视化波浪、径向渐晕与底部双槽交替舞台歌词（定时速流星轨迹） |
-| AI 助手与 `/` 命令 | 独立窗口默认贴靠主窗口右侧，兼容 OpenAI 接口，支持 SSE 流式输出、随时中断、多会话持久化、快捷工作流与敏感操作人工确认；全局搜索栏输入 `/` 可直接执行 `/debug`、`/restart`、`/disconnect`、`/factory reset`、`/update` |
-| 外观、壁纸与性能设置 | vivo 账号登录与昵称/头像展示、深/浅色模式 + 手动/壁纸/封面/Windows 强调色取色 + **自定义背景壁纸预设持久化**、本地字体导入与字号缩放、无壁纸氛围光球与触摸光效、二级分类设置页、**性能开关（软件动画 / 触摸光效 / 禁用 GPU 加速）**、自定义标题栏与侧边栏显示及排序、常驻系统托盘与低电量/耳机充满提醒、记住窗口大小、启动自动检测更新与 `v1.3.0` 关于页 |
+| AI 助手与 `/` 命令 | 独立窗口默认贴靠主窗口右侧（紧凑宽度 `440px`，最小 `360px`），兼容 OpenAI 接口，支持 SSE 流式输出、随时中断、多会话持久化、**一键清除全部聊天记录（保留 API 配置）**、快捷工作流与敏感操作人工确认；全局搜索栏输入 `/` 可直接执行 `/debug`、`/restart`、`/disconnect`、`/factory reset`、`/update` |
+| 外观、壁纸与性能设置 | vivo 账号登录与昵称/头像展示、**首次使用教程向导（亮/暗色、开机自启、关闭主面板行为、无线 ADB 提示，可跳过并在「关于」内支持测试预览）**、深/浅色模式 + 手动/壁纸/封面/Windows 强调色取色 + **自定义背景壁纸预设持久化**、本地字体导入与字号缩放、无壁纸氛围光球与触摸光效、二级分类设置页、**性能开关（软件动画 / 触摸光效 / 禁用 GPU 加速）**、**同步数据与缓存存储位置可更改（默认软件安装路径 `data` 目录，修改自动迁移）**、自定义标题栏与侧边栏显示及排序、常驻系统托盘与低电量/耳机充满提醒、记住窗口大小、启动自动检测更新与 `v1.3.5` 关于页 |
 
 ---
 
@@ -125,6 +132,7 @@ vivo-connect-v1/
 │  ├─ mirror-navbar-preload.js 投屏贴边悬浮虚拟导航栏窗口 preload
 │  ├─ relay-preload.js         任务接力悬浮弹窗 preload
 │  ├─ cloud-webview-preload.js 云盘 / 查找设备 Webview preload（`CloudSuiteServer` 桥接、下载与 STUN 过滤）
+│  ├─ stylus-overlay-preload.js 手写笔透明穿透指示器叠加层 preload
 │  └─ login-preload.js         登录窗口 preload（提取登录态）
 ├─ public/
 │  ├─ icon.svg                 「灵动轨环 V」主矢量图标源稿
@@ -134,6 +142,7 @@ vivo-connect-v1/
 │  ├─ mirror.html              投屏窗口（WebCodecs / ADB 视频流与触控）
 │  ├─ mirror-topbar.html       投屏独立贴边悬浮顶栏
 │  ├─ mirror-navbar.html       投屏独立贴边悬浮虚拟导航栏（与顶栏统一动画）
+│  ├─ stylus-overlay.html      手写笔全屏透明穿透指示器叠加层（激光红点 / 聚光灯 / 演讲计时器）
 │  ├─ ext-client.html          通用 Android Web 扩展屏客户端页面
 │  └─ relay-popup.html         任务接力悬浮通知 / 来电语音弹窗
 ├─ src/
@@ -162,6 +171,7 @@ vivo-connect-v1/
 │  ├─ oppo-tws-protocol.js     OPPO / 一加 / realme OPO v1 协议与 60 型号能力表
 │  ├─ huawei-tws-protocol.js   华为 / HONOR SPP（0x5A）协议与 21 型号能力表
 │  ├─ vivo-tws-manager.js      耳机专区多品牌蓝牙枚举、RFCOMM/SPP 会话管理与状态同步
+│  ├─ vivo-stylus-manager.js   手写笔 WinRT BLE 直连、6 手势按键映射（PPT/应用/影音）与投屏联动管理器
 │  ├─ clipboard-sync.js        多设备剪贴板同步（含键鼠协同互斥）
 │  ├─ adb-clipboard.js         通用 Android ADB 双向剪贴板同步
 │  ├─ file-manager.js          文件管理客户端、缩略图、无限大小传输与电脑接收目录
@@ -175,6 +185,7 @@ vivo-connect-v1/
 │  ├─ note-export.js           原子笔记 Markdown 双向转换与纯 JS 多格式导出
 │  ├─ vivo-notes.js            原子笔记云端读写、OriginOS 富文本与连续互通
 │  ├─ vivo-calendar.js         日历四视图数据源、云端同步与 ICS 导出
+│  ├─ calendar-reminder.js     日程 Windows 通知提醒调度（时区感知、重复规则展开与去重）
 │  ├─ vivo-recorder.js         录音双源同步与在线试听
 │  ├─ adb-music.js             Android 16+ AppFunctions / MediaSession 音乐识别与控制
 │  ├─ adb-music-visualizer.js  实时音乐可视化频谱分析
@@ -183,17 +194,20 @@ vivo-connect-v1/
 │  ├─ battery-monitor.js       设备/耳机电量监控、低电量与充满提醒
 │  ├─ global-search.js         全局搜索聚合引擎（本地缓存检索 + 多设备文件并发搜索与超时降级）
 │  ├─ remote-pc.js             vivo 远控 PC 零 PowerShell 检测、合规启动与 `:9199` `/remoteControl` IPC 优雅关闭
-│  ├─ app-prefs.js             桌面偏好持久化（托盘/退出、壁纸与预设快照、手动主题色、侧边栏显示与排序、>5 GB 提醒、自动检测更新）
+│  ├─ app-prefs.js             桌面偏好持久化（托盘/退出、默认投屏与自动投屏、壁纸与预设快照、手动主题色、侧边栏显示与排序、>5 GB 提醒、自动检测更新）
+│  ├─ data-dir.js              同步数据与缓存存储位置管理（默认软件安装路径 `data` 目录、可写检测、自定义目录迁移与重启切换）
 │  ├─ app-updater.js           版本比较与 GitHub Releases 更新检测
 │  └─ ws-client.js             轻量原生 WS 客户端（含 HTTP CONNECT 代理隧道与 ALPN http/1.1）
 ├─ scripts/
 │  ├─ build-exe.js             打包脚本（组装 Electron、嵌入 icon.ico、精简原生组件与可选 vdfs，含占用重试提示）
 │  ├─ generate-icons.js        矢量 SVG → PNG / 多尺寸 ICO 自动生成与 resedit 校验脚本
 │  ├─ build-bt-helper.js       Windows 蓝牙控制辅助程序编译脚本
+│  ├─ build-stylus-helper.js   Windows WinRT BLE 手写笔助手编译脚本
 │  ├─ pack-release.js          GitHub 公开无官方二进制版 / 完整版 Release .zip 一键打包脚本
 │  ├─ pack-installer.js        Inno Setup 6 单文件安装程序打包脚本（LZMA2 固实压缩，自动绑定 icon.ico）
-│  └─ bt-helper/               自研零依赖 C# Windows 蓝牙 P/Invoke 桥接源码（vivo-bt-helper.exe）
-├─ test/protocol.test.js       协议与模块回归测试（99 项）
+│  ├─ bt-helper/               自研零依赖 C# Windows 蓝牙 P/Invoke 桥接源码（vivo-bt-helper.exe）
+│  └─ stylus-helper/           自研零依赖 C# WinRT BLE + SendInput 桥接源码（vivo-stylus-helper.exe）
+├─ test/protocol.test.js       协议与模块回归测试（112 项）
 ├─ vendor/adb/                 scrcpy-server.jar（Apache-2.0）
 └─ start.bat                   免安装启动（node src/server.js --open）
 ```
@@ -276,13 +290,14 @@ start.bat
 | 剪贴板 | `GET /api/clipboard/status`、`POST /api/clipboard/toggle`、`/push` |
 | 文件与相册 | `POST /api/fm/list`、`/upload`、`/download-batch`、`/save-to-pc`、`/mkdir`、`/rename`、`/delete`、`/auth`、`/drop-send`、`/open-native`、`/prepare-drag`、`/incoming-decision`、`GET /api/fm/download`、`/search`、`/thumb`、`GET|POST /api/fm/receive-config`、`/open-folder` |
 | 全局搜索 | `GET /api/search/global?q=&limit=&includeDevices=` |
-| 笔记 / 文档 / 日历 / 录音 | `GET|POST /api/notes/*`、`GET|POST /api/docs/*`、`GET|POST /api/calendar/*`、`GET|POST /api/recorder/*` |
+| 笔记 / 文档 / 日历 / 录音 | `GET|POST /api/notes/*`、`GET|POST /api/docs/*`、`GET|POST /api/calendar/*`（含 `POST /api/calendar/reminder/test`）、`GET|POST /api/recorder/*` |
 | 远控 PC 联动 | `GET /api/remote-pc/status`、`POST /api/remote-pc/launch` |
 | ADB | `POST /api/adb/connect`、`/wireless-connect`、`/wireless-disconnect`、`/wireless-pair`、`/tcpip`、`/transport` |
+| 手写笔直连与遥控 | `GET /api/stylus/status`、`POST /api/stylus/scan`（支持 `includeAll`）、`/connect`（支持 `demo` / `demoModel`）、`/demo-simulate`、`/disconnect`、`/refresh`、`/config`、`/test-action`、`/overlay`、`/hardware`、`/app-rules`、`/learn`、`/learn/ignore`、`/learned/save`、`/learned/delete`、`GET /api/stylus/profile/export`、`POST /api/stylus/profile/import`、`POST /api/adb/stylus/refresh` |
 | 账号与云服务 SSO | `GET /api/account`、`POST /api/account/login`、`/logout`、`/cloud-sso-url`、`POST /api/qr/create`、`/cancel` |
 | 音乐显示 | `GET /api/adb/music/state`、`/cover`、`/app-icon`、`/spectrum`、`POST /api/adb/music/refresh`、`/device`、`/control` |
-| AI 助手与 `/` 命令 | `GET|POST /api/ai/config`、`GET|POST /api/ai/sessions`、`PATCH|DELETE /api/ai/sessions/:id`、`POST /api/ai/chat`、`/chat/stream`、`/chat/abort`、`/action/decide`、`/open-window`、`POST /api/app/command/disconnect-all`、`/restart`、`/factory-reset` |
-| 应用、字体、壁纸与更新 | `GET /api/app/info`、`GET|POST /api/app/prefs`、`GET|POST|DELETE /api/app/font`、`GET|POST|DELETE /api/app/wallpaper`、`GET /api/app/check-update` |
+| AI 助手与 `/` 命令 | `GET|POST /api/ai/config`、`GET|POST|DELETE /api/ai/sessions`、`PATCH|DELETE /api/ai/sessions/:id`、`POST /api/ai/chat`、`/chat/stream`、`/chat/abort`、`/action/decide`、`/open-window`、`POST /api/app/command/disconnect-all`、`/restart`、`/factory-reset` |
+| 应用、字体、壁纸与更新 | `GET /api/app/info`、`GET|POST /api/app/prefs`、`GET|POST /api/app/data-dir`、`POST /api/app/data-dir/open`、`GET|POST|DELETE /api/app/font`、`GET|POST|DELETE /api/app/wallpaper`、`GET /api/app/check-update` |
 | 调试 | `POST /api/ws/send`、`POST /api/http/probe` |
 
 ---
@@ -290,7 +305,7 @@ start.bat
 ## 测试与打包
 
 ```bash
-# 回归测试（99 项：连接握手、v7.2.1 鉴权、云端 Protobuf 跨网与代理回退、VDFS IPC 与 WebDAV 盘符挂载、云盘/查找设备 SSO、原子笔记云端文档、远控 PC 检测与优雅关闭握手、全局搜索与 `/` 命令、音乐显示与舞台歌词、AI 流式输出与多会话、字体导入与性能设置、图标资源/启动动画与打包脚本、投屏/多应用子窗、ADB 熄屏 EvdevGrab 与多品牌适配、独立相册与无限传输、电脑模式、扩展屏、任务接力与勿扰、键鼠协同、共享摄像头、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、原子笔记/日历/录音、壁纸预设持久化与更新检测、自定义标题栏/侧边栏与排序等）
+# 回归测试（112 项：连接握手、v7.2.1 鉴权、云端 Protobuf 跨网与流量用量、VDFS IPC 与设备名卷标 WebDAV 盘符、云盘/查找设备 SSO、原子笔记查找替换/排序/字数/字号与云端文档、远控 PC、全局搜索与 `/` 命令、音乐显示与舞台歌词、AI 流式输出/多会话/清空记录、字体导入与性能设置、图标资源/启动动画与打包脚本、投屏隐私保护/默认设置/快捷键/多应用子窗、ADB 熄屏 EvdevGrab 与多品牌适配、独立相册与无限传输、电脑模式、扩展屏、任务接力与勿扰、键鼠协同、共享摄像头独立预览窗、三品牌耳机含 TWS 5 Hi-Fi 至臻大师音效、手写笔专区 BLE 直连/逐键录制/学习/指示器/马达压感/5 型号演示模式、日历时区与 Windows 提醒、云端录音播放下载、快速 5 轮重连与首次引导向导、自定义数据目录、壁纸预设持久化与更新检测等）
 npm test
 
 # 打包 Windows x64 免安装运行目录
@@ -307,10 +322,10 @@ npm run pack:installer
 npm run pack:installer:full
 
 # 可选参数：跳过重新编译直接使用现有 dist/，或自定义发布版本号
-npm run pack:release -- --skip-build --tag=v1.3.0
-npm run pack:release:full -- --skip-build --tag=v1.3.0
-npm run pack:installer -- --skip-build --tag=v1.3.0
-npm run pack:installer:full -- --skip-build --tag=v1.3.0
+npm run pack:release -- --skip-build --tag=v1.3.5
+npm run pack:release:full -- --skip-build --tag=v1.3.5
+npm run pack:installer -- --skip-build --tag=v1.3.5
+npm run pack:installer:full -- --skip-build --tag=v1.3.5
 ```
 
 产物：

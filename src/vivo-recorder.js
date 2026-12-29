@@ -4,6 +4,61 @@ const http = require('http');
 const https = require('https');
 const path = require('path');
 
+function inferRecorderAudioMime(fileName = '', headerCt = '') {
+  const cleanHeader = String(headerCt || '').split(';')[0].trim().toLowerCase();
+  if (cleanHeader && cleanHeader !== 'application/octet-stream' && !cleanHeader.startsWith('text/') && !cleanHeader.startsWith('application/json')) {
+    return cleanHeader;
+  }
+  const ext = path.extname(String(fileName || '')).toLowerCase();
+  const map = {
+    '.m4a': 'audio/mp4',
+    '.mp4': 'audio/mp4',
+    '.mp3': 'audio/mpeg',
+    '.wav': 'audio/wav',
+    '.flac': 'audio/flac',
+    '.amr': 'audio/amr',
+    '.aac': 'audio/aac',
+    '.ogg': 'audio/ogg',
+  };
+  return map[ext] || 'audio/mp4';
+}
+
+function assertAllowedRecorderDomain(rawDomain = '', gatewayOrigin = '') {
+  const raw = String(rawDomain || '').trim();
+  if (!raw) throw new Error('缺少云端录音音频域名');
+  let target;
+  try {
+    target = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch (_) {
+    throw new Error(`无效的云端录音域名: ${raw}`);
+  }
+  const host = target.hostname.toLowerCase();
+  const allowedSuffix =
+    host === 'vivo.com.cn' ||
+    host.endsWith('.vivo.com.cn') ||
+    host === 'vivo.com' ||
+    host.endsWith('.vivo.com') ||
+    host === 'vivoglobal.com' ||
+    host.endsWith('.vivoglobal.com');
+  let allowLoopback = false;
+  if (gatewayOrigin) {
+    try {
+      const gw = new URL(gatewayOrigin);
+      allowLoopback = gw.hostname === '127.0.0.1' || gw.hostname === 'localhost';
+    } catch (_) {
+      allowLoopback = false;
+    }
+  }
+  const isLoopback = host === '127.0.0.1' || host === 'localhost';
+  if (!allowedSuffix && !(allowLoopback && isLoopback)) {
+    throw new Error(`不支持的云端录音域名: ${host}`);
+  }
+  if (!allowLoopback && target.protocol !== 'https:') {
+    target.protocol = 'https:';
+  }
+  return target.origin;
+}
+
 function classifyRecordCategory(filePath = '', explicitCategory = null) {
   if (explicitCategory !== null && explicitCategory !== undefined) {
     const n = Number(explicitCategory);
@@ -94,11 +149,15 @@ class VivoRecorderManager {
     accountManager = null,
     fileManager = null,
     requestFn = null,
+    streamFetchFn = null,
   } = {}) {
     this.gatewayOrigin = gatewayOrigin.replace(/\/+$/, '');
     this.accountManager = accountManager;
     this.fileManager = fileManager;
     this._requestFn = requestFn;
+    this._streamFetchFn = streamFetchFn;
+    this._stsCache = { token: '', expiresAt: 0 };
+    this._domainCache = new Map();
     this.cloudMaxVersion = 0;
     this.cloudRecords = [];
     this.deviceRecords = [];
@@ -232,11 +291,42 @@ class VivoRecorderManager {
           ? [arrBean.summaryText]
           : [];
     const formatted = formatCloudTranscriptData(recognizes, organizes);
+    const metaList = Array.isArray(item.metaList)
+      ? item.metaList
+      : Array.isArray(mod && mod.metaList)
+        ? mod.metaList
+        : [];
+    const primaryMeta = metaList.find((m) => m && m.metaId) || {};
+    const relBean = mod && mod.mMediaRecordRelatedInfoBean && typeof mod.mMediaRecordRelatedInfoBean === 'object' ? mod.mMediaRecordRelatedInfoBean : {};
+    const metaId = String(
+      primaryMeta.metaId ||
+        audioBean.metaId ||
+        audioBean.mMetaId ||
+        merged.metaId ||
+        merged.mMetaId ||
+        relBean.mSyncMetaId ||
+        ''
+    ).trim();
+    const domain = String(primaryMeta.domain || primaryMeta.domainAddr || merged.domain || merged.domainAddr || '').trim();
+    if (metaId && domain) {
+      this._domainCache.set(metaId, domain);
+    }
+    const rawMetaName = String(primaryMeta.file_name || primaryMeta.fileName || merged.mDisplayName || path.basename(recPath) || title).trim();
+    const hasAudioExt = /\.(m4a|mp4|mp3|wav|flac|amr|aac|ogg)$/i.test(rawMetaName);
+    const downloadFileName = hasAudioExt ? rawMetaName : `${rawMetaName || title || 'recording'}.m4a`;
+    const streamUrl = metaId
+      ? `/api/recorder/cloud-audio?metaId=${encodeURIComponent(metaId)}&name=${encodeURIComponent(downloadFileName)}&inline=1`
+      : '';
+    const downloadUrl = metaId
+      ? `/api/recorder/cloud-audio?metaId=${encodeURIComponent(metaId)}&name=${encodeURIComponent(downloadFileName)}&inline=0`
+      : '';
     return {
       id: `cloud_${merged.localId || merged.guid || title}`,
       source: 'cloud',
       guid: merged.guid || '',
       localId: merged.localId || '',
+      metaId,
+      domain,
       title,
       fileName: merged.mDisplayName || path.basename(recPath) || title,
       filePath: recPath,
@@ -252,6 +342,8 @@ class VivoRecorderManager {
       segments: formatted.segments,
       hasSummary: formatted.hasSummary,
       hasTranscript: formatted.hasTranscript,
+      streamUrl,
+      downloadUrl,
       cloudVersion: merged.cloudVersion || 0,
     };
   }
@@ -381,6 +473,183 @@ class VivoRecorderManager {
     };
   }
 
+  async _postCloudDiskJson(apiPath, bodyObj = {}) {
+    const auth = await this._resolveAuthWithUid();
+    if (!auth) {
+      const err = new Error('请先登录 vivo 账号后播放或下载云端录音');
+      err.statusCode = 401;
+      throw err;
+    }
+    const cleanPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+    const fullUrl = `${this.gatewayOrigin}${cleanPath}`;
+    const bodyStr = JSON.stringify(bodyObj || {});
+    // CloudDisk STS endpoints reject cookie headers when cloudChecksum is "null" — send openId + token only.
+    const headers = {
+      Accept: 'application/json, text/plain, */*',
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(bodyStr),
+      openId: auth.openId || '',
+      token: auth.token || '',
+    };
+    if (typeof this._requestFn === 'function') {
+      return this._requestFn({ url: fullUrl, method: 'POST', headers, body: bodyObj, rawBody: bodyStr });
+    }
+    return new Promise((resolve, reject) => {
+      const target = new URL(fullUrl);
+      const lib = target.protocol === 'http:' ? http : https;
+      const req = lib.request(
+        {
+          hostname: target.hostname,
+          port: target.port || (target.protocol === 'http:' ? 80 : 443),
+          path: target.pathname + target.search,
+          method: 'POST',
+          headers,
+          timeout: 15000,
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            if (res.statusCode === 401) {
+              const err = new Error('vivo 账号登录态已过期 (401)，请重新登录');
+              err.statusCode = 401;
+              reject(err);
+              return;
+            }
+            try {
+              resolve(JSON.parse(text));
+            } catch (_) {
+              reject(new Error(`云盘接口返回非 JSON (${res.statusCode}): ${text.slice(0, 120)}`));
+            }
+          });
+        }
+      );
+      req.on('timeout', () => req.destroy(new Error('云盘接口请求超时')));
+      req.on('error', reject);
+      req.write(bodyStr);
+      req.end();
+    });
+  }
+
+  async getCloudDiskStsToken({ forceRefresh = false } = {}) {
+    if (!forceRefresh && this._stsCache.token && Date.now() < this._stsCache.expiresAt) {
+      return this._stsCache.token;
+    }
+    const res = await this._postCloudDiskJson('/vclouddisk/api/suite/web/meta/getStsToken.do', { tokenType: 2 });
+    const rawData = res && res.data;
+    const stsToken = String(
+      (rawData && (rawData.stsToken || rawData.ststoken)) || (typeof rawData === 'string' ? rawData : '')
+    ).trim();
+    if (!stsToken || (res && res.code !== undefined && Number(res.code) !== 0)) {
+      throw new Error(`获取云端录音下载凭证失败: ${(res && (res.msg || res.message)) || '未知错误'}`);
+    }
+    const remaining = Number(rawData && rawData.stsRemaining) || 600000;
+    this._stsCache = {
+      token: stsToken,
+      expiresAt: Date.now() + Math.max(60000, remaining - 60000),
+    };
+    return stsToken;
+  }
+
+  async resolveAudioDomain(metaId, explicitDomain = '') {
+    const id = String(metaId || '').trim();
+    if (!id) throw new Error('缺少云端录音 metaId');
+    const explicit = String(explicitDomain || '').trim();
+    if (explicit) {
+      this._domainCache.set(id, explicit);
+      return explicit;
+    }
+    if (this._domainCache.has(id)) {
+      return this._domainCache.get(id);
+    }
+    const rec = this.cloudRecords.find((r) => r && r.metaId === id);
+    if (rec && rec.domain) {
+      this._domainCache.set(id, rec.domain);
+      return rec.domain;
+    }
+    const res = await this._postCloudDiskJson('/vclouddisk/api/suite/web/meta/fileDomain.do', { metaIds: [id] });
+    const list = (res && res.data && Array.isArray(res.data.fileDomain)) ? res.data.fileDomain : [];
+    const hit = list.find((e) => e && String(e.metaId) === id);
+    const domain = hit && hit.domain ? String(hit.domain).trim() : '';
+    if (!domain) {
+      throw new Error(`获取云端录音音频域名失败 (${id})`);
+    }
+    this._domainCache.set(id, domain);
+    return domain;
+  }
+
+  _openStreamUrl(fullUrl, headers = {}) {
+    if (typeof this._streamFetchFn === 'function') {
+      return Promise.resolve(this._streamFetchFn(fullUrl, headers));
+    }
+    return new Promise((resolve, reject) => {
+      const target = new URL(fullUrl);
+      const lib = target.protocol === 'http:' ? http : https;
+      const req = lib.request(
+        {
+          hostname: target.hostname,
+          port: target.port || (target.protocol === 'http:' ? 80 : 443),
+          path: target.pathname + target.search,
+          method: 'GET',
+          headers,
+          timeout: 30000,
+        },
+        (res) => resolve(res)
+      );
+      req.on('timeout', () => req.destroy(new Error('云端录音音频请求超时')));
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  async fetchCloudAudioStream(metaId, { domain = '', fileName = '', rangeHeader = '', asMedia = true } = {}) {
+    const id = String(metaId || '').trim();
+    if (!id) {
+      const err = new Error('缺少云端录音 metaId');
+      err.statusCode = 400;
+      throw err;
+    }
+    const auth = await this._resolveAuthWithUid();
+    if (!auth) {
+      const err = new Error('请先登录 vivo 账号后播放或下载云端录音');
+      err.statusCode = 401;
+      throw err;
+    }
+    const resolvedDomain = await this.resolveAudioDomain(id, domain);
+    const safeOrigin = assertAllowedRecorderDomain(resolvedDomain, this.gatewayOrigin);
+    const rec = this.cloudRecords.find((r) => r && r.metaId === id);
+    const baseName = String(fileName || (rec && (rec.fileName || rec.title)) || `${id}.m4a`).trim();
+    const effectiveName = /\.(m4a|mp4|mp3|wav|flac|amr|aac|ogg)$/i.test(baseName) ? baseName : `${baseName}.m4a`;
+
+    const requestWithToken = async (tok) => {
+      const query = asMedia ? `?asMedia=true&_t=${Date.now()}` : `?_t=${Date.now()}`;
+      const url = `${safeOrigin}/api/file/webdisk/download.do${query}`;
+      const headers = {
+        'x-yun-ststoken': String(tok),
+        'x-yun-openid': String(auth.openId),
+        'x-yun-metaid': id,
+      };
+      if (rangeHeader) headers.Range = rangeHeader;
+      return this._openStreamUrl(url, headers);
+    };
+
+    let stsToken = await this.getCloudDiskStsToken();
+    let upstream = await requestWithToken(stsToken);
+    const status = Number(upstream && upstream.statusCode) || 200;
+    if (status === 401 || status === 403) {
+      if (upstream && typeof upstream.resume === 'function') upstream.resume();
+      stsToken = await this.getCloudDiskStsToken({ forceRefresh: true });
+      upstream = await requestWithToken(stsToken);
+    }
+    const upCt = upstream && upstream.headers ? upstream.headers['content-type'] : '';
+    return {
+      upstream,
+      fileName: effectiveName,
+      contentType: inferRecorderAudioMime(effectiveName, upCt),
+    };
+  }
+
   async deleteCloudRecord(localId, guid) {
     if (!localId) throw new Error('缺少录音 localId');
     const resp = await this._cloudPost('/recorder-api/suite/web/record/totrash', {
@@ -406,4 +675,10 @@ class VivoRecorderManager {
   }
 }
 
-module.exports = { VivoRecorderManager, classifyRecordCategory, formatCloudTranscriptData };
+module.exports = {
+  VivoRecorderManager,
+  classifyRecordCategory,
+  formatCloudTranscriptData,
+  inferRecorderAudioMime,
+  assertAllowedRecorderDomain,
+};

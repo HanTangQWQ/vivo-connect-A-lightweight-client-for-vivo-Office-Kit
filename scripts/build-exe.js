@@ -7,6 +7,7 @@ const { execFileSync } = require('child_process');
 const asar = require('@electron/asar');
 const { packager } = require('@electron/packager');
 const { compileBtHelper } = require('./build-bt-helper');
+const { compileStylusHelper } = require('./build-stylus-helper');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const WORKSPACE_ROOT = path.resolve(PROJECT_ROOT, '..');
@@ -237,6 +238,7 @@ async function build() {
   const destBtHelperDir = path.join(resDir, 'bt');
   const srcScrcpyJar = path.join(PROJECT_ROOT, 'vendor', 'adb', 'scrcpy-server.jar');
   const srcBtHelperExe = compileBtHelper({ quiet: false });
+  const srcStylusHelperExe = compileStylusHelper({ quiet: false });
 
   console.log('[build-exe] Copying lightweight vivoesService (~17MB)...');
   copyDirSync(SRC_VIVOES, destVivoes);
@@ -282,6 +284,10 @@ async function build() {
     fs.mkdirSync(destBtHelperDir, { recursive: true });
     fs.copyFileSync(srcBtHelperExe, path.join(destBtHelperDir, 'vivo-bt-helper.exe'));
   }
+  if (srcStylusHelperExe && fs.existsSync(srcStylusHelperExe)) {
+    fs.mkdirSync(destBtHelperDir, { recursive: true });
+    fs.copyFileSync(srcStylusHelperExe, path.join(destBtHelperDir, 'vivo-stylus-helper.exe'));
+  }
 
   const exePath = path.join(outDir, 'vivo-connect.exe');
   const esExePath = path.join(destVivoes, 'vivoesService_x64.exe');
@@ -294,8 +300,9 @@ async function build() {
   const camFilterX64Path = path.join(destCamDrivers, 'x64', 'Filters.dll');
   const scrcpyJarPath = path.join(destAdb, 'scrcpy-server.jar');
   const btHelperExePath = path.join(destBtHelperDir, 'vivo-bt-helper.exe');
+  const stylusHelperExePath = path.join(destBtHelperDir, 'vivo-stylus-helper.exe');
 
-  const expectedArtifacts = [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path, btHelperExePath];
+  const expectedArtifacts = [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path, btHelperExePath, stylusHelperExePath];
   if (hasVdfs) {
     expectedArtifacts.push(path.join(destVdfs, 'vdfs.exe'), path.join(destVdfs, 'vdfsServer.exe'));
   }

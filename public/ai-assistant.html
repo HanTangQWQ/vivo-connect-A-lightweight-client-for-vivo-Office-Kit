@@ -829,11 +829,24 @@
     .composer-box textarea { font-size: calc(13.5px * var(--app-font-scale, 1)); }
     @media (max-width: 560px) {
       .model-pill { max-width: 84px; }
-      .tb-btn { padding: 0 8px; font-size: 11.5px; }
+      .tb-btn { padding: 0 7px; font-size: 11.5px; }
     }
     @media (max-width: 500px) {
       .model-pill { display: none; }
       .wf-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 460px) {
+      .titlebar { padding: 0 0 0 8px; gap: 4px; }
+      .tb-left { gap: 6px; }
+      .tb-title { font-size: 12.5px; }
+      .tb-actions { gap: 3px; }
+      .tb-btn { height: 26px; padding: 0 6px; font-size: 11px; gap: 3px; }
+      .tb-ctl button { width: 32px; }
+      .sd-foot { gap: 4px; }
+    }
+    .tb-btn.danger-ghost:hover {
+      border-color: var(--md-err);
+      color: var(--md-err);
     }
 
     /* ===== Touch Glow (Theme-Colored Pointer Light) ===== */
@@ -954,8 +967,9 @@
         <span class="model-pill" id="modelBadge">未配置 API</span>
       </div>
       <div class="tb-actions">
-        <button type="button" class="tb-btn" id="btnToggleSessions" onclick="toggleSessionDrawer()" title="查看、切换或管理本地保存的历史会话">历史会话 <span class="tb-count" id="sessionCountBadge">1</span></button>
+        <button type="button" class="tb-btn" id="btnToggleSessions" onclick="toggleSessionDrawer()" title="查看、切换或管理本地保存的历史会话">历史 <span class="tb-count" id="sessionCountBadge">1</span></button>
         <button type="button" class="tb-btn" onclick="createNewSession()" title="新建一个独立会话（保留当前历史）">+ 新对话</button>
+        <button type="button" class="tb-btn danger-ghost" id="btnClearAllChats" onclick="clearAllChats()" title="一键清除全部 AI 聊天记录与历史会话（保留 API 配置）">清除记录</button>
         <button type="button" class="tb-btn" id="btnToggleSettings" onclick="toggleSettings()">API 设置</button>
         <div class="tb-ctl" id="tbCtl">
           <button type="button" title="最小化" onclick="window.vivoWin && window.vivoWin.minimize()"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
@@ -1022,7 +1036,10 @@
         <div id="sessionList" class="sd-list"></div>
         <div class="sd-foot">
           <span>自动保存在本地</span>
-          <button type="button" class="chip-btn" onclick="clearChat()" title="仅清空当前会话消息">清空当前</button>
+          <div style="display:flex; gap:4px;">
+            <button type="button" class="chip-btn" onclick="clearChat()" title="仅清空当前会话消息">清空当前</button>
+            <button type="button" class="chip-btn" onclick="clearAllChats()" title="一键清除全部历史会话与聊天记录（保留 API 配置）">清空全部</button>
+          </div>
         </div>
       </aside>
 
@@ -2008,6 +2025,20 @@
         applySessionState(res);
         toggleSessionDrawer(false);
       } catch (_) {}
+    }
+
+    async function clearAllChats() {
+      if (aiState.busy) await abortGeneration();
+      try {
+        const res = await api('/api/ai/sessions', 'DELETE');
+        applySessionState(res);
+        toggleSessionDrawer(false);
+        const inp = document.getElementById('chatInput');
+        if (inp) inp.focus();
+        setSettingsStatus('已清除全部聊天记录（API 配置已保留）', 'ok');
+      } catch (err) {
+        setSettingsStatus(`清除聊天记录失败：${err.message}`, 'err');
+      }
     }
 
     function initTouchGlow() {

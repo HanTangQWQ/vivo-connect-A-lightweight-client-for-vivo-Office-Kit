@@ -512,6 +512,68 @@ function parseBatteryOutput(stdout = '') {
   return { batteryLevel, batteryCharging };
 }
 
+function _cleanSettingValue(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s || s === 'null' || s === 'undefined') return '';
+  return s;
+}
+
+function _parsePercentInt(raw) {
+  const s = _cleanSettingValue(raw);
+  if (!/^-?\d+$/.test(s)) return null;
+  const n = parseInt(s, 10);
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  return n;
+}
+
+function parseStylusOutput(stdout = '') {
+  const map = {};
+  for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+    const idx = rawLine.indexOf('=');
+    if (idx <= 0) continue;
+    const key = rawLine.slice(0, idx).trim();
+    const val = rawLine.slice(idx + 1);
+    map[key] = _cleanSettingValue(val);
+  }
+  const name = map.name || '';
+  const address = map.addr || '';
+  const stateRaw = map.state || '';
+  const connectState = /^-?\d+$/.test(stateRaw) ? parseInt(stateRaw, 10) : null;
+  const connected = connectState !== null && (connectState & 1) !== 0;
+  const active = connectState !== null && (connectState & 2) !== 0;
+  const attached = connectState !== null && (connectState & 4) !== 0;
+  const hasConnected = map.has === '1' || connected;
+  const typeId = map.typeId || '';
+  const firmwareVersion = map.fw || '';
+  const batteryLevel = _parsePercentInt(map.bat);
+  const dailyMinBattery = _parsePercentInt(map.minBat);
+  const batInfo = map.batInfo || '';
+  const txEnabled = map.txEn === '1';
+  const charging = txEnabled || /charging/i.test(batInfo);
+
+  if (!(name || connected || attached || (hasConnected && (address || firmwareVersion || typeId)))) {
+    return null;
+  }
+
+  return {
+    name: name || 'vivo 手写笔',
+    address,
+    connected,
+    active,
+    attached,
+    charging,
+    connectState,
+    batteryLevel,
+    dailyMinBattery,
+    firmwareVersion,
+    typeId,
+    hasConnected,
+    txEnabled,
+    batInfo,
+    updatedAt: Date.now(),
+  };
+}
+
 function _assertSafeStoragePath(physicalPath) {
   const p = String(physicalPath || '').trim();
   if (!p || !p.startsWith('/') || /[\0\r\n]/.test(p)) {
@@ -1917,6 +1979,25 @@ class AdbManager extends EventEmitter {
     return { batteryLevel, batteryCharging };
   }
 
+  async getStylusStatus(serial) {
+    const target = String(serial || '').trim();
+    if (!target) return null;
+    const cmd = [
+      'echo "name=$(settings get global vivo_stylus_name 2>/dev/null)"',
+      'echo "addr=$(settings get global vivo_stylus_address 2>/dev/null)"',
+      'echo "state=$(settings get global stylus_connect_state 2>/dev/null)"',
+      'echo "has=$(settings get global has_vivo_stylus_connected 2>/dev/null)"',
+      'echo "typeId=$(settings get global stylus_type_id 2>/dev/null)"',
+      'echo "fw=$(settings get global stylus_software_version 2>/dev/null)"',
+      'echo "minBat=$(settings get global pen_daily_min_battery 2>/dev/null)"',
+      'echo "bat=$(getprop sys.pan.bat_level 2>/dev/null)"',
+      'echo "batInfo=$(getprop sys.pan.bat_info 2>/dev/null)"',
+      'echo "txEn=$(getprop sys.pad.tx_en 2>/dev/null)"',
+    ].join('; ');
+    const out = await this._safeShell(target, [cmd]);
+    return parseStylusOutput(out);
+  }
+
   async listMdnsConnectServices({ timeoutMs = 1200 } = {}) {
     try {
       const { stdout } = await this.runAdb(['mdns', 'services'], 2000);
@@ -1987,6 +2068,7 @@ module.exports = {
   parseDfStorageOutput,
   parseWlanIpOutput,
   parseBatteryOutput,
+  parseStylusOutput,
   parseAdbMdnsServices,
   buildMdnsPtrQuery,
   parseMdnsResponsePacket,

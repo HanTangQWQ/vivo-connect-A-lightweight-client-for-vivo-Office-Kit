@@ -344,7 +344,7 @@ function extractNotePlainText(htmlContent) {
  * Manages Atomic Notes cloud sync (`psuite.vivo.com.cn/vbusiness/...`)
  * and local phone/tablet continuity (`NOTE_VIEW_DETAIL` relay + `/takeAction` camera/scan/doodle).
  */
-function compareNotesForDisplay(a, b) {
+function compareNotesForDisplay(a, b, { sortBy = 'update', sortOrder = 'desc' } = {}) {
   const aPinned = Boolean(a && (a.isPinned || Number(a.stickTop) === 1 || a.stickTop === true));
   const bPinned = Boolean(b && (b.isPinned || Number(b.stickTop) === 1 || b.stickTop === true));
   if (aPinned !== bPinned) return bPinned ? 1 : -1;
@@ -352,8 +352,25 @@ function compareNotesForDisplay(a, b) {
     const pinTimeDiff = Number(b.stickTopTime || 0) - Number(a.stickTopTime || 0);
     if (pinTimeDiff !== 0) return pinTimeDiff;
   }
-  return Number(b.updateTime || b.contentUpdateTime || b.createTime || 0)
-    - Number(a.updateTime || a.contentUpdateTime || a.createTime || 0);
+  const byCreate = sortBy === 'create';
+  const dir = sortOrder === 'asc' ? 1 : -1;
+  const getPrimaryTs = (n) => {
+    if (!n) return 0;
+    return byCreate
+      ? Number(n.createTime || n.updateTime || n.contentUpdateTime || 0)
+      : Number(n.updateTime || n.contentUpdateTime || n.createTime || 0);
+  };
+  const getSecondaryTs = (n) => {
+    if (!n) return 0;
+    return byCreate
+      ? Number(n.updateTime || n.contentUpdateTime || n.createTime || 0)
+      : Number(n.createTime || n.updateTime || n.contentUpdateTime || 0);
+  };
+  const primaryDiff = getPrimaryTs(a) - getPrimaryTs(b);
+  if (primaryDiff !== 0) return primaryDiff * dir;
+  const secondaryDiff = getSecondaryTs(a) - getSecondaryTs(b);
+  if (secondaryDiff !== 0) return secondaryDiff * dir;
+  return String((a && a.guid) || '').localeCompare(String((b && b.guid) || ''));
 }
 
 class VivoNotesManager extends EventEmitter {

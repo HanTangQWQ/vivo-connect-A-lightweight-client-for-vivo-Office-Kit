@@ -15,6 +15,7 @@ const { VivoEsServiceManager } = require('../src/service-manager');
 const { VivoAccountManager } = require('../src/vivo-account');
 const { launchDetachedWindowsExe } = require('../src/remote-pc');
 const { readStartupGpuDisabled } = require('../src/app-prefs');
+const { DataDirManager, resolveDefaultInstallDataDir, filterAllowedDragOutFiles } = require('../src/data-dir');
 const { createAppServer, listenWithRetry } = require('../src/server');
 
 const gotLock = app.requestSingleInstanceLock();
@@ -27,7 +28,18 @@ if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function')
   app.setAppUserModelId('vivo 轻连');
 }
 
-const startupAppPrefsPath = path.join(app.getPath('userData'), 'app-prefs.json');
+const dataDirManager = new DataDirManager({
+  bootstrapDir: app.getPath('userData'),
+  defaultInstallDir: resolveDefaultInstallDataDir({
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    appPath: app.getAppPath(),
+  }),
+  fallbackDir: app.getPath('userData'),
+});
+dataDirManager.resolveAtStartup();
+const dataPaths = dataDirManager.getPaths();
+const startupAppPrefsPath = dataPaths.appPrefsPath;
 const gpuDisabledAtLaunch = readStartupGpuDisabled(startupAppPrefsPath);
 if (gpuDisabledAtLaunch) {
   app.disableHardwareAcceleration();
@@ -38,6 +50,10 @@ let lastNormalMainBounds = null;
 let lastMainMaximized = false;
 let pendingRestoreMaximize = false;
 let relayPopupWindow = null;
+let stylusOverlayWindow = null;
+let stylusOverlayCursorTimer = null;
+let stylusOverlayLastState = { mode: 'off', timerRunning: false, timerStartedAt: 0, spotlightRadius: 120, imuActive: false };
+let stylusImuCursor = null;
 let appTray = null;
 let trayIconCache = null;
 let lastTraySummary = { tooltip: 'vivo 轻连 · 跨端互联\n暂无已连接设备', lines: ['暂无已连接设备'] };
@@ -969,7 +985,14 @@ function showDesktopNotification(alert) {
       icon: icon && !icon.isEmpty() ? icon : undefined,
       silent: false,
     });
-    n.on('click', () => showMainWindowFromTray());
+    n.on('click', () => {
+      showMainWindowFromTray();
+      if (alert.kind === 'calendar-reminder' && mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.send('app-navigate', 'calendar');
+        } catch (_) {}
+      }
+    });
     n.show();
   } catch (err) {
     console.warn('[main] desktop notification failed:', err && err.message ? err.message : err);
@@ -1086,6 +1109,9 @@ function openMirrorWindow({
       nodeIntegration: false,
     },
   });
+  if (typeof win.removeMenu === 'function') {
+    win.removeMenu();
+  }
   if (pinnedOnTop) {
     win.setAlwaysOnTop(true, 'floating');
   }
@@ -1203,11 +1229,18 @@ function openMirrorWindow({
   });
   win.on('unmaximize', notifyMaximized);
   win.on('enter-full-screen', () => {
+    if (typeof win.setAspectRatio === 'function') win.setAspectRatio(0);
     setMirrorTopbarVisible(win, mState, false, { immediate: true });
     setMirrorNavbarVisible(win, mState, false, { immediate: true });
     notifyMaximized();
   });
-  win.on('leave-full-screen', notifyMaximized);
+  win.on('leave-full-screen', () => {
+    if (!win.isDestroyed() && typeof win.setAspectRatio === 'function') {
+      const b = win.getBounds();
+      if (b && b.height > 0) win.setAspectRatio(b.width / b.height);
+    }
+    notifyMaximized();
+  });
 
   win.on('resized', () => {
     if (mState.topbarWin && !mState.topbarWin.isDestroyed() && mState.topbarWin.isVisible()) {
@@ -1329,8 +1362,8 @@ function openNoteEditorWindow({ guid = '', title = '' } = {}) {
 }
 
 function computeAiAssistantWindowBounds(mainWin, {
-  preferredWidth = 620,
-  minWidth = 460,
+  preferredWidth = 440,
+  minWidth = 360,
   preferredHeight = 780,
   minHeight = 560,
   gap = 10,
@@ -1420,7 +1453,7 @@ function openAiAssistantWindow() {
     y: placement.y,
     width: placement.width,
     height: placement.height,
-    minWidth: 460,
+    minWidth: 360,
     minHeight: 560,
     frame: false,
     hasShadow: true,
@@ -1504,6 +1537,135 @@ function closeMirrorWindow(slot = 'all') {
     }
     mirrorWindows.delete(s);
   }
+}
+
+function getFocusedMirrorSlot() {
+  try {
+    const focused = BrowserWindow.getFocusedWindow();
+    if (!focused || focused.isDestroyed()) return '';
+    const directMirror = topbarToMirrorWin.get(focused) || navbarToMirrorWin.get(focused) || focused;
+    for (const [slot, win] of mirrorWindows.entries()) {
+      if (win && !win.isDestroyed() && win === directMirror) {
+        return slot;
+      }
+    }
+  } catch (_) {}
+  return '';
+}
+
+function dispatchMirrorStylusAction(slot, payload) {
+  const win = mirrorWindows.get(slot);
+  if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) {
+    return false;
+  }
+  try {
+    win.webContents.send('mirror-stylus-action', payload || {});
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function stopStylusOverlayWindow() {
+  if (stylusOverlayCursorTimer) {
+    clearInterval(stylusOverlayCursorTimer);
+    stylusOverlayCursorTimer = null;
+  }
+  if (stylusOverlayWindow && !stylusOverlayWindow.isDestroyed()) {
+    stylusOverlayWindow.destroy();
+  }
+  stylusOverlayWindow = null;
+}
+
+function syncStylusOverlayWindow(overlayState) {
+  const st = overlayState && typeof overlayState === 'object' ? overlayState : {};
+  stylusOverlayLastState = { ...stylusOverlayLastState, ...st };
+  const needWin = (stylusOverlayLastState.mode && stylusOverlayLastState.mode !== 'off') || Boolean(stylusOverlayLastState.timerRunning);
+  if (!needWin) {
+    stopStylusOverlayWindow();
+    return;
+  }
+  try {
+    const disp = screen.getPrimaryDisplay();
+    const bounds = (disp && disp.bounds) || { x: 0, y: 0, width: 1920, height: 1080 };
+    if (st.recenter || !stylusImuCursor) {
+      stylusImuCursor = { x: Math.round(bounds.width / 2), y: Math.round(bounds.height / 2) };
+    }
+    if (!stylusOverlayWindow || stylusOverlayWindow.isDestroyed()) {
+      const ovWin = new BrowserWindow({
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+        frame: false,
+        transparent: true,
+        resizable: false,
+        movable: false,
+        focusable: false,
+        skipTaskbar: true,
+        hasShadow: false,
+        alwaysOnTop: true,
+        webPreferences: {
+          preload: path.join(__dirname, 'stylus-overlay-preload.js'),
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      stylusOverlayWindow = ovWin;
+      try { ovWin.setIgnoreMouseEvents(true); } catch (_) {}
+      try { ovWin.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
+      try { ovWin.setVisibleOnAllWorkspaces(true); } catch (_) {}
+      ovWin.webContents.once('did-finish-load', () => {
+        if (ovWin && !ovWin.isDestroyed()) {
+          ovWin.webContents.send('stylus-overlay-state', stylusOverlayLastState);
+        }
+      });
+      ovWin.on('closed', () => {
+        if (stylusOverlayWindow === ovWin) stylusOverlayWindow = null;
+      });
+      ovWin.loadURL(`http://127.0.0.1:${serverPort}/stylus-overlay.html`);
+    } else if (!stylusOverlayWindow.webContents.isDestroyed()) {
+      stylusOverlayWindow.webContents.send('stylus-overlay-state', stylusOverlayLastState);
+    }
+
+    if (stylusOverlayLastState.mode && stylusOverlayLastState.mode !== 'off' && !stylusOverlayLastState.imuActive) {
+      if (!stylusOverlayCursorTimer) {
+        stylusOverlayCursorTimer = setInterval(() => {
+          if (!stylusOverlayWindow || stylusOverlayWindow.isDestroyed() || stylusOverlayLastState.imuActive) return;
+          try {
+            const pt = screen.getCursorScreenPoint();
+            const b = screen.getPrimaryDisplay().bounds;
+            stylusOverlayWindow.webContents.send('stylus-overlay-cursor', {
+              x: pt.x - b.x,
+              y: pt.y - b.y,
+            });
+          } catch (_) {}
+        }, 16);
+      }
+    } else if (stylusOverlayCursorTimer) {
+      clearInterval(stylusOverlayCursorTimer);
+      stylusOverlayCursorTimer = null;
+    }
+  } catch (err) {
+    console.warn('[main] syncStylusOverlayWindow failed:', err && err.message ? err.message : err);
+  }
+}
+
+function handleStylusImuDelta({ dx = 0, dy = 0, sensitivity = 5 } = {}) {
+  if (!stylusOverlayWindow || stylusOverlayWindow.isDestroyed()) return;
+  try {
+    const b = screen.getPrimaryDisplay().bounds;
+    if (!stylusImuCursor) {
+      stylusImuCursor = { x: Math.round(b.width / 2), y: Math.round(b.height / 2) };
+    }
+    const scale = Math.max(0.4, Number(sensitivity || 5) * 0.45);
+    stylusImuCursor.x = Math.max(0, Math.min(b.width, stylusImuCursor.x + dx * scale));
+    stylusImuCursor.y = Math.max(0, Math.min(b.height, stylusImuCursor.y + dy * scale));
+    stylusOverlayWindow.webContents.send('stylus-overlay-cursor', {
+      x: Math.round(stylusImuCursor.x),
+      y: Math.round(stylusImuCursor.y),
+    });
+  } catch (_) {}
 }
 
 /**
@@ -1617,6 +1779,7 @@ ipcMain.on('win-ctl', (event, action) => {
   if (!win || win.isDestroyed()) return;
   if (action === 'minimize') win.minimize();
   else if (action === 'toggle-maximize') (win.isMaximized() ? win.unmaximize() : win.maximize());
+  else if (action === 'toggle-fullscreen') win.setFullScreen(!win.isFullScreen());
   else if (action === 'quit') app.quit();
   else if (action === 'close') {
     if (win === mainWindow && currentAppPrefs && currentAppPrefs.closeBehavior === 'minimize') {
@@ -1635,6 +1798,16 @@ ipcMain.handle('win-set-always-on-top', (event, enabled) => {
 ipcMain.handle('win-get-always-on-top', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   return Boolean(win && !win.isDestroyed() && win.isAlwaysOnTop());
+});
+
+ipcMain.handle('win-select-directory', async (_event, { title = '选择目录', defaultPath = '' } = {}) => {
+  const opts = {
+    title: String(title || '选择目录'),
+    properties: ['openDirectory', 'createDirectory'],
+  };
+  if (defaultPath) opts.defaultPath = String(defaultPath);
+  const res = await dialog.showOpenDialog(mainWindow || undefined, opts);
+  return res.canceled ? '' : (res.filePaths && res.filePaths[0]) || '';
 });
 
 ipcMain.handle('mirror-set-always-on-top', (event, enabled) => {
@@ -2107,17 +2280,12 @@ ipcMain.handle('ext-get-capture-sources', async () => {
 });
 
 ipcMain.handle('fm-start-drag-out', (event, { files = [] } = {}) => {
-  const dragOutRoot = path.resolve(os.tmpdir(), 'vivo-connect-dragout');
-  const rootPrefix = dragOutRoot.endsWith(path.sep) ? dragOutRoot : `${dragOutRoot}${path.sep}`;
-  const rawList = Array.isArray(files) ? files : [files];
-  const safeFiles = rawList
-    .map((p) => String(p || '').trim())
-    .filter((p) => {
-      if (!p) return false;
-      const resolved = path.resolve(p);
-      return resolved.startsWith(rootPrefix) && fs.existsSync(resolved);
-    })
-    .map((p) => path.resolve(p));
+  const allowedRoots = [
+    runtime && runtime.dragOutRoot,
+    dataPaths && dataPaths.dragOutRoot,
+    path.resolve(os.tmpdir(), 'vivo-connect-dragout'),
+  ].filter(Boolean);
+  const safeFiles = filterAllowedDragOutFiles(files, allowedRoots);
   if (!safeFiles.length) {
     return { ok: false, error: '没有可拖出的本地缓存文件' };
   }
@@ -2162,7 +2330,7 @@ app.whenReady().then(async () => {
   await vivoesBridge.notifyUpdateAuthStatus().catch(() => {});
 
   const accountManager = new VivoAccountManager({
-    storePath: path.join(app.getPath('userData'), 'account.json'),
+    storePath: dataPaths.accountPath,
   });
 
   try {
@@ -2181,12 +2349,16 @@ app.whenReady().then(async () => {
     serviceManager,
     vivoesBridge,
     vivoesAuthServer,
-    appPrefsPath: startupAppPrefsPath,
+    dataDirManager,
+    appPrefsPath: dataPaths.appPrefsPath,
+    dragOutRoot: dataPaths.dragOutRoot,
+    openCacheDir: dataPaths.openCacheDir,
     gpuDisabledAtLaunch,
     canToggleGpuAcceleration: true,
     getSystemAccentColor: () => readElectronSystemAccentHex(),
-    aiConfigPath: path.join(app.getPath('userData'), 'ai-config.json'),
-    savedDevicesPath: path.join(app.getPath('userData'), 'saved-devices.json'),
+    aiConfigPath: dataPaths.aiConfigPath,
+    savedDevicesPath: dataPaths.savedDevicesPath,
+    cloudOptions: { storePath: dataPaths.cloudDevicesPath },
     createThumbnailBuffer: (buf, { maxSize = 320, quality = 72 } = {}) => {
       try {
         const img = nativeImage.createFromBuffer(buf);
@@ -2211,7 +2383,7 @@ app.whenReady().then(async () => {
     onApplyAutoLaunch: (nextPrefs) => applyAutoLaunchSettings(nextPrefs),
     onBatteryStateChange: (summary) => updateTraySummary(summary),
     onDesktopNotify: (alert) => showDesktopNotification(alert),
-    relayConfigPath: path.join(app.getPath('userData'), 'relay-config.json'),
+    relayConfigPath: dataPaths.relayConfigPath,
     getPrimaryScreenSize: () => {
       try {
         const s = screen.getPrimaryDisplay().size;
@@ -2221,15 +2393,22 @@ app.whenReady().then(async () => {
       }
     },
     keyMouseOptions: {
-      configPath: path.join(app.getPath('userData'), 'keymouse-positions.json'),
+      configPath: dataPaths.keyMouseConfigPath,
     },
     cameraShareOptions: {
-      configPath: path.join(app.getPath('userData'), 'camera-config.json'),
+      configPath: dataPaths.cameraConfigPath,
       pcsuiteConfigPath: path.join(app.getPath('appData'), 'pcsuite', 'config.json'),
     },
     pcModeOptions: {
-      configPath: path.join(app.getPath('userData'), 'pcmode-config.json'),
+      configPath: dataPaths.pcModeConfigPath,
     },
+    stylusOptions: {
+      configPath: dataPaths.stylusConfigPath,
+    },
+    getFocusedMirrorSlot,
+    onMirrorStylusAction: dispatchMirrorStylusAction,
+    onStylusOverlayChange: syncStylusOverlayWindow,
+    onStylusImuDelta: handleStylusImuDelta,
     clipboardAdapter: {
       readText: () => clipboard.readText() || '',
       writeText: (text) => {
@@ -2299,6 +2478,8 @@ app.whenReady().then(async () => {
     onFactoryReset: async () => {
       try {
         closeMirrorWindow('all');
+        stopStylusOverlayWindow();
+        if (runtime && runtime.vivoStylus) runtime.vivoStylus.stop();
         for (const nw of noteWindows.values()) {
           if (nw && !nw.isDestroyed()) nw.destroy();
         }
@@ -2448,6 +2629,7 @@ app.on('before-quit', async (event) => {
         relayPopupWindow.destroy();
         relayPopupWindow = null;
       }
+      stopStylusOverlayWindow();
       if (appTray && !appTray.isDestroyed()) {
         appTray.destroy();
         appTray = null;
@@ -2457,6 +2639,7 @@ app.on('before-quit', async (event) => {
       } catch (_) {}
       if (runtime.pcMode) runtime.pcMode.stop('all', 'app-quit');
       if (runtime.vivoTws) runtime.vivoTws.stop();
+      if (runtime.vivoStylus) runtime.vivoStylus.stop();
       if (runtime.cameraShare) runtime.cameraShare.stop('app-quit');
       if (runtime.keyMouse) await runtime.keyMouse.stopProcess();
       if (runtime.taskRelay) runtime.taskRelay.stop();

@@ -575,7 +575,7 @@ class VivoConnector extends EventEmitter {
       let versionOut = null;
       let lastVersionErr = null;
       const isEsMode = ['es-preconnect', 'es-ssdp', 'es-ble'].includes(mode);
-      const maxAttempts = isEsMode ? 2 : mode === 'passive' ? 5 : 3;
+      const maxAttempts = isEsMode ? 1 : mode === 'passive' ? 5 : 3;
       const retryDelayMs = isEsMode || mode === 'passive' ? 1000 : 1200;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         ensureActive();

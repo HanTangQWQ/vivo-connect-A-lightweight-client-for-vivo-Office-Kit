@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('vivoWin', {
   openExternal: (url) => ipcRenderer.invoke('shell-open-external', String(url || '')),
   getWindowsAccentColor: () => ipcRenderer.invoke('win-get-accent-color'),
   onWindowsAccentColorChange: (cb) => ipcRenderer.on('win-accent-color-changed', (_e, hex) => cb(String(hex || ''))),
+  selectDirectory: (opts) => ipcRenderer.invoke('win-select-directory', opts || {}),
+  onNavigate: (cb) => ipcRenderer.on('app-navigate', (_e, page) => cb(String(page || ''))),
 });
 
 contextBridge.exposeInMainWorld('vivoFiles', {

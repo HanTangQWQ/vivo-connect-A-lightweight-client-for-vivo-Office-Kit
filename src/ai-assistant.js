@@ -1678,6 +1678,21 @@ class AiAssistantService {
     return { deleted, sessionId: sid, sessions: this.listSessions() };
   }
 
+  clearAllSessions() {
+    const clearedCount = this.sessions.size;
+    for (const sid of Array.from(this.activeControllers.keys())) {
+      this.abortSession(sid);
+    }
+    this.pendingActions.clear();
+    this.sessions.clear();
+    this._saveSessions();
+    const fresh = this.createSession({});
+    return {
+      clearedCount,
+      ...fresh,
+    };
+  }
+
   isSessionRunning(sessionId = 'default') {
     const sid = String(sessionId || '').trim() || 'default';
     return this.activeControllers.has(sid);

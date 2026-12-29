@@ -30,7 +30,7 @@ class ScreenMirrorManager {
     return '';
   }
 
-  buildArgs(snapshot, { slot = '', logDir = '', authTime = Date.now(), winHandle = 0 } = {}) {
+  buildArgs(snapshot, { slot = '', logDir = '', authTime = Date.now(), winHandle = 0, screenPrivacy = false } = {}) {
     const d = snapshot.deviceInfo || {};
     const isPad = (d.deviceType || snapshot.deviceType || '').toLowerCase() === 'pad' || /^(DPD|IPA)/i.test(String(d.product || '')) || /^pad/i.test(String(slot || ''));
     const effectiveSlot = String(slot || '').trim() || (isPad ? 'pad' : 'phone');
@@ -62,7 +62,7 @@ class ScreenMirrorManager {
       'isFirstInstall:false',
       `winHandle:${Number(winHandle) || 0}`,
       `connectFlag:${connectFlag}`,
-      'screenPrivacy:0',
+      `screenPrivacy:${screenPrivacy ? 1 : 0}`,
       `is_support_pc_mode:${Boolean(d.isSupportPcMode)}`,
       'GpuAcc:1',
       `authTime:${authTime}`,
@@ -117,7 +117,7 @@ class ScreenMirrorManager {
     });
   }
 
-  async start(connector, { slot = '', onLog = () => {}, onStateChange = () => {} } = {}) {
+  async start(connector, { slot = '', screenPrivacy = false, onLog = () => {}, onStateChange = () => {} } = {}) {
     if (!connector || connector.status !== 'connected') {
       throw new Error('请先连接手机或平板后再开启投屏');
     }
@@ -155,7 +155,7 @@ class ScreenMirrorManager {
     }
 
     const authTime = Date.now();
-    const args = this.buildArgs(snap, { slot: effectiveSlot, authTime });
+    const args = this.buildArgs(snap, { slot: effectiveSlot, authTime, screenPrivacy });
     onLog('info', `正在启动${effectiveSlot === 'pad' ? '平板' : '手机'}投屏窗口: ${path.basename(this.exePath)}`);
     const child = spawn(this.exePath, args, {
       cwd: path.dirname(this.exePath),

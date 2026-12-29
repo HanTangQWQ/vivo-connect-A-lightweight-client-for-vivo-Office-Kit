@@ -46,6 +46,8 @@ function hasFreshPartLevel(part) {
 class BatteryAlertTracker {
   constructor() {
     this._deviceLowNotified = new Set();
+    this._stylusLowNotified = new Set();
+    this._bleStylusLowNotified = false;
     this._earbudLowNotified = new Set();
     this._earbudFullNotified = new Set();
     this._earbudSeenChargingBelowFull = new Set();
@@ -56,6 +58,7 @@ class BatteryAlertTracker {
     const list = Array.isArray(devices) ? devices : [];
     const alerts = [];
     const activeSlots = new Set();
+    const activeStylusSlots = new Set();
 
     list.forEach((dev, idx) => {
       if (!dev || !dev.connected) return;
@@ -105,12 +108,60 @@ class BatteryAlertTracker {
       } else {
         this._deviceLowNotified.delete(slot);
       }
+
+      const stylus = info.stylus && typeof info.stylus === 'object' ? info.stylus : null;
+      if (stylus && stylus.connected && isValidPercent(stylus.batteryLevel)) {
+        activeStylusSlots.add(slot);
+        const sLabel = demoMode ? '手写笔' : (String(stylus.name || '').trim() || 'vivo 手写笔');
+        const sLvl = Math.round(stylus.batteryLevel);
+        const sChg = stylus.charging === true;
+        if (sChg || sLvl >= LOW_BATTERY_RESET) {
+          this._stylusLowNotified.delete(slot);
+        } else if (sLvl <= LOW_BATTERY_THRESHOLD && !this._stylusLowNotified.has(slot)) {
+          this._stylusLowNotified.add(slot);
+          alerts.push({
+            id: `stylus-low:${slot}`,
+            kind: 'stylus-low-battery',
+            slot,
+            title: `${sLabel} 电量低`,
+            body: `当前电量 ${sLvl}%，请及时磁吸充电。`,
+          });
+        }
+      }
     });
 
     for (const slot of Array.from(this._deviceLowNotified)) {
       if (!activeSlots.has(slot)) this._deviceLowNotified.delete(slot);
     }
+    for (const slot of Array.from(this._stylusLowNotified)) {
+      if (!activeStylusSlots.has(slot)) this._stylusLowNotified.delete(slot);
+    }
 
+    return alerts;
+  }
+
+  evaluateBleStylus(bleStylus, options = {}) {
+    const demoMode = !!options.demoMode;
+    const alerts = [];
+    if (!bleStylus || !bleStylus.connected || bleStylus.isDemo || !isValidPercent(bleStylus.batteryLevel)) {
+      this._bleStylusLowNotified = false;
+      return alerts;
+    }
+    const label = demoMode ? '手写笔' : (String(bleStylus.name || bleStylus.model || '').trim() || 'vivo 手写笔');
+    const level = Math.round(bleStylus.batteryLevel);
+    const charging = bleStylus.charging === true;
+    if (charging || level >= LOW_BATTERY_RESET) {
+      this._bleStylusLowNotified = false;
+    } else if (level <= LOW_BATTERY_THRESHOLD && !this._bleStylusLowNotified) {
+      this._bleStylusLowNotified = true;
+      alerts.push({
+        id: 'ble-stylus-low',
+        kind: 'stylus-low-battery',
+        slot: '__ble__',
+        title: `${label} 电量低`,
+        body: `当前电量 ${level}%，请及时磁吸充电。`,
+      });
+    }
     return alerts;
   }
 
@@ -185,9 +236,11 @@ class BatteryAlertTracker {
   }
 }
 
-function buildTrayBatterySummary({ devices = [], earbuds = null, demoMode = false } = {}) {
+function buildTrayBatterySummary({ devices = [], earbuds = null, bleStylus = null, demoMode = false } = {}) {
   const lines = [];
   const connectedDevices = (Array.isArray(devices) ? devices : []).filter((d) => d && d.connected);
+  const seenStylusTail = new Set();
+  const seenStylusName = new Set();
 
   connectedDevices.forEach((dev, idx) => {
     const info = dev.deviceInfo && typeof dev.deviceInfo === 'object' ? dev.deviceInfo : dev;
@@ -212,7 +265,36 @@ function buildTrayBatterySummary({ devices = [], earbuds = null, demoMode = fals
     } else {
       lines.push(`${label}: ?`);
     }
+
+    const stylus = info.stylus && typeof info.stylus === 'object' ? info.stylus : null;
+    if (stylus && stylus.connected) {
+      const rawAddr = String(stylus.address || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+      if (rawAddr.length >= 4) seenStylusTail.add(rawAddr.slice(-4));
+      const rawName = String(stylus.name || '').trim().toLowerCase();
+      if (rawName) seenStylusName.add(rawName);
+      const sLabel = demoMode ? '手写笔' : (String(stylus.name || '').trim() || 'vivo 手写笔');
+      if (isValidPercent(stylus.batteryLevel)) {
+        lines.push(`${sLabel}: ${Math.round(stylus.batteryLevel)}%${stylus.charging ? ' ⚡' : ''}`);
+      } else {
+        lines.push(`${sLabel}: 已连接`);
+      }
+    }
   });
+
+  if (bleStylus && bleStylus.connected) {
+    const bleHex = String(bleStylus.mac || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+    const bleTail = bleHex.length >= 4 ? bleHex.slice(-4) : '';
+    const bleRawName = String(bleStylus.name || bleStylus.model || '').trim().toLowerCase();
+    const dup = (bleTail && seenStylusTail.has(bleTail)) || (bleRawName && seenStylusName.has(bleRawName));
+    if (!dup) {
+      const sLabel = demoMode ? '手写笔' : (String(bleStylus.name || bleStylus.model || '').trim() || 'vivo 手写笔');
+      if (isValidPercent(bleStylus.batteryLevel)) {
+        lines.push(`${sLabel}: ${Math.round(bleStylus.batteryLevel)}%${bleStylus.charging ? ' ⚡' : ''}`);
+      } else {
+        lines.push(`${sLabel}: 已连接`);
+      }
+    }
+  }
 
   if (earbuds && earbuds.connected) {
     const ebLabel = normalizeEarbudLabel(earbuds, demoMode);

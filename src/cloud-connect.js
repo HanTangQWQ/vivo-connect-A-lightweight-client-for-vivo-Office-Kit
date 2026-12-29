@@ -4,6 +4,7 @@ const EventEmitter = require('events');
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
 const https = require('https');
 const net = require('net');
 const os = require('os');
@@ -266,6 +267,7 @@ class CloudConnectManager extends EventEmitter {
 
     this.remoteDeviceIds = [];
     this.traffic = null; // { module, used, total, fileTotal, updatedAt }
+    this.lastTransfer = null; // { cloudDeviceId, deviceName, fileName, remotePath, bytes, direction, used, total, remaining, fileTotal, hasTraffic, completedAt }
     this.peers = new Map(); // cloudDeviceId -> peer state
     this.busyModules = new Map(); // moduleName -> boolean
     this._prunedOnLoad = false;
@@ -1401,6 +1403,44 @@ class CloudConnectManager extends EventEmitter {
     return `${origin}/forward?${qs}`;
   }
 
+  async _notifyTransferCompleted({ cloudDeviceId = '', fileName = '', remotePath = '', bytes = 0, direction = 'download' } = {}) {
+    const sizeBytes = Math.max(0, Number(bytes) || 0);
+    if (!sizeBytes) return null;
+    if (this.wsConnected) {
+      await this.queryTraffic('vdfs', { timeoutMs: 3500 }).catch(() => null);
+    }
+    const tf = this.traffic || null;
+    const used = tf ? Number(tf.used) || 0 : 0;
+    const total = tf ? Number(tf.total) || 0 : 0;
+    const remaining = total > 0 ? Math.max(0, total - used) : 0;
+    const hasTraffic = total > 0;
+    const peer = this.resolveCloudPeer(cloudDeviceId);
+    const info = {
+      cloudDeviceId: String(cloudDeviceId || ''),
+      deviceName: (peer && peer.deviceName) || '',
+      fileName: String(fileName || path.posix.basename(String(remotePath || 'download.bin').replace(/\\/g, '/'))),
+      remotePath: String(remotePath || ''),
+      bytes: sizeBytes,
+      direction: String(direction || 'download'),
+      used,
+      total,
+      remaining,
+      fileTotal: tf ? Number(tf.fileTotal) || 0 : 0,
+      hasTraffic,
+      completedAt: Date.now(),
+    };
+    this.lastTransfer = info;
+    this._log(
+      'info',
+      hasTraffic
+        ? `跨网传输完成: ${info.fileName} (${sizeBytes} B) · 已用 ${used} / 剩余 ${remaining} / 总额 ${total}`
+        : `跨网传输完成: ${info.fileName} (${sizeBytes} B)`
+    );
+    this.emit('transfer-complete', { ...info });
+    this._emitStatus();
+    return info;
+  }
+
   async streamForwardFile(cloudDeviceId, remotePath, res, { inline = true, rangeHeader = '', timeoutMs = 30000 } = {}) {
     const urlStr = this.buildForwardFileUrl(cloudDeviceId, remotePath);
     if (!urlStr) {
@@ -1411,19 +1451,23 @@ class CloudConnectManager extends EventEmitter {
       return;
     }
     const parsed = new URL(urlStr);
+    const isHttp = parsed.protocol === 'http:';
     const reqPath = `${parsed.pathname}${parsed.search}`;
     const headers = { Host: parsed.host };
     if (rangeHeader) headers.Range = rangeHeader;
 
     let proxyUrl = '';
-    try {
-      proxyUrl = String(this.proxyResolver(urlStr) || '').trim();
-    } catch (_) {
-      proxyUrl = '';
+    if (!isHttp) {
+      try {
+        proxyUrl = String(this.proxyResolver(urlStr) || '').trim();
+      } catch (_) {
+        proxyUrl = '';
+      }
     }
 
     const doPipe = (upstreamRes) => {
       const fileName = path.posix.basename(String(remotePath || 'download.bin').replace(/\\/g, '/'));
+      const statusCode = upstreamRes.statusCode || 200;
       const respHeaders = {
         'Content-Type': upstreamRes.headers['content-type'] || 'application/octet-stream',
         'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
@@ -1431,7 +1475,22 @@ class CloudConnectManager extends EventEmitter {
       if (upstreamRes.headers['content-length']) respHeaders['Content-Length'] = upstreamRes.headers['content-length'];
       if (upstreamRes.headers['content-range']) respHeaders['Content-Range'] = upstreamRes.headers['content-range'];
       if (upstreamRes.headers['accept-ranges']) respHeaders['Accept-Ranges'] = upstreamRes.headers['accept-ranges'];
-      res.writeHead(upstreamRes.statusCode || 200, respHeaders);
+      let transferredBytes = 0;
+      upstreamRes.on('data', (chunk) => {
+        transferredBytes += chunk ? chunk.length : 0;
+      });
+      res.once('finish', () => {
+        if (statusCode < 400 && transferredBytes > 0) {
+          this._notifyTransferCompleted({
+            cloudDeviceId,
+            fileName,
+            remotePath,
+            bytes: transferredBytes,
+            direction: 'download',
+          }).catch(() => {});
+        }
+      });
+      res.writeHead(statusCode, respHeaders);
       upstreamRes.pipe(res);
     };
 
@@ -1444,17 +1503,18 @@ class CloudConnectManager extends EventEmitter {
       }
     };
 
-    const openHttpsReq = (socketOverride = null) => {
+    const openUpstreamReq = (socketOverride = null) => {
+      const lib = isHttp ? http : https;
       const reqOpts = {
         hostname: parsed.hostname,
-        port: Number(parsed.port) || 443,
+        port: Number(parsed.port) || (isHttp ? 80 : 443),
         path: reqPath,
         method: 'GET',
         headers,
         timeout: timeoutMs,
-        ALPNProtocols: ['http/1.1'],
+        ...(isHttp ? {} : { ALPNProtocols: ['http/1.1'] }),
       };
-      if (socketOverride) {
+      if (socketOverride && !isHttp) {
         reqOpts.createConnection = () =>
           tls.connect({
             socket: socketOverride,
@@ -1462,13 +1522,13 @@ class CloudConnectManager extends EventEmitter {
             ALPNProtocols: ['http/1.1'],
           });
       }
-      const upstreamReq = https.request(reqOpts, doPipe);
+      const upstreamReq = lib.request(reqOpts, doPipe);
       upstreamReq.on('timeout', () => upstreamReq.destroy(new Error('云端文件读取超时')));
       upstreamReq.on('error', fail);
       upstreamReq.end();
     };
 
-    const proxy = proxyUrl ? parseProxyUrl(proxyUrl) : null;
+    const proxy = !isHttp && proxyUrl ? parseProxyUrl(proxyUrl) : null;
     if (proxy) {
       const rawSock = net.connect({ host: proxy.host, port: proxy.port });
       let buf = Buffer.alloc(0);
@@ -1493,24 +1553,24 @@ class CloudConnectManager extends EventEmitter {
         rawSock.removeListener('error', onErr);
         const statusLine = buf.subarray(0, end).toString('utf8').split('\r\n')[0] || '';
         if (/^HTTP\/\S+\s+200/i.test(statusLine)) {
-          openHttpsReq(rawSock);
+          openUpstreamReq(rawSock);
         } else {
           rawSock.destroy();
-          openHttpsReq(null);
+          openUpstreamReq(null);
         }
       };
       const onErr = () => {
         clearTimeout(timer);
         rawSock.removeListener('data', onData);
         rawSock.destroy();
-        openHttpsReq(null);
+        openUpstreamReq(null);
       };
       rawSock.on('data', onData);
       rawSock.on('error', onErr);
       return;
     }
 
-    openHttpsReq(null);
+    openUpstreamReq(null);
   }
 
   resolveCloudPeer(identifier = '') {
@@ -1564,7 +1624,13 @@ class CloudConnectManager extends EventEmitter {
       pingCount: this._pingCount,
       lastPongAt: this._lastPongAt,
       lastError: this._lastError,
-      traffic: this.traffic ? { ...this.traffic } : null,
+      traffic: this.traffic
+        ? {
+            ...this.traffic,
+            remaining: Math.max(0, (Number(this.traffic.total) || 0) - (Number(this.traffic.used) || 0)),
+          }
+        : null,
+      lastTransfer: this.lastTransfer ? { ...this.lastTransfer } : null,
       remoteDeviceIds: [...this.remoteDeviceIds],
       peers: Array.from(this.peers.values()).map((p) => ({ ...p })),
       knownDevices: Array.from(this.knownDevices.values()).sort(

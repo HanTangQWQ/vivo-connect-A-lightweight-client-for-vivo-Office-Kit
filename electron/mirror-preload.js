@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('vivoMirrorWin', {
   },
   minimize: () => ipcRenderer.send('win-ctl', 'minimize'),
   toggleMaximize: () => ipcRenderer.send('win-ctl', 'toggle-maximize'),
+  toggleFullscreen: () => ipcRenderer.send('win-ctl', 'toggle-fullscreen'),
   close: () => ipcRenderer.send('win-ctl', 'close'),
   adaptOrientation: (opts) => ipcRenderer.invoke('mirror-adapt-orientation', opts || {}),
   syncAspectRatio: (opts) => ipcRenderer.invoke('mirror-sync-aspect', opts || {}),
@@ -42,6 +43,11 @@ contextBridge.exposeInMainWorld('vivoMirrorWin', {
   onHoverZone: (cb) => {
     if (typeof cb === 'function') {
       ipcRenderer.on('mirror-hover-zone', (_e, val) => cb(val || {}));
+    }
+  },
+  onStylusAction: (cb) => {
+    if (typeof cb === 'function') {
+      ipcRenderer.on('mirror-stylus-action', (_e, val) => cb(val || {}));
     }
   },
 });

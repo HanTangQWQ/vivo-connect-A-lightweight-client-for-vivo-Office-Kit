@@ -51,6 +51,7 @@ let lastMainMaximized = false;
 let pendingRestoreMaximize = false;
 let relayPopupWindow = null;
 let stylusOverlayWindow = null;
+let stylusOverlayBoundsMode = '';
 let stylusOverlayCursorTimer = null;
 let stylusOverlayLastState = { mode: 'off', timerRunning: false, timerStartedAt: 0, spotlightRadius: 120, imuActive: false };
 let stylusImuCursor = null;
@@ -1575,12 +1576,14 @@ function stopStylusOverlayWindow() {
     stylusOverlayWindow.destroy();
   }
   stylusOverlayWindow = null;
+  stylusOverlayBoundsMode = '';
 }
 
 function syncStylusOverlayWindow(overlayState) {
   const st = overlayState && typeof overlayState === 'object' ? overlayState : {};
   stylusOverlayLastState = { ...stylusOverlayLastState, ...st };
-  const needWin = (stylusOverlayLastState.mode && stylusOverlayLastState.mode !== 'off') || Boolean(stylusOverlayLastState.timerRunning);
+  const needPointer = Boolean(stylusOverlayLastState.mode && stylusOverlayLastState.mode !== 'off');
+  const needWin = needPointer || Boolean(stylusOverlayLastState.timerRunning);
   if (!needWin) {
     stopStylusOverlayWindow();
     return;
@@ -1591,20 +1594,32 @@ function syncStylusOverlayWindow(overlayState) {
     if (st.recenter || !stylusImuCursor) {
       stylusImuCursor = { x: Math.round(bounds.width / 2), y: Math.round(bounds.height / 2) };
     }
+    const desiredBoundsMode = needPointer ? 'full' : 'timer';
+    if (stylusOverlayWindow && !stylusOverlayWindow.isDestroyed() && stylusOverlayBoundsMode !== desiredBoundsMode) {
+      stopStylusOverlayWindow();
+    }
     if (!stylusOverlayWindow || stylusOverlayWindow.isDestroyed()) {
+      const winBounds = desiredBoundsMode === 'full'
+        ? { x: bounds.x, y: bounds.y, width: bounds.width, height: Math.max(100, bounds.height - 1) }
+        : { x: bounds.x + Math.max(0, bounds.width - 196), y: bounds.y + 16, width: 176, height: 64 };
       const ovWin = new BrowserWindow({
-        x: bounds.x,
-        y: bounds.y,
-        width: bounds.width,
-        height: bounds.height,
+        ...winBounds,
         frame: false,
         transparent: true,
+        backgroundColor: '#00000000',
+        thickFrame: false,
+        roundedCorners: false,
+        type: 'toolbar',
         resizable: false,
         movable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
         focusable: false,
         skipTaskbar: true,
         hasShadow: false,
         alwaysOnTop: true,
+        show: false,
         webPreferences: {
           preload: path.join(__dirname, 'stylus-overlay-preload.js'),
           contextIsolation: true,
@@ -1612,12 +1627,15 @@ function syncStylusOverlayWindow(overlayState) {
         },
       });
       stylusOverlayWindow = ovWin;
-      try { ovWin.setIgnoreMouseEvents(true); } catch (_) {}
+      stylusOverlayBoundsMode = desiredBoundsMode;
+      try { ovWin.setIgnoreMouseEvents(true, { forward: false }); } catch (_) {}
       try { ovWin.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
       try { ovWin.setVisibleOnAllWorkspaces(true); } catch (_) {}
       ovWin.webContents.once('did-finish-load', () => {
         if (ovWin && !ovWin.isDestroyed()) {
           ovWin.webContents.send('stylus-overlay-state', stylusOverlayLastState);
+          try { ovWin.setIgnoreMouseEvents(true, { forward: false }); } catch (_) {}
+          try { ovWin.showInactive(); } catch (_) {}
         }
       });
       ovWin.on('closed', () => {

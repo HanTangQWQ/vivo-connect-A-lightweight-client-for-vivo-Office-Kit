@@ -118,6 +118,8 @@ const DEFAULT_SIDEBAR_VISIBLE = Object.freeze({
   remotepc: true,
 });
 
+const SIDEBAR_ORDER_VERSION = 2;
+
 const DEFAULT_SIDEBAR_ORDER = Object.freeze({
   groups: Object.freeze(['devices', 'apps', 'tools', 'cloud']),
   items: Object.freeze({
@@ -127,6 +129,22 @@ const DEFAULT_SIDEBAR_ORDER = Object.freeze({
     cloud: Object.freeze(['clouddisk', 'findphone', 'remotepc']),
   }),
 });
+
+function placeStylusWithEarbuds(toolsList) {
+  const withoutStylus = toolsList.filter((k) => k !== 'stylus');
+  const earbudsIdx = withoutStylus.indexOf('earbuds');
+  if (earbudsIdx >= 0) {
+    withoutStylus.splice(earbudsIdx + 1, 0, 'stylus');
+    return withoutStylus;
+  }
+  const logsIdx = withoutStylus.indexOf('logs');
+  if (logsIdx >= 0) {
+    withoutStylus.splice(logsIdx, 0, 'stylus');
+    return withoutStylus;
+  }
+  withoutStylus.push('stylus');
+  return withoutStylus;
+}
 
 function normalizeOrderedList(input, defaults) {
   const valid = new Set(defaults);
@@ -144,13 +162,25 @@ function normalizeOrderedList(input, defaults) {
   return out;
 }
 
-function normalizeSidebarOrder(raw) {
+function normalizeSidebarOrder(raw, { migrateLegacyStylus = false } = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const srcItems = src.items && typeof src.items === 'object' ? src.items : {};
   const groups = normalizeOrderedList(src.groups, DEFAULT_SIDEBAR_ORDER.groups);
   const items = {};
   for (const g of DEFAULT_SIDEBAR_ORDER.groups) {
-    items[g] = normalizeOrderedList(srcItems[g], DEFAULT_SIDEBAR_ORDER.items[g]);
+    if (g === 'tools') {
+      const hadExplicitStylus = Array.isArray(srcItems.tools) && srcItems.tools.includes('stylus');
+      let tools = normalizeOrderedList(srcItems.tools, DEFAULT_SIDEBAR_ORDER.items.tools);
+      if (
+        !hadExplicitStylus
+        || (migrateLegacyStylus && tools.length >= 2 && tools[tools.length - 1] === 'stylus' && tools[tools.length - 2] === 'logs')
+      ) {
+        tools = placeStylusWithEarbuds(tools);
+      }
+      items.tools = tools;
+    } else {
+      items[g] = normalizeOrderedList(srcItems[g], DEFAULT_SIDEBAR_ORDER.items[g]);
+    }
   }
   return { groups, items };
 }
@@ -233,6 +263,14 @@ function normalizePrefs(raw) {
     : '';
   let fontFamily = normalizeFontFamily(obj.fontFamily);
   if (fontFamily === 'custom' && !customFontFile) fontFamily = '';
+  const hasSavedOrder = Boolean(obj.sidebarOrder && typeof obj.sidebarOrder === 'object');
+  const rawOrderVer = Number(obj.sidebarOrderVersion);
+  const incomingOrderVer = Number.isFinite(rawOrderVer) && rawOrderVer >= 1
+    ? Math.floor(rawOrderVer)
+    : (hasSavedOrder ? 1 : SIDEBAR_ORDER_VERSION);
+  const sidebarOrder = normalizeSidebarOrder(obj.sidebarOrder, {
+    migrateLegacyStylus: incomingOrderVer < SIDEBAR_ORDER_VERSION,
+  });
   return {
     closeBehavior: VALID_CLOSE_BEHAVIORS.has(obj.closeBehavior) ? obj.closeBehavior : 'exit',
     mirrorAlwaysOnTop: Boolean(obj.mirrorAlwaysOnTop),
@@ -272,7 +310,8 @@ function normalizePrefs(raw) {
     titlebarAiVisible: obj.titlebarAiVisible !== false,
     titlebarMusicVisible: obj.titlebarMusicVisible !== false,
     sidebarVisible: normalizeSidebarVisible(obj.sidebarVisible),
-    sidebarOrder: normalizeSidebarOrder(obj.sidebarOrder),
+    sidebarOrder,
+    sidebarOrderVersion: SIDEBAR_ORDER_VERSION,
     wallpaperEnabled: Boolean(obj.wallpaperEnabled && wallpaperFile),
     wallpaperFile,
     wallpaperMime: typeof obj.wallpaperMime === 'string' ? obj.wallpaperMime.trim() : '',
@@ -312,7 +351,23 @@ class AppPrefsStore {
     try {
       if (!fs.existsSync(this.configPath)) return normalizePrefs({});
       const parsed = JSON.parse(fs.readFileSync(this.configPath, 'utf8'));
-      return normalizePrefs(parsed);
+      const migrated = normalizePrefs(parsed);
+      const rawVer = Number(parsed && parsed.sidebarOrderVersion) || 0;
+      const oldTools = parsed && parsed.sidebarOrder && parsed.sidebarOrder.items && Array.isArray(parsed.sidebarOrder.items.tools)
+        ? parsed.sidebarOrder.items.tools
+        : null;
+      const newTools = migrated.sidebarOrder && migrated.sidebarOrder.items ? migrated.sidebarOrder.items.tools : null;
+      const toolsChanged = Boolean(
+        oldTools && newTools
+        && (oldTools.length !== newTools.length || oldTools.some((k, i) => k !== newTools[i]))
+      );
+      if (rawVer < SIDEBAR_ORDER_VERSION && toolsChanged) {
+        try {
+          this.prefs = migrated;
+          this._save();
+        } catch (_) {}
+      }
+      return migrated;
     } catch (_) {
       return normalizePrefs({});
     }
@@ -430,6 +485,10 @@ class AppPrefsStore {
         groups: src.sidebarOrder.groups !== undefined ? src.sidebarOrder.groups : curOrder.groups,
         items: mergedItems,
       });
+      next.sidebarOrderVersion = SIDEBAR_ORDER_VERSION;
+    }
+    if (next.sidebarOrderVersion !== SIDEBAR_ORDER_VERSION) {
+      next.sidebarOrderVersion = SIDEBAR_ORDER_VERSION;
     }
     if (src.wallpaperPreset !== undefined) {
       next.wallpaperPreset = src.wallpaperPreset === null ? null : normalizeWallpaperPreset(src.wallpaperPreset);
@@ -634,6 +693,7 @@ module.exports = {
   AppPrefsStore,
   DEFAULT_SIDEBAR_VISIBLE,
   DEFAULT_SIDEBAR_ORDER,
+  SIDEBAR_ORDER_VERSION,
   DEFAULT_FONT_SIZE,
   MIN_FONT_SIZE,
   MAX_FONT_SIZE,

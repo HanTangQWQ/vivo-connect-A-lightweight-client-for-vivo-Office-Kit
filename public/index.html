@@ -2206,6 +2206,8 @@
     .stylus-mod-chip { height: 24px; padding: 0 9px; font-size: 11px; border-radius: 999px; }
     .stylus-mod-chip.active { background: var(--md-primary); color: var(--md-on-primary); border-color: transparent; }
     .stylus-last-gesture { font-size: 12px; color: var(--md-on-surface-variant); margin-top: 10px; padding: 8px 12px; border-radius: 12px; background: var(--md-surface-container, rgba(128,128,128,.08)); min-height: 18px; }
+    .stylus-pc-locked { opacity: 0.42; filter: grayscale(0.55); pointer-events: none; user-select: none; transition: opacity .25s ease, filter .25s ease; }
+    #stylusAdbOnlyBanner { border: 1px solid color-mix(in srgb, var(--md-warn, #f59e0b) 42%, transparent); background: color-mix(in srgb, var(--md-warn, #f59e0b) 10%, var(--md-surface-container)); }
     .stylus-learned-row { display: grid; grid-template-columns: minmax(110px, 148px) minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px; font-size: 13px; }
     .stylus-learned-row select { min-width: 0; width: 100%; }
     .stylus-learn-form { display: grid; grid-template-columns: 1.1fr 1.4fr 0.7fr 1.2fr auto; gap: 8px; align-items: center; margin-top: 10px; }
@@ -7772,7 +7774,6 @@
           </div>
           <div class="row" style="gap:8px; flex-wrap:wrap;">
             <span id="twsStatusBadge" class="tag">未连接</span>
-            <button id="btnTwsDiscover" class="sm" onclick="discoverTwsDevices(true)">扫描已配对耳机</button>
             <select id="twsDemoSelect" class="sm" style="height:32px; border-radius:999px; padding:0 10px;" title="选择演示耳机品牌">
               <option value="vivo">vivo TWS 5（演示）</option>
               <option value="oppo">OPPO Enco X4（演示）</option>
@@ -7912,7 +7913,10 @@
         <div class="card" style="margin-top:16px;" id="twsDiscoveryCard">
           <div class="card-head">
             <h2 class="card-title"><svg class="ic"><use href="#i-earbuds"/></svg><span id="twsDiscoveryTitle">已配对支持耳机（vivo / 华为 / OPPO 系）</span></h2>
-            <span class="hint" id="twsRadioSummary" style="margin:0;">请先在 Windows 蓝牙设置中完成配对</span>
+            <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+              <span class="hint" id="twsRadioSummary" style="margin:0;">请先在 Windows 蓝牙设置中完成配对</span>
+              <button id="btnTwsDiscover" class="sm" onclick="discoverTwsDevices(true)">扫描已配对耳机</button>
+            </div>
           </div>
           <div id="twsDeviceList" class="tws-dev-list"></div>
 
@@ -7940,7 +7944,6 @@
           </div>
           <div class="row" style="gap:8px; flex-wrap:wrap;">
             <span id="stylusPageStatusBadge" class="tag">未连接</span>
-            <button id="btnStylusBleScan" type="button" class="sm" onclick="scanStylusBle()">扫描手写笔</button>
             <select id="stylusDemoSelect" class="sm" style="height:32px; border-radius:999px; padding:0 10px;" title="选择演示手写笔型号">
               <option value="vivo_pencil3">vivo Pencil3（旗舰）</option>
               <option value="iqoo_pencil3">iQOO Pencil3（旗舰）</option>
@@ -8020,6 +8023,20 @@
           </div>
         </div>
 
+        <div class="card" id="stylusAdbOnlyBanner" style="display:none; margin-bottom:16px; padding:14px 16px;">
+          <div class="row" style="justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:center;">
+            <div style="min-width:0; flex:1 1 280px;">
+              <div class="row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                <span class="tag warn">仅连平板</span>
+                <strong id="stylusAdbOnlyTitle" style="font-size:14px;">当前手写笔仅连接在平板上，以下功能需直连电脑后可用</strong>
+              </div>
+              <div class="hint" style="margin:6px 0 0;">请先关闭平板蓝牙或断开手写笔与平板的连接，再点击右侧或下方「扫描手写笔」直连电脑，即可解锁按键遥控、投屏联动、屏幕指示器、硬件参数与自助学习功能。</div>
+            </div>
+            <button type="button" class="sm primary" onclick="scanStylusBle()">扫描并直连电脑</button>
+          </div>
+        </div>
+
+        <div id="stylusPcOnlyControls">
         <div class="tws-grid">
           <div class="card" id="stylusControlSection">
             <div class="card-head">
@@ -8245,12 +8262,16 @@
           <div id="stylusLearnedList" class="stylus-gesture-grid" style="margin-top:12px;"></div>
         </div>
         </div>
+        </div>
 
         <!-- 附近手写笔发现与连接入口 -->
         <div class="card" style="margin-top:16px;" id="stylusBleSection">
           <div class="card-head">
             <h2 class="card-title"><svg class="ic"><use href="#i-stylus"/></svg><span id="stylusDiscoveryTitle">附近手写笔（BLE 免系统配对）</span></h2>
-            <span id="stylusRadioSummary" class="hint" style="margin:0;">将手写笔脱离平板磁吸靠近电脑，点击「扫描手写笔」直连</span>
+            <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+              <span id="stylusRadioSummary" class="hint" style="margin:0;">将手写笔脱离平板磁吸靠近电脑，点击「扫描手写笔」直连</span>
+              <button id="btnStylusBleScan" type="button" class="sm" onclick="scanStylusBle()">扫描手写笔</button>
+            </div>
           </div>
           <div id="stylusBleErr" class="hint" style="color:var(--md-err, #f2b8b5); margin:0 0 8px; display:none;"></div>
           <div id="stylusBleDiscList" class="tws-dev-list"></div>
@@ -11452,6 +11473,7 @@
       persistSidebarVisible(vis);
     }
 
+    const SIDEBAR_ORDER_VERSION = 2;
     var DEFAULT_SIDEBAR_ORDER = {
       groups: ['devices', 'apps', 'tools', 'cloud'],
       items: {
@@ -11463,6 +11485,22 @@
     };
     var _sidebarDnDBound = false;
     var _sidebarDragState = { kind: '', key: '', parent: '' };
+
+    function _placeStylusWithEarbudsClient(toolsList) {
+      const withoutStylus = toolsList.filter((k) => k !== 'stylus');
+      const earbudsIdx = withoutStylus.indexOf('earbuds');
+      if (earbudsIdx >= 0) {
+        withoutStylus.splice(earbudsIdx + 1, 0, 'stylus');
+        return withoutStylus;
+      }
+      const logsIdx = withoutStylus.indexOf('logs');
+      if (logsIdx >= 0) {
+        withoutStylus.splice(logsIdx, 0, 'stylus');
+        return withoutStylus;
+      }
+      withoutStylus.push('stylus');
+      return withoutStylus;
+    }
 
     function _normalizeOrderListClient(input, defaults) {
       const valid = new Set(defaults);
@@ -11478,13 +11516,26 @@
       return out;
     }
 
-    function normalizeSidebarOrderClient(raw) {
+    function normalizeSidebarOrderClient(raw, opts) {
+      const migrateLegacyStylus = Boolean(opts && opts.migrateLegacyStylus);
       const src = raw && typeof raw === 'object' ? raw : {};
       const srcItems = src.items && typeof src.items === 'object' ? src.items : {};
       const groups = _normalizeOrderListClient(src.groups, DEFAULT_SIDEBAR_ORDER.groups);
       const items = {};
       DEFAULT_SIDEBAR_ORDER.groups.forEach((g) => {
-        items[g] = _normalizeOrderListClient(srcItems[g], DEFAULT_SIDEBAR_ORDER.items[g]);
+        if (g === 'tools') {
+          const hadExplicitStylus = Array.isArray(srcItems.tools) && srcItems.tools.includes('stylus');
+          let tools = _normalizeOrderListClient(srcItems.tools, DEFAULT_SIDEBAR_ORDER.items.tools);
+          if (
+            !hadExplicitStylus
+            || (migrateLegacyStylus && tools.length >= 2 && tools[tools.length - 1] === 'stylus' && tools[tools.length - 2] === 'logs')
+          ) {
+            tools = _placeStylusWithEarbudsClient(tools);
+          }
+          items.tools = tools;
+        } else {
+          items[g] = _normalizeOrderListClient(srcItems[g], DEFAULT_SIDEBAR_ORDER.items[g]);
+        }
       });
       return { groups, items };
     }
@@ -11495,7 +11546,17 @@
       }
       try {
         const raw = localStorage.getItem('vivo_sidebar_order');
-        if (raw) return normalizeSidebarOrderClient(JSON.parse(raw));
+        if (raw) {
+          const lsVer = Number(localStorage.getItem('vivo_sidebar_order_v') || '0');
+          const migrated = normalizeSidebarOrderClient(JSON.parse(raw), {
+            migrateLegacyStylus: lsVer < SIDEBAR_ORDER_VERSION,
+          });
+          if (lsVer < SIDEBAR_ORDER_VERSION) {
+            localStorage.setItem('vivo_sidebar_order', JSON.stringify(migrated));
+            localStorage.setItem('vivo_sidebar_order_v', String(SIDEBAR_ORDER_VERSION));
+          }
+          return migrated;
+        }
       } catch (_) {}
       return normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER);
     }
@@ -11608,6 +11669,7 @@
       state.appPrefs.sidebarOrder = norm;
       try {
         localStorage.setItem('vivo_sidebar_order', JSON.stringify(norm));
+        localStorage.setItem('vivo_sidebar_order_v', String(SIDEBAR_ORDER_VERSION));
       } catch (_) {}
       applySidebarOrder();
       try {
@@ -11751,7 +11813,10 @@
       state.appPrefs.sidebarOrder = defOrder;
       localStorage.setItem('vivo_sidebar_visible', JSON.stringify(defVis));
       localStorage.setItem('vivo_show_logs', defVis.logs ? '1' : '0');
-      try { localStorage.setItem('vivo_sidebar_order', JSON.stringify(defOrder)); } catch (_) {}
+      try {
+        localStorage.setItem('vivo_sidebar_order', JSON.stringify(defOrder));
+        localStorage.setItem('vivo_sidebar_order_v', String(SIDEBAR_ORDER_VERSION));
+      } catch (_) {}
       applySidebarVisibility();
       try {
         const res = await api('/api/app/prefs', 'POST', { sidebarVisible: defVis, sidebarOrder: defOrder });
@@ -12130,7 +12195,9 @@
           ? { ...DEFAULT_SIDEBAR_VISIBLE, ...prefs.sidebarVisible }
           : getEffectiveSidebarVisible(),
         sidebarOrder: prefs.sidebarOrder && typeof prefs.sidebarOrder === 'object'
-          ? normalizeSidebarOrderClient(prefs.sidebarOrder)
+          ? normalizeSidebarOrderClient(prefs.sidebarOrder, {
+              migrateLegacyStylus: (Number(prefs.sidebarOrderVersion) || 0) < SIDEBAR_ORDER_VERSION,
+            })
           : getEffectiveSidebarOrder(),
         wallpaperEnabled: Boolean(prefs.wallpaperEnabled),
         wallpaperFile: typeof prefs.wallpaperFile === 'string' ? prefs.wallpaperFile : '',
@@ -12165,6 +12232,12 @@
         customFontName: typeof prefs.customFontName === 'string' ? prefs.customFontName : (state.appPrefs ? String(state.appPrefs.customFontName || '') : ''),
         customFontMime: typeof prefs.customFontMime === 'string' ? prefs.customFontMime : (state.appPrefs ? String(state.appPrefs.customFontMime || '') : ''),
       };
+      if (prefs.sidebarOrder && typeof prefs.sidebarOrder === 'object') {
+        try {
+          localStorage.setItem('vivo_sidebar_order', JSON.stringify(state.appPrefs.sidebarOrder));
+          localStorage.setItem('vivo_sidebar_order_v', String(SIDEBAR_ORDER_VERSION));
+        } catch (_) {}
+      }
       if (state.appPrefs.manualAccent) {
         localStorage.setItem('vivo_manual_accent', state.appPrefs.manualAccent);
       }
@@ -28355,11 +28428,14 @@
             isSaved: true,
           });
         }
-        const dSig = JSON.stringify([curMac, list.map((d) => [d.mac, d.name, d.rssi, d.isLikelyStylus, d.isSaved ? 1 : 0])]);
+        const dSig = JSON.stringify([curMac, safeBle.connected && !safeBle.isDemo ? 1 : 0, list.map((d) => [d.mac, d.name, d.rssi, d.isLikelyStylus, d.isSaved ? 1 : 0])]);
         if (dSig !== _lastStylusBleDiscSig) {
           _lastStylusBleDiscSig = dSig;
           if (!list.length) {
-            setHtmlIfChanged(discBox, '<div class="empty">点击上方「扫描手写笔」搜索附近的 vivo / iQOO 手写笔，或使用「演示模式」体验全部功能</div>');
+            const emptyMsg = (safeBle.connected && !safeBle.isDemo)
+              ? '点击右上角「扫描手写笔」搜索其他附近的 vivo / iQOO 手写笔'
+              : '点击右上角「扫描手写笔」搜索附近的 vivo / iQOO 手写笔，或使用「演示模式」体验全部功能';
+            setHtmlIfChanged(discBox, `<div class="empty">${emptyMsg}</div>`);
           } else {
             const html = list.map((d) => {
               const isCur = Boolean(safeBle.connected && safeBle.mac === d.mac);
@@ -28371,6 +28447,83 @@
             discBox.__lastRenderedHtml = html;
             discBox.innerHTML = html;
           }
+        }
+      }
+    }
+
+    var _lastStylusBlePlacement = '';
+
+    function _playStylusFlipSlide(el, prevTop) {
+      if (!el || prevTop === null || typeof el.getBoundingClientRect !== 'function') return;
+      const nextTop = el.getBoundingClientRect().top;
+      const rawDy = prevTop - nextTop;
+      if (!Number.isFinite(rawDy) || Math.abs(rawDy) < 4) return;
+      const dy = Math.max(-420, Math.min(420, Math.round(rawDy)));
+      if (typeof el.animate === 'function') {
+        try {
+          el.animate(
+            [
+              { transform: `translateY(${dy}px)`, opacity: 0.72 },
+              { transform: 'translateY(0)', opacity: 1 },
+            ],
+            { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+          );
+          return;
+        } catch (_) {}
+      }
+      el.style.transition = 'none';
+      el.style.transform = `translateY(${dy}px)`;
+      void el.offsetWidth;
+      el.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.transform = 'translateY(0)';
+      setTimeout(() => {
+        el.style.transition = '';
+        el.style.transform = '';
+      }, 390);
+    }
+
+    function syncStylusBleSectionPlacement(isAdbOnlyStylus) {
+      const pageEl = document.getElementById('page-stylus');
+      const bleSec = document.getElementById('stylusBleSection');
+      const pcWrap = document.getElementById('stylusPcOnlyControls');
+      const banner = document.getElementById('stylusAdbOnlyBanner');
+      const connPanel = document.getElementById('stylusConnectedPanel');
+      if (!pageEl || !bleSec) return;
+      const desired = isAdbOnlyStylus ? 'top' : 'bottom';
+      if (_lastStylusBlePlacement === desired) return;
+
+      const shouldAnim = Boolean(
+        typeof currentPage !== 'undefined' &&
+        currentPage === 'stylus' &&
+        !(typeof isMotionReduced === 'function' && isMotionReduced()) &&
+        _lastStylusBlePlacement !== ''
+      );
+      const prevBleTop = (shouldAnim && typeof bleSec.getBoundingClientRect === 'function')
+        ? bleSec.getBoundingClientRect().top
+        : null;
+      const prevPcTop = (shouldAnim && pcWrap && typeof pcWrap.getBoundingClientRect === 'function')
+        ? pcWrap.getBoundingClientRect().top
+        : null;
+
+      if (desired === 'top' && connPanel && pcWrap) {
+        connPanel.insertBefore(bleSec, pcWrap);
+        bleSec.style.marginTop = '0';
+        bleSec.style.marginBottom = '16px';
+      } else {
+        pageEl.appendChild(bleSec);
+        bleSec.style.marginTop = '16px';
+        bleSec.style.marginBottom = '0';
+      }
+      _lastStylusBlePlacement = desired;
+
+      if (shouldAnim) {
+        _playStylusFlipSlide(bleSec, prevBleTop);
+        if (pcWrap) _playStylusFlipSlide(pcWrap, prevPcTop);
+        if (typeof animateSpringElements === 'function') {
+          const targets = desired === 'top'
+            ? [banner, bleSec].filter(Boolean)
+            : [bleSec];
+          animateSpringElements(targets);
         }
       }
     }
@@ -28419,7 +28572,10 @@
 
       const discTitle = document.getElementById('stylusDiscoveryTitle');
       if (discTitle) {
-        const nextTitle = showPanel ? '切换其他附近手写笔（BLE 免系统配对）' : '附近手写笔（BLE 免系统配对）';
+        const isAdbOnlyHint = Boolean(!ble.connected && primary && primary.stylus && (primary.stylus.connected || primary.stylus.attached));
+        const nextTitle = isAdbOnlyHint
+          ? '附近手写笔（BLE 免系统配对 · 点击直连电脑）'
+          : (showPanel ? '切换其他附近手写笔（BLE 免系统配对）' : '附近手写笔（BLE 免系统配对）');
         if (discTitle.textContent !== nextTitle) discTitle.textContent = nextTitle;
       }
 
@@ -28460,6 +28616,7 @@
       const displayName = demoMode ? '手写笔' : ((st && st.name) || ble.name || ble.model || 'vivo / iQOO 手写笔');
 
       const isStylusDemo = Boolean(ble.isDemo && ble.connected);
+      const hideStylusDemo = Boolean((isAnyConnected || ble.connecting) && !ble.isDemo);
       const demoBtn = document.getElementById('btnStylusDemo');
       const demoSel = document.getElementById('stylusDemoSelect');
       const demoBar = document.getElementById('stylusDemoSimBar');
@@ -28468,11 +28625,15 @@
       const demoImuBtn = document.getElementById('btnStylusDemoImu');
       const caps = ble.capabilities || {};
       if (demoBtn) {
+        demoBtn.style.display = hideStylusDemo ? 'none' : '';
         const dTxt = isStylusDemo ? '重启演示' : '演示模式';
         if (demoBtn.textContent !== dTxt) demoBtn.textContent = dTxt;
       }
-      if (demoSel && isStylusDemo && ble.demoModel && document.activeElement !== demoSel) {
-        demoSel.value = ble.demoModel;
+      if (demoSel) {
+        demoSel.style.display = hideStylusDemo ? 'none' : '';
+        if (isStylusDemo && ble.demoModel && document.activeElement !== demoSel) {
+          demoSel.value = ble.demoModel;
+        }
       }
       if (demoBar) {
         demoBar.style.display = isStylusDemo ? '' : 'none';
@@ -28483,6 +28644,31 @@
       }
       if (demoPinchBtn) demoPinchBtn.style.display = caps.supportsPressure ? '' : 'none';
       if (demoImuBtn) demoImuBtn.style.display = caps.supportsImu ? '' : 'none';
+
+      const isAdbOnlyStylus = Boolean(!ble.connected && primary && primary.stylus && (primary.stylus.connected || primary.stylus.attached));
+      const adbOnlyBanner = document.getElementById('stylusAdbOnlyBanner');
+      const adbOnlyTitle = document.getElementById('stylusAdbOnlyTitle');
+      const pcOnlyWrap = document.getElementById('stylusPcOnlyControls');
+      if (adbOnlyBanner) {
+        adbOnlyBanner.style.display = isAdbOnlyStylus ? '' : 'none';
+      }
+      if (adbOnlyTitle && isAdbOnlyStylus) {
+        const hostName = (!demoMode && primary && primary.conn && primary.conn.deviceInfo && primary.conn.deviceInfo.mobileDeviceName && primary.slot !== '__ble__')
+          ? primary.conn.deviceInfo.mobileDeviceName
+          : '平板';
+        const nextTitle = `当前手写笔正连接在「${hostName}」上，以下功能需断开平板并直连电脑后才能使用`;
+        if (adbOnlyTitle.textContent !== nextTitle) adbOnlyTitle.textContent = nextTitle;
+      }
+      if (pcOnlyWrap) {
+        if (pcOnlyWrap.classList && pcOnlyWrap.classList.toggle) {
+          pcOnlyWrap.classList.toggle('stylus-pc-locked', isAdbOnlyStylus);
+        }
+        if (pcOnlyWrap.setAttribute) {
+          pcOnlyWrap.setAttribute('aria-disabled', isAdbOnlyStylus ? 'true' : 'false');
+        }
+        pcOnlyWrap.inert = isAdbOnlyStylus;
+      }
+      syncStylusBleSectionPlacement(isAdbOnlyStylus);
 
       if (pageBadge) {
         const cls = `tag ${isAnyConnected ? 'ok' : (ble.connecting || ble.scanning) ? 'warn' : ''}`;
@@ -29820,10 +30006,17 @@
 
       const btnRefresh = document.getElementById('btnTwsRefresh');
       const btnDisconnect = document.getElementById('btnTwsDisconnect');
+      const selDemo = document.getElementById('twsDemoSelect');
       const btnDemo = document.getElementById('btnTwsDemo');
+      const isDemoEarbud = Boolean(tws.device && tws.device.isDemo);
+      const hideTwsDemo = Boolean((tws.connected || tws.connecting) && !isDemoEarbud);
       if (btnRefresh) btnRefresh.style.display = tws.connected ? '' : 'none';
       if (btnDisconnect) btnDisconnect.style.display = tws.connected || tws.connecting ? '' : 'none';
-      if (btnDemo) btnDemo.textContent = tws.device && tws.device.isDemo && tws.connected ? '重启演示' : '演示模式';
+      if (selDemo) selDemo.style.display = hideTwsDemo ? 'none' : '';
+      if (btnDemo) {
+        btnDemo.style.display = hideTwsDemo ? 'none' : '';
+        btnDemo.textContent = isDemoEarbud && tws.connected ? '重启演示' : '演示模式';
+      }
 
       const alertBox = document.getElementById('twsAlertBanner');
       const alertText = document.getElementById('twsAlertText');

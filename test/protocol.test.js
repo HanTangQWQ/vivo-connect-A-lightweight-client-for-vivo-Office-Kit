@@ -5769,7 +5769,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
 
     // 2. /api/app/prefs persistence & invalid normalization
-    const { DEFAULT_SIDEBAR_VISIBLE, normalizeSidebarOrder } = require('../src/app-prefs');
+    const { DEFAULT_SIDEBAR_VISIBLE, normalizeSidebarOrder, SIDEBAR_ORDER_VERSION } = require('../src/app-prefs');
     const wpDefaults = {
       autoCheckUpdate: true,
       autoLaunch: false,
@@ -5782,6 +5782,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
       cameraAutoPreviewOnStart: true,
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrder(),
+      sidebarOrderVersion: SIDEBAR_ORDER_VERSION,
       wallpaperEnabled: false,
       wallpaperFile: '',
       wallpaperMime: '',
@@ -12208,8 +12209,10 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
     assert.ok(cloudPreloadSrc.includes('webFrame.executeJavaScript') && cloudPreloadSrc.includes('__vivoStunGuard') && cloudPreloadSrc.includes('mozilla1.com'));
     assert.ok(indexHtml.includes('__vivoStunGuard') && indexHtml.includes('mozilla1.com'));
 
-    // 9. Sidebar order normalization (no cross-group leakage), modal-head layout, device info 4-cell cleanup & DnD guards
-    const { normalizeSidebarOrder } = require('../src/app-prefs');
+    // 9. Sidebar order normalization (no cross-group leakage), tools stylus/earbuds adjacency & logs-last migration, modal-head layout, device info 4-cell cleanup & DnD guards
+    const { normalizeSidebarOrder, DEFAULT_SIDEBAR_ORDER, SIDEBAR_ORDER_VERSION } = require('../src/app-prefs');
+    assert.deepStrictEqual(DEFAULT_SIDEBAR_ORDER.items.tools, ['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs']);
+    assert.strictEqual(SIDEBAR_ORDER_VERSION, 2);
     const customOrder = normalizeSidebarOrder({
       groups: ['cloud', 'tools', 'apps', 'devices'],
       items: {
@@ -12219,10 +12222,41 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
     assert.deepStrictEqual(customOrder.groups, ['cloud', 'tools', 'apps', 'devices']);
     assert.deepStrictEqual(customOrder.items.apps, ['docs', 'notes', 'recorder', 'album', 'calendar']);
     assert.ok(!customOrder.items.apps.includes('connect'), 'cross-group item must be stripped');
+    // Pre-stylus saved tools order places stylus right after earbuds and keeps logs last
+    assert.deepStrictEqual(
+      normalizeSidebarOrder({ items: { tools: ['connect', 'relay', 'camera', 'earbuds', 'logs'] } }).items.tools,
+      ['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs']
+    );
+    assert.deepStrictEqual(
+      normalizeSidebarOrder({ items: { tools: ['earbuds', 'connect', 'relay', 'camera', 'logs'] } }).items.tools,
+      ['earbuds', 'stylus', 'connect', 'relay', 'camera', 'logs']
+    );
     store.update({ sidebarOrder: customOrder });
     const reloadedOrder = new AppPrefsStore({ configPath: prefsPath }).get().sidebarOrder;
     assert.deepStrictEqual(reloadedOrder.groups, ['cloud', 'tools', 'apps', 'devices']);
     assert.deepStrictEqual(reloadedOrder.items.apps, ['docs', 'notes', 'recorder', 'album', 'calendar']);
+
+    // v1 persisted prefs with legacy-bugged [..., 'logs', 'stylus'] migrates to [..., 'earbuds', 'stylus', 'logs'] and persists v2
+    const legacyPrefsPath = path.join(tmpDir, 'legacy-app-prefs.json');
+    fs.writeFileSync(legacyPrefsPath, JSON.stringify({
+      sidebarOrder: {
+        groups: ['devices', 'apps', 'tools', 'cloud'],
+        items: {
+          tools: ['connect', 'relay', 'camera', 'earbuds', 'logs', 'stylus'],
+        },
+      },
+    }), 'utf8');
+    const migratedStore = new AppPrefsStore({ configPath: legacyPrefsPath });
+    assert.deepStrictEqual(migratedStore.get().sidebarOrder.items.tools, ['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs']);
+    const migratedOnDisk = JSON.parse(fs.readFileSync(legacyPrefsPath, 'utf8'));
+    assert.strictEqual(migratedOnDisk.sidebarOrderVersion, 2);
+    assert.deepStrictEqual(migratedOnDisk.sidebarOrder.items.tools, ['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs']);
+
+    // Deliberate v2 user reorder placing logs above stylus must be preserved across reload
+    migratedStore.update({ sidebarOrder: { items: { tools: ['connect', 'relay', 'camera', 'earbuds', 'logs', 'stylus'] } } });
+    const reloadedV2 = new AppPrefsStore({ configPath: legacyPrefsPath }).get();
+    assert.strictEqual(reloadedV2.sidebarOrderVersion, 2);
+    assert.deepStrictEqual(reloadedV2.sidebarOrder.items.tools, ['connect', 'relay', 'camera', 'earbuds', 'logs', 'stylus']);
 
     assert.ok(indexHtml.includes('.modal-head {') && indexHtml.includes('justify-content: space-between;'));
     assert.ok(indexHtml.includes('function buildDeviceInfoCells('));
@@ -19068,6 +19102,28 @@ async function testStylusBleManagerRoutesAndMirrorLinkage() {
   assert.ok(mirrorHtml.includes('performStylusSwipe'));
   assert.ok(mainJs.includes('getFocusedMirrorSlot'));
   assert.ok(mainJs.includes('dispatchMirrorStylusAction'));
+  assert.ok(mainJs.includes('thickFrame: false'));
+  assert.ok(mainJs.includes("type: 'toolbar'"));
+  assert.ok(mainJs.includes('showInactive'));
+  assert.ok(mainJs.includes('stylusOverlayBoundsMode'));
+  assert.ok(indexHtml.includes('hideStylusDemo'));
+  assert.ok(indexHtml.includes('hideTwsDemo'));
+  assert.ok(indexHtml.includes('id="stylusAdbOnlyBanner"'));
+  assert.ok(indexHtml.includes('id="stylusPcOnlyControls"'));
+  assert.ok(indexHtml.includes('stylus-pc-locked'));
+  assert.ok(indexHtml.includes('isAdbOnlyStylus'));
+  assert.ok(indexHtml.includes('function syncStylusBleSectionPlacement('));
+  assert.ok(indexHtml.includes('_lastStylusBlePlacement'));
+  const twsDiscoveryCardIdx = indexHtml.indexOf('id="twsDiscoveryCard"');
+  const twsDiscoveryTitleIdx = indexHtml.indexOf('id="twsDiscoveryTitle"');
+  const twsDiscoverBtnIdx = indexHtml.indexOf('id="btnTwsDiscover"');
+  assert.ok(twsDiscoveryCardIdx > 0 && twsDiscoveryTitleIdx > twsDiscoveryCardIdx && twsDiscoverBtnIdx > twsDiscoveryTitleIdx, 'btnTwsDiscover should sit inside twsDiscoveryCard header right of twsDiscoveryTitle');
+  assert.ok(twsDiscoverBtnIdx < indexHtml.indexOf('id="twsDeviceList"'), 'btnTwsDiscover should be inside twsDiscoveryCard .card-head');
+  const stylusBleSectionIdx = indexHtml.indexOf('id="stylusBleSection"');
+  const stylusDiscoveryTitleIdx = indexHtml.indexOf('id="stylusDiscoveryTitle"');
+  const stylusBleScanBtnIdx = indexHtml.indexOf('id="btnStylusBleScan"');
+  assert.ok(stylusBleSectionIdx > 0 && stylusDiscoveryTitleIdx > stylusBleSectionIdx && stylusBleScanBtnIdx > stylusDiscoveryTitleIdx, 'btnStylusBleScan should sit inside stylusBleSection header right of stylusDiscoveryTitle');
+  assert.ok(stylusBleScanBtnIdx < indexHtml.indexOf('id="stylusBleDiscList"'), 'btnStylusBleScan should be inside stylusBleSection .card-head');
 }
 
 run().catch((err) => {

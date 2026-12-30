@@ -12,7 +12,7 @@ const ALLOWED_HOST_SUFFIXES = ['.vivo.com.cn', '.vivo.com'];
  * @param {string} rawDomain
  * @returns {string} normalized origin (no trailing slash)
  */
-function assertAllowedAlbumDomain(rawDomain) {
+function assertAllowedAlbumDomain(rawDomain, gatewayOrigin = 'https://psuite.vivo.com.cn') {
   const input = String(rawDomain || '').trim();
   if (!input) throw new Error('云相册资源缺少域名');
   let parsed;
@@ -21,11 +21,23 @@ function assertAllowedAlbumDomain(rawDomain) {
   } catch (_) {
     throw new Error('云相册资源域名格式无效');
   }
+  let gwLoopback = false;
+  try {
+    const gw = new URL(String(gatewayOrigin || 'https://psuite.vivo.com.cn'));
+    const gh = gw.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    gwLoopback = gh === '127.0.0.1' || gh === 'localhost' || gh === '::1';
+  } catch (_) {}
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (parsed.protocol === 'http:' && !(isLoopback && gwLoopback)) {
+    throw new Error('云相册资源仅允许使用 HTTPS 协议');
+  }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('不支持的云相册资源协议');
   }
-  const host = parsed.hostname.toLowerCase();
-  const allowed = ALLOWED_HOST_SUFFIXES.some((sfx) => host === sfx.slice(1) || host.endsWith(sfx));
+  const allowed =
+    (isLoopback && gwLoopback) ||
+    ALLOWED_HOST_SUFFIXES.some((sfx) => host === sfx.slice(1) || host.endsWith(sfx));
   if (!allowed) {
     throw new Error(`云相册资源域名不在白名单内: ${host}`);
   }
@@ -50,8 +62,16 @@ class VivoAlbumManager {
     this.accountManager = accountManager;
     this._requestFn = requestFn;
     this._stsToken = '';
+    this._stsOpenId = '';
     this._stsExpiresAt = 0;
     this._itemMap = new Map(); // metaId -> { metaId, domain, fileName, mediaType, version, size }
+  }
+
+  clearAccountState() {
+    this._stsToken = '';
+    this._stsOpenId = '';
+    this._stsExpiresAt = 0;
+    this._itemMap.clear();
   }
 
   _getAuth() {
@@ -156,7 +176,9 @@ class VivoAlbumManager {
 
   async getStsToken({ forceRefresh = false } = {}) {
     const now = Date.now();
-    if (!forceRefresh && this._stsToken && this._stsExpiresAt - now > 60 * 1000) {
+    const auth = this._getAuth();
+    const curOpenId = String((auth && auth.openId) || '');
+    if (!forceRefresh && this._stsToken && this._stsOpenId === curOpenId && this._stsExpiresAt - now > 60 * 1000) {
       return {
         stsToken: this._stsToken,
         stsRemaining: Math.max(0, this._stsExpiresAt - now),
@@ -169,6 +191,7 @@ class VivoAlbumManager {
       throw new Error('获取云相册 STS 凭证失败');
     }
     this._stsToken = token;
+    this._stsOpenId = curOpenId;
     this._stsExpiresAt = Date.now() + remaining;
     return { stsToken: token, stsRemaining: remaining };
   }
@@ -369,7 +392,7 @@ class VivoAlbumManager {
       err.statusCode = 404;
       throw err;
     }
-    const safeOrigin = assertAllowedAlbumDomain(meta.domain);
+    const safeOrigin = assertAllowedAlbumDomain(meta.domain, this.gatewayOrigin);
     const w = Math.max(64, Math.min(1600, Math.round(Number(width) || 480)));
     const buildUrl = (tok) => (
       thumb

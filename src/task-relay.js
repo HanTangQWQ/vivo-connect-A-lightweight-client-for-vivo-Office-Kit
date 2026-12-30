@@ -278,7 +278,13 @@ function buildWsServerFrame(opcode, payloadBuf) {
 }
 
 function makeUniqueFilePath(dir, fileName) {
-  const cleanName = path.basename(String(fileName || `image_${Date.now()}.jpg`)).replace(/[<>:"/\\|?*]/g, '_') || `image_${Date.now()}.jpg`;
+  let cleanName = path.basename(String(fileName || `image_${Date.now()}.jpg`)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+  if (!cleanName || cleanName === '.' || cleanName === '..') {
+    cleanName = `image_${Date.now()}.jpg`;
+  }
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i.test(cleanName)) {
+    cleanName = `_${cleanName}`;
+  }
   const ext = path.extname(cleanName);
   const stem = ext ? cleanName.slice(0, -ext.length) : cleanName;
   let candidate = path.join(dir, cleanName);
@@ -1953,6 +1959,9 @@ class TaskRelayManager extends EventEmitter {
       fs.mkdirSync(baseDir, { recursive: true });
       destPath = makeUniqueFilePath(baseDir, fileName);
     } else {
+      if (/^\\\\|^\/\//.test(destPath) || destPath.includes('\0')) {
+        throw new Error('拒绝保存到网络 UNC 或非法路径');
+      }
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
     }
     await fs.promises.writeFile(destPath, buffer);

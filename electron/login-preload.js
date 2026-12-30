@@ -13,7 +13,16 @@ window.addEventListener('DOMContentLoaded', () => {
     })
     .catch(() => {});
 
-  if (window.location.href.includes('vbusiness/account/cookie/getHtml?openid=')) {
+  let isCallbackUrl = false;
+  try {
+    const u = new URL(window.location.href);
+    isCallbackUrl =
+      u.protocol === 'https:' &&
+      u.hostname.toLowerCase() === 'psuite.vivo.com.cn' &&
+      u.pathname === '/vbusiness/account/cookie/getHtml' &&
+      u.searchParams.has('openid');
+  } catch (_) {}
+  if (isCallbackUrl) {
     const inputEl = document.querySelector('input[type="hidden"]');
     const val = (inputEl && inputEl.getAttribute('value')) || '';
     if (val) {

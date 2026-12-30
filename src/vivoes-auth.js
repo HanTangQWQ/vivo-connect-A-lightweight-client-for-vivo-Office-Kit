@@ -50,6 +50,7 @@ class VivoEsAuthServer {
     this.masterKey = masterKey ? String(masterKey) : crypto.randomBytes(32).toString('hex');
     this.onLog = typeof onLog === 'function' ? onLog : () => {};
     this.tokenMap = new Map();
+    this._seenNonces = new Map();
     this._pipeSockets = new Set();
     this.httpServer = null;
     this.pipeServer = null;
@@ -128,6 +129,17 @@ class VivoEsAuthServer {
     if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
       return { ok: false, error: 'invalid-hmac' };
     }
+    const nonceKey = `${tsStr}:${nonce}`;
+    if (this._seenNonces.has(nonceKey)) {
+      return { ok: false, error: 'nonce-replayed' };
+    }
+    if (this._seenNonces.size > 2048) {
+      for (const [k, exp] of this._seenNonces.entries()) {
+        if (exp <= nowMs) this._seenNonces.delete(k);
+      }
+      if (this._seenNonces.size > 4096) this._seenNonces.clear();
+    }
+    this._seenNonces.set(nonceKey, nowMs + maxSkewMs + 5000);
     return { ok: true };
   }
 
@@ -167,11 +179,11 @@ class VivoEsAuthServer {
   _checkMasterKeyRequest(req) {
     const code = extractAuthToken(req);
     if (!code) return false;
-    if (code === this.masterKey) return true;
-    if (code.includes(':')) {
-      return code.split(':')[0] === this.masterKey;
-    }
-    return false;
+    const candidate = code.includes(':') ? code.split(':')[0] : code;
+    const a = Buffer.from(candidate, 'utf8');
+    const b = Buffer.from(this.masterKey, 'utf8');
+    if (a.length === 0 || a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
   }
 
   _handleHttpRequest(req, res) {
@@ -294,6 +306,9 @@ class VivoEsAuthServer {
       pipeSrv.once('error', onErr);
       pipeSrv.listen(this.pipeName, () => {
         pipeSrv.removeListener('error', onErr);
+        if (process.platform !== 'win32') {
+          try { fs.chmodSync(this.pipeName, 0o600); } catch (_) {}
+        }
         this.pipeReady = true;
         resolve(true);
       });

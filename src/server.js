@@ -159,7 +159,94 @@ function detectFontFormat(buffer, fileName = '', contentType = '') {
   return { ext, mime: FONT_EXT_MIME[ext] };
 }
 
+function isAllowedLoopbackHost(hostHeader) {
+  const raw = String(hostHeader || '').trim();
+  if (!raw) return true;
+  let host = raw.toLowerCase();
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    if (end <= 0) return false;
+    host = host.slice(1, end);
+  } else {
+    host = host.split(':')[0];
+  }
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
+function parseHostPort(hostHeader) {
+  const raw = String(hostHeader || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    const rest = end > 0 ? raw.slice(end + 1) : '';
+    return rest.startsWith(':') ? rest.slice(1) : '';
+  }
+  const idx = raw.indexOf(':');
+  return idx >= 0 ? raw.slice(idx + 1) : '';
+}
+
+function isAllowedSameOriginRequest(req) {
+  const headers = (req && req.headers) || {};
+  if (!isAllowedLoopbackHost(headers.host)) return false;
+  const sfs = String(headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (sfs === 'cross-site') return false;
+  const originRaw = String(headers.origin || '').trim();
+  if (originRaw) {
+    if (originRaw.toLowerCase() === 'null') return false;
+    let originUrl;
+    try {
+      originUrl = new URL(originRaw);
+    } catch (_) {
+      return false;
+    }
+    if (originUrl.protocol !== 'http:') return false;
+    const oh = originUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (oh !== '127.0.0.1' && oh !== 'localhost' && oh !== '::1') return false;
+    const hostPort = parseHostPort(headers.host);
+    const originPort = originUrl.port || '80';
+    if (hostPort && originPort !== hostPort) return false;
+  }
+  return true;
+}
+
+function parseCookieHeader(rawCookie) {
+  const map = new Map();
+  const s = String(rawCookie || '');
+  if (!s) return map;
+  for (const part of s.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    if (k) map.set(k, v);
+  }
+  return map;
+}
+
+function timingSafeEqualString(a, b) {
+  const ba = Buffer.from(String(a || ''), 'utf8');
+  const bb = Buffer.from(String(b || ''), 'utf8');
+  if (ba.length === 0 || ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+const DANGEROUS_OPEN_EXT_RE = /\.(exe|bat|cmd|com|msi|msp|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|scr|pif|lnk|reg|cpl|msc|jar|inf|scf|url)$/i;
+
+function isUncPath(rawPath) {
+  const s = String(rawPath || '').trim();
+  return /^\\\\|^\/\//.test(s);
+}
+
 function readJsonBody(req, maxBytes = 1024 * 1024) {
+  const method = String((req && req.method) || '').toUpperCase();
+  const headers = (req && req.headers) || {};
+  const isBrowserLike = Boolean(headers.origin || headers['sec-fetch-mode']);
+  if (isBrowserLike && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const ct = String(headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (ct === 'text/plain' || ct === 'application/x-www-form-urlencoded' || ct === 'multipart/form-data') {
+      return Promise.reject(new Error('拒绝非 JSON 的跨站表单请求'));
+    }
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -621,8 +708,28 @@ function createAppServer({
   albumManager: injectedAlbumManager = null,
   mdnsWatcher = null,
   enableMdnsWatcher = true,
+  requireApiAuth = false,
   recorderManager: injectedRecorderManager = null,
 } = {}) {
+  const apiToken = crypto.randomBytes(24).toString('hex');
+  const hasValidApiToken = (req, urlObj) => {
+    const hdr = String((req && req.headers && req.headers['x-vivo-token']) || '').trim();
+    if (hdr && timingSafeEqualString(hdr, apiToken)) return true;
+    const qTok = urlObj && urlObj.searchParams ? String(urlObj.searchParams.get('token') || '').trim() : '';
+    if (qTok && timingSafeEqualString(qTok, apiToken)) return true;
+    const cookies = parseCookieHeader(req && req.headers ? req.headers.cookie : '');
+    const cTok = cookies.get('vivo_session') || '';
+    if (cTok && timingSafeEqualString(cTok, apiToken)) return true;
+    return false;
+  };
+  const sendHtmlWithSession = (res, html) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Set-Cookie': `vivo_session=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
+    });
+    res.end(html);
+  };
   const adbManager = new AdbManager();
   const remotePcDetector = new VivoRemotePcDetector({
     ...(remotePcOptions || {}),
@@ -3539,6 +3646,10 @@ function createAppServer({
     let pathname = '';
 
     try {
+      if (!isAllowedSameOriginRequest(req)) {
+        sendJson(res, 403, { ok: false, error: '拒绝跨站或非法 Host 请求' });
+        return;
+      }
       try {
         urlObj = new URL(req.url, 'http://127.0.0.1');
       } catch (_) {
@@ -3546,6 +3657,10 @@ function createAppServer({
         return;
       }
       pathname = urlObj.pathname;
+      if (requireApiAuth && pathname.startsWith('/api/') && !hasValidApiToken(req, urlObj)) {
+        sendJson(res, 401, { ok: false, error: '未授权访问本地 API' });
+        return;
+      }
       if (req.method === 'GET' && (pathname === '/icon.svg' || pathname === '/icon.png' || pathname === '/favicon.ico')) {
         const assetMap = {
           '/icon.svg': { filePath: PUBLIC_ICON_SVG_PATH, contentType: 'image/svg+xml; charset=utf-8' },
@@ -3570,81 +3685,49 @@ function createAppServer({
 
       if (req.method === 'GET' && pathname === '/') {
         const html = await fs.promises.readFile(PUBLIC_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/mirror.html') {
         const html = await fs.promises.readFile(MIRROR_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/mirror-topbar.html') {
         const html = await fs.promises.readFile(MIRROR_TOPBAR_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/mirror-navbar.html') {
         const html = await fs.promises.readFile(MIRROR_NAVBAR_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/relay-popup.html') {
         const html = await fs.promises.readFile(RELAY_POPUP_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/stylus-overlay.html') {
         const html = await fs.promises.readFile(STYLUS_OVERLAY_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/ai-assistant.html') {
         const html = await fs.promises.readFile(AI_ASSISTANT_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/camera-preview.html') {
         const html = await fs.promises.readFile(CAMERA_PREVIEW_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
@@ -3849,21 +3932,13 @@ function createAppServer({
 
       if (req.method === 'GET' && pathname === '/ext-client.html') {
         const html = await fs.promises.readFile(EXT_CLIENT_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/ext-capture.html') {
         const html = await fs.promises.readFile(EXT_CAPTURE_HTML_PATH, 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(html);
+        sendHtmlWithSession(res, html);
         return;
       }
 
@@ -4137,10 +4212,15 @@ function createAppServer({
           return;
         }
         const buf = await fs.promises.readFile(targetPath);
+        const safeMime = WALLPAPER_MIME_EXT[String(prefs.wallpaperMime || '').toLowerCase()]
+          ? String(prefs.wallpaperMime).toLowerCase()
+          : 'application/octet-stream';
         res.writeHead(200, {
-          'Content-Type': prefs.wallpaperMime || 'application/octet-stream',
+          'Content-Type': safeMime,
           'Content-Length': buf.length,
           'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
         });
         res.end(buf);
         return;
@@ -4222,10 +4302,14 @@ function createAppServer({
           return;
         }
         const buf = await fs.promises.readFile(targetPath);
+        const allowedFontMimes = new Set(['font/ttf', 'font/otf', 'font/woff', 'font/woff2', 'application/font-woff', 'application/font-woff2']);
+        const rawFontMime = String(prefs.customFontMime || '').toLowerCase();
+        const safeFontMime = allowedFontMimes.has(rawFontMime) ? rawFontMime : 'application/octet-stream';
         res.writeHead(200, {
-          'Content-Type': prefs.customFontMime || 'font/ttf',
+          'Content-Type': safeFontMime,
           'Content-Length': buf.length,
           'Cache-Control': 'public, max-age=31536000, immutable',
+          'X-Content-Type-Options': 'nosniff',
         });
         res.end(buf);
         return;
@@ -4733,6 +4817,10 @@ function createAppServer({
           await activeAccountMgr.logout({ vivoesBridge }).catch(() => {});
           cleared.push('account');
         }
+        if (notesManager && typeof notesManager.clearAccountState === 'function') notesManager.clearAccountState();
+        if (calendarManager && typeof calendarManager.clearAccountState === 'function') calendarManager.clearAccountState();
+        if (albumManager && typeof albumManager.clearAccountState === 'function') albumManager.clearAccountState();
+        if (recorderManager && typeof recorderManager.clearAccountState === 'function') recorderManager.clearAccountState();
 
         // Reset task relay in-memory config BEFORE deleting config files so updateConfig does not recreate relay-config.json
         if (taskRelay && typeof taskRelay.updateConfig === 'function') {
@@ -4828,6 +4916,10 @@ function createAppServer({
           targetPath = chosen;
         }
         if (targetPath) {
+          if (isUncPath(targetPath) || targetPath.includes('\0')) {
+            sendJson(res, 400, { ok: false, error: '拒绝写入网络 UNC 或非法路径' });
+            return;
+          }
           fs.mkdirSync(path.dirname(targetPath), { recursive: true });
           fs.writeFileSync(targetPath, content, 'utf8');
           sendJson(res, 200, {
@@ -4954,7 +5046,11 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/account/logout') {
         const pub = await activeAccountMgr.logout({ vivoesBridge });
         remotePcService.syncAccount(null);
-        notesManager.clearDocumentsState();
+        if (notesManager && typeof notesManager.clearAccountState === 'function') notesManager.clearAccountState();
+        else notesManager.clearDocumentsState();
+        if (calendarManager && typeof calendarManager.clearAccountState === 'function') calendarManager.clearAccountState();
+        if (albumManager && typeof albumManager.clearAccountState === 'function') albumManager.clearAccountState();
+        if (recorderManager && typeof recorderManager.clearAccountState === 'function') recorderManager.clearAccountState();
         if (typeof onAccountLogout === 'function') {
           try {
             Promise.resolve(onAccountLogout()).catch(() => {});
@@ -5934,6 +6030,10 @@ function createAppServer({
           sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
           return;
         }
+        if (DANGEROUS_OPEN_EXT_RE.test(path.basename(filePath))) {
+          sendJson(res, 400, { ok: false, error: '出于安全原因，禁止直接打开可执行文件或脚本，请先下载到电脑' });
+          return;
+        }
         const targetConn = cloudDeviceId ? null : getTargetConnector(slot);
         const opened = await vdfsManager.openFile(slot, targetConn, filePath, { cloudDeviceId });
         sendJson(res, 200, opened);
@@ -6480,6 +6580,10 @@ function createAppServer({
           sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
           return;
         }
+        if (DANGEROUS_OPEN_EXT_RE.test(path.basename(filePath))) {
+          sendJson(res, 400, { ok: false, error: '出于安全原因，禁止直接打开可执行文件或脚本，请先下载到电脑' });
+          return;
+        }
         const targetConn = getTargetConnector(slot);
         if (!targetConn || targetConn.status !== 'connected') {
           sendJson(res, 400, { ok: false, error: '设备未连接' });
@@ -6525,7 +6629,7 @@ function createAppServer({
         // Tier 3: Temporary local cache download & open with default app
         const cacheDir = openCacheDir;
         fs.mkdirSync(cacheDir, { recursive: true });
-        const safeBase = path.basename(filePath).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'file.bin';
+        const safeBase = path.basename(filePath).replace(/[<>:"/\\|?*\x00-\x1f&^%;!]/g, '_') || 'file.bin';
         const hashPrefix = crypto.createHash('md5').update(`${slot}:${filePath}`).digest('hex').slice(0, 8);
         const tempDest = path.join(cacheDir, `${hashPrefix}_${safeBase}`);
         await fileManager.streamDownloadToFile(targetConn, filePath, tempDest, {
@@ -6548,6 +6652,10 @@ function createAppServer({
         const inline = urlObj.searchParams.get('inline') === '1';
         if (!filePath) {
           sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
+          return;
+        }
+        if (DANGEROUS_OPEN_EXT_RE.test(path.basename(filePath))) {
+          sendJson(res, 400, { ok: false, error: '出于安全原因，禁止直接打开可执行文件或脚本，请先下载到电脑' });
           return;
         }
         const targetConn = getTargetConnector(slot);
@@ -6581,6 +6689,10 @@ function createAppServer({
         const maxW = Math.max(80, Math.min(640, Math.round(rawW)));
         if (!filePath) {
           sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
+          return;
+        }
+        if (DANGEROUS_OPEN_EXT_RE.test(path.basename(filePath))) {
+          sendJson(res, 400, { ok: false, error: '出于安全原因，禁止直接打开可执行文件或脚本，请先下载到电脑' });
           return;
         }
         if (/\.(mp4|mkv|mov|avi|webm|3gp|flv|m4v)$/i.test(filePath)) {
@@ -7087,6 +7199,8 @@ function createAppServer({
               'Content-Range': `bytes ${start}-${end}/${total}`,
               'Content-Length': slice.length,
               'Cache-Control': 'private, max-age=300',
+              'X-Content-Type-Options': 'nosniff',
+              'Content-Security-Policy': "default-src 'none'; sandbox",
             });
             res.end(slice);
             return;
@@ -7096,6 +7210,8 @@ function createAppServer({
             'Accept-Ranges': 'bytes',
             'Content-Length': total,
             'Cache-Control': 'private, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
           });
           res.end(item.buffer);
         } catch (err) {
@@ -7133,12 +7249,18 @@ function createAppServer({
         try {
           const item = await notesManager.downloadCloudDocument(guid);
           const safeName = sanitizeExportFileName(item.fileName, 'document');
-          res.writeHead(200, {
-            'Content-Type': item.contentType || 'application/octet-stream',
+          const docMime = String(item.contentType || 'application/octet-stream');
+          const docHeaders = {
+            'Content-Type': docMime,
             'Content-Length': item.buffer.length,
             'Content-Disposition': buildContentDisposition(safeName, disposition),
             'Cache-Control': 'private, max-age=120',
-          });
+            'X-Content-Type-Options': 'nosniff',
+          };
+          if (/svg|html|xhtml|xml/i.test(docMime)) {
+            docHeaders['Content-Security-Policy'] = "default-src 'none'; sandbox";
+          }
+          res.writeHead(200, docHeaders);
           res.end(item.buffer);
         } catch (err) {
           sendJson(res, err.statusCode === 404 ? 404 : err.statusCode === 400 ? 400 : 500, {
@@ -8516,6 +8638,10 @@ function createAppServer({
           }
           targetPath = chosen;
         }
+        if (targetPath && (isUncPath(targetPath) || targetPath.includes('\0'))) {
+          sendJson(res, 400, { ok: false, error: '拒绝写入网络 UNC 或非法路径' });
+          return;
+        }
         const saveRes = await taskRelay.savePicture(picId, { targetPath });
         sendJson(res, 200, saveRes);
         return;
@@ -8595,7 +8721,17 @@ function createAppServer({
 
   server.on('upgrade', (req, socket, head) => {
     try {
+      if (!isAllowedSameOriginRequest(req)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       const urlObj = new URL(req.url, 'http://127.0.0.1');
+      if (requireApiAuth && !hasValidApiToken(req, urlObj)) {
+        socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       if (urlObj.pathname === '/api/mirror/stream') {
         const slot = String(urlObj.searchParams.get('slot') || '').trim() || 'phone';
         webMirror.attachViewer(slot, req, socket, head);
@@ -8754,6 +8890,7 @@ function createAppServer({
     albumManager,
     appPrefs,
     aiAssistant,
+    apiToken,
     dragOutRoot,
   };
 }
@@ -8871,4 +9008,11 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createAppServer, listenWithRetry, parseWindowsDwmAccentColor, buildComponentHealthSummary };
+module.exports = {
+  createAppServer,
+  listenWithRetry,
+  parseWindowsDwmAccentColor,
+  buildComponentHealthSummary,
+  isAllowedLoopbackHost,
+  isAllowedSameOriginRequest,
+};

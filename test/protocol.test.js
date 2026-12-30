@@ -2607,9 +2607,9 @@ async function testNotesMaodunCipherCloudSyncAndContinuityRelay() {
         const enc = new NoteMaodunCipher({ pubHeaderB64: testHeader, aesKey: aesKey.toString('utf8'), aesIv: iv.toString('utf8') });
         let resources = [];
         if (plain.guid === 'n1') {
-          resources = [{ guid: 'res_img_1', mime: 'jpg', domainAddr: 'https://cd.test', resourceKey: 'rk_img_1', name: 'IMG_1_guid(res_img_1)_gallery.jpg' }];
+          resources = [{ guid: 'res_img_1', mime: 'jpg', domainAddr: 'https://cd.vivo.com.cn', resourceKey: 'rk_img_1', name: 'IMG_1_guid(res_img_1)_gallery.jpg' }];
         } else if (plain.guid === 'n_hdw') {
-          resources = [{ guid: 'res_hdw_1', mime: 'hdw', domainAddr: 'https://cd.test', resourceKey: 'rk_hdw_1', name: 'sketch.zip' }];
+          resources = [{ guid: 'res_hdw_1', mime: 'hdw', domainAddr: 'https://cd.vivo.com.cn', resourceKey: 'rk_hdw_1', name: 'sketch.zip' }];
         }
         return { jvq_response: enc.encrypt(JSON.stringify({ retcode: 0, data: [{ guid: plain.guid, resources }] })) };
       }
@@ -9004,7 +9004,9 @@ async function run() {
   console.log('[PASS] testMdnsRebootAutoReconnectAndHardwareIdMatch');
   await testCodeReviewBatch1Fixes();
   console.log('[PASS] testCodeReviewBatch1Fixes');
-  console.log('ALL TESTS PASSED (117/117)');
+  await testCodeReviewBatch2SecurityFixes();
+  console.log('[PASS] testCodeReviewBatch2SecurityFixes');
+  console.log('ALL TESTS PASSED (118/118)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -12025,12 +12027,12 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
 
     // 5. VivoNotesManager Cloud Documents + HTTP routes
     const docListData = [
-      { guid: 'd-pdf', name: 'cet4.pdf', mime: 'pdf', documentSize: 102400, documentKey: 'mk-1', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 5000, deleted: 1 },
-      { guid: 'd-word', name: 'report.docx', mime: 'docx', documentSize: 20480, documentKey: 'mk-2', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 4000, deleted: 1 },
-      { guid: 'd-xls', name: 'budget.xlsx', mime: 'xlsx', documentSize: 8192, documentKey: 'mk-3', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 3000, deleted: 1 },
-      { guid: 'd-ppt', name: 'deck.pptx', mime: 'pptx', documentSize: 40960, documentKey: 'mk-4', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 2000, deleted: 1 },
-      { guid: 'd-txt', name: 'memo.txt', mime: 'txt', documentSize: 512, documentKey: 'mk-5', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 1000, deleted: 1 },
-      { guid: 'd-del', name: 'gone.pdf', mime: 'pdf', documentSize: 100, documentKey: 'mk-0', domainAddr: 'https://yun-cdn.test', createTime: 1000, updateTime: 900, deleted: 0 },
+      { guid: 'd-pdf', name: 'cet4.pdf', mime: 'pdf', documentSize: 102400, documentKey: 'mk-1', domainAddr: 'https://yun-cdn.vivo.com.cn', createTime: 1000, updateTime: 5000, deleted: 1 },
+      { guid: 'd-word', name: 'report.docx', mime: 'docx', documentSize: 20480, documentKey: 'mk-2', domainAddr: 'https://yun-cdn.vivo.com.cn', createTime: 1000, updateTime: 4000, deleted: 1 },
+      { guid: 'd-xls', name: 'budget.xlsx', mime: 'xlsx', documentSize: 8192, documentKey: 'mk-3', domainAddr: 'https://yun-cdn.vivo.com.cn', createTime: 1000, updateTime: 3000, deleted: 1 },
+      { guid: 'd-ppt', name: 'deck.pptx', mime: 'pptx', documentSize: 40960, documentKey: 'mk-4', domainAddr: 'https://yun-cdn.vivo.com.cn', createTime: 1000, updateTime: 2000, deleted: 1 },
+      { guid: 'd-txt', name: 'memo.txt', mime: 'txt', documentSize: 512, documentKey: 'mk-5', domainAddr: 'https://yun-cdn.vivo.com.cn', createTime: 1000, updateTime: 1000, deleted: 1 },
+      { guid: 'd-del', name: 'gone.pdf', mime: 'pdf', documentSize: 100, documentKey: 'mk-0', domainAddr: 'https://yun-cdn.vivo.com.cn', createTime: 1000, updateTime: 900, deleted: 0 },
     ];
     const reqLog = [];
     const mockNotes = new VivoNotesManager({
@@ -12045,7 +12047,7 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
         if (url.endsWith('/document/getList')) return { code: 0, data: docListData };
         if (url.endsWith('/officeOnlineInner/getEditUrl')) return { code: 0, data: { url: 'https://office.vivo.com/edit/d-word' } };
         if (url.endsWith('/vclouddisk/api/suite/web/meta/getStsToken.do')) return { code: 0, data: { stsToken: 'STS-DOC', stsRemaining: 600000 } };
-        if (url.endsWith('/vclouddisk/api/suite/web/meta/preUpload.do')) return { code: 0, data: { uploadUrl: 'https://yun-cdn.test', metaId: 'mk-new', domain: 'https://yun-cdn.test' } };
+        if (url.endsWith('/vclouddisk/api/suite/web/meta/preUpload.do')) return { code: 0, data: { uploadUrl: 'https://yun-cdn.vivo.com.cn', metaId: 'mk-new', domain: 'https://yun-cdn.vivo.com.cn' } };
         if (url.endsWith('/api/file/webdisk/upload.do')) return { code: 0 };
         if (url.endsWith('/vclouddisk/api/suite/web/meta/confirmUpload.do')) return { code: 0 };
         if (url.endsWith('/document/create')) {
@@ -20378,6 +20380,7 @@ async function testCodeReviewBatch1Fixes() {
     // 10. DeviceRegistry.ensureSlot sets conn.slot + createAppServer wiring + malformed URL
     const pcModeStartCalls = [];
     const app = createAppServer({
+      callbackPort: 0,
       appPrefsPath: path.join(tmpDir, 'prefs.json'),
       aiConfigPath: path.join(tmpDir, 'srv-ai.json'),
       savedDevicesPath: path.join(tmpDir, 'saved.json'),
@@ -20431,6 +20434,225 @@ async function testCodeReviewBatch1Fixes() {
       if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
       await new Promise((r) => app.server.close(r));
     }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testCodeReviewBatch2SecurityFixes() {
+  const rootDir = path.join(__dirname, '..');
+  const { isAllowedLoopbackHost, isAllowedSameOriginRequest } = require('../src/server');
+  const { AppPrefsStore } = require('../src/app-prefs');
+  const { ensureWritableDir, filterAllowedDragOutFiles } = require('../src/data-dir');
+  const { WebDavDriveManager, sanitizeDriveLabel, buildMountPoints2Key } = require('../src/webdav-drive');
+  const { VdfsManager } = require('../src/vdfs-manager');
+  const { sanitizeFileName } = require('../src/file-manager');
+  const { createZipBuffer, sanitizeExportFileName } = require('../src/note-export');
+  const { AiAssistantService } = require('../src/ai-assistant');
+  const { VivoAlbumManager, assertAllowedAlbumDomain } = require('../src/vivo-album');
+  const { VivoRecorderManager } = require('../src/vivo-recorder');
+  const { VivoCalendarManager } = require('../src/vivo-calendar');
+  const { VivoNotesManager } = require('../src/vivo-notes');
+  const { VivoEsServiceManager } = require('../src/service-manager');
+  const { generateInnoScript } = require('../scripts/pack-installer');
+  const { buildSetupComponentsScript } = require('../scripts/pack-release');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-batch2-'));
+  try {
+    // 1. Host / Origin / Same-Origin checks
+    assert.strictEqual(isAllowedLoopbackHost('127.0.0.1:18380'), true);
+    assert.strictEqual(isAllowedLoopbackHost('localhost:18380'), true);
+    assert.strictEqual(isAllowedLoopbackHost('[::1]:18380'), true);
+    assert.strictEqual(isAllowedLoopbackHost('evil.example:18380'), false);
+    assert.strictEqual(isAllowedSameOriginRequest({ headers: { host: '127.0.0.1:18380', origin: 'https://evil.example' } }), false);
+    assert.strictEqual(isAllowedSameOriginRequest({ headers: { host: '127.0.0.1:18380', 'sec-fetch-site': 'cross-site' } }), false);
+    assert.strictEqual(isAllowedSameOriginRequest({ headers: { host: '127.0.0.1:18380', origin: 'http://127.0.0.1:18380' } }), true);
+    assert.strictEqual(isAllowedSameOriginRequest({ headers: { host: '127.0.0.1:18380', origin: 'http://127.0.0.1:9999' } }), false);
+
+    // 2. Server enforces Host/Origin/WS-Origin & requireApiAuth & open-native blocklist
+    const app = createAppServer({
+      callbackPort: 0,
+      appPrefsPath: path.join(tmpDir, 'prefs.json'),
+      aiConfigPath: path.join(tmpDir, 'ai.json'),
+      savedDevicesPath: path.join(tmpDir, 'saved.json'),
+      relayConfigPath: path.join(tmpDir, 'relay.json'),
+      cloudOptions: { storePath: path.join(tmpDir, 'cloud.json') },
+      keyMouseOptions: { configPath: path.join(tmpDir, 'km.json') },
+      cameraShareOptions: { configPath: path.join(tmpDir, 'cam.json') },
+      pcModeOptions: { configPath: path.join(tmpDir, 'pm.json') },
+      stylusOptions: { configPath: path.join(tmpDir, 'stylus.json') },
+      enableMdnsWatcher: false,
+      requireApiAuth: true,
+    });
+    const port = await listenWithRetry(app.server, 0);
+    try {
+      const sendRawHttp = (rawReq) => new Promise((resolve, reject) => {
+        const s = net.connect(port, '127.0.0.1', () => s.write(rawReq));
+        let out = '';
+        s.on('data', (c) => { out += c.toString('utf8'); });
+        s.on('end', () => resolve(out));
+        s.on('error', reject);
+      });
+      const evilHost = await sendRawHttp(`GET /api/status HTTP/1.1\r\nHost: evil.example:${port}\r\nConnection: close\r\n\r\n`);
+      assert.ok(evilHost.startsWith('HTTP/1.1 403'), `Expected 403 for evil Host, got: ${evilHost.slice(0, 40)}`);
+      const evilOrigin = await sendRawHttp(`POST /api/status HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: https://evil.example\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+      assert.ok(evilOrigin.startsWith('HTTP/1.1 403'), `Expected 403 for evil Origin, got: ${evilOrigin.slice(0, 40)}`);
+      const evilWs = await sendRawHttp(`GET /api/mirror/stream?slot=phone HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+      assert.ok(evilWs.startsWith('HTTP/1.1 403'), `Expected 403 for evil WS Origin, got: ${evilWs.slice(0, 40)}`);
+      const unauth = await sendRawHttp(`GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+      assert.ok(unauth.startsWith('HTTP/1.1 401'), `Expected 401 without token, got: ${unauth.slice(0, 40)}`);
+      const authed = await sendRawHttp(`GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX-Vivo-Token: ${app.apiToken}\r\nConnection: close\r\n\r\n`);
+      assert.ok(authed.startsWith('HTTP/1.1 200'), `Expected 200 with valid token, got: ${authed.slice(0, 40)}`);
+      const exeBody = JSON.stringify({ slot: 'phone', path: '/storage/emulated/0/Download/evil.bat' });
+      const exeOpen = await sendRawHttp(`POST /api/fm/open-native HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX-Vivo-Token: ${app.apiToken}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(exeBody)}\r\nConnection: close\r\n\r\n${exeBody}`);
+      assert.ok(exeOpen.startsWith('HTTP/1.1 400'), `Expected 400 for .bat open-native, got: ${exeOpen.slice(0, 40)}`);
+      const uncLogBody = JSON.stringify({ targetPath: '\\\\evil.example\\share\\x.log', choosePath: false });
+      const uncLog = await sendRawHttp(`POST /api/logs/export HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nX-Vivo-Token: ${app.apiToken}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(uncLogBody)}\r\nConnection: close\r\n\r\n${uncLogBody}`);
+      assert.ok(uncLog.startsWith('HTTP/1.1 400'), `Expected 400 for UNC log export, got: ${uncLog.slice(0, 40)}`);
+
+      // Callback server rejects browser Origin
+      await app.callbackServer.start();
+      const cbPort = app.callbackServer.port;
+      if (app.callbackServer.listening && cbPort) {
+        const cbEvil = await new Promise((resolve, reject) => {
+          const s = net.connect(cbPort, '127.0.0.1', () => {
+            s.write(`POST /disconnectDevice HTTP/1.1\r\nHost: 127.0.0.1:${cbPort}\r\nOrigin: https://evil.example\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+          });
+          let out = '';
+          s.on('data', (c) => { out += c.toString('utf8'); });
+          s.on('end', () => resolve(out));
+          s.on('error', reject);
+        });
+        assert.ok(cbEvil.startsWith('HTTP/1.1 403'), `Callback server must reject Origin, got: ${cbEvil.slice(0, 40)}`);
+      }
+    } finally {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+
+    // 3. AppPrefs MIME allowlist + UNC data dir rejection + dragout check
+    const prefs = new AppPrefsStore({ filePath: path.join(tmpDir, 'prefs-mime.json') });
+    const updatedPrefs = prefs.update({ wallpaperMime: 'text/html', customFontFile: 'a.ttf', customFontMime: 'text/html' });
+    assert.strictEqual(updatedPrefs.wallpaperMime, '');
+    assert.strictEqual(updatedPrefs.customFontMime, '');
+    assert.strictEqual(ensureWritableDir('\\\\attacker\\share\\dir').ok, false);
+    const allowedDir = path.join(tmpDir, 'allowed-drag');
+    fs.mkdirSync(allowedDir, { recursive: true });
+    const okDrag = path.join(allowedDir, 'ok.txt');
+    fs.writeFileSync(okDrag, 'hi', 'utf8');
+    assert.strictEqual(filterAllowedDragOutFiles([okDrag, path.join(tmpDir, 'outside.txt')], [allowedDir]).length, 1);
+
+    // 4. WebDAV & VDFS traversal & smart-quote sanitization
+    assert.ok(!sanitizeDriveLabel("Alice’s Phone").includes('’'));
+    assert.ok(!buildMountPoints2Key(1234, 'a\\b\\c').includes('\\c'));
+    const davSrc = fs.readFileSync(path.join(rootDir, 'src', 'webdav-drive.js'), 'utf8');
+    assert.ok(!davSrc.includes("spawn('cmd.exe', ['/c', 'start'"), 'webdav-drive must not use cmd.exe /c start');
+    assert.ok(davSrc.includes('VIVO_DRV_LABEL'), 'webdav-drive must pass drive label via env var');
+    const dav = new WebDavDriveManager({ port: 0 });
+    dav.slots.phone = { mounted: true, driveLetter: 'V:' };
+    assert.throws(() => dav.mapRemotePathToDrivePath('phone', '/storage/emulated/0/../../Windows/win.ini'), /非法虚拟盘路径/);
+    const vdfs = new VdfsManager({ desPath: path.join(tmpDir, 'vdfs') });
+    assert.throws(() => vdfs.buildVirtualFilePath('phone', '../../etc/passwd'), /非法 VDFS 路径/);
+
+    // 5. ADB storage guard & adb-music shell metachar rejection
+    const adb = new AdbManager();
+    await assert.rejects(() => adb.deletePaths('FAKE', ['/storage/']), /安全保护/);
+    await assert.rejects(() => adb.deletePaths('FAKE', ['/storage/emulated/']), /安全保护/);
+
+    // 6. FileManager sanitizeFileName & Zip Slip
+    assert.notStrictEqual(sanitizeFileName('..'), '..');
+    assert.ok(/^_CON/i.test(sanitizeFileName('CON.txt')));
+    assert.ok(/^_NUL/i.test(sanitizeExportFileName('NUL.md')));
+    assert.throws(() => createZipBuffer([{ name: '../evil.txt', data: Buffer.from('x') }]), /穿越/);
+
+    // 7. AI blocked patterns (.env / *.pem) + Demo mode execute guard
+    const aiSvc = new AiAssistantService({
+      configPath: path.join(tmpDir, 'ai-sec.json'),
+      appPrefs: { get: () => ({ demoMode: false }) },
+    });
+    const aiDir = path.join(tmpDir, 'ai-root');
+    fs.mkdirSync(aiDir, { recursive: true });
+    aiSvc.updateConfig({ allowedPcDirs: [aiDir] });
+    assert.throws(() => aiSvc.resolveAllowedPcPath(path.join(aiDir, '.env')), /敏感/);
+    assert.throws(() => aiSvc.resolveAllowedPcPath(path.join(aiDir, 'cert.pem')), /敏感/);
+    let demoFlag = false;
+    let execRan = false;
+    const aiDemo = new AiAssistantService({
+      configPath: path.join(tmpDir, 'ai-demo.json'),
+      appPrefs: { get: () => ({ demoMode: demoFlag }) },
+    });
+    aiDemo.pendingActions.set('act-1', {
+      actionId: 'act-1',
+      sessionId: 'default',
+      toolCallId: 'tc-1',
+      toolName: 'pc_delete',
+      args: { path: 'x' },
+      status: 'pending',
+      expiresAt: Date.now() + 60000,
+    });
+    aiDemo.tools = [{ name: 'pc_delete', execute: async () => { execRan = true; return { ok: true }; } }];
+    aiDemo._runToolLoop = async () => ({});
+    demoFlag = true;
+    await aiDemo._executeDecision({ sessionId: 'default', actionId: 'act-1', decision: 'approve' });
+    assert.strictEqual(execRan, false, 'Demo mode must block pre-queued action execution');
+    assert.strictEqual(aiDemo.pendingActions.get('act-1').status, 'failed');
+
+    // 8. Cloud account isolation & domain allowlist
+    assert.throws(() => assertAllowedAlbumDomain('http://album-cdn.vivo.com.cn/foo'), /HTTPS/);
+    const notesMgr = new VivoNotesManager({ gatewayOrigin: 'https://psuite.vivo.com.cn' });
+    notesMgr.notes = [{ guid: 'n1' }];
+    notesMgr._stsCache = { openId: 'o1', token: 't1', expiresAt: Date.now() + 60000 };
+    notesMgr.clearAccountState();
+    assert.strictEqual(notesMgr.notes.length, 0);
+    assert.strictEqual(notesMgr._stsCache.token, '');
+    const albumMgr = new VivoAlbumManager({ gatewayOrigin: 'https://psuite.vivo.com.cn' });
+    albumMgr._stsToken = 'tok';
+    albumMgr._itemMap.set('m1', { metaId: 'm1' });
+    albumMgr.clearAccountState();
+    assert.strictEqual(albumMgr._stsToken, '');
+    assert.strictEqual(albumMgr._itemMap.size, 0);
+    const recMgr = new VivoRecorderManager({ gatewayOrigin: 'https://psuite.vivo.com.cn' });
+    await assert.rejects(() => recMgr.resolveAudioDomain('rec1', 'https://evil.example'), /不支持的云端录音域名/);
+    assert.strictEqual(recMgr._domainCache.has('rec1'), false, 'Rejected domain must not poison _domainCache');
+    recMgr.cloudRecords = [{ id: '1' }];
+    recMgr.clearAccountState();
+    assert.strictEqual(recMgr.cloudRecords.length, 0);
+    const calMgr = new VivoCalendarManager({ gatewayOrigin: 'https://psuite.vivo.com.cn' });
+    calMgr.events = [{ guid: 'e1' }];
+    calMgr.clearAccountState();
+    assert.strictEqual(calMgr.events.length, 0);
+
+    // 9. ServiceManager, packaging scripts, and frontend XSS hardening checks
+    const svcSrc = fs.readFileSync(path.join(rootDir, 'src', 'service-manager.js'), 'utf8');
+    assert.ok(!svcSrc.includes('E:\\\\vivo\\\\pcsuite'), 'Must remove hardcoded E:\\vivo\\pcsuite fallback');
+    assert.ok(svcSrc.includes('-EncodedCommand'));
+    const setupPs = buildSetupComponentsScript();
+    assert.ok(setupPs.includes('-LiteralPath $src'));
+    assert.ok(setupPs.includes('winmemorycleaner.exe'));
+    const iss = generateInnoScript({
+      appVersion: '1.3.6\r\nEvilDirective=1',
+      tag: 'v1.3.6',
+      sourceDir: tmpDir,
+      outputDir: tmpDir,
+      outputBaseName: 'test',
+    });
+    assert.ok(!/^\s*EvilDirective=/m.test(iss), 'Newlines must be stripped so EvilDirective cannot become its own INI directive');
+
+    const mainSrc = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes("contents.on('will-navigate'"));
+    const mirrorHtml = fs.readFileSync(path.join(rootDir, 'public', 'mirror.html'), 'utf8');
+    assert.ok(!mirrorHtml.includes('overlayMsg.innerHTML = `<div>解码器重置中'));
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes('function sanitizeNoteDomTree('));
+    assert.ok(indexHtml.includes("new DOMParser().parseFromString(raw, 'text/html')"));
+    assert.ok(!indexHtml.includes("onclick=\"relayCopyCode("));
+    assert.ok(!indexHtml.includes("onclick=\"connectStylusBle("));
+    assert.ok(!indexHtml.includes("onclick=\"connectTwsDevice("));
+    const relayHtml = fs.readFileSync(path.join(rootDir, 'public', 'relay-popup.html'), 'utf8');
+    assert.ok(!relayHtml.includes("onclick=\"copyCode("));
+    const aiHtml = fs.readFileSync(path.join(rootDir, 'public', 'ai-assistant.html'), 'utf8');
+    assert.ok(!aiHtml.includes("onclick=\"decideAction("));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

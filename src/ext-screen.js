@@ -35,19 +35,25 @@ class ExtScreenManager {
 
   buildArgs(snapshot, { hashId = 'extendedScreen', ipcPort = 9199, logDir = '', direction = 90, isClone = false } = {}) {
     const d = snapshot.deviceInfo || {};
-    const effectiveHash = hashId || 'extendedScreen';
-    const effectiveLogDir = (logDir || path.join(os.tmpdir(), 'vivo-connect-logs', 'vivoExtScreen')).replace(/\\/g, '/');
+    const effectiveHash = String(hashId || 'extendedScreen').replace(/[^A-Za-z0-9._-]/g, '_') || 'extendedScreen';
+    const effectiveLogDir = (logDir || path.join(os.tmpdir(), 'vivo-connect-logs', 'vivoExtScreen')).replace(/\\/g, '/').replace(/["\r\n\0]/g, '');
+    const safeIp = String(snapshot.ip || '').replace(/[^A-Za-z0-9.:%[\]-]/g, '');
+    const safeDeviceId = String(d.phoneBleId || d.mobileDeviceId || snapshot.connectedDeviceId || '').replace(/[^A-Za-z0-9._:-]/g, '');
+    const safeToken = String(snapshot.token || '').replace(/[^A-Za-z0-9._:-]/g, '');
+    const safeName = String(d.mobileDeviceName || 'vivo Pad')
+      .replace(/[\r\n\0]/g, '')
+      .replace(/["&|<>^% ]/g, (ch) => (ch === ' ' ? '%20' : encodeURIComponent(ch)));
     fs.mkdirSync(effectiveLogDir, { recursive: true });
 
     return [
       '--ipcUrl',
       `/extendedScreen?hashId=${effectiveHash}`,
       '--ipcPort',
-      String(ipcPort),
+      String(Number(ipcPort) || 9199),
       '--phoneIp',
-      String(snapshot.ip || ''),
+      safeIp,
       '--phonePort',
-      String(snapshot.port || 10380),
+      String(Number(snapshot.port) || 10380),
       '--sidebarHor',
       '1',
       '--sidebarVer',
@@ -55,11 +61,11 @@ class ExtScreenManager {
       '--logPath',
       effectiveLogDir,
       '--appMobileDeviceId',
-      String(d.phoneBleId || d.mobileDeviceId || snapshot.connectedDeviceId || ''),
+      safeDeviceId,
       '--token',
-      String(snapshot.token || ''),
+      safeToken,
       '--deviceName',
-      String(d.mobileDeviceName || 'vivo Pad').replace(/ /g, '%20'),
+      safeName,
       '--direction',
       String(Number(direction) || 0),
       '--isClone',
@@ -116,8 +122,11 @@ class ExtScreenManager {
 
   buildCommandLine(snapshot, opts = {}) {
     const args = this.buildArgs(snapshot, opts);
-    const quotedArgs = args.map((a) => (/\s/.test(a) ? `"${a}"` : a));
-    return `"${this.exePath}" ${quotedArgs.join(' ')}`;
+    const quotedArgs = args.map((a) => {
+      const s = String(a).replace(/["\r\n\0]/g, '');
+      return /\s/.test(s) ? `"${s}"` : s;
+    });
+    return `"${String(this.exePath || '').replace(/["\r\n\0]/g, '')}" ${quotedArgs.join(' ')}`;
   }
 
   async start(connector, { slot = '', direction = 90, isClone = false, ipcPort = 9199, vivoesBridge = null, onLog = () => {}, onStateChange = () => {} } = {}) {
@@ -213,10 +222,17 @@ class ExtScreenManager {
     }
 
     onLog('info', `正在以管理员权限启动${slotLabel}扩展屏进程: ${path.basename(this.exePath)}`);
-    const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const psArgArray = args.map(esc).join(', ');
-    const psCmd = `Start-Process -FilePath ${esc(this.exePath)} -ArgumentList @(${psArgArray}) -WorkingDirectory ${esc(path.dirname(this.exePath))} -Verb RunAs`;
-    const child = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
+    const launchPayloadB64 = Buffer.from(JSON.stringify({
+      exe: this.exePath,
+      cwd: path.dirname(this.exePath),
+      args,
+    }), 'utf8').toString('base64');
+    const launcherScript = [
+      `$cfg = ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${launchPayloadB64}')))`,
+      'Start-Process -FilePath $cfg.exe -ArgumentList $cfg.args -WorkingDirectory $cfg.cwd -Verb RunAs',
+    ].join('; ');
+    const encodedLauncher = Buffer.from(launcherScript, 'utf16le').toString('base64');
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedLauncher], {
       cwd: path.dirname(this.exePath),
       stdio: 'ignore',
       windowsHide: true,

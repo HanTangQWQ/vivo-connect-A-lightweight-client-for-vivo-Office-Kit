@@ -123,7 +123,16 @@ class VdfsManager extends EventEmitter {
             if (!target || process.platform !== 'win32') return false;
             const child = isDir
               ? spawn('explorer.exe', [target], { detached: true, stdio: 'ignore', windowsHide: false })
-              : spawn('cmd.exe', ['/c', 'start', '', target], { detached: true, stdio: 'ignore', windowsHide: true });
+              : spawn(
+                  'powershell.exe',
+                  ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:VIVO_OPEN_TARGET'],
+                  {
+                    detached: true,
+                    stdio: 'ignore',
+                    windowsHide: true,
+                    env: { ...process.env, VIVO_OPEN_TARGET: String(target) },
+                  }
+                );
             if (child && typeof child.unref === 'function') child.unref();
             return true;
           };
@@ -1011,13 +1020,29 @@ class VdfsManager extends EventEmitter {
   buildVirtualFilePath(slot, remoteFilePath) {
     const key = String(slot || 'phone').trim() || 'phone';
     const st = this.slots[key] || {};
-    const regName = this._registeredModuleName || 'com.vivo.pcsuite.globalSearch_drag';
+    const regName = String(this._registeredModuleName || 'com.vivo.pcsuite.globalSearch_drag').trim();
     const mobileDeviceId = String(st.mobileDeviceId || '').trim();
-    const rel = String(remoteFilePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!mobileDeviceId) {
-      return path.join(this.desPath, regName, rel);
+    if (!regName || /[\\/]|\.\./.test(regName)) {
+      throw new Error('非法 VDFS 模块名');
     }
-    return path.join(this.desPath, regName, mobileDeviceId, rel);
+    if (mobileDeviceId && /[\\/]|\.\./.test(mobileDeviceId)) {
+      throw new Error('非法 VDFS 设备 ID');
+    }
+    const baseRoot = mobileDeviceId
+      ? path.resolve(this.desPath, regName, mobileDeviceId)
+      : path.resolve(this.desPath, regName);
+    const rel = String(remoteFilePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel) return baseRoot;
+    const segments = rel.split('/').filter(Boolean);
+    if (segments.some((seg) => seg === '..' || seg === '.')) {
+      throw new Error('非法 VDFS 路径');
+    }
+    const full = path.resolve(baseRoot, ...segments);
+    const prefix = baseRoot.endsWith(path.sep) ? baseRoot.toLowerCase() : `${baseRoot.toLowerCase()}${path.sep}`;
+    if (full.toLowerCase() !== baseRoot.toLowerCase() && !full.toLowerCase().startsWith(prefix)) {
+      throw new Error('非法 VDFS 路径');
+    }
+    return full;
   }
 
   async openFile(slot, conn, remoteFilePath, { cloudDeviceId = '', autoStart = true, accessTimeoutMs = 3000 } = {}) {

@@ -65,13 +65,12 @@ function sleepMs(ms) {
 
 function stopOccupyingProcesses(distDir) {
   if (process.platform !== 'win32') return;
-  const resolvedDist = path.resolve(distDir);
+  const resolvedDist = path.resolve(distDir).replace(/[\\\/]+$/, '') + '\\';
   const escapedDist = resolvedDist.replace(/'/g, "''");
   const psScript = [
-    "$names = @('vivo-connect','vivo-bt-helper','vivo-stylus-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer','vivo_remote_service')",
-    'foreach ($n in $names) { Stop-Process -Name $n -Force -ErrorAction SilentlyContinue }',
+    "$names = @('vivo-connect','vivo-bt-helper','vivo-stylus-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer','vivo_remote_service','vivoesService_x64')",
     `$distPrefix = '${escapedDist}'`,
-    "Get-Process -Name 'vivoesService_x64' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($distPrefix, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue",
+    'foreach ($n in $names) { Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($distPrefix, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue }',
   ].join('; ');
 
   spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
@@ -176,16 +175,28 @@ function buildSetupComponentsScript() {
     '',
     'Write-Host "[setup] 使用官方套件目录: $PcsuiteDir" -ForegroundColor Cyan',
     '',
+    '$resPrefix = $ResDir.TrimEnd("\\") + "\\"',
+    'Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($resPrefix, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue',
+    '$existingAdb = Join-Path $ResDir "adb\\adb.exe"',
+    'if (Test-Path -LiteralPath $existingAdb) { try { & $existingAdb kill-server 2>$null | Out-Null } catch {} }',
+    '',
     '$synced = New-Object System.Collections.Generic.List[string]',
-    'function Copy-ComponentDir([string]$SrcRel, [string]$DestRel, [string]$Label) {',
+    'function Copy-ComponentDir([string]$SrcRel, [string]$DestRel, [string]$Label, [string[]]$ExcludeNames = @()) {',
     '    $src = Join-Path $PcsuiteDir $SrcRel',
     '    $dst = Join-Path $ResDir $DestRel',
-    '    if (-not (Test-Path $src)) {',
+    '    if (-not (Test-Path -LiteralPath $src)) {',
     '        Write-Host "[warn] 跳过缺失目录: $src" -ForegroundColor Yellow',
     '        return',
     '    }',
     '    New-Item -ItemType Directory -Force -Path $dst | Out-Null',
-    '    Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force',
+    '    Get-ChildItem -LiteralPath $src -Force | Where-Object {',
+    '        $name = $_.Name',
+    '        if ($ExcludeNames -contains $name) { return $false }',
+    '        if ($name -like "*.log") { return $false }',
+    '        return $true',
+    '    } | ForEach-Object {',
+    '        Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force',
+    '    }',
     '    $synced.Add($Label)',
     '}',
     '',
@@ -201,7 +212,7 @@ function buildSetupComponentsScript() {
     'Copy-ComponentDir "vivoExtScreen" "vivoExtScreen" "VivoExtScreen"',
     'Copy-ComponentDir "vivorelay" "vivorelay" "vivorelay"',
     'Copy-ComponentDir "vivoCamera" "vivoCamera" "vCamera"',
-    'Copy-ComponentDir "vivoControl\\depends" "vivoControl\\depends" "vivoControl (远控核心)"',
+    'Copy-ComponentDir "vivoControl\\depends" "vivoControl\\depends" "vivoControl (远控核心)" @("x32", "winmemorycleaner.exe", "vivo_remote_watch.xml")',
     'Copy-ComponentDir "drivers\\x64\\vivoControl" "drivers\\vivoControl\\x64" "vivoControl-driver(x64)"',
     'Copy-ComponentDir "vdfs" "vdfs" "vdfs"',
     '',

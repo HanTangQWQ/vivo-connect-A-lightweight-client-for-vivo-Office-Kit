@@ -60,6 +60,9 @@ function ensureWritableDir(dirPath) {
   if (!trimmed) {
     return { ok: false, error: '目录路径不能为空' };
   }
+  if (/^\\\\|^\/\//.test(trimmed)) {
+    return { ok: false, error: '不支持网络 UNC 共享路径，请选择本机磁盘目录' };
+  }
   if (!path.isAbsolute(trimmed)) {
     return { ok: false, error: '请输入绝对路径（例如 D:\\vivo-data）' };
   }
@@ -353,7 +356,14 @@ function filterAllowedDragOutFiles(files, allowedRoots) {
   const roots = (Array.isArray(allowedRoots) ? allowedRoots : [allowedRoots])
     .map((r) => String(r || '').trim())
     .filter(Boolean)
-    .map((r) => path.resolve(r));
+    .map((r) => {
+      const resolved = path.resolve(r);
+      try {
+        return fs.realpathSync(resolved);
+      } catch (_) {
+        return resolved;
+      }
+    });
   if (!roots.length) return [];
   const rawList = Array.isArray(files) ? files : [files];
   const out = [];
@@ -361,10 +371,15 @@ function filterAllowedDragOutFiles(files, allowedRoots) {
     const p = String(item || '').trim();
     if (!p) continue;
     const resolved = path.resolve(p);
-    if (!roots.some((root) => isSubPath(root, resolved))) continue;
+    let realTarget = '';
     try {
-      if (fs.existsSync(resolved)) out.push(resolved);
-    } catch (_) {}
+      if (!fs.existsSync(resolved)) continue;
+      realTarget = fs.realpathSync(resolved);
+    } catch (_) {
+      continue;
+    }
+    if (!roots.some((root) => isSubPath(root, realTarget))) continue;
+    out.push(realTarget);
   }
   return out;
 }

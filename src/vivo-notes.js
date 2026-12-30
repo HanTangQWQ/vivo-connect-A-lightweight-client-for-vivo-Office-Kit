@@ -7,6 +7,42 @@ const https = require('https');
 const path = require('path');
 const zlib = require('zlib');
 
+function assertAllowedVivoCloudDomain(rawDomain, gatewayOrigin = 'https://psuite.vivo.com.cn') {
+  const input = String(rawDomain || '').trim();
+  if (!input) {
+    const err = new Error('云端资源缺少域名信息');
+    err.statusCode = 404;
+    throw err;
+  }
+  let parsed;
+  try {
+    parsed = new URL(input);
+  } catch (_) {
+    throw new Error('云端资源域名格式无效');
+  }
+  let gwLoopback = false;
+  try {
+    const gw = new URL(String(gatewayOrigin || 'https://psuite.vivo.com.cn'));
+    const gh = gw.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    gwLoopback = gh === '127.0.0.1' || gh === 'localhost' || gh === '::1';
+  } catch (_) {}
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (parsed.protocol === 'http:' && !(isLoopback && gwLoopback)) {
+    throw new Error('云端资源域名仅允许使用 HTTPS 协议');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('不支持的云端资源协议');
+  }
+  const allowed =
+    (isLoopback && gwLoopback) ||
+    ['.vivo.com.cn', '.vivo.com', '.vivoglobal.com'].some((sfx) => host === sfx.slice(1) || host.endsWith(sfx));
+  if (!allowed) {
+    throw new Error(`云端资源域名不在白名单内: ${host}`);
+  }
+  return `${parsed.protocol}//${parsed.host}`;
+}
+
 /**
  * Exact production RSA+AES key header extracted from official pcsuite (`VNoteServerMaodun`, module 5224 PROD_ENV, keyVersion=1).
  */
@@ -781,8 +817,22 @@ class VivoNotesManager extends EventEmitter {
     });
   }
 
+  clearAccountState() {
+    this.notes = [];
+    this.notebooks = [];
+    if (this.noteDetailCache && typeof this.noteDetailCache.clear === 'function') this.noteDetailCache.clear();
+    if (this._resourceMetaMap && typeof this._resourceMetaMap.clear === 'function') this._resourceMetaMap.clear();
+    if (this._cloudBlobCache && typeof this._cloudBlobCache.clear === 'function') this._cloudBlobCache.clear();
+    this._stsCache = { openId: '', token: '', expiresAt: 0 };
+    this.lastSyncAt = null;
+    this.lastUpdateCount = 0;
+    this.clearDocumentsState();
+  }
+
   async getCloudDiskStsToken({ forceRefresh = false } = {}) {
-    if (!forceRefresh && this._stsCache.token && Date.now() < this._stsCache.expiresAt) {
+    const auth = this._requireAuth();
+    const curOpenId = String((auth && auth.openId) || '');
+    if (!forceRefresh && this._stsCache.token && this._stsCache.openId === curOpenId && Date.now() < this._stsCache.expiresAt) {
       return this._stsCache.token;
     }
     const url = `${this._gatewayOrigin()}/vclouddisk/api/suite/web/meta/getStsToken.do`;
@@ -793,6 +843,7 @@ class VivoNotesManager extends EventEmitter {
     const stsToken = String(res.data.stsToken);
     const remaining = Number(res.data.stsRemaining) || 600000;
     this._stsCache = {
+      openId: curOpenId,
       token: stsToken,
       expiresAt: Date.now() + Math.max(60000, remaining - 60000),
     };
@@ -857,6 +908,7 @@ class VivoNotesManager extends EventEmitter {
       err.statusCode = 404;
       throw err;
     }
+    domainAddr = assertAllowedVivoCloudDomain(domainAddr, this._gatewayOrigin());
 
     const cacheKey = String(meta.resourceKey);
     if (this._cloudBlobCache.has(cacheKey)) {
@@ -1764,7 +1816,7 @@ class VivoNotesManager extends EventEmitter {
       err.statusCode = 404;
       throw err;
     }
-    return domainAddr;
+    return assertAllowedVivoCloudDomain(domainAddr, this._gatewayOrigin());
   }
 
   async downloadCloudDocument(guid) {
@@ -1914,7 +1966,7 @@ class VivoNotesManager extends EventEmitter {
     if (!preRes || Number(preRes.code) !== 0 || !preRes.data || !preRes.data.uploadUrl) {
       throw new Error(`文档预上传失败: ${(preRes && (preRes.msg || preRes.message)) || '未知错误'}`);
     }
-    const uploadBase = String(preRes.data.uploadUrl).trim().replace(/\/+$/, '');
+    const uploadBase = assertAllowedVivoCloudDomain(String(preRes.data.uploadUrl).trim().replace(/\/+$/, ''), this._gatewayOrigin());
     const metaId = String(preRes.data.metaId || preRes.data.documentKey || '');
     const domainAddr = String(preRes.data.domain || uploadBase).trim().replace(/\/+$/, '');
     if (!metaId) throw new Error('文档预上传未返回 metaId');

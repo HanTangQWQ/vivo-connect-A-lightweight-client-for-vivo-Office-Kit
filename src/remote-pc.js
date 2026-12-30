@@ -656,6 +656,9 @@ class NodeIpcPipeServer extends EventEmitter {
       server.once('error', onError);
       server.listen(this.pipePath, () => {
         server.removeListener('error', onError);
+        if (this.platform !== 'win32') {
+          try { fs.chmodSync(this.pipePath, 0o600); } catch (_) {}
+        }
         server.on('error', (err) => this.emit('error', err));
         this._listening = true;
         resolve(this.pipePath);
@@ -664,8 +667,13 @@ class NodeIpcPipeServer extends EventEmitter {
   }
 
   _handleConnection(socket) {
+    if (this._serviceSocket && !this._serviceSocket.destroyed && this._serviceSocket !== socket) {
+      socket.destroy();
+      return;
+    }
     this._sockets.add(socket);
     let buffer = '';
+    const MAX_PIPE_BUFFER_BYTES = 1024 * 1024;
     let connectEmitted = false;
     const emitConnectOnce = () => {
       if (connectEmitted) return;
@@ -676,6 +684,11 @@ class NodeIpcPipeServer extends EventEmitter {
 
     socket.setEncoding('utf8');
     socket.on('data', (chunk) => {
+      if (buffer.length + chunk.length > MAX_PIPE_BUFFER_BYTES) {
+        buffer = '';
+        socket.destroy();
+        return;
+      }
       buffer += chunk;
       let idx;
       while ((idx = buffer.indexOf(this.delimiter)) !== -1) {

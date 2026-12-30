@@ -87,6 +87,15 @@ function normalizeMainWindowDim(val, min, max) {
   return Math.round(clampNumber(n, min, max, 0));
 }
 
+const VALID_WALLPAPER_MIMES = new Set(['', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'image/avif']);
+const VALID_FONT_MIMES = new Set(['', 'font/ttf', 'font/otf', 'font/woff', 'font/woff2', 'application/font-woff', 'application/font-woff2']);
+
+function normalizeSafeMime(raw, allowedSet) {
+  const clean = String(raw || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'image/jpg' && allowedSet.has('image/jpeg')) return 'image/jpeg';
+  return allowedSet.has(clean) ? clean : '';
+}
+
 function normalizeFontFamily(raw) {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.replace(/[{};<>\\"\r\n]/g, '').trim().slice(0, 120);
@@ -503,7 +512,7 @@ class AppPrefsStore {
         : '';
     }
     if (src.wallpaperMime !== undefined) {
-      next.wallpaperMime = typeof src.wallpaperMime === 'string' ? src.wallpaperMime.trim() : '';
+      next.wallpaperMime = normalizeSafeMime(src.wallpaperMime, VALID_WALLPAPER_MIMES);
     }
     if (src.wallpaperEnabled !== undefined) {
       next.wallpaperEnabled = Boolean(src.wallpaperEnabled);
@@ -543,7 +552,7 @@ class AppPrefsStore {
       next.customFontName = normalizeFontDisplayName(src.customFontName);
     }
     if (src.customFontMime !== undefined && next.customFontFile !== '') {
-      next.customFontMime = typeof src.customFontMime === 'string' ? src.customFontMime.trim() : '';
+      next.customFontMime = normalizeSafeMime(src.customFontMime, VALID_FONT_MIMES);
     }
     if (src.fontFamily !== undefined) {
       next.fontFamily = normalizeFontFamily(src.fontFamily);

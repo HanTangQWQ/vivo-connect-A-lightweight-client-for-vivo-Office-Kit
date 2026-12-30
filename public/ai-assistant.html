@@ -1259,7 +1259,8 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function renderMarkdownSafe(raw) {
@@ -1415,8 +1416,8 @@
       let footHtml = '';
       if (act.status === 'pending') {
         footHtml = `
-          <button type="button" class="btn" ${aiState.busy ? 'disabled' : ''} onclick="decideAction('${esc(act.actionId)}','reject')">拒绝取消</button>
-          <button type="button" class="btn approve ${act.risk === 'high' ? 'high-risk' : ''}" ${aiState.busy ? 'disabled' : ''} onclick="decideAction('${esc(act.actionId)}','approve')">${act.risk === 'high' ? '确认高危操作' : '确认执行'}</button>
+          <button type="button" class="btn" ${aiState.busy ? 'disabled' : ''} data-ai-action="decide" data-action-id="${esc(act.actionId)}" data-decision="reject">拒绝取消</button>
+          <button type="button" class="btn approve ${act.risk === 'high' ? 'high-risk' : ''}" ${aiState.busy ? 'disabled' : ''} data-ai-action="decide" data-action-id="${esc(act.actionId)}" data-decision="approve">${act.risk === 'high' ? '确认高危操作' : '确认执行'}</button>
         `;
       } else if (act.status === 'executed') {
         footHtml = `<span class="action-state executed">✓ 已确认并执行</span>`;
@@ -1477,6 +1478,12 @@
       quickAsk(wf.prompt);
     }
 
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('[data-ai-action="decide"]') : null;
+      if (!btn || btn.disabled) return;
+      decideAction(btn.dataset.actionId || '', btn.dataset.decision || '');
+    });
+
     function formatShortTime(ts) {
       const d = new Date(Number(ts) || Date.now());
       if (Number.isNaN(d.getTime())) return '';
@@ -1511,15 +1518,15 @@
         const isRenaming = aiState.renamingSessionId === s.id;
         const metaLeft = s.pendingCount > 0 ? `${s.pendingCount} 项待确认` : `${s.messageCount || 0} 条消息`;
         const titleHtml = isRenaming
-          ? `<input class="sd-item-rename" id="renameInput-${esc(s.id)}" value="${esc(s.title)}" onclick="event.stopPropagation()" onkeydown="onRenameKeyDown(event,'${esc(s.id)}')" onblur="commitRenameSession('${esc(s.id)}')" />`
+          ? `<input class="sd-item-rename" id="renameInput-${esc(s.id)}" data-session-id="${esc(s.id)}" value="${esc(s.title)}" />`
           : `<div class="sd-item-title">${esc(s.title || '新对话')}</div>`;
         return `
-          <div class="sd-item ${isActive ? 'active' : ''}" onclick="switchSession('${esc(s.id)}')">
+          <div class="sd-item ${isActive ? 'active' : ''}" data-session-action="switch" data-session-id="${esc(s.id)}">
             <div class="sd-item-top">
               ${titleHtml}
-              <div class="sd-item-actions" onclick="event.stopPropagation()">
-                <button type="button" class="sd-mini-btn" title="重命名" onclick="startRenameSession('${esc(s.id)}')">✎</button>
-                <button type="button" class="sd-mini-btn del" title="删除会话" onclick="deleteSessionById('${esc(s.id)}')">✕</button>
+              <div class="sd-item-actions" data-stop-prop="1">
+                <button type="button" class="sd-mini-btn" title="重命名" data-session-action="rename" data-session-id="${esc(s.id)}">✎</button>
+                <button type="button" class="sd-mini-btn del" title="删除会话" data-session-action="delete" data-session-id="${esc(s.id)}">✕</button>
               </div>
             </div>
             <div class="sd-item-meta">
@@ -1529,6 +1536,29 @@
           </div>
         `;
       }).join('');
+      if (!list._sessionDelegated) {
+        list._sessionDelegated = true;
+        list.addEventListener('click', (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('.sd-item-rename')) return;
+          const actBtn = ev.target && ev.target.closest ? ev.target.closest('[data-session-action]') : null;
+          if (!actBtn) return;
+          const action = actBtn.dataset.sessionAction;
+          const sid = actBtn.dataset.sessionId || '';
+          if (action === 'rename') { ev.stopPropagation(); startRenameSession(sid); }
+          else if (action === 'delete') { ev.stopPropagation(); deleteSessionById(sid); }
+          else if (action === 'switch') { switchSession(sid); }
+        });
+        list.addEventListener('keydown', (ev) => {
+          const inp = ev.target && ev.target.closest ? ev.target.closest('.sd-item-rename') : null;
+          if (!inp) return;
+          onRenameKeyDown(ev, inp.dataset.sessionId || '');
+        });
+        list.addEventListener('focusout', (ev) => {
+          const inp = ev.target && ev.target.closest ? ev.target.closest('.sd-item-rename') : null;
+          if (!inp) return;
+          commitRenameSession(inp.dataset.sessionId || '');
+        });
+      }
       if (aiState.renamingSessionId) {
         const inp = document.getElementById(`renameInput-${aiState.renamingSessionId}`);
         if (inp) {

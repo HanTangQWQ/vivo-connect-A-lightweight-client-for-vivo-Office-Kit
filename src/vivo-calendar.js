@@ -167,6 +167,14 @@ class VivoCalendarManager {
     this.lastSyncAt = null;
   }
 
+  clearAccountState() {
+    this.cloudMaxVersion = '0';
+    this.rawItems = [];
+    this.calendars = [];
+    this.events = [];
+    this.lastSyncAt = null;
+  }
+
   _requireAuth() {
     const auth = this.accountManager && this.accountManager.getRawAccount();
     if (!auth || !auth.openId || !auth.token) {

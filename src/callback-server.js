@@ -12,6 +12,32 @@ const RES_CODE = {
   NOT_FOUND_IP: '000101',
 };
 
+const MAX_WS_BUFFER_BYTES = 8 * 1024 * 1024;
+const MAX_WS_FRAME_BYTES = 4 * 1024 * 1024;
+
+function isLoopbackHostHeader(hostHeader) {
+  const raw = String(hostHeader || '').trim();
+  if (!raw) return true;
+  let host = raw.toLowerCase();
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    if (end <= 0) return false;
+    host = host.slice(1, end);
+  } else {
+    host = host.split(':')[0];
+  }
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
+function isAllowedLocalCallbackRequest(req) {
+  if (!isLoopbackHostHeader(req && req.headers ? req.headers.host : '')) return false;
+  const origin = req && req.headers ? String(req.headers.origin || '').trim() : '';
+  if (origin) return false;
+  const sfs = req && req.headers ? String(req.headers['sec-fetch-site'] || '').trim().toLowerCase() : '';
+  if (sfs === 'cross-site') return false;
+  return true;
+}
+
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -95,6 +121,10 @@ class CallbackWsPeer extends EventEmitter {
     };
 
     socket.on('data', (chunk) => {
+      if (this._buffer.length + chunk.length > MAX_WS_BUFFER_BYTES) {
+        this.close(1009, 'Buffer too large');
+        return;
+      }
       this._buffer = Buffer.concat([this._buffer, chunk]);
       safeDrain();
     });
@@ -141,6 +171,10 @@ class CallbackWsPeer extends EventEmitter {
       }
 
       const maskLen = masked ? 4 : 0;
+      if (payloadLen > MAX_WS_FRAME_BYTES) {
+        this.close(1009, 'Frame too large');
+        return;
+      }
       if (this._buffer.length < offset + maskLen + payloadLen) return;
 
       let maskKey = null;
@@ -190,6 +224,13 @@ class CallbackWsPeer extends EventEmitter {
 
       if (opcode === 0x0) {
         this._fragChunks.push(payload);
+        let totalFrag = 0;
+        for (const c of this._fragChunks) totalFrag += c.length;
+        if (totalFrag > MAX_WS_BUFFER_BYTES) {
+          this._fragChunks = [];
+          this.close(1009, 'Fragmented message too large');
+          return;
+        }
         if (fin) {
           const full = Buffer.concat(this._fragChunks);
           const origOp = this._fragOpcode;
@@ -332,6 +373,11 @@ class PcsuiteCallbackServer extends EventEmitter {
   }
 
   async _handleRequest(req, res) {
+    if (!isAllowedLocalCallbackRequest(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ code: RES_CODE.FAILED, data: 'forbidden' }));
+      return;
+    }
     const urlObj = new URL(req.url, 'http://127.0.0.1');
     const pathname = urlObj.pathname;
     const rawBody = await readRawBody(req);
@@ -629,6 +675,11 @@ class PcsuiteCallbackServer extends EventEmitter {
       this.server = srv;
 
       srv.on('upgrade', (req, socket, head) => {
+        if (!isAllowedLocalCallbackRequest(req)) {
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          socket.destroy();
+          return;
+        }
         const wsKey = req.headers['sec-websocket-key'];
         if (!wsKey) {
           socket.destroy();

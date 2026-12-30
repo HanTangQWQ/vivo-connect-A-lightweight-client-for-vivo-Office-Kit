@@ -1765,7 +1765,10 @@
         return data;
       } catch (err) {
         if (appPickerList && cachedLaunchApps.length === 0) {
-          appPickerList.innerHTML = `<div class="more-hint">加载失败：${err.message}</div>`;
+          const hint = document.createElement('div');
+          hint.className = 'more-hint';
+          hint.textContent = `加载失败：${err && err.message ? err.message : String(err)}`;
+          appPickerList.replaceChildren(hint);
         }
         return null;
       }
@@ -2145,7 +2148,9 @@
           reportClientLog('warn', `VideoDecoder error (${currentCodec}, ${accelPreference}): ${errMsg}`);
           if (!hasRenderedFrame) {
             overlayMsg.style.display = 'flex';
-            overlayMsg.innerHTML = `<div>解码器重置中 (${currentCodec}): ${errMsg}</div>`;
+            const msgDiv = document.createElement('div');
+            msgDiv.textContent = `解码器重置中 (${currentCodec}): ${errMsg}`;
+            overlayMsg.replaceChildren(msgDiv);
           }
           if (accelPreference === 'prefer-hardware') {
             accelPreference = 'prefer-software';

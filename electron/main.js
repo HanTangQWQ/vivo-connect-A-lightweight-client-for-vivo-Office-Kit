@@ -46,6 +46,7 @@ if (gpuDisabledAtLaunch) {
 }
 
 let mainWindow = null;
+let loginWindowRef = null;
 let lastNormalMainBounds = null;
 let lastMainMaximized = false;
 let pendingRestoreMaximize = false;
@@ -1712,8 +1713,10 @@ function openVivoLoginWindow(parentWin, accountManager) {
         nodeIntegration: false,
       },
     });
+    loginWindowRef = loginWin;
 
     const cleanup = () => {
+      if (loginWindowRef === loginWin) loginWindowRef = null;
       ipcMain.removeListener('vivo-login-callback', onIpcCallback);
     };
 
@@ -1734,7 +1737,8 @@ function openVivoLoginWindow(parentWin, accountManager) {
       }
     };
 
-    const onIpcCallback = (_event, val) => {
+    const onIpcCallback = (event, val) => {
+      if (loginWin.isDestroyed() || event.sender !== loginWin.webContents) return;
       handleCallbackValue(val);
     };
 
@@ -1743,7 +1747,16 @@ function openVivoLoginWindow(parentWin, accountManager) {
     loginWin.webContents.on('did-finish-load', async () => {
       if (settled || loginWin.isDestroyed()) return;
       const url = loginWin.webContents.getURL();
-      if (url.includes('vbusiness/account/cookie/getHtml?openid=')) {
+      let isCallbackUrl = false;
+      try {
+        const u = new URL(url);
+        isCallbackUrl =
+          u.protocol === 'https:' &&
+          u.hostname.toLowerCase() === 'psuite.vivo.com.cn' &&
+          u.pathname === '/vbusiness/account/cookie/getHtml' &&
+          u.searchParams.has('openid');
+      } catch (_) {}
+      if (isCallbackUrl) {
         try {
           const val = await loginWin.webContents.executeJavaScript(
             '(document.querySelector(\'input[type="hidden"]\') || {}).value || (document.querySelector(\'input[type="hidden"]\') && document.querySelector(\'input[type="hidden"]\').getAttribute("value")) || ""'
@@ -2070,11 +2083,54 @@ ipcMain.on('mirror-topbar-drag', (event, { dx = 0, dy = 0 } = {}) => {
   }
 });
 
-ipcMain.handle('vivo-login-device-info', () => ({
-  pcDeviceId: resolveOfficialPcDeviceId(),
-  pcDeviceName: os.hostname(),
-  client_id: 130,
-}));
+ipcMain.handle('vivo-login-device-info', (event) => {
+  if (!loginWindowRef || loginWindowRef.isDestroyed() || event.sender !== loginWindowRef.webContents) {
+    return null;
+  }
+  return {
+    pcDeviceId: resolveOfficialPcDeviceId(),
+    pcDeviceName: os.hostname(),
+    client_id: 130,
+  };
+});
+
+function isLocalUiOrigin(rawUrl, port = serverPort) {
+  if (!rawUrl || !port) return false;
+  try {
+    const u = new URL(String(rawUrl));
+    const host = u.hostname.toLowerCase();
+    const uPort = Number(u.port || 80);
+    return u.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost') && uPort === Number(port);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isAllowedVivoHttpsUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl));
+    const host = u.hostname.toLowerCase();
+    return u.protocol === 'https:' && (host === 'vivo.com.cn' || host.endsWith('.vivo.com.cn'));
+  } catch (_) {
+    return false;
+  }
+}
+
+function isPublicHttpsDownloadUrl(rawUrl) {
+  let u;
+  try {
+    u = new URL(String(rawUrl));
+  } catch (_) {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host === '::1') return false;
+  if (/^127\.|^10\.|^169\.254\.|^192\.168\.|^0\./.test(host)) return false;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
+  if (/^fe80:|^fc|^fd/i.test(host)) return false;
+  return true;
+}
 
 const EXTERNAL_URL_SCHEMES = /^(ms-settings:|https?:\/\/)/i;
 
@@ -2149,8 +2205,14 @@ ipcMain.on('relay-focus-main', () => {
   }
 });
 
-ipcMain.on('relay-show-in-folder', (_event, filePath) => {
-  if (filePath) shell.showItemInFolder(String(filePath));
+ipcMain.on('relay-show-in-folder', (event, filePath) => {
+  const senderUrl = (event && event.senderFrame && event.senderFrame.url) || '';
+  if (senderUrl && !isLocalUiOrigin(senderUrl, serverPort)) return;
+  const p = String(filePath || '').trim();
+  if (!p || p.includes('\0') || /^\\\\|^\/\//.test(p) || !path.isAbsolute(p)) return;
+  try {
+    if (fs.existsSync(p)) shell.showItemInFolder(p);
+  } catch (_) {}
 });
 
 function normalizeElectronAccentHex(raw) {
@@ -2169,17 +2231,38 @@ function readElectronSystemAccentHex() {
   return '';
 }
 
-ipcMain.handle('shell-open-external', async (_event, url) => {
+ipcMain.handle('shell-open-external', async (event, url) => {
+  const senderUrl = (event && event.senderFrame && event.senderFrame.url) || '';
+  if (senderUrl && !isLocalUiOrigin(senderUrl, serverPort)) return false;
   const target = String(url || '').trim();
-  if (!EXTERNAL_URL_SCHEMES.test(target)) return false;
-  await shell.openExternal(target);
-  return true;
+  if (target.toLowerCase() === 'ms-settings:display') {
+    await shell.openExternal(target);
+    return true;
+  }
+  try {
+    const parsed = new URL(target);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    await shell.openExternal(parsed.toString());
+    return true;
+  } catch (_) {
+    return false;
+  }
 });
 
 ipcMain.handle('win-get-accent-color', () => readElectronSystemAccentHex());
 
-function downloadCloudUrlToFile(urlStr, destPath, cookieHeader = '', redirectsLeft = 3) {
-  return new Promise((resolve, reject) => {
+async function getCloudCookieHeaderForUrl(targetUrl) {
+  try {
+    const cookies = await session.fromPartition('persist:vivo-cloud').cookies.get({ url: targetUrl });
+    if (Array.isArray(cookies) && cookies.length) {
+      return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+    }
+  } catch (_) {}
+  return '';
+}
+
+function downloadCloudUrlToFile(urlStr, destPath, redirectsLeft = 3) {
+  return new Promise(async (resolve, reject) => {
     let parsed;
     try {
       parsed = new URL(urlStr);
@@ -2187,19 +2270,19 @@ function downloadCloudUrlToFile(urlStr, destPath, cookieHeader = '', redirectsLe
       reject(err);
       return;
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      reject(new Error('仅支持 http/https 下载链接'));
+    if (!isPublicHttpsDownloadUrl(parsed.toString())) {
+      reject(new Error('仅允许从安全的公网 HTTPS 地址下载'));
       return;
     }
-    const lib = parsed.protocol === 'https:' ? https : http;
     const headers = {};
+    const cookieHeader = await getCloudCookieHeaderForUrl(parsed.toString());
     if (cookieHeader) headers.Cookie = cookieHeader;
-    const req = lib.get(parsed, { headers, timeout: 60000 }, (res) => {
+    const req = https.get(parsed, { headers, timeout: 60000 }, (res) => {
       const code = Number(res.statusCode || 0);
       if ([301, 302, 303, 307, 308].includes(code) && res.headers.location && redirectsLeft > 0) {
         res.resume();
         const nextUrl = new URL(res.headers.location, parsed).toString();
-        downloadCloudUrlToFile(nextUrl, destPath, cookieHeader, redirectsLeft - 1).then(resolve, reject);
+        downloadCloudUrlToFile(nextUrl, destPath, redirectsLeft - 1).then(resolve, reject);
         return;
       }
       if (code < 200 || code >= 300) {
@@ -2242,8 +2325,11 @@ ipcMain.handle('cloud-webview-clear-session', async () => {
   return true;
 });
 
-ipcMain.handle('cloud-webview-download', async (_event, { fileName = 'download', url = '', data = '' } = {}) => {
-  const safeName = path.basename(String(fileName || 'download')).replace(/[<>:"/\\|?*]+/g, '_') || 'download';
+ipcMain.handle('cloud-webview-download', async (event, { fileName = 'download', url = '', data = '' } = {}) => {
+  if (mainWindow && !mainWindow.isDestroyed() && event.sender !== mainWindow.webContents) {
+    return { ok: false, error: '未授权的下载来源' };
+  }
+  const safeName = path.basename(String(fileName || 'download')).replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_') || 'download';
   const dlg = await dialog.showSaveDialog(mainWindow || undefined, {
     title: '保存云服务文件',
     defaultPath: safeName,
@@ -2253,21 +2339,19 @@ ipcMain.handle('cloud-webview-download', async (_event, { fileName = 'download',
   }
   try {
     if (data) {
-      fs.writeFileSync(dlg.filePath, Buffer.from(String(data), 'base64'));
+      const rawData = String(data);
+      const maxB64Len = Math.ceil((50 * 1024 * 1024 * 4) / 3) + 64;
+      if (rawData.length > maxB64Len) {
+        return { ok: false, error: '文件过大（超过 50MB 内联下载限制）' };
+      }
+      await fs.promises.writeFile(dlg.filePath, Buffer.from(rawData, 'base64'));
       return { ok: true, filePath: dlg.filePath };
     }
     const target = String(url || '').trim();
-    if (!EXTERNAL_URL_SCHEMES.test(target)) {
-      return { ok: false, error: '无效的下载链接' };
+    if (!isPublicHttpsDownloadUrl(target)) {
+      return { ok: false, error: '无效或不安全的下载链接' };
     }
-    let cookieHeader = '';
-    try {
-      const cookies = await session.fromPartition('persist:vivo-cloud').cookies.get({ url: target });
-      if (Array.isArray(cookies) && cookies.length) {
-        cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
-      }
-    } catch (_) {}
-    await downloadCloudUrlToFile(target, dlg.filePath, cookieHeader);
+    await downloadCloudUrlToFile(target, dlg.filePath);
     return { ok: true, filePath: dlg.filePath };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : '下载失败' };
@@ -2643,7 +2727,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     try {
       const url = webContents ? webContents.getURL() : '';
-      if (permission === 'media' && url.startsWith(`http://127.0.0.1:${port}`)) {
+      if (permission === 'media' && isLocalUiOrigin(url, port)) {
         callback(true);
         return;
       }
@@ -2729,10 +2813,31 @@ app.whenReady().then(async () => {
         } catch (_) {}
       }
       contents.setWindowOpenHandler(({ url }) => {
-        if (EXTERNAL_URL_SCHEMES.test(String(url || ''))) {
-          shell.openExternal(String(url)).catch(() => {});
-        }
+        try {
+          const parsed = new URL(String(url || ''));
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            shell.openExternal(parsed.toString()).catch(() => {});
+          }
+        } catch (_) {}
         return { action: 'deny' };
+      });
+      contents.on('will-navigate', (event, targetUrl) => {
+        if (!isAllowedVivoHttpsUrl(targetUrl)) {
+          event.preventDefault();
+        }
+      });
+    } else if (contents) {
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.on('will-navigate', (event, targetUrl) => {
+        if (loginWindowRef && !loginWindowRef.isDestroyed() && contents === loginWindowRef.webContents) {
+          if (!isAllowedVivoHttpsUrl(targetUrl)) {
+            event.preventDefault();
+          }
+          return;
+        }
+        if (!isLocalUiOrigin(targetUrl, serverPort)) {
+          event.preventDefault();
+        }
       });
     }
   });

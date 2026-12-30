@@ -1433,17 +1433,18 @@ class AdbMusicMonitor extends EventEmitter {
         5000
       );
       const bestEntry = pickBestApkIconEntry(listOut);
-      if (!bestEntry) {
+      if (!bestEntry || !/^res\/[A-Za-z0-9_./-]+\.(?:png|webp)$/i.test(bestEntry) || bestEntry.includes('..')) {
         this._appIconNegCache.set(packageName, Date.now());
         return;
       }
 
       const adbPath = this.adbManager.adbPath || 'adb';
       const execFn = this.execFileImpl || execFile;
+      const safeApkArg = /^[A-Za-z0-9_./+~=-]+$/.test(apkPath) ? apkPath : quotedApk;
       const iconResult = await new Promise((resolve) => {
         execFn(
           adbPath,
-          ['-s', serial, 'exec-out', 'unzip', '-p', apkPath, bestEntry],
+          ['-s', serial, 'exec-out', 'unzip', '-p', safeApkArg, bestEntry],
           { encoding: 'buffer', maxBuffer: 2 * 1024 * 1024, timeout: 4500, windowsHide: true },
           (err, stdout) => {
             if (err || !Buffer.isBuffer(stdout) || stdout.length < 16 || stdout.length > COVER_MAX_BYTES) {
@@ -1621,13 +1622,13 @@ class AdbMusicMonitor extends EventEmitter {
 
   async _execContentRead(serial, uri) {
     const u = String(uri || '').trim();
-    if (!u || !/^content:\/\//i.test(u)) return null;
+    if (!u || !/^content:\/\//i.test(u) || /[\s"'`$&|;<>()\\\r\n\0]/.test(u)) return null;
     const adbPath = (this.adbManager && this.adbManager.adbPath) || 'adb';
     const execFn = this.execFileImpl || execFile;
     return new Promise((resolve) => {
       execFn(
         adbPath,
-        ['-s', serial, 'exec-out', 'content', 'read', '--uri', u],
+        ['-s', serial, 'exec-out', 'content', 'read', '--uri', _shellSingleQuote(u)],
         { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, timeout: 4000, windowsHide: true },
         (err, stdout) => {
           if (err || !Buffer.isBuffer(stdout) || stdout.length < 16 || stdout.length > COVER_MAX_BYTES) {

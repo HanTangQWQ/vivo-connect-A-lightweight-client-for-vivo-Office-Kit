@@ -879,7 +879,7 @@ function _assertSafeStoragePath(physicalPath) {
   if (!p || !p.startsWith('/') || /[\0\r\n]/.test(p)) {
     throw new Error(`非法设备路径: ${physicalPath}`);
   }
-  const norm = path.posix.normalize(p);
+  const norm = path.posix.normalize(p).replace(/\/+$/, '') || '/';
   const allowed =
     norm === '/storage/emulated/0' ||
     norm.startsWith('/storage/emulated/0/') ||
@@ -887,7 +887,7 @@ function _assertSafeStoragePath(physicalPath) {
     norm === '/sdcard' ||
     norm.startsWith('/sdcard/') ||
     norm.startsWith('/mnt/sdcard/');
-  if (!allowed || norm === '/storage' || norm === '/storage/emulated') {
+  if (!allowed || norm === '/storage' || norm === '/storage/emulated' || norm === '/storage/self') {
     throw new Error(`出于安全保护，仅允许操作用户存储目录: ${norm}`);
   }
   return norm;
@@ -1689,6 +1689,11 @@ class AdbManager extends EventEmitter {
       log('warn', `[ADB] 拉起主界面提示: ${err.message}，继续尝试启动 AdbPortalService`);
     }
 
+    const cleanToken = String(token || '');
+    const cleanConnectionId = String(connectionId || '');
+    if (/[\0\r\n]/.test(cleanToken) || /[\0\r\n]/.test(cleanConnectionId)) {
+      throw new Error('非法 USB 握手参数');
+    }
     const baseServiceArgs = [
       '-n',
       'com.vivo.pcsuite/.service.AdbPortalService',
@@ -1700,25 +1705,26 @@ class AdbManager extends EventEmitter {
       safePcName,
       '--es',
       'token',
-      token,
+      cleanToken,
       '--es',
       'user_name',
       '',
       '--es',
       'connectionId',
-      connectionId,
+      cleanConnectionId,
       '--ei',
       'isTransferConnect',
       '0',
     ];
+    const buildAmCmd = (subcmd, fgVal) =>
+      ['am', subcmd, ...baseServiceArgs, '--ei', 'foreground', String(fgVal)]
+        .map((arg) => (/^[A-Za-z0-9_./:-]+$/.test(arg) ? arg : AdbManager._quoteShSingle(arg)))
+        .join(' ');
 
     log('info', `[ADB] 启动 com.vivo.pcsuite/.service.AdbPortalService`);
     let serviceStarted = false;
     try {
-      const res = await this.runAdb(
-        ['-s', serial, 'shell', 'am', 'startservice', ...baseServiceArgs, '--ei', 'foreground', '0'],
-        8000
-      );
+      const res = await this.runAdb(['-s', serial, 'shell', buildAmCmd('startservice', 0)], 8000);
       const combined = `${res.stdout}\n${res.stderr}`;
       if (!/Error:|IllegalStateException|Not allowed/i.test(combined)) {
         serviceStarted = true;
@@ -1730,9 +1736,7 @@ class AdbManager extends EventEmitter {
     }
 
     if (!serviceStarted) {
-      const resFg = await this.runAdb(
-        ['-s', serial, 'shell', 'am', 'start-foreground-service', ...baseServiceArgs, '--ei', 'foreground', '1'],
-        8000
+      const resFg = await this.runAdb(['-s', serial, 'shell', buildAmCmd('start-foreground-service', 1)], 8000
       );
       const combinedFg = `${resFg.stdout}\n${resFg.stderr}`;
       if (/Error:/i.test(combinedFg)) {
@@ -2221,6 +2225,9 @@ class AdbManager extends EventEmitter {
     for (const p of list) {
       const clean = p.replace(/\/+$/, '');
       if (
+        clean === '/storage' ||
+        clean === '/storage/emulated' ||
+        clean === '/storage/self' ||
         clean === '/storage/emulated/0' ||
         clean === '/sdcard' ||
         clean === '/storage/self/primary' ||

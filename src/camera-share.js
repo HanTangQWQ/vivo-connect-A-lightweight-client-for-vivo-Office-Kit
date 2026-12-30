@@ -524,21 +524,42 @@ class CameraShareManager extends EventEmitter {
     if (targets.length === 0) {
       throw new Error('未找到虚拟摄像头驱动 Filters.dll');
     }
-    const commands = targets.map((p) => `regsvr32.exe /s "${p}"`).join(' ; ');
-    const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-Command',${esc(commands)}) -Verb RunAs -Wait`;
+    await this._runElevatedRegsvr32(targets, { uninstall: false });
+    const check = await this.checkVirtualCameraInstalled({ force: true });
+    this._emitState();
+    return check;
+  }
+
+  async _runElevatedRegsvr32(targets, { uninstall = false } = {}) {
+    const safeTargets = [];
+    for (const raw of Array.isArray(targets) ? targets : []) {
+      const s = String(raw || '').trim();
+      if (!s || /[\r\n\0]/.test(s) || !path.isAbsolute(s)) continue;
+      const resolved = path.resolve(s);
+      if (!resolved.toLowerCase().endsWith('.dll') || !fs.existsSync(resolved)) continue;
+      safeTargets.push(resolved);
+    }
+    if (!safeTargets.length) {
+      throw new Error(uninstall ? '未找到可取消注册的虚拟摄像头驱动 Filters.dll' : '未找到虚拟摄像头驱动 Filters.dll');
+    }
+    const payloadB64 = Buffer.from(JSON.stringify(safeTargets), 'utf8').toString('base64');
+    const regArgs = uninstall ? "'/u', '/s', $p" : "'/s', $p";
+    const innerScript = [
+      `$raw = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payloadB64}'))`,
+      '$paths = ConvertFrom-Json $raw',
+      `foreach ($p in $paths) { & regsvr32.exe ${regArgs} }`,
+    ].join('; ');
+    const encodedInner = Buffer.from(innerScript, 'utf16le').toString('base64');
+    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand','${encodedInner}') -Verb RunAs -Wait`;
     await new Promise((resolve, reject) => {
-      execFile('powershell.exe', ['-NoProfile', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
         if (err) {
-          reject(new Error(`虚拟摄像头组件注册失败或被取消: ${err.message}`));
+          reject(new Error(`${uninstall ? '取消注册' : '注册'}虚拟摄像头组件失败或被取消: ${err.message}`));
           return;
         }
         resolve();
       });
     });
-    const check = await this.checkVirtualCameraInstalled({ force: true });
-    this._emitState();
-    return check;
   }
 
   async _queryRegisteredFilterDllEntries() {
@@ -589,18 +610,7 @@ class CameraShareManager extends EventEmitter {
     if (targets.length === 0) {
       throw new Error('未找到可取消注册的虚拟摄像头驱动 Filters.dll');
     }
-    const commands = targets.map((p) => `regsvr32.exe /u /s "${p}"`).join(' ; ');
-    const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-Command',${esc(commands)}) -Verb RunAs -Wait`;
-    await new Promise((resolve, reject) => {
-      execFile('powershell.exe', ['-NoProfile', '-Command', psCmd], { timeout: 30000, windowsHide: true }, (err) => {
-        if (err) {
-          reject(new Error(`取消注册虚拟摄像头组件失败或被取消: ${err.message}`));
-          return;
-        }
-        resolve();
-      });
-    });
+    await this._runElevatedRegsvr32(targets, { uninstall: true });
     const check = await this.checkVirtualCameraInstalled({ force: true });
     this._emitState();
     return check;

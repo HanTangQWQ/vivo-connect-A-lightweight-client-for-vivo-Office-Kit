@@ -31,9 +31,17 @@ const BLOCKED_BASENAMES = new Set([
   'account.json',
   'saved-devices.json',
   'relay-config.json',
+  '.env',
+  '.npmrc',
+  '.netrc',
+  '.git-credentials',
   'id_rsa',
   'id_ed25519',
+  'id_ecdsa',
+  'id_dsa',
 ]);
+
+const BLOCKED_FILE_PATTERNS = [/^\.env(\..+)?$/i, /\.(pem|key|p12|pfx)$/i];
 
 const BLOCKED_PATH_PARTS = new Set(['.ssh', '.gnupg', '.aws']);
 
@@ -386,31 +394,57 @@ class AiAssistantService {
       }
     }
 
-    const resolved = path.resolve(expanded);
-    const parts = resolved.split(path.sep).map((s) => s.toLowerCase());
-    const base = path.basename(resolved).toLowerCase();
-    if (BLOCKED_BASENAMES.has(base)) {
-      throw new Error(`出于安全原因，禁止访问应用敏感配置文件：${path.basename(resolved)}`);
-    }
-    if (parts.some((p) => BLOCKED_PATH_PARTS.has(p))) {
-      throw new Error('出于安全原因，禁止访问密钥或凭据目录');
-    }
-    if (process.platform === 'win32') {
-      const lower = resolved.toLowerCase();
-      if (lower.startsWith('c:\\windows\\') || lower === 'c:\\windows' || lower.startsWith('c:\\program files')) {
-        throw new Error('出于安全原因，禁止访问系统目录');
+    const resolveWithClosestRealpath = (p) => {
+      try {
+        return fs.realpathSync(p);
+      } catch (_) {
+        const tail = [];
+        let cur = p;
+        while (true) {
+          const parent = path.dirname(cur);
+          if (parent === cur) return p;
+          tail.unshift(path.basename(cur));
+          cur = parent;
+          try {
+            const realBase = fs.realpathSync(cur);
+            return path.join(realBase, ...tail);
+          } catch (_) {
+            // keep climbing
+          }
+        }
       }
-    }
+    };
 
-    const allowedRoots = this.getAllowedPcDirs();
-    const allowed = allowedRoots.some((root) => isSubPath(resolved, root));
+    const resolved = path.resolve(expanded);
+    const realTarget = resolveWithClosestRealpath(resolved);
+    const checkBlocked = (candidate) => {
+      const parts = candidate.split(path.sep).map((s) => s.toLowerCase());
+      const base = path.basename(candidate).toLowerCase();
+      if (BLOCKED_BASENAMES.has(base) || BLOCKED_FILE_PATTERNS.some((re) => re.test(base))) {
+        throw new Error(`出于安全原因，禁止访问应用敏感配置文件：${path.basename(candidate)}`);
+      }
+      if (parts.some((p) => BLOCKED_PATH_PARTS.has(p))) {
+        throw new Error('出于安全原因，禁止访问密钥或凭据目录');
+      }
+      if (process.platform === 'win32') {
+        const lower = candidate.toLowerCase();
+        if (lower.startsWith('c:\\windows\\') || lower === 'c:\\windows' || lower.startsWith('c:\\program files')) {
+          throw new Error('出于安全原因，禁止访问系统目录');
+        }
+      }
+    };
+    checkBlocked(resolved);
+    checkBlocked(realTarget);
+
+    const allowedRoots = this.getAllowedPcDirs().map((root) => resolveWithClosestRealpath(path.resolve(root)));
+    const allowed = allowedRoots.some((root) => isSubPath(realTarget, root));
     if (!allowed) {
       throw new Error(`路径不在允许访问的电脑目录范围内：${resolved}。请先在 AI 设置中添加该目录。`);
     }
-    if (mustExist && !fs.existsSync(resolved)) {
+    if (mustExist && !fs.existsSync(realTarget)) {
       throw new Error(`文件或目录不存在：${resolved}`);
     }
-    return resolved;
+    return realTarget;
   }
 
   _requireConnectedPhone(slot = 'phone') {
@@ -2379,6 +2413,10 @@ class AiAssistantService {
       if (!tool) {
         act.status = 'failed';
         act.error = `未知工具：${act.toolName}`;
+        toolPayload = { ok: false, error: act.error };
+      } else if (this.isDemoMode() && !(act.toolName === 'toggle_feature' && act.args && act.args.feature === 'demo_mode')) {
+        act.status = 'failed';
+        act.error = '演示模式下禁止执行真实写入、删除或设备控制操作';
         toolPayload = { ok: false, error: act.error };
       } else {
         try {

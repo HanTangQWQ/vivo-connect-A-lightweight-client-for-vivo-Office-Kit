@@ -6,12 +6,15 @@ const path = require('path');
 /* ======================== File Naming & HTTP Headers ======================== */
 
 function sanitizeExportFileName(name, fallback = 'note') {
-  const cleaned = String(name || '')
+  let cleaned = String(name || '')
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[.\s]+|[.\s]+$/g, '')
     .trim();
   if (!cleaned) return fallback;
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i.test(cleaned)) {
+    cleaned = `_${cleaned}`;
+  }
   return cleaned.length > 80 ? cleaned.slice(0, 80).trim() : cleaned;
 }
 
@@ -59,9 +62,28 @@ function createZipBuffer(entries = []) {
   const { dosDate, dosTime } = toDosDateTime();
   let offset = 0;
 
+  const seenNames = new Set();
+
   for (const entry of entries) {
     if (!entry || !entry.name) continue;
-    const rawName = String(entry.name).replace(/\\/g, '/').replace(/^\/+/, '');
+    const normalizedInput = String(entry.name).replace(/\\/g, '/');
+    if (/[\x00-\x1f]/.test(normalizedInput)) {
+      throw new Error(`非法 ZIP 条目路径: ${entry.name}`);
+    }
+    const stripped = normalizedInput.replace(/^\/+/, '');
+    if (!stripped || /^[A-Za-z]:/.test(stripped)) {
+      throw new Error(`非法 ZIP 条目路径: ${entry.name}`);
+    }
+    const segs = stripped.split('/');
+    if (segs.some((seg) => seg === '..')) {
+      throw new Error(`禁止 ZIP 路径穿越: ${entry.name}`);
+    }
+    const rawName = path.posix.normalize(stripped).replace(/^\/+/, '');
+    if (!rawName || rawName === '.' || rawName.startsWith('..')) {
+      throw new Error(`非法 ZIP 条目路径: ${entry.name}`);
+    }
+    if (seenNames.has(rawName.toLowerCase())) continue;
+    seenNames.add(rawName.toLowerCase());
     const nameBuf = Buffer.from(rawName, 'utf8');
     const dataBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(String(entry.data || ''), 'utf8');
     const crc = crc32(dataBuf);

@@ -31,7 +31,6 @@ class VivoEsServiceManager {
       process.resourcesPath ? path.join(process.resourcesPath, 'vivoesService', 'vivoesService_x64.exe') : '',
       path.resolve(__dirname, '..', 'vendor', 'vivoesService', 'vivoesService_x64.exe'),
       path.resolve(__dirname, '..', '..', 'pcsuite', 'vivoesService', 'x64', 'vivoesService_x64.exe'),
-      'E:\\vivo\\pcsuite\\vivoesService\\x64\\vivoesService_x64.exe',
       'C:\\Program Files (x86)\\vivo\\pcsuite\\vivoesService\\x64\\vivoesService_x64.exe',
       'C:\\Program Files\\vivo\\pcsuite\\vivoesService\\x64\\vivoesService_x64.exe',
     ].filter(Boolean);
@@ -126,32 +125,41 @@ class VivoEsServiceManager {
     if (process.platform !== 'win32') {
       return Promise.resolve({ ok: false, canceled: false, error: '当前平台不支持 Windows UAC 提权' });
     }
-    const escPs = (s) => String(s || '').replace(/'/g, "''");
+    const encodePs = (script) => Buffer.from(script, 'utf16le').toString('base64');
+    const exeB64 = this.exePath ? Buffer.from(String(this.exePath), 'utf8').toString('base64') : '';
     let psCmd = '';
     if (useWindowsService) {
-      const parts = [];
+      const innerLines = [];
       if (repairBinPath && this.exePath && fs.existsSync(this.exePath)) {
-        const exeQuoted = this.exePath.replace(/"/g, '');
-        parts.push(`sc config vivoesService binPath= "${exeQuoted}"`);
+        innerLines.push(`$exe = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${exeB64}'))`);
+        innerLines.push('& sc.exe config vivoesService "binPath= `"$exe`""');
       }
       if (setAutoStart) {
-        parts.push('sc config vivoesService start= auto');
+        innerLines.push('& sc.exe config vivoesService start= auto');
       }
-      parts.push('sc start vivoesService');
-      const cmdInner = parts.join(' & ');
-      psCmd = `Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','${escPs(cmdInner)}' -Verb RunAs -Wait`;
+      innerLines.push('& sc.exe start vivoesService');
+      const encodedInner = encodePs(innerLines.join('; '));
+      psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand','${encodedInner}') -Verb RunAs -Wait`;
       onLog('info', repairBinPath ? '正在请求管理员授权修复并启动系统服务 vivoesService...' : '正在请求管理员授权启动系统服务 vivoesService...');
     } else if (this.exePath) {
       if (setAutoStart) {
-        const exeQuoted = this.exePath.replace(/"/g, '');
-        const cmdInner =
-          `sc create vivoesService binPath= "${exeQuoted}" type= own start= auto displayname= vivoesService` +
-          ' & sc failure vivoesService reset= 86400 actions= restart/1000/restart/1000/restart/1000' +
-          ' & sc start vivoesService';
-        psCmd = `Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','${escPs(cmdInner)}' -Verb RunAs -Wait`;
+        const innerLines = [
+          `$exe = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${exeB64}'))`,
+          '& sc.exe create vivoesService "binPath= `"$exe`"" type= own start= auto displayname= vivoesService',
+          '& sc.exe failure vivoesService reset= 86400 actions= restart/1000/restart/1000/restart/1000',
+          '& sc.exe start vivoesService',
+        ];
+        const encodedInner = encodePs(innerLines.join('; '));
+        psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand','${encodedInner}') -Verb RunAs -Wait`;
         onLog('info', '正在请求管理员授权注册并启动 vivoesService 系统服务...');
       } else {
-        psCmd = `Start-Process -FilePath '${escPs(this.exePath)}' -WorkingDirectory '${escPs(path.dirname(this.exePath))}' -Verb RunAs`;
+        const inner = [
+          `$exe = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${exeB64}'))`,
+          '$cwd = Split-Path -Parent $exe',
+          'Start-Process -FilePath $exe -WorkingDirectory $cwd -Verb RunAs',
+        ].join('; ');
+        const encodedInner = encodePs(inner);
+        psCmd = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand','${encodedInner}') -Verb RunAs -Wait`;
         onLog('info', '正在请求管理员授权启动 vivoesService_x64.exe...');
       }
     } else {

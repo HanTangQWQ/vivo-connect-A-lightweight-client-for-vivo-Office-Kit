@@ -10220,8 +10220,38 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
+
+    document.addEventListener('click', (ev) => {
+      const el = ev.target && ev.target.closest ? ev.target.closest('[data-safe-action]') : null;
+      if (!el) return;
+      const act = el.dataset.safeAction;
+      if (act === 'open-external') {
+        openExternalUrl(el.dataset.url || '');
+      } else if (act === 'km-dialog') {
+        respondKeyMouseDialog(el.dataset.slot || '', el.dataset.dialogName || '', el.dataset.userSelect || '');
+      } else if (act === 'cloud-connect') {
+        connectCloudDevice(el.dataset.cid || '', el.dataset.name || '', el.dataset.deviceType || 'phone');
+      } else if (act === 'relay-copy-code') {
+        relayCopyCode(el.dataset.code || '');
+      } else if (act === 'relay-open-location') {
+        openRelayPictureLocation(el.dataset.path || '');
+      } else if (act === 'stylus-connect') {
+        connectStylusBle(el.dataset.mac || '', el.dataset.name || '');
+      } else if (act === 'tws-connect') {
+        const useNull = el.dataset.brandNull === '1';
+        connectTwsDevice(el.dataset.mac || '', el.dataset.name || '', el.dataset.enableLocal === '1', useNull ? null : (el.dataset.brand || ''));
+      }
+    });
+
+    document.addEventListener('error', (ev) => {
+      const img = ev.target;
+      if (img && img.tagName === 'IMG' && img.dataset.fallbackInitial !== undefined && img.parentNode) {
+        img.parentNode.textContent = img.dataset.fallbackInitial;
+      }
+    }, true);
 
     async function api(url, method = 'GET', body = null) {
       const opts = { method, headers: {} };
@@ -13752,7 +13782,7 @@
         const res = await api('/api/app/check-update');
         if (!res.ok) {
           if (box) {
-            box.innerHTML = `<div style="color:var(--md-warn); font-weight:600;">检测更新失败</div><div class="hint" style="margin:4px 0 8px;">${escapeHtml(res.error || '无法连接 GitHub，请稍后重试')}</div><button type="button" class="sm" onclick="openExternalUrl('${escapeHtml(res.releaseUrl || state.appInfo.repoUrl + '/releases')}')">打开 GitHub Releases 页面</button>`;
+            box.innerHTML = `<div style="color:var(--md-warn); font-weight:600;">检测更新失败</div><div class="hint" style="margin:4px 0 8px;">${escapeHtml(res.error || '无法连接 GitHub，请稍后重试')}</div><button type="button" class="sm" data-safe-action="open-external" data-url="${escapeHtml(res.releaseUrl || state.appInfo.repoUrl + '/releases')}">打开 GitHub Releases 页面</button>`;
           }
           if (notifyToast) showToast(`检测更新失败：${res.error || '无法连接 GitHub'}`, '', null, 'warn', 4500);
           return res;
@@ -13760,7 +13790,7 @@
         if (res.hasUpdate) {
           const notesPreview = res.notes ? `<div class="hint" style="margin:6px 0 8px; white-space:pre-wrap; max-height:140px; overflow-y:auto;">${escapeHtml(res.notes)}</div>` : '';
           if (box) {
-            box.innerHTML = `<div style="color:var(--md-ok); font-weight:700;">发现新版本 v${escapeHtml(res.latestVersion)}（当前 v${escapeHtml(res.currentVersion)}）</div>${notesPreview}<div class="row" style="margin-top:8px; gap:8px;"><button type="button" class="sm primary" onclick="openExternalUrl('${escapeHtml(res.releaseUrl)}')">前往 GitHub 下载</button></div>`;
+            box.innerHTML = `<div style="color:var(--md-ok); font-weight:700;">发现新版本 v${escapeHtml(res.latestVersion)}（当前 v${escapeHtml(res.currentVersion)}）</div>${notesPreview}<div class="row" style="margin-top:8px; gap:8px;"><button type="button" class="sm primary" data-safe-action="open-external" data-url="${escapeHtml(res.releaseUrl)}">前往 GitHub 下载</button></div>`;
           }
           if (notifyToast) {
             openAppUpdateModal(res);
@@ -16498,12 +16528,12 @@
 
       const btns = [];
       if (dialog.cancelText) {
-        btns.push(`<button class="sm text" onclick="respondKeyMouseDialog('${escapeHtml(slot)}','${escapeHtml(dialog.dialogName)}','${escapeHtml(dialog.cancelMsg || 'cancel')}')">${escapeHtml(dialog.cancelText)}</button>`);
+        btns.push(`<button class="sm text" data-safe-action="km-dialog" data-slot="${escapeHtml(slot)}" data-dialog-name="${escapeHtml(dialog.dialogName)}" data-user-select="${escapeHtml(dialog.cancelMsg || 'cancel')}">${escapeHtml(dialog.cancelText)}</button>`);
       }
       if (dialog.subBtnText) {
-        btns.push(`<button class="sm" onclick="respondKeyMouseDialog('${escapeHtml(slot)}','${escapeHtml(dialog.dialogName)}','${escapeHtml(dialog.subBtnMsg || '')}')">${escapeHtml(dialog.subBtnText)}</button>`);
+        btns.push(`<button class="sm" data-safe-action="km-dialog" data-slot="${escapeHtml(slot)}" data-dialog-name="${escapeHtml(dialog.dialogName)}" data-user-select="${escapeHtml(dialog.subBtnMsg || '')}">${escapeHtml(dialog.subBtnText)}</button>`);
       }
-      btns.push(`<button class="primary" onclick="respondKeyMouseDialog('${escapeHtml(slot)}','${escapeHtml(dialog.dialogName)}','${escapeHtml(dialog.confirmMsg || 'iknow')}')">${escapeHtml(dialog.confirmText || '确定')}</button>`);
+      btns.push(`<button class="primary" data-safe-action="km-dialog" data-slot="${escapeHtml(slot)}" data-dialog-name="${escapeHtml(dialog.dialogName)}" data-user-select="${escapeHtml(dialog.confirmMsg || 'iknow')}">${escapeHtml(dialog.confirmText || '确定')}</button>`);
       actEl.innerHTML = btns.join('');
       openModalEl(modal);
     }
@@ -19389,7 +19419,7 @@
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
               ${dev.connected
                 ? `<button class="sm" onclick="mountCloudVdfs('${cid}', '${escapeHtml(dev.deviceType || 'phone')}')">挂载虚拟磁盘</button><button class="danger sm" onclick="disconnectCloudDevice('${cid}')">断开</button>`
-                : `<button class="primary sm" onclick="connectCloudDevice('${cid}', '${safeName}', '${escapeHtml(dev.deviceType || 'phone')}')">跨网唤醒连接</button>`}
+                : `<button class="primary sm" data-safe-action="cloud-connect" data-cid="${cid}" data-name="${escapeHtml(dev.deviceName || dev.cloudDeviceId || '')}" data-device-type="${escapeHtml(dev.deviceType || 'phone')}">跨网唤醒连接</button>`}
             </div>
           </div>
         `;
@@ -19750,7 +19780,7 @@
           if (av) {
             const initial = escapeHtml(String(nick).slice(0, 1).toUpperCase() || 'V');
             if (state.account.avatar) {
-              av.innerHTML = `<img src="${escapeHtml(state.account.avatar)}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" onerror="this.parentNode.textContent='${initial}'" />`;
+              av.innerHTML = `<img src="${escapeHtml(state.account.avatar)}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" data-fallback-initial="${initial}" />`;
             } else {
               av.textContent = String(nick).slice(0, 1).toUpperCase();
             }
@@ -23054,6 +23084,25 @@
       }
     }
 
+    function sanitizeNoteDomTree(rootEl) {
+      if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+      const blockedTags = 'script,iframe,object,embed,svg,math,style,link,meta,base,form,input,button,textarea,select,template';
+      rootEl.querySelectorAll(blockedTags).forEach((el) => el.remove());
+      rootEl.querySelectorAll('*').forEach((el) => {
+        for (const attr of Array.from(el.attributes || [])) {
+          const name = String(attr.name || '').toLowerCase();
+          const val = String(attr.value || '').trim();
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if ((name === 'href' || name === 'src' || name === 'xlink:href') && /^\s*(javascript|vbscript|data\s*:\s*text\/html)/i.test(val)) {
+            el.removeAttribute(attr.name);
+          }
+        }
+      });
+    }
+
     function hydrateNoteHtmlForEditor(rawHtml, noteGuid = '', opts = {}) {
       const scaleInlineFontSize = !opts || opts.scaleInlineFontSize !== false;
       const holder = document.createElement('div');
@@ -23066,8 +23115,15 @@
           .split(/\r?\n/)
           .map((line) => `<p style="text-align:left;"><span style="font-size:16px;">${line ? escapeHtml(line) : '<br class="vnote-empty-br" data-vnote-helper="1">'}</span></p>`)
           .join('');
+      } else if (typeof DOMParser === 'function') {
+        const parsed = new DOMParser().parseFromString(raw, 'text/html');
+        sanitizeNoteDomTree(parsed.body);
+        while (parsed.body.firstChild) {
+          holder.appendChild(parsed.body.firstChild);
+        }
       } else {
         holder.innerHTML = raw;
+        sanitizeNoteDomTree(holder);
       }
 
       // 1) Color attributes with explicit hex/rgba values
@@ -27796,7 +27852,7 @@
                 <div style="font-weight:700; font-family:Consolas, var(--app-font-family), monospace; font-size:16px;">${escapeHtml(h.smsCode)} ${h.smsSign ? `<span class="badge">【${escapeHtml(h.smsSign)}】</span>` : ''}</div>
                 <div class="hint" style="margin:2px 0 0;">${h.copied ? '已自动复制 · ' : ''}${escapeHtml(hDevName)} · ${escapeHtml(tStr)}</div>
               </div>
-              <button class="sm primary" onclick="relayCopyCode('${escapeHtml(h.smsCode)}')">复制验证码</button>
+              <button class="sm primary" data-safe-action="relay-copy-code" data-code="${escapeHtml(h.smsCode)}">复制验证码</button>
               ${delBtn}
             </div>
           `;
@@ -27826,7 +27882,7 @@
                 <button class="sm primary" onclick="relayCopyPicture('${escapeHtml(h.id)}')">复制</button>
                 <button class="sm" onclick="relaySavePicture('${escapeHtml(h.id)}', false)">保存</button>
                 <button class="sm" onclick="relaySavePicture('${escapeHtml(h.id)}', true)">另存为</button>
-                ${h.savedPath ? `<button class="sm text" onclick="openRelayPictureLocation('${escapeHtml(h.savedPath.replace(/\\/g, '\\\\'))}')">打开位置</button>` : ''}
+                ${h.savedPath ? `<button class="sm text" data-safe-action="relay-open-location" data-path="${escapeHtml(h.savedPath)}">打开位置</button>` : ''}
                 ${delBtn}
               </div>
             </div>
@@ -27909,7 +27965,7 @@
               <div style="font-size:20px; font-weight:700; font-family:Consolas,monospace;">${escapeHtml(c.smsCode)}</div>
               <div class="row" style="justify-content:space-between;">
                 <span class="hint" style="margin:0;">${c.smsSign ? `【${escapeHtml(c.smsSign)}】` : ''}</span>
-                <button class="sm primary" onclick="relayCopyCode('${escapeHtml(c.smsCode)}')">复制</button>
+                <button class="sm primary" data-safe-action="relay-copy-code" data-code="${escapeHtml(c.smsCode)}">复制</button>
               </div>
             </div>
           `);
@@ -29325,7 +29381,7 @@
               const meta = d.isSaved
                 ? `上次直连 · ${d.mac}`
                 : `${d.mac}${d.rssi !== null && d.rssi !== undefined ? ` · ${d.rssi} dBm` : ''}${d.isLikelyStylus ? ' · 疑似手写笔' : ''}`;
-              return `<div class="tws-dev-row"><div style="min-width:0;"><div style="font-weight:500;">${escapeHtml(d.name || 'vivo/iQOO 手写笔')}</div><div class="hint" style="margin:2px 0 0;font-size:12px;">${escapeHtml(meta)}</div></div><button type="button" class="sm${isCur ? '' : ' primary'}" onclick="connectStylusBle('${escapeHtml(d.mac)}','${escapeHtml(d.name || '')}')">${isCur ? '已连接' : '连接'}</button></div>`;
+              return `<div class="tws-dev-row"><div style="min-width:0;"><div style="font-weight:500;">${escapeHtml(d.name || 'vivo/iQOO 手写笔')}</div><div class="hint" style="margin:2px 0 0;font-size:12px;">${escapeHtml(meta)}</div></div><button type="button" class="sm${isCur ? '' : ' primary'}" data-safe-action="stylus-connect" data-mac="${escapeHtml(d.mac)}" data-name="${escapeHtml(d.name || '')}">${isCur ? '已连接' : '连接'}</button></div>`;
             }).join('');
             discBox.__lastRenderedHtml = html;
             discBox.innerHTML = html;
@@ -31197,7 +31253,7 @@
             const brandArg = useFallbackBrand ? 'null' : `'${escapeHtml(d.brand || '')}'`;
             const primaryAction = isCurrent
               ? '<button class="sm danger" onclick="disconnectTws()">断开控制</button>'
-              : `<button class="sm primary" onclick="connectTwsDevice('${escapeHtml(d.mac)}','${escapeHtml(d.name)}',${!d.connected},${brandArg})">${d.connected ? '接管控制' : '连接并接管'}</button>`;
+              : `<button class="sm primary" data-safe-action="tws-connect" data-mac="${escapeHtml(d.mac)}" data-name="${escapeHtml(d.name)}" data-enable-local="${!d.connected ? '1' : '0'}" data-brand-null="${useFallbackBrand ? '1' : '0'}" data-brand="${escapeHtml(d.brand || '')}">${d.connected ? '接管控制' : '连接并接管'}</button>`;
             const secondaryAction = d.connected
               ? `<button class="sm" onclick="triggerTwsLocalBt('${escapeHtml(d.mac)}','disconnect')">断开蓝牙</button>`
               : '';

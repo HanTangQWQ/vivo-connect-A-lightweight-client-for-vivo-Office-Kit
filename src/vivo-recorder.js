@@ -156,11 +156,19 @@ class VivoRecorderManager {
     this.fileManager = fileManager;
     this._requestFn = requestFn;
     this._streamFetchFn = streamFetchFn;
-    this._stsCache = { token: '', expiresAt: 0 };
+    this._stsCache = { openId: '', token: '', expiresAt: 0 };
     this._domainCache = new Map();
     this.cloudMaxVersion = 0;
     this.cloudRecords = [];
     this.deviceRecords = [];
+    this.lastSyncAt = null;
+  }
+
+  clearAccountState() {
+    this._stsCache = { openId: '', token: '', expiresAt: 0 };
+    this._domainCache.clear();
+    this.cloudMaxVersion = 0;
+    this.cloudRecords = [];
     this.lastSyncAt = null;
   }
 
@@ -533,7 +541,9 @@ class VivoRecorderManager {
   }
 
   async getCloudDiskStsToken({ forceRefresh = false } = {}) {
-    if (!forceRefresh && this._stsCache.token && Date.now() < this._stsCache.expiresAt) {
+    const auth = await this._resolveAuthWithUid();
+    const curOpenId = String((auth && auth.openId) || '');
+    if (!forceRefresh && this._stsCache.token && this._stsCache.openId === curOpenId && Date.now() < this._stsCache.expiresAt) {
       return this._stsCache.token;
     }
     const res = await this._postCloudDiskJson('/vclouddisk/api/suite/web/meta/getStsToken.do', { tokenType: 2 });
@@ -546,6 +556,7 @@ class VivoRecorderManager {
     }
     const remaining = Number(rawData && rawData.stsRemaining) || 600000;
     this._stsCache = {
+      openId: curOpenId,
       token: stsToken,
       expiresAt: Date.now() + Math.max(60000, remaining - 60000),
     };
@@ -557,16 +568,16 @@ class VivoRecorderManager {
     if (!id) throw new Error('缺少云端录音 metaId');
     const explicit = String(explicitDomain || '').trim();
     if (explicit) {
-      this._domainCache.set(id, explicit);
-      return explicit;
+      return assertAllowedRecorderDomain(explicit, this.gatewayOrigin);
     }
     if (this._domainCache.has(id)) {
       return this._domainCache.get(id);
     }
     const rec = this.cloudRecords.find((r) => r && r.metaId === id);
     if (rec && rec.domain) {
-      this._domainCache.set(id, rec.domain);
-      return rec.domain;
+      const safeRec = assertAllowedRecorderDomain(rec.domain, this.gatewayOrigin);
+      this._domainCache.set(id, safeRec);
+      return safeRec;
     }
     const res = await this._postCloudDiskJson('/vclouddisk/api/suite/web/meta/fileDomain.do', { metaIds: [id] });
     const list = (res && res.data && Array.isArray(res.data.fileDomain)) ? res.data.fileDomain : [];
@@ -575,8 +586,9 @@ class VivoRecorderManager {
     if (!domain) {
       throw new Error(`获取云端录音音频域名失败 (${id})`);
     }
-    this._domainCache.set(id, domain);
-    return domain;
+    const safeDomain = assertAllowedRecorderDomain(domain, this.gatewayOrigin);
+    this._domainCache.set(id, safeDomain);
+    return safeDomain;
   }
 
   _openStreamUrl(fullUrl, headers = {}) {

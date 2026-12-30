@@ -206,7 +206,14 @@ function resolvePcReceiveDir(customDir = '') {
 
 function sanitizeFileName(name) {
   const base = path.basename(String(name || 'file.bin').replace(/\\/g, '/'));
-  return base.replace(/[\r\n<>:"/\\|?*\x00-\x1f]/g, '_') || `file_${Date.now()}.bin`;
+  let clean = base.replace(/[\r\n<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+  if (!clean || clean === '.' || clean === '..') {
+    return `file_${Date.now()}.bin`;
+  }
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i.test(clean)) {
+    clean = `_${clean}`;
+  }
+  return clean;
 }
 
 function getUniqueSavePath(dir, rawFileName) {
@@ -834,9 +841,9 @@ class FileManagerClient {
   async deleteFiles(connector, paths, { adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
     const list = Array.isArray(paths) ? paths : [paths];
+    const resolved = list.map((p) => resolvePhysicalDir(p, this._getInnerRoot(connector)));
     if (this._isAdbMode(connector, adbManager, adbSerial) && typeof adbManager.deletePaths === 'function') {
       const serial = this._resolveAdbSerial(connector, adbSerial);
-      const resolved = list.map((p) => resolvePhysicalDir(p, this._getInnerRoot(connector)));
       const res = await adbManager.deletePaths(serial, resolved);
       if (typeof adbManager.scanMediaPath === 'function' && resolved[0]) {
         adbManager.scanMediaPath(serial, path.posix.dirname(resolved[0])).catch(() => {});
@@ -844,7 +851,7 @@ class FileManagerClient {
       return res;
     }
     const res = await connector.probeEndpoint('/pc_file_manager/delete_info', 'POST', {
-      list,
+      list: resolved,
       bucketId: [],
     });
     return res.data;
@@ -852,9 +859,10 @@ class FileManagerClient {
 
   async streamDownload(connector, filePath, res, { inline = false, rangeHeader = '', adbManager = null, adbSerial = '' } = {}) {
     this._ensureConnected(connector);
+    const safeRemotePath = resolvePhysicalDir(filePath, this._getInnerRoot(connector));
     if (this._isAdbMode(connector, adbManager, adbSerial)) {
       const serial = this._resolveAdbSerial(connector, adbSerial);
-      const remotePath = resolvePhysicalDir(filePath, this._getInnerRoot(connector));
+      const remotePath = safeRemotePath;
       const fileName = path.basename(String(remotePath || 'download.bin'));
       const stat = typeof adbManager.statPath === 'function'
         ? await adbManager.statPath(serial, remotePath)
@@ -1018,7 +1026,7 @@ class FileManagerClient {
       return;
     }
     const lib = connector.scheme === 'https' ? https : http;
-    const targetPath = `/download/down_files?path=${encodeURIComponent(filePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
+    const targetPath = `/download/down_files?path=${encodeURIComponent(safeRemotePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
     const headers = {
       newToken: connector.token || '',
       'X-ES-HTTP-VERSION': '1',
@@ -1561,7 +1569,7 @@ class FileManagerClient {
 
   async _fetchSingleFileBuffer10380(connector, filePath, { maxBytes = 0, timeoutMs = 120000 } = {}) {
     const lib = connector.scheme === 'https' ? https : http;
-    const targetPath = `/download/down_files?path=${encodeURIComponent(filePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
+    const targetPath = `/download/down_files?path=${encodeURIComponent(safeRemotePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
     const reqOpts = {
       hostname: connector.ip,
       port: connector.port,
@@ -1848,6 +1856,7 @@ module.exports = {
   createSingleFileTar,
   extractTarResponseStream,
   resolvePcReceiveDir,
+  sanitizeFileName,
   getUniqueSavePath,
   normalizeFileItems,
   normalizeListPath,

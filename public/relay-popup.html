@@ -420,7 +420,8 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function fmtDuration(ms) {
@@ -1105,7 +1106,7 @@
               </div>
               <div class="code-box">
                 <span class="code-val">${esc(c.smsCode)}</span>
-                <button class="btn primary" onclick="copyCode('${esc(c.id)}','${esc(c.smsCode)}')">${c.copied ? '再次复制' : '复制'}</button>
+                <button class="btn primary" data-relay-action="copy-code" data-card-id="${esc(c.id)}" data-code="${esc(c.smsCode)}">${c.copied ? '再次复制' : '复制'}</button>
               </div>
               <div class="code-meta">
                 <span>${c.smsSign ? `来自【${esc(c.smsSign)}】` : '短信验证码'}</span>
@@ -1144,7 +1145,7 @@
                 <button class="close-btn" onclick="dismissCard('${esc(c.id)}')">×</button>
               </div>
               <div class="pic-wrap">
-                <img src="${esc(c.thumbUrl)}" onload="syncWindowSize()" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/api/relay/picture/${esc(encodeURIComponent(c.id))}/full';}else{syncWindowSize();}" />
+                <img src="${esc(c.thumbUrl)}" data-relay-pic-id="${esc(c.id)}" onload="syncWindowSize()" />
               </div>
               <div class="code-meta">
                 <span>${esc(c.fileName)}</span>
@@ -1152,7 +1153,7 @@
               </div>
               <div class="actions">
                 ${c._hint ? `<span class="hint-msg ${c._hintErr ? 'err' : ''}">${esc(c._hint)}</span>` : ''}
-                ${c.savedPath ? `<button class="btn subtle" onclick="window.relayWin && window.relayWin.showInFolder('${esc(c.savedPath.replace(/\\/g, '\\\\'))}')">打开位置</button>` : ''}
+                ${c.savedPath ? `<button class="btn subtle" data-relay-action="show-folder" data-path="${esc(c.savedPath)}">打开位置</button>` : ''}
                 <button class="btn" ${c._busy ? 'disabled' : ''} onclick="savePicture('${esc(c.id)}', false)">保存</button>
                 <button class="btn" ${c._busy ? 'disabled' : ''} onclick="savePicture('${esc(c.id)}', true)">另存为</button>
                 <button class="btn primary" ${c._busy ? 'disabled' : ''} onclick="copyPicture('${esc(c.id)}')">复制</button>
@@ -1164,6 +1165,31 @@
 
       for (const c of state.cards) c._entered = true;
       stackEl.innerHTML = blocks.join('');
+      if (!stackEl._relayDelegated) {
+        stackEl._relayDelegated = true;
+        stackEl.addEventListener('click', (ev) => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-relay-action]') : null;
+          if (!btn) return;
+          const action = btn.dataset.relayAction;
+          if (action === 'copy-code') {
+            copyCode(btn.dataset.cardId || '', btn.dataset.code || '');
+          } else if (action === 'show-folder') {
+            if (window.relayWin && typeof window.relayWin.showInFolder === 'function') {
+              window.relayWin.showInFolder(btn.dataset.path || '');
+            }
+          }
+        });
+        stackEl.addEventListener('error', (ev) => {
+          const img = ev.target;
+          if (!img || img.tagName !== 'IMG' || !img.dataset.relayPicId) return;
+          if (!img.dataset.fb) {
+            img.dataset.fb = '1';
+            img.src = `/api/relay/picture/${encodeURIComponent(img.dataset.relayPicId)}/full`;
+          } else {
+            syncWindowSize();
+          }
+        }, true);
+      }
       ensureExpirySweep();
 
       if (state.calls.size > 0) {

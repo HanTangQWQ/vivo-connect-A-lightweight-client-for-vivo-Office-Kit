@@ -86,12 +86,41 @@ function defaultExecCmd(cmd, args = [], timeout = 8000) {
   });
 }
 
+function isAllowedLoopbackDavRequest(req) {
+  const hostRaw = String((req && req.headers && req.headers.host) || '').trim();
+  if (hostRaw) {
+    let host = hostRaw.toLowerCase();
+    if (host.startsWith('[')) {
+      const end = host.indexOf(']');
+      if (end <= 0) return false;
+      host = host.slice(1, end);
+    } else {
+      host = host.split(':')[0];
+    }
+    if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') return false;
+  }
+  const origin = String((req && req.headers && req.headers.origin) || '').trim();
+  if (origin) return false;
+  const sfs = String((req && req.headers && req.headers['sec-fetch-site']) || '').trim().toLowerCase();
+  if (sfs === 'cross-site') return false;
+  return true;
+}
+
 function defaultOpenPath(target, { isDir = false } = {}) {
   if (!target) return false;
   if (process.platform === 'win32') {
     const child = isDir
       ? spawn('explorer.exe', [target], { detached: true, stdio: 'ignore', windowsHide: false })
-      : spawn('cmd.exe', ['/c', 'start', '', target], { detached: true, stdio: 'ignore', windowsHide: true });
+      : spawn(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:VIVO_OPEN_TARGET'],
+          {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            env: { ...process.env, VIVO_OPEN_TARGET: String(target) },
+          }
+        );
     if (child && typeof child.unref === 'function') child.unref();
     return true;
   }
@@ -123,7 +152,7 @@ function sanitizeDriveLabel(raw, fallback = 'vivo 设备') {
   // eslint-disable-next-line no-control-regex
   const cleaned = String(raw || '')
     .replace(/[\x00-\x1f\x7f]/g, ' ')
-    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/[\\/:*?"<>|'\u2018\u2019\u201A\u201B]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 40);
@@ -132,7 +161,7 @@ function sanitizeDriveLabel(raw, fallback = 'vivo 设备') {
 
 function buildMountPoints2Key(port, slot) {
   const p = Number(port) || 0;
-  const s = String(slot || 'phone').trim() || 'phone';
+  const s = String(slot || 'phone').trim().replace(/[^A-Za-z0-9_-]/g, '_') || 'phone';
   return `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##127.0.0.1@${p}#DavWWWRoot#${s}`;
 }
 
@@ -300,9 +329,23 @@ class WebDavDriveManager extends EventEmitter {
     if (!cleanLetter || !port || !cleanLabel) return '';
     const regKey = buildMountPoints2Key(port, slot);
     await this._execCmdFn('reg.exe', ['add', regKey, '/v', '_LabelFromReg', '/t', 'REG_SZ', '/d', cleanLabel, '/f'], 4000).catch(() => {});
-    const psLabel = cleanLabel.replace(/'/g, "''");
-    const psCmd = `$n=(New-Object -ComObject Shell.Application).NameSpace('${cleanLetter}\\'); if($n){ $n.Self.Name = '${psLabel}' }`;
-    await this._execCmdFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], 3500).catch(() => {});
+    const psCmd = "$n=(New-Object -ComObject Shell.Application).NameSpace($env:VIVO_DRV_LETTER + '\\'); if($n){ $n.Self.Name = $env:VIVO_DRV_LABEL }";
+    await new Promise((resolve) => {
+      try {
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', psCmd],
+          {
+            timeout: 3500,
+            windowsHide: true,
+            env: { ...process.env, VIVO_DRV_LETTER: cleanLetter, VIVO_DRV_LABEL: cleanLabel },
+          },
+          () => resolve()
+        );
+      } catch (_) {
+        resolve();
+      }
+    });
     return regKey;
   }
 
@@ -523,6 +566,11 @@ class WebDavDriveManager extends EventEmitter {
   }
 
   async _handleHttpRequest(req, res) {
+    if (!isAllowedLoopbackDavRequest(req)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
     const method = String(req.method || 'GET').toUpperCase();
     const parsed = this._parseDavUrl(req.url);
     if (parsed.error) {
@@ -1163,7 +1211,17 @@ class WebDavDriveManager extends EventEmitter {
     } else {
       rel = rel.replace(/^\/+/, '');
     }
-    return rel ? `${st.driveLetter}\\${rel.replace(/\//g, '\\')}` : `${st.driveLetter}\\`;
+    if (!rel) return `${st.driveLetter}\\`;
+    const parts = rel.split('/').filter(Boolean);
+    if (parts.some((seg) => seg === '..' || seg === '.')) {
+      throw new Error('非法虚拟盘路径');
+    }
+    const rootWin = `${st.driveLetter}\\`;
+    const fullWin = path.win32.resolve(rootWin, parts.join('\\'));
+    if (!fullWin.toLowerCase().startsWith(rootWin.toLowerCase())) {
+      throw new Error('非法虚拟盘路径');
+    }
+    return fullWin;
   }
 
   openDrive(slot = 'phone') {

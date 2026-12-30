@@ -360,6 +360,7 @@ function parseOppoBody(body) {
   const cmd = app.readUInt16LE(0);
   const seq = app[2];
   const plen = app.readUInt16LE(3);
+  if (5 + plen > app.length) return null;
   const payload = Buffer.from(app.subarray(5, 5 + plen));
   const status = payload.length > 0 ? payload[0] : -1;
   return { cmd, seq, payload, status, fragmented: false };

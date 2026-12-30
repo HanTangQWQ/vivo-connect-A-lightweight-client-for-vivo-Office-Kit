@@ -282,6 +282,7 @@ function buildHuaweiPackage(cmd, parameters = []) {
 function parseHuaweiPackage(raw, validateChecksum = true) {
   if (!raw || raw.length < 8 || raw[0] !== 0x5a || raw[3] !== 0x00) return null;
   const length = raw.readUInt16BE(1);
+  if (length < 3) return null;
   const expectedTotal = 3 + length + 2;
   if (raw.length < expectedTotal) return null;
   const frame = raw.subarray(0, expectedTotal);

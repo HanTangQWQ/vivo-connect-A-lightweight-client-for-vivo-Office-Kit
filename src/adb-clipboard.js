@@ -327,6 +327,7 @@ class AdbClipboardManager {
     this.onLog = typeof onLog === 'function' ? onLog : () => {};
     this.sessions = new Map();
     this._starting = new Map();
+    this._gen = 0;
   }
 
   async ensureStarted(slot, serial) {
@@ -346,6 +347,7 @@ class AdbClipboardManager {
       return this._starting.get(key);
     }
 
+    const myGen = this._gen;
     const p = (async () => {
       const sess = new AdbClipboardSession({
         adbManager: this.adbManager,
@@ -360,6 +362,10 @@ class AdbClipboardManager {
         },
       });
       await sess.start();
+      if (this._gen !== myGen) {
+        try { sess.stop(); } catch (_) {}
+        return false;
+      }
       this.sessions.set(key, sess);
       return true;
     })();
@@ -390,6 +396,7 @@ class AdbClipboardManager {
   }
 
   stopAll() {
+    this._gen += 1;
     for (const sess of this.sessions.values()) {
       try { sess.stop(); } catch (_) {}
     }

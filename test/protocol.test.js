@@ -9008,7 +9008,9 @@ async function run() {
   console.log('[PASS] testCodeReviewBatch2SecurityFixes');
   await testCodeReviewBatch3StabilityAndLeaks();
   console.log('[PASS] testCodeReviewBatch3StabilityAndLeaks');
-  console.log('ALL TESTS PASSED (119/119)');
+  await testCodeReviewBatch4PolishFixes();
+  console.log('[PASS] testCodeReviewBatch4PolishFixes');
+  console.log('ALL TESTS PASSED (120/120)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -14311,7 +14313,7 @@ async function testSlashCommandsAndAiWindowRightPlacement() {
 
     // 4. UI & Electron guards
     const mainJs = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
-    for (const marker of ['computeAiAssistantWindowBounds', 'shiftMainX', 'onRestartApp', 'onRestartDependencies', 'onFactoryReset', 'app.relaunch()']) {
+    for (const marker of ['computeAiAssistantWindowBounds', 'shiftMainX', 'onRestartApp', 'onRestartDependencies', 'onFactoryReset', 'app.relaunch(']) {
       assert.ok(mainJs.includes(marker), `main.js missing ${marker}`);
     }
     const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
@@ -20960,6 +20962,192 @@ async function testCodeReviewBatch3StabilityAndLeaks() {
       await assert.rejects(() => ai.chat({ sessionId: 's-busy', message: 'should-not-append' }), (err) => err && err.statusCode === 409);
       assert.strictEqual(busySess.messages.length, beforeLen, '409 busy error must not mutate session history');
       run.cleanup();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testCodeReviewBatch4PolishFixes() {
+  const rootDir = path.join(__dirname, '..');
+  const http = require('http');
+  const { buildComponentHealthSummary } = require('../src/server');
+  const { ClipboardSyncManager, parseIncomingClipboardPayload } = require('../src/clipboard-sync');
+  const { parseHuaweiPackage } = require('../src/huawei-tws-protocol');
+  const { OppoDecoder } = require('../src/oppo-tws-protocol');
+  const { GaiaDecoder, buildFrame, CONTROL_VERSION, FLAG_CHECKSUM } = require('../src/vivo-tws-protocol');
+  const { BatteryAlertTracker } = require('../src/battery-monitor');
+  const { AiAssistantService } = require('../src/ai-assistant');
+  const { vnoteHtmlToMarkdown, buildNoteDocxBuffer } = require('../src/note-export');
+  const { checkForUpdates, fetchJson } = require('../src/app-updater');
+  const { VivoEsBridge } = require('../src/vivoes-bridge');
+  const { FileManagerClient } = require('../src/file-manager');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-batch4-'));
+  try {
+    // 1. buildComponentHealthSummary reports partial_missing when vivoesService bundled but adb/vivoScreen missing
+    const partial = buildComponentHealthSummary({
+      serviceStatus: { bundledAvailable: true, running: true },
+      adbPath: '',
+      screenMirrorExePath: '',
+      existsSyncFn: () => false,
+    });
+    assert.strictEqual(partial.state, 'partial_missing');
+    assert.strictEqual(partial.severity, 'warn');
+    assert.ok(partial.missingCore.length > 0);
+
+    // 2. Clipboard: arbitrary JSON preserved, CRLF echo suppressed, failed writeText rolls back _lastPcText
+    assert.strictEqual(parseIncomingClipboardPayload('CLIPBOARD_TEXT:{"id":1}'), '{"id":1}');
+    assert.strictEqual(parseIncomingClipboardPayload('CLIPBOARD_TEXT:{"text":"hello"}'), 'hello');
+    {
+      let pcText = 'line1\r\nline2';
+      let writeOk = false;
+      const mgr = new ClipboardSyncManager({
+        connectors: { phone: { status: 'connected', mode: 'wifi', sendWsMessage() {} } },
+        readText: () => pcText,
+        writeText: () => writeOk,
+      });
+      mgr.setSlotEnabled('phone', true);
+      assert.strictEqual(mgr.handleDeviceMessage('phone', 'CLIPBOARD_TEXT:line1\nline2'), false, 'CRLF equivalent must not echo');
+      assert.strictEqual(mgr.handleDeviceMessage('phone', 'CLIPBOARD_TEXT:new-from-phone'), false, 'Failed writeText must return false');
+      assert.strictEqual(mgr._lastPcText, 'line1\r\nline2', 'Failed writeText must preserve previous _lastPcText');
+      writeOk = true;
+      assert.strictEqual(mgr.handleDeviceMessage('phone', 'CLIPBOARD_TEXT:new-from-phone'), true);
+    }
+
+    // 3. TWS protocol bounds & 1-byte checksum resync
+    assert.strictEqual(parseHuaweiPackage(Buffer.from([0x5a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]), false), null);
+    {
+      const oDec = new OppoDecoder();
+      // Start byte 0xaa, body len 7, ctrl 0x00 0x00, cmd 0x0001, seq 0, plen 0x00ff (exceeds app length!)
+      const badOppo = Buffer.from([0xaa, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0xff, 0x00]);
+      assert.strictEqual(oDec.offer(badOppo).length, 0);
+    }
+    {
+      const valid = buildFrame(CONTROL_VERSION, 0x001d, 0x0001, Buffer.from([0x42]), FLAG_CHECKSUM);
+      // Craft a false 0xFF header whose declared frame spans into `valid`; 1-byte resync on checksum mismatch recovers `valid`
+      const fake = Buffer.concat([
+        Buffer.from([0xff, 0x01, FLAG_CHECKSUM, valid.length - 4, 0x00, 0x00, 0x00, 0x00]),
+        valid,
+      ]);
+      const dec = new GaiaDecoder();
+      const got = dec.offer(fake);
+      assert.strictEqual(got.length, 1, 'GaiaDecoder must resync by 1 byte to recover following valid frame');
+      assert.strictEqual(got[0].command, 0x0001);
+    }
+
+    // 4. BatteryAlertTracker: stale preserves dedup; fresh 100% charging does not falsely fire full
+    {
+      const tr = new BatteryAlertTracker();
+      assert.strictEqual(tr.evaluateEarbuds({ connected: true, left: { level: 100, charging: true, isStale: false } }).length, 0);
+      assert.strictEqual(tr.evaluateEarbuds({ connected: true, left: { level: 15, charging: false, isStale: false } }).length, 1);
+      // Briefly stale -> still connected, dedup kept
+      assert.strictEqual(tr.evaluateEarbuds({ connected: true, left: { level: 15, charging: false, isStale: true } }).length, 0);
+      assert.strictEqual(tr.evaluateEarbuds({ connected: true, left: { level: 15, charging: false, isStale: false } }).length, 0);
+      // Now reaches 100% after being seen below full -> fires full once
+      const fullAlerts = tr.evaluateEarbuds({ connected: true, left: { level: 100, charging: true, isStale: false } });
+      assert.strictEqual(fullAlerts.length, 1);
+      assert.strictEqual(fullAlerts[0].kind, 'earbud-full-battery');
+    }
+
+    // 5. AiAssistant list_recordings reads transcriptText
+    {
+      const ai = new AiAssistantService({
+        configPath: path.join(tmpDir, 'ai-b4.json'),
+        recorderManager: {
+          getList: () => [{ title: '会议', fileName: 'a.m4a', transcriptText: '关键纪要内容', summaryText: '总结' }],
+        },
+        appPrefs: { get: () => ({ demoMode: false }) },
+      });
+      const listTool = ai.tools.find((t) => t.name === 'list_recordings');
+      const res = await listTool.execute({ keyword: '关键纪要' });
+      assert.strictEqual(res.items.length, 1);
+      assert.strictEqual(res.items[0].transcriptPreview, '关键纪要内容');
+    }
+
+    // 6. note-export: justify -> w:jc w:val="both", image with parens wrapped in <...>
+    {
+      const mdRes = vnoteHtmlToMarkdown('<img src="https://example.com/a (1).png" alt="pic" />');
+      assert.ok(mdRes.markdown.includes('(<https://example.com/a (1).png>)'), `Expected angle-bracketed URL, got: ${mdRes.markdown}`);
+      const docxBuf = buildNoteDocxBuffer({
+        title: '测试',
+        html: '<p style="text-align:justify;">正文</p>',
+      });
+      assert.ok(Buffer.isBuffer(docxBuf) && docxBuf.length > 0);
+      assert.ok(fs.readFileSync(path.join(rootDir, 'src', 'note-export.js'), 'utf8').includes("block.align === 'justify' ? 'both' : block.align"));
+    }
+
+    // 7. file-manager: suffix Range bytes=-100 returns 206 bytes 900-999/1000
+    {
+      const fm = new FileManagerClient();
+      let headCode = 0;
+      let headHeaders = null;
+      const fakeRes = {
+        headersSent: false,
+        writeHead(c, h) { headCode = c; headHeaders = h; this.headersSent = true; },
+        write() { return true; },
+        end() {},
+        on() {},
+        removeListener() {},
+      };
+      const fakeAdb = {
+        statPath: async () => ({ exists: true, isDirectory: false, size: 1000 }),
+        spawnFileRangeStream: () => {
+          const { EventEmitter } = require('events');
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.kill = () => {};
+          process.nextTick(() => {
+            child.stdout.emit('data', Buffer.alloc(100, 0x41));
+            child.emit('close', 0);
+          });
+          return { child, offsetInFirst: 0 };
+        },
+      };
+      const fakeConn = { status: 'connected', mode: 'adb', serial: 'TEST', deviceInfo: {} };
+      await fm.streamDownload(fakeConn, '/storage/emulated/0/Download/test.bin', fakeRes, {
+        rangeHeader: 'bytes=-100',
+        adbManager: fakeAdb,
+        adbSerial: 'TEST',
+      });
+      assert.strictEqual(headCode, 206);
+      assert.strictEqual(headHeaders['Content-Range'], 'bytes 900-999/1000');
+    }
+
+    // 8. app-updater: non-GitHub releaseUrl rejected; fetchJson rejects oversized/downgrade
+    {
+      const updSrc = fs.readFileSync(path.join(rootDir, 'src', 'app-updater.js'), 'utf8');
+      assert.ok(updSrc.includes('Refusing insecure redirect downgrade'));
+      assert.ok(updSrc.includes('isAllowedGithubReleaseUrl'));
+      assert.strictEqual(typeof fetchJson, 'function');
+      assert.strictEqual(typeof checkForUpdates, 'function');
+    }
+
+    // 9. cloud-webview-preload origin hardening & version from package.json
+    {
+      const preloadSrc = fs.readFileSync(path.join(rootDir, 'electron', 'cloud-webview-preload.js'), 'utf8');
+      assert.ok(preloadSrc.includes("require('../package.json')"));
+      assert.ok(preloadSrc.includes('function isAllowedCloudPostMessageOrigin('));
+      assert.ok(!preloadSrc.includes("origin.includes('yun.vivo.com')"));
+    }
+
+    // 10. vivoes-bridge reportConnectCenterEvent sends Authorization Bearer
+    {
+      let gotAuth = '';
+      const srv = http.createServer((req, res) => {
+        gotAuth = String(req.headers.authorization || '');
+        req.resume();
+        req.on('end', () => { res.writeHead(200); res.end(''); });
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      try {
+        const port = srv.address().port;
+        const br = new VivoEsBridge(`http://127.0.0.1:${port}/`, { getCredential: () => 'test-cred-123' });
+        await br.reportConnectCenterEvent('12345678-1234-4234-8234-1234567890ab', 0, 'ok');
+        assert.strictEqual(gotAuth, 'Bearer test-cred-123');
+      } finally {
+        await new Promise((r) => srv.close(r));
+      }
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -83,7 +83,12 @@ function compileStylusHelper({ force = false, quiet = false } = {}) {
     ...refs.map((r) => `/r:${r}`),
     SOURCE_PATH,
   ];
-  execFileSync(cscPath, args, { encoding: 'utf8', windowsHide: true });
+  try {
+    execFileSync(cscPath, args, { encoding: 'utf8', windowsHide: true });
+  } catch (err) {
+    const out = `${err && err.stdout ? err.stdout : ''}\n${err && err.stderr ? err.stderr : ''}`.trim();
+    throw new Error(`编译 VivoStylusHelper.cs 失败${out ? `:\n${out}` : `: ${err && err.message ? err.message : err}`}`);
+  }
 
   if (!fs.existsSync(OUTPUT_EXE)) {
     throw new Error('csc.exe finished without producing vivo-stylus-helper.exe');

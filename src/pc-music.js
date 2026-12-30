@@ -131,6 +131,19 @@ function SelectTargetSession([string]$preferredAppId = '') {
 
 $script:mediaKeyReady = $false
 $script:mediaKeyOnlyApps = @{}
+$script:mediaKeyFailCounts = @{}
+function RecordSmtcOutcome([string]$appKey, [bool]$succeeded) {
+  if (-not $appKey) { return }
+  if ($succeeded) {
+    $script:mediaKeyFailCounts[$appKey] = 0
+    return
+  }
+  $cnt = 0
+  if ($script:mediaKeyFailCounts.ContainsKey($appKey)) { $cnt = [int]$script:mediaKeyFailCounts[$appKey] }
+  $cnt += 1
+  $script:mediaKeyFailCounts[$appKey] = $cnt
+  if ($cnt -ge 2) { $script:mediaKeyOnlyApps[$appKey] = $true }
+}
 function SendMediaKey([byte]$vk) {
   if (-not $script:mediaKeyReady) {
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class VivoMediaKeySender { [DllImport("user32.dll", SetLastError = true)] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public static void Send(byte vk) { keybd_event(vk, 0, 0x0001, UIntPtr.Zero); keybd_event(vk, 0, 0x0003, UIntPtr.Zero); } }'
@@ -155,12 +168,14 @@ function WaitForPlaybackState($sess, [bool]$wantPlaying, [int]$timeoutMs = 400) 
   return $false
 }
 
-function WaitForTrackOrPosChange($sess, [string]$beforeTitle, [double]$beforePosMs, [int]$timeoutMs = 450) {
+function WaitForTrackOrPosChange($sess, [string]$beforeTitle, [double]$beforePosMs, [int]$timeoutMs = 900) {
   if ($null -eq $sess) { return $false }
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
   while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
     Start-Sleep -Milliseconds 100
     try {
+      $pb2 = $sess.GetPlaybackInfo()
+      if ($pb2 -and [int]$pb2.PlaybackStatus -eq 2) { return $true }
       $mp2 = AwaitOp ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
       $newTitle = if ($mp2 -and $mp2.Title) { [string]$mp2.Title } else { '' }
       if ($beforeTitle -and $newTitle -and $newTitle -ne $beforeTitle) { return $true }
@@ -373,8 +388,10 @@ while ($true) {
           } catch {}
           try { $ok = [bool](AwaitOp ($session.TrySkipNextAsync()) ([bool])) } catch { $ok = $false }
           if ($ok) {
-            if (-not (WaitForTrackOrPosChange $session $beforeTitle $beforePosMs 450)) {
-              if ($appKey) { $script:mediaKeyOnlyApps[$appKey] = $true }
+            if (WaitForTrackOrPosChange $session $beforeTitle $beforePosMs 900) {
+              RecordSmtcOutcome $appKey $true
+            } else {
+              RecordSmtcOutcome $appKey $false
               $ok = $false
             }
           }
@@ -399,8 +416,10 @@ while ($true) {
           } catch {}
           try { $ok = [bool](AwaitOp ($session.TrySkipPreviousAsync()) ([bool])) } catch { $ok = $false }
           if ($ok) {
-            if (-not (WaitForTrackOrPosChange $session $beforeTitle $beforePosMs 450)) {
-              if ($appKey) { $script:mediaKeyOnlyApps[$appKey] = $true }
+            if (WaitForTrackOrPosChange $session $beforeTitle $beforePosMs 900) {
+              RecordSmtcOutcome $appKey $true
+            } else {
+              RecordSmtcOutcome $appKey $false
               $ok = $false
             }
           }
@@ -447,6 +466,7 @@ class WindowsPcMusicProvider {
     this._pending = new Map();
     this._stopped = false;
     this._restartAfter = 0;
+    this._consecutiveTimeouts = 0;
   }
 
   _cleanupScriptFile(filePath = '') {
@@ -540,6 +560,20 @@ class WindowsPcMusicProvider {
     }
   }
 
+  _restartWorker() {
+    const child = this._proc;
+    const scriptPath = this._scriptPath;
+    this._proc = null;
+    this._stdoutBuf = '';
+    this._consecutiveTimeouts = 0;
+    this._restartAfter = 0;
+    this._rejectAllPending('电脑媒体监听超时，正在重启');
+    if (child) {
+      try { if (!child.killed) child.kill(); } catch (_) {}
+    }
+    this._cleanupScriptFile(scriptPath);
+  }
+
   _send(payload) {
     if (!this._ensureWorker()) {
       return Promise.resolve({ ok: false, hasTrack: false, error: '电脑媒体监听不可用' });
@@ -549,11 +583,21 @@ class WindowsPcMusicProvider {
       const timer = setTimeout(() => {
         if (this._pending.has(id)) {
           this._pending.delete(id);
+          this._consecutiveTimeouts = (this._consecutiveTimeouts || 0) + 1;
           resolve({ id, ok: false, hasTrack: false, error: '读取电脑媒体状态超时' });
+          if (this._consecutiveTimeouts >= 2 && !this._stopped) {
+            this._restartWorker();
+          }
         }
       }, this.requestTimeoutMs);
       if (typeof timer.unref === 'function') timer.unref();
-      this._pending.set(id, { resolve, timer });
+      this._pending.set(id, {
+        resolve: (msg) => {
+          this._consecutiveTimeouts = 0;
+          resolve(msg);
+        },
+        timer,
+      });
       try {
         this._proc.stdin.write(`${JSON.stringify({ ...payload, id })}\n`, 'utf8');
       } catch (err) {

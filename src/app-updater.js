@@ -54,7 +54,22 @@ function compareSemver(a, b) {
  * @param {{ headers?: Record<string, string>, timeoutMs?: number, maxRedirects?: number }} [opts]
  * @returns {Promise<any>}
  */
-function fetchJson(targetUrl, { headers = {}, timeoutMs = 10000, maxRedirects = 3 } = {}) {
+let _pkgVersion = '1.3.6';
+try {
+  const pkg = require('../package.json');
+  if (pkg && pkg.version) _pkgVersion = String(pkg.version);
+} catch (_) {}
+
+function isAllowedGithubReleaseUrl(urlStr) {
+  try {
+    const u = new URL(String(urlStr || ''));
+    return u.protocol === 'https:' && u.hostname.toLowerCase() === 'github.com';
+  } catch (_) {
+    return false;
+  }
+}
+
+function fetchJson(targetUrl, { headers = {}, timeoutMs = 10000, maxRedirects = 3, maxBytes = 2 * 1024 * 1024 } = {}) {
   return new Promise((resolve, reject) => {
     let parsed;
     try {
@@ -63,13 +78,17 @@ function fetchJson(targetUrl, { headers = {}, timeoutMs = 10000, maxRedirects = 
       reject(err);
       return;
     }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      reject(new Error(`Unsupported protocol: ${parsed.protocol}`));
+      return;
+    }
     const client = parsed.protocol === 'https:' ? https : http;
     const req = client.request(
       parsed,
       {
         method: 'GET',
         headers: {
-          'User-Agent': 'vivo-connect-updater/1.2.0',
+          'User-Agent': `vivo-connect-updater/${_pkgVersion}`,
           Accept: 'application/vnd.github+json',
           ...headers,
         },
@@ -78,13 +97,30 @@ function fetchJson(targetUrl, { headers = {}, timeoutMs = 10000, maxRedirects = 
         const status = Number(res.statusCode || 0);
         if ([301, 302, 307, 308].includes(status) && res.headers.location && maxRedirects > 0) {
           res.resume();
-          const nextUrl = new URL(res.headers.location, parsed).toString();
-          fetchJson(nextUrl, { headers, timeoutMs, maxRedirects: maxRedirects - 1 }).then(resolve, reject);
+          const nextUrlObj = new URL(res.headers.location, parsed);
+          if (parsed.protocol === 'https:' && nextUrlObj.protocol !== 'https:') {
+            reject(new Error(`Refusing insecure redirect downgrade to ${nextUrlObj.protocol}`));
+            return;
+          }
+          fetchJson(nextUrlObj.toString(), { headers, timeoutMs, maxRedirects: maxRedirects - 1, maxBytes }).then(resolve, reject);
           return;
         }
         const chunks = [];
-        res.on('data', (c) => chunks.push(c));
+        let totalBytes = 0;
+        let aborted = false;
+        res.on('data', (c) => {
+          if (aborted) return;
+          totalBytes += c.length;
+          if (totalBytes > maxBytes) {
+            aborted = true;
+            res.destroy();
+            reject(new Error(`Response exceeded max size (${maxBytes} bytes)`));
+            return;
+          }
+          chunks.push(c);
+        });
         res.on('end', () => {
+          if (aborted) return;
           const text = Buffer.concat(chunks).toString('utf8');
           if (status < 200 || status >= 300) {
             const err = new Error(`HTTP ${status}`);
@@ -117,8 +153,8 @@ function normalizeVersionStr(v) {
  * Check GitHub Releases (falling back to tags if no formal release is published) for updates.
  * @param {{ currentVersion?: string, apiBaseUrl?: string, timeoutMs?: number }} [opts]
  */
-async function checkForUpdates({ currentVersion = '1.2.0', apiBaseUrl = 'https://api.github.com', timeoutMs = 10000 } = {}) {
-  const cur = normalizeVersionStr(currentVersion) || '1.2.0';
+async function checkForUpdates({ currentVersion = _pkgVersion, apiBaseUrl = 'https://api.github.com', timeoutMs = 10000 } = {}) {
+  const cur = normalizeVersionStr(currentVersion) || _pkgVersion;
   const base = String(apiBaseUrl || 'https://api.github.com').replace(/\/+$/, '');
   const releasesUrl = `${REPO_URL}/releases`;
 
@@ -127,6 +163,7 @@ async function checkForUpdates({ currentVersion = '1.2.0', apiBaseUrl = 'https:/
     const latestTag = String((rel && rel.tag_name) || '').trim();
     const latestVersion = normalizeVersionStr(latestTag) || cur;
     const hasUpdate = Boolean(parseSemver(latestVersion)) && compareSemver(latestVersion, cur) > 0;
+    const candidateUrl = rel && rel.html_url ? String(rel.html_url) : '';
     return {
       ok: true,
       source: 'release',
@@ -135,7 +172,7 @@ async function checkForUpdates({ currentVersion = '1.2.0', apiBaseUrl = 'https:/
       tagName: latestTag || `v${latestVersion}`,
       hasUpdate,
       releaseName: String((rel && rel.name) || latestTag || `v${latestVersion}`),
-      releaseUrl: String((rel && rel.html_url) || releasesUrl),
+      releaseUrl: isAllowedGithubReleaseUrl(candidateUrl) ? candidateUrl : releasesUrl,
       publishedAt: String((rel && rel.published_at) || ''),
       notes: String((rel && rel.body) || ''),
     };

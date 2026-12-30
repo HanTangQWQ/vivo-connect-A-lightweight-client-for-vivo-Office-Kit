@@ -657,7 +657,7 @@ class AiAssistantService {
           const limit = Math.max(1, Math.min(30, Number(args.limit) || 15));
           return {
             items: (Array.isArray(raw) ? raw : [])
-              .filter((r) => !kw || `${r.title || ''} ${r.fileName || ''} ${JSON.stringify(r.transcript || '')}`.toLowerCase().includes(kw))
+              .filter((r) => !kw || `${r.title || ''} ${r.fileName || ''} ${r.transcriptText || r.transcript || ''} ${r.summaryText || ''}`.toLowerCase().includes(kw))
               .slice(0, limit)
               .map((r) => ({
                 title: r.title || r.fileName || '未命名录音',
@@ -666,7 +666,8 @@ class AiAssistantService {
                 category: r.category || 'record',
                 size: formatByteSize(r.size || r.fileSize || 0),
                 modifiedAt: r.modifiedAt ? formatDateTimeLocal(r.modifiedAt) : '',
-                transcriptPreview: typeof r.transcript === 'string' ? r.transcript.slice(0, 500) : '',
+                transcriptPreview: String(r.transcriptText || r.transcript || '').slice(0, 500),
+                ...(r.summaryText ? { summaryPreview: String(r.summaryText).slice(0, 300) } : {}),
               })),
           };
         },

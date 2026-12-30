@@ -341,7 +341,7 @@ class AdbMusicVisualizer extends EventEmitter {
       ];
       const proc = this.spawnImpl(this.adbManager.adbPath || 'adb', args, {
         windowsHide: true,
-        stdio: ['ignore', 'ignore', 'pipe'],
+        stdio: ['ignore', 'ignore', 'ignore'],
       });
       this._proc = proc;
       proc.on('close', () => {

@@ -1437,7 +1437,15 @@ class VivoNotesManager extends EventEmitter {
           }
           const disp = String(res.headers['content-disposition'] || '');
           const m = disp.match(/filename\*?=(?:UTF-8'')?([^;]+)/i);
-          const fn = m ? decodeURIComponent(m[1].replace(/["']/g, '').trim()) : path.basename(filePath);
+          let fn = path.basename(filePath);
+          if (m && m[1]) {
+            const rawFn = m[1].replace(/["']/g, '').trim();
+            try {
+              fn = decodeURIComponent(rawFn) || fn;
+            } catch (_) {
+              fn = rawFn || fn;
+            }
+          }
           const ct = inferImageContentType(srctype || res.headers['content-type'], buf, fn);
           resolve({ buffer: buf, contentType: ct, fileName: fn });
         });
@@ -1972,7 +1980,7 @@ class VivoNotesManager extends EventEmitter {
     if (!metaId) throw new Error('文档预上传未返回 metaId');
 
     const stsToken = await this.getCloudDiskStsToken();
-    await this._uploadMultipartToCloudDisk(`${uploadBase}/api/file/webdisk/upload.do`, {
+    const uploadRes = await this._uploadMultipartToCloudDisk(`${uploadBase}/api/file/webdisk/upload.do`, {
       fileName: cleanName,
       buffer,
       contentType: inferDocContentType(ext),
@@ -1984,14 +1992,20 @@ class VivoNotesManager extends EventEmitter {
         'x-yun-checksumVersion': '2',
       },
     });
+    if (uploadRes && typeof uploadRes === 'object' && uploadRes.code !== undefined && Number(uploadRes.code) !== 0) {
+      throw new Error(`文档分片上传失败: ${uploadRes.msg || uploadRes.message || `code=${uploadRes.code}`}`);
+    }
 
     const confirmUrl = `${this._gatewayOrigin()}/vclouddisk/api/suite/web/meta/confirmUpload.do`;
-    await this._postCloudDiskJson(confirmUrl, {
+    const confirmRes = await this._postCloudDiskJson(confirmUrl, {
       metaId,
       checkSum,
       checkSumVersion: 2,
       mode: 1,
     });
+    if (confirmRes && typeof confirmRes === 'object' && confirmRes.code !== undefined && Number(confirmRes.code) !== 0) {
+      throw new Error(`文档上传确认失败: ${confirmRes.msg || confirmRes.message || `code=${confirmRes.code}`}`);
+    }
 
     const stateRes = await this._cloudRequest('/sync/getSyncState', { type: 2 }, { encrypt: false }).catch(() => null);
     if (stateRes && typeof stateRes === 'object' && stateRes.updateCount !== undefined) {

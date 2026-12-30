@@ -2459,7 +2459,8 @@
       }
       const selMenu = document.getElementById('animatedSelectMenu');
       if (selMenu && selMenu.classList.contains('open')) {
-        selMenu.classList.remove('open');
+        if (typeof closeMirrorSelectMenu === 'function') closeMirrorSelectMenu({ immediate: true });
+        else selMenu.classList.remove('open');
         closed = true;
       }
       return closed;

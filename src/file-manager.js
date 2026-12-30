@@ -932,8 +932,21 @@ class FileManagerClient {
       if (rangeHeader && rangeHeader.startsWith('bytes=') && total > 0) {
         const spec = rangeHeader.slice(6).split(',')[0].trim();
         const parts = spec.split('-');
-        const start = parts[0] === '' ? Math.max(0, total - Number(parts[1] || 0)) : Number(parts[0]);
-        let end = parts[1] === '' ? total - 1 : Number(parts[1]);
+        let start;
+        let end;
+        if (parts[0] === '') {
+          const suffixLen = Number(parts[1]);
+          if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+            res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+            res.end();
+            return;
+          }
+          start = Math.max(0, total - Math.floor(suffixLen));
+          end = total - 1;
+        } else {
+          start = Number(parts[0]);
+          end = parts[1] === '' ? total - 1 : Number(parts[1]);
+        }
         if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
           res.writeHead(416, { 'Content-Range': `bytes */${total}` });
           res.end();

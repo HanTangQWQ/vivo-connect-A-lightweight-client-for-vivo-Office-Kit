@@ -48,11 +48,16 @@ function compileBtHelper({ force = false, quiet = false } = {}) {
   if (!quiet) {
     console.log(`[build-bt-helper] Compiling ${path.basename(SOURCE_PATH)} -> ${OUTPUT_EXE}...`);
   }
-  execFileSync(
-    cscPath,
-    ['/nologo', '/optimize+', '/platform:x64', `/out:${OUTPUT_EXE}`, SOURCE_PATH],
-    { encoding: 'utf8', windowsHide: true }
-  );
+  try {
+    execFileSync(
+      cscPath,
+      ['/nologo', '/optimize+', '/platform:x64', `/out:${OUTPUT_EXE}`, SOURCE_PATH],
+      { encoding: 'utf8', windowsHide: true }
+    );
+  } catch (err) {
+    const out = `${err && err.stdout ? err.stdout : ''}\n${err && err.stderr ? err.stderr : ''}`.trim();
+    throw new Error(`编译 VivoBtHelper.cs 失败${out ? `:\n${out}` : `: ${err && err.message ? err.message : err}`}`);
+  }
   if (!fs.existsSync(OUTPUT_EXE)) {
     throw new Error('csc.exe finished without producing vivo-bt-helper.exe');
   }

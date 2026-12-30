@@ -612,6 +612,14 @@ function buildComponentHealthSummary({
       '在卸载官方 vivo 办公套件之前，先运行 setup-components.ps1 将组件同步到本地 resources 目录。',
       '或者改用包含官方组件的完整版（full）。',
     ];
+  } else if (missingCore.length > 0) {
+    state = 'partial_missing';
+    severity = 'warn';
+    title = `缺少 ${missingCore.length} 项核心官方组件`;
+    message = `虽然本地已存在部分组件（如 vivoesService），但仍缺少：${missingCoreLabels}。相关功能可能无法正常运行。`;
+    solutions = [
+      '运行 setup-components.ps1 从官方 vivo 办公套件补齐缺失组件，或改用包含官方组件的完整版（full）。',
+    ];
   } else if (svcBundled && serviceBinPathMissing && !svcRunning) {
     state = 'stale_service_repairable';
     severity = 'warn';
@@ -1122,14 +1130,11 @@ function createAppServer({
             taskRelay.onConnectorConnected(slot, conn);
           }
         }
-        refreshAdbDevices().catch(() => {});
         if (conn.mode === 'adb') {
           const hasEnriched = lastUsbDevices.some((d) => d && d.serial === conn.serial && d._enriched && d.hardwareId);
-          if (!hasEnriched) {
-            refreshAdbDevices({ quick: false }).catch(() => {});
-          }
+          refreshAdbDevices({ quick: hasEnriched }).catch(() => {});
         } else {
-          refreshAdbDevices().catch(() => {});
+          refreshAdbDevices({ quick: true }).catch(() => {});
         }
         if (conn.mode !== 'adb' && activeAccountMgr.updateProfileFromDeviceInfo(snapshot.deviceInfo || conn.deviceInfo)) {
           broadcastSse('account', activeAccountMgr.getPublicAccount());
@@ -1991,8 +1996,12 @@ function createAppServer({
    * Re-list ADB devices (cheap quick pass, upgrading to full enrichment when a new serial
    * appears) and refresh transport bindings.
    */
+  let adbFullRefreshQueued = false;
   async function refreshAdbDevices({ quick = true } = {}) {
-    if (adbBusy) return lastUsbDevices;
+    if (adbBusy) {
+      if (!quick) adbFullRefreshQueued = true;
+      return lastUsbDevices;
+    }
     adbBusy = true;
     try {
       let devices;
@@ -2012,6 +2021,10 @@ function createAppServer({
       return devices;
     } finally {
       adbBusy = false;
+      if (adbFullRefreshQueued) {
+        adbFullRefreshQueued = false;
+        refreshAdbDevices({ quick: false }).catch(() => {});
+      }
     }
   }
 
@@ -2276,6 +2289,9 @@ function createAppServer({
     if (autoWirelessInFlight.has(slot)) {
       return autoWirelessInFlight.get(slot);
     }
+    if (ip && Array.from(mdnsAutoConnectInFlight).some((ser) => ser.startsWith(`${ip}:`))) {
+      return { ok: false, skipped: true, reason: 'mdns-in-flight', ip };
+    }
     const attemptKey = `${slot}|${ip || targetHardwareId}`;
     const lastTryAt = autoWirelessAttempted.get(attemptKey) || 0;
     if (!force && !bypassThrottle && Date.now() - lastTryAt < 30000) {
@@ -2437,6 +2453,15 @@ function createAppServer({
     }
     if (mdnsAutoConnectInFlight.has(svc.serial)) {
       return { ok: false, skipped: true, reason: 'in-flight' };
+    }
+    for (const [sKey, sConn] of registry.entries()) {
+      if (sConn && sConn.status === 'connected' && autoWirelessInFlight.has(sKey)) {
+        const sIp = resolveSlotLanIp(sConn);
+        const sHw = resolveTargetHardwareIdForSlot(sKey, sConn);
+        if ((sIp && sIp === svc.ip) || (svc.hardwareId && sHw && svc.hardwareId === sHw)) {
+          return { ok: false, skipped: true, reason: 'auto-wireless-in-flight' };
+        }
+      }
     }
     const lastFailAt = mdnsAutoConnectCooldown.get(svc.serial) || 0;
     if (Date.now() - lastFailAt < 15000) {
@@ -4447,7 +4472,7 @@ function createAppServer({
         try { if (extScreen && typeof extScreen.stop === 'function') extScreen.stop('all'); } catch (_) {}
         try { if (webExtScreen && typeof webExtScreen.stop === 'function') webExtScreen.stop('all'); } catch (_) {}
         try { if (extTouchInput && typeof extTouchInput.stop === 'function') extTouchInput.stop(); } catch (_) {}
-        try { if (qrConnect && typeof qrConnect.cancel === 'function') qrConnect.cancel(); } catch (_) {}
+        try { if (activeQrConnect && typeof activeQrConnect.cancel === 'function') activeQrConnect.cancel(); } catch (_) {}
         try { if (vivoTws && typeof vivoTws.disconnect === 'function') await vivoTws.disconnect(); } catch (_) {}
 
         await Promise.all(registry.values().map((c) => c.disconnect(false).catch(() => {})));
@@ -4709,9 +4734,9 @@ function createAppServer({
           } else {
             try {
               if (activeServiceManager && typeof activeServiceManager.stop === 'function') activeServiceManager.stop();
-              if (injectedAuthServer && typeof injectedAuthServer.stop === 'function') {
-                await injectedAuthServer.stop().catch(() => {});
-                if (typeof injectedAuthServer.start === 'function') await injectedAuthServer.start();
+              if (vivoesAuthServer && typeof vivoesAuthServer.stop === 'function') {
+                await vivoesAuthServer.stop().catch(() => {});
+                if (typeof vivoesAuthServer.start === 'function') await vivoesAuthServer.start();
               }
               steps.push('已重启内置依赖');
             } catch (err) {

@@ -421,16 +421,21 @@ class VivoEsBridge {
         },
       });
 
+      const cred = this._getCredential();
+      const reqHeaders = {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
+      };
+      if (cred) {
+        reqHeaders.Authorization = `Bearer ${cred}`;
+      }
       const req = http.request(
         {
           hostname: parsed.hostname,
           port: Number(parsed.port) || 9197,
           path: parsed.pathname || '/',
           method: 'POST',
-          headers: {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
-          },
+          headers: reqHeaders,
           timeout: 3000,
         },
         (res) => {

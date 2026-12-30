@@ -51,10 +51,18 @@ class BatteryAlertTracker {
     this._earbudLowNotified = new Set();
     this._earbudFullNotified = new Set();
     this._earbudSeenChargingBelowFull = new Set();
+    this._earbudSeenBelowFull = new Set();
   }
 
   evaluateDevices(devices, options = {}) {
     const demoMode = !!options.demoMode;
+    const bleStylus = options.bleStylus || null;
+    const bleTail = bleStylus && bleStylus.connected && bleStylus.mac
+      ? String(bleStylus.mac).replace(/[^a-f0-9]/gi, '').slice(-4).toLowerCase()
+      : '';
+    const bleName = bleStylus && bleStylus.connected
+      ? String(bleStylus.name || bleStylus.model || '').trim().toLowerCase()
+      : '';
     const list = Array.isArray(devices) ? devices : [];
     const alerts = [];
     const activeSlots = new Set();
@@ -62,10 +70,10 @@ class BatteryAlertTracker {
 
     list.forEach((dev, idx) => {
       if (!dev || !dev.connected) return;
+      const info = dev.deviceInfo && typeof dev.deviceInfo === 'object' ? dev.deviceInfo : dev;
+      if (dev.isDemo || (info && info.isDemoDevice)) return;
       const slot = String(dev.slot || dev.id || dev.deviceId || `dev-${idx}`);
       activeSlots.add(slot);
-
-      const info = dev.deviceInfo && typeof dev.deviceInfo === 'object' ? dev.deviceInfo : dev;
       const label = normalizeDeviceLabel(
         {
           deviceType: info.deviceType || dev.deviceType,
@@ -111,21 +119,29 @@ class BatteryAlertTracker {
 
       const stylus = info.stylus && typeof info.stylus === 'object' ? info.stylus : null;
       if (stylus && stylus.connected && isValidPercent(stylus.batteryLevel)) {
-        activeStylusSlots.add(slot);
-        const sLabel = demoMode ? '手写笔' : (String(stylus.name || '').trim() || 'vivo 手写笔');
-        const sLvl = Math.round(stylus.batteryLevel);
-        const sChg = stylus.charging === true;
-        if (sChg || sLvl >= LOW_BATTERY_RESET) {
-          this._stylusLowNotified.delete(slot);
-        } else if (sLvl <= LOW_BATTERY_THRESHOLD && !this._stylusLowNotified.has(slot)) {
-          this._stylusLowNotified.add(slot);
-          alerts.push({
-            id: `stylus-low:${slot}`,
-            kind: 'stylus-low-battery',
-            slot,
-            title: `${sLabel} 电量低`,
-            body: `当前电量 ${sLvl}%，请及时磁吸充电。`,
-          });
+        const sTail = String(stylus.mac || stylus.macTail || '').replace(/[^a-f0-9]/gi, '').slice(-4).toLowerCase();
+        const sNormName = String(stylus.name || '').trim().toLowerCase();
+        const dupWithBle = Boolean(
+          (bleTail && sTail && bleTail === sTail) ||
+          (bleName && sNormName && bleName === sNormName)
+        );
+        if (!dupWithBle) {
+          activeStylusSlots.add(slot);
+          const sLabel = demoMode ? '手写笔' : (String(stylus.name || '').trim() || 'vivo 手写笔');
+          const sLvl = Math.round(stylus.batteryLevel);
+          const sChg = stylus.charging === true;
+          if (sChg || sLvl >= LOW_BATTERY_RESET) {
+            this._stylusLowNotified.delete(slot);
+          } else if (sLvl <= LOW_BATTERY_THRESHOLD && !this._stylusLowNotified.has(slot)) {
+            this._stylusLowNotified.add(slot);
+            alerts.push({
+              id: `stylus-low:${slot}`,
+              kind: 'stylus-low-battery',
+              slot,
+              title: `${sLabel} 电量低`,
+              body: `当前电量 ${sLvl}%，请及时磁吸充电。`,
+            });
+          }
         }
       }
     });
@@ -172,22 +188,22 @@ class BatteryAlertTracker {
       this._earbudLowNotified.clear();
       this._earbudFullNotified.clear();
       this._earbudSeenChargingBelowFull.clear();
+      this._earbudSeenBelowFull.clear();
       return alerts;
     }
 
     const label = normalizeEarbudLabel(tws, demoMode);
-    const activeKeys = new Set();
 
     for (const [key, partName] of EARBUD_PART_LABELS) {
       const part = tws[key];
       if (!hasFreshPartLevel(part)) continue;
-      activeKeys.add(key);
 
       const level = Math.round(part.level);
       const charging = isPartCharging(part);
 
-      if (charging && level < FULL_BATTERY_THRESHOLD) {
-        this._earbudSeenChargingBelowFull.add(key);
+      if (level < FULL_BATTERY_THRESHOLD) {
+        this._earbudSeenBelowFull.add(key);
+        if (charging) this._earbudSeenChargingBelowFull.add(key);
       }
 
       if (charging || level >= LOW_BATTERY_RESET) {
@@ -207,7 +223,7 @@ class BatteryAlertTracker {
         this._earbudFullNotified.delete(key);
       } else if (
         level >= FULL_BATTERY_THRESHOLD &&
-        (charging || this._earbudSeenChargingBelowFull.has(key)) &&
+        (this._earbudSeenChargingBelowFull.has(key) || (charging && this._earbudSeenBelowFull.has(key))) &&
         !this._earbudFullNotified.has(key)
       ) {
         this._earbudFullNotified.add(key);
@@ -220,16 +236,6 @@ class BatteryAlertTracker {
           body: '当前电量 100%。',
         });
       }
-    }
-
-    for (const key of Array.from(this._earbudLowNotified)) {
-      if (!activeKeys.has(key)) this._earbudLowNotified.delete(key);
-    }
-    for (const key of Array.from(this._earbudFullNotified)) {
-      if (!activeKeys.has(key)) this._earbudFullNotified.delete(key);
-    }
-    for (const key of Array.from(this._earbudSeenChargingBelowFull)) {
-      if (!activeKeys.has(key)) this._earbudSeenChargingBelowFull.delete(key);
     }
 
     return alerts;

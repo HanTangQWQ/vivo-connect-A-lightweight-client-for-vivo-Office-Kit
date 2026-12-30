@@ -762,13 +762,32 @@ namespace VivoBtHelper
                             byte[] payload = ParseHex(trimmed.Substring(3));
                             if (payload != null && payload.Length > 0)
                             {
-                                int sent = send(sock, payload, payload.Length, 0);
-                                if (sent < 0)
+                                int offset = 0;
+                                bool sendFailed = false;
+                                while (offset < payload.Length)
                                 {
-                                    int err = WSAGetLastError();
-                                    WriteJsonLine(string.Format("{{\"event\":\"error\",\"code\":{0},\"message\":\"RFCOMM 发送失败 (WSA {0})\"}}", err));
-                                    break;
+                                    byte[] slice;
+                                    if (offset == 0)
+                                    {
+                                        slice = payload;
+                                    }
+                                    else
+                                    {
+                                        int rem = payload.Length - offset;
+                                        slice = new byte[rem];
+                                        Buffer.BlockCopy(payload, offset, slice, 0, rem);
+                                    }
+                                    int sent = send(sock, slice, slice.Length, 0);
+                                    if (sent <= 0)
+                                    {
+                                        int err = WSAGetLastError();
+                                        WriteJsonLine(string.Format("{{\"event\":\"error\",\"code\":{0},\"message\":\"RFCOMM 发送失败 (WSA {0})\"}}", err));
+                                        sendFailed = true;
+                                        break;
+                                    }
+                                    offset += sent;
                                 }
+                                if (sendFailed) break;
                             }
                         }
                     }

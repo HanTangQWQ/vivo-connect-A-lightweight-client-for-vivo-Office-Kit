@@ -72,11 +72,11 @@ function classifyRecordCategory(filePath = '', explicitCategory = null) {
   return 'record';
 }
 
-function _formatSegmentTime(rawTime) {
+function _formatSegmentTime(rawTime, { unit = 'ms' } = {}) {
   if (rawTime === undefined || rawTime === null || rawTime === '') return '';
   const n = Number(rawTime);
   if (Number.isFinite(n) && n >= 0) {
-    const totalSec = n >= 1000 ? Math.floor(n / 1000) : Math.floor(n);
+    const totalSec = unit === 's' ? Math.floor(n) : Math.floor(n / 1000);
     const m = Math.floor(totalSec / 60);
     const s = totalSec % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;

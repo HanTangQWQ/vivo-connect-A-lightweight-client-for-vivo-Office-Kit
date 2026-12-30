@@ -674,10 +674,12 @@ class GaiaDecoder {
         return frames;
       }
       const raw = Buffer.from(this._buf.subarray(0, total));
-      this._buf = this._buf.subarray(total);
       if (checksumBytes === 1 && xorChecksum(raw, raw.length - 1) !== raw[raw.length - 1]) {
+        // Resync by 1 byte so a false preamble inside noise doesn't swallow the next valid frame
+        this._buf = this._buf.subarray(1);
         continue;
       }
+      this._buf = this._buf.subarray(total);
       const off = headerSize;
       frames.push({
         version: raw[1],

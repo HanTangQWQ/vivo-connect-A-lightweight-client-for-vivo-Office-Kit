@@ -5,6 +5,10 @@
  * @param {string} rawMsg
  * @returns {string|null}
  */
+function normalizeClipboardText(t) {
+  return String(t || '').replace(/\r\n/g, '\n');
+}
+
 function parseIncomingClipboardPayload(rawMsg) {
   if (typeof rawMsg !== 'string' || !rawMsg.startsWith('CLIPBOARD_TEXT:')) {
     return null;
@@ -15,9 +19,15 @@ function parseIncomingClipboardPayload(rawMsg) {
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
       const obj = JSON.parse(trimmed);
-      if (obj && typeof obj === 'object') {
-        const extracted = obj.text || obj.value || obj.content || '';
-        return extracted ? String(extracted) : null;
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        const hasWrapperKey =
+          typeof obj.text === 'string' ||
+          typeof obj.value === 'string' ||
+          typeof obj.content === 'string';
+        if (hasWrapperKey) {
+          const extracted = obj.text ?? obj.value ?? obj.content;
+          return extracted ? String(extracted) : null;
+        }
       }
     } catch (_) {
       // plain text happens to look like JSON; preserve original body
@@ -262,12 +272,19 @@ class ClipboardSyncManager {
     if (!st || !st.enabled || !text) {
       return false;
     }
-    if (text === this._lastPcText) {
+    if (normalizeClipboardText(text) === normalizeClipboardText(this._lastPcText)) {
       return false;
     }
-    // Update _lastPcText BEFORE writeText to prevent echoing back to devices on the next poll
+    const prevPcText = this._lastPcText;
+    // Update _lastPcText before writeText to prevent echoing back on synchronous side effects;
+    // roll back if writeText fails so the next poll won't push stale PC text back to the phone.
     this._lastPcText = text;
-    this._safeWriteText(text);
+    const wrote = this._safeWriteText(text);
+    if (!wrote) {
+      this._lastPcText = prevPcText;
+      this.onLog('warn', `写入电脑剪贴板失败 (${text.length} 字符)，已保留原同步基准`);
+      return false;
+    }
     this._recordSync(target, 'device->pc', text);
     this.onLog('info', `收到${this._slotLabel(target)}剪贴板 (${text.length} 字符)，已写入电脑`);
 
@@ -304,7 +321,7 @@ class ClipboardSyncManager {
     );
     if (!enabledSlots.length) return;
     const current = this._safeReadText();
-    if (!current || current === this._lastPcText) return;
+    if (!current || normalizeClipboardText(current) === normalizeClipboardText(this._lastPcText)) return;
     this._lastPcText = current;
 
     let pushed = false;

@@ -1642,6 +1642,13 @@ function syncStylusOverlayWindow(overlayState) {
       ovWin.on('closed', () => {
         if (stylusOverlayWindow === ovWin) stylusOverlayWindow = null;
       });
+      ovWin.on('closed', () => {
+        if (stylusOverlayCursorTimer) {
+          clearInterval(stylusOverlayCursorTimer);
+          stylusOverlayCursorTimer = null;
+        }
+        if (stylusOverlayWindow === ovWin) stylusOverlayWindow = null;
+      });
       ovWin.loadURL(`http://127.0.0.1:${serverPort}/stylus-overlay.html`);
     } else if (!stylusOverlayWindow.webContents.isDestroyed()) {
       stylusOverlayWindow.webContents.send('stylus-overlay-state', stylusOverlayLastState);
@@ -1791,7 +1798,14 @@ function openVivoLoginWindow(parentWin, accountManager) {
       // ignore cookie cleanup errors
     }
 
-    loginWin.loadURL(accountManager.buildLoginUrl('dark'));
+    loginWin.loadURL(accountManager.buildLoginUrl('dark')).catch((err) => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        if (!loginWin.isDestroyed()) loginWin.close();
+        reject(new Error(`打开登录页面失败: ${(err && err.message) || err}`));
+      }
+    });
   });
 }
 
@@ -2610,9 +2624,14 @@ app.whenReady().then(async () => {
       },
     },
     onOpenLoginWindow: () => openVivoLoginWindow(mainWindow, accountManager),
-    onAccountLogout: () => session.fromPartition('persist:vivo-cloud').clearStorageData({
-      storages: ['cookies', 'localstorage', 'sessionstorage'],
-    }).catch(() => {}),
+    onAccountLogout: () => Promise.allSettled([
+      session.fromPartition('persist:vivo-cloud').clearStorageData({
+        storages: ['cookies', 'localstorage', 'sessionstorage'],
+      }),
+      session.fromPartition('persist:vivo-login').clearStorageData({
+        storages: ['cookies', 'localstorage', 'sessionstorage'],
+      }),
+    ]),
     onOpenMirrorWindow: (opts) => openMirrorWindow(opts),
     onCloseMirrorWindow: (slot) => closeMirrorWindow(slot),
     onSaveFileDialog: async (defaultPath) => {
@@ -2632,12 +2651,12 @@ app.whenReady().then(async () => {
     onRestartApp: ({ mode = 'app' } = {}) => {
       console.log(`[main] restarting app (mode=${mode})`);
       try {
-        app.relaunch();
+        const cleanArgs = process.argv.slice(1).filter((a) => a !== '--autostart-minimized');
+        app.relaunch({ args: cleanArgs });
       } catch (err) {
         console.warn('[main] app.relaunch failed:', err && err.message ? err.message : err);
       }
       setTimeout(() => {
-        isQuitting = false;
         app.quit();
       }, 180);
     },
@@ -2685,6 +2704,8 @@ app.whenReady().then(async () => {
         session.defaultSession.clearStorageData(),
         session.fromPartition('persist:vivo-cloud').clearCache(),
         session.fromPartition('persist:vivo-cloud').clearStorageData(),
+        session.fromPartition('persist:vivo-login').clearCache(),
+        session.fromPartition('persist:vivo-login').clearStorageData(),
       ]);
       return { ok: true };
     },
@@ -2752,8 +2773,9 @@ app.whenReady().then(async () => {
   cloudSession.setPermissionRequestHandler((webContents, permission, callback) => {
     try {
       const rawUrl = webContents ? webContents.getURL() : '';
-      const host = rawUrl ? new URL(rawUrl).hostname.toLowerCase() : '';
-      const isVivoHost = host === 'vivo.com.cn' || host.endsWith('.vivo.com.cn');
+      const parsed = rawUrl ? new URL(rawUrl) : null;
+      const host = parsed ? parsed.hostname.toLowerCase() : '';
+      const isVivoHost = Boolean(parsed && parsed.protocol === 'https:' && (host === 'vivo.com.cn' || host.endsWith('.vivo.com.cn')));
       if (isVivoHost && ALLOWED_CLOUD_PERMISSIONS.has(permission)) {
         callback(true);
         return;

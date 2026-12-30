@@ -969,7 +969,8 @@ function renderBlockToMarkdown(block, opts, attachments) {
         alt,
         mdPath: url,
       });
-      return url ? `![${alt}](${url})` : `[图片: ${alt}]`;
+      const safeMdUrl = url && /[\s()]/.test(url) ? `<${url}>` : url;
+      return safeMdUrl ? `![${alt}](${safeMdUrl})` : `[图片: ${alt}]`;
     }
     case 'attachment': {
       const custom = typeof opts.resolveAttachment === 'function' ? opts.resolveAttachment(block) : null;
@@ -1546,7 +1547,8 @@ function buildNoteDocxBuffer({ title = '', html = '', updatedAt = '', images = [
         break;
       }
       case 'paragraph': {
-        const jc = block.align && block.align !== 'left' ? `<w:jc w:val="${block.align}"/>` : '';
+        const alignVal = block.align === 'justify' ? 'both' : block.align;
+        const jc = alignVal && alignVal !== 'left' ? `<w:jc w:val="${escapeXml(alignVal)}"/>` : '';
         const runsXml = (block.runs || []).map((r) => buildWordRunXml(r)).join('');
         bodyParts.push(`<w:p><w:pPr>${jc}${extraPPr}</w:pPr>${runsXml}</w:p>`);
         break;
@@ -1686,7 +1688,7 @@ function buildNoteDocxBuffer({ title = '', html = '', updatedAt = '', images = [
 </w:document>`;
 
   const defaultExtXml = Array.from(extTypes.entries())
-    .map(([ext, mime]) => `<Default Extension="${ext}" ContentType="${mime}"/>`)
+    .map(([ext, mime]) => `<Default Extension="${escapeXml(ext)}" ContentType="${escapeXml(mime)}"/>`)
     .join('');
 
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

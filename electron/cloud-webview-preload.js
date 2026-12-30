@@ -31,7 +31,13 @@ try {
   }
 } catch (_) {}
 
-let commonData = { isDark: 0, lang: 'zh_CN', version: '1.2.0' };
+let _pkgVersion = '1.3.6';
+try {
+  const pkg = require('../package.json');
+  if (pkg && pkg.version) _pkgVersion = String(pkg.version);
+} catch (_) {}
+
+let commonData = { isDark: 0, lang: 'zh_CN', version: _pkgVersion };
 let commonReady = false;
 let readyPromise = null;
 let readyResolve = null;
@@ -150,10 +156,28 @@ document.addEventListener(
   true
 );
 
+function isAllowedCloudPostMessageOrigin(origin) {
+  const raw = String(origin || '').trim();
+  if (!raw) return false;
+  if (raw === 'file://') return true;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return (
+      h === 'yun.vivo.com' ||
+      h.endsWith('.yun.vivo.com') ||
+      h === 'yun.vivo.com.cn' ||
+      h.endsWith('.yun.vivo.com.cn')
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
 window.addEventListener('message', (ev) => {
   if (!ev || !ev.data || typeof ev.data !== 'object') return;
-  const origin = String(ev.origin || '');
-  if (!origin.includes('yun.vivo.com') && origin !== 'file://') return;
+  if (!isAllowedCloudPostMessageOrigin(ev.origin)) return;
   if (ev.data.type === 'cloud-preview-media') {
     ipcRenderer.sendToHost('cloud-preview-media', ev.data.data);
   }

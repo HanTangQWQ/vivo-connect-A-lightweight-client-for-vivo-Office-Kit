@@ -8896,8 +8896,75 @@ function createAppServer({
     return summary;
   }
 
+  let disposed = false;
+  async function dispose({ disconnectWirelessTimeoutMs = 3000, closeServer = true, stopServiceManager = true } = {}) {
+    if (disposed) return;
+    disposed = true;
+    const safeStop = async (fn) => {
+      try {
+        await fn();
+      } catch (_) {
+        // ignore individual shutdown errors during dispose
+      }
+    };
+    clearInterval(calReminderTimer);
+    clearInterval(calBgSyncTimer);
+    clearInterval(sseHeartbeatTimer);
+    if (adbPollTimer) {
+      clearInterval(adbPollTimer);
+      adbPollTimer = null;
+    }
+    if (adbBatteryPollTimer) {
+      clearInterval(adbBatteryPollTimer);
+      adbBatteryPollTimer = null;
+    }
+    for (const res of sseClients) {
+      try { if (res && !res.destroyed) res.destroy(); } catch (_) {}
+    }
+    sseClients.clear();
+    await safeStop(() => { if (pcMode && typeof pcMode.stop === 'function') pcMode.stop('all', 'shutdown'); });
+    await safeStop(() => { if (vivoTws && typeof vivoTws.stop === 'function') vivoTws.stop(); });
+    await safeStop(() => { if (vivoStylus && typeof vivoStylus.stop === 'function') vivoStylus.stop(); });
+    await safeStop(() => { if (vdfsManager && typeof vdfsManager.stopAll === 'function') return vdfsManager.stopAll({ unmount: false }); });
+    await safeStop(() => { if (webdavDrive && typeof webdavDrive.stopAll === 'function') return webdavDrive.stopAll(); });
+    await safeStop(() => { if (cloudManager && typeof cloudManager.disconnectWs === 'function') cloudManager.disconnectWs(); });
+    await safeStop(() => { if (cameraShare && typeof cameraShare.stop === 'function') cameraShare.stop('shutdown'); });
+    await safeStop(() => { if (keyMouse && typeof keyMouse.stopProcess === 'function') return keyMouse.stopProcess(); });
+    await safeStop(() => { if (adbTaskRelay && typeof adbTaskRelay.stopAll === 'function') adbTaskRelay.stopAll(); });
+    await safeStop(() => { if (adbClipboard && typeof adbClipboard.stopAll === 'function') adbClipboard.stopAll(); });
+    await safeStop(() => { if (adbMusicVisualizer && typeof adbMusicVisualizer.stop === 'function') adbMusicVisualizer.stop(); });
+    await safeStop(() => { if (adbMusic && typeof adbMusic.stop === 'function') adbMusic.stop(); });
+    await safeStop(() => { if (webExtScreen && typeof webExtScreen.stop === 'function') webExtScreen.stop('all'); });
+    await safeStop(() => { if (extTouchInput && typeof extTouchInput.stop === 'function') extTouchInput.stop(); });
+    await safeStop(() => { if (taskRelay && typeof taskRelay.stop === 'function') taskRelay.stop(); });
+    await safeStop(() => { if (screenMirror && typeof screenMirror.stop === 'function') screenMirror.stop('all'); });
+    await safeStop(() => { if (webMirror && typeof webMirror.stop === 'function') webMirror.stop('all'); });
+    await safeStop(() => {
+      if (activeMdnsWatcher) {
+        if (typeof activeMdnsWatcher.stop === 'function') activeMdnsWatcher.stop();
+        else if (typeof activeMdnsWatcher.close === 'function') activeMdnsWatcher.close();
+      }
+    });
+    await safeStop(() => Promise.allSettled(registry.values().map((c) => c.disconnect(true))));
+    await safeStop(() => disconnectWirelessAdbOnExit({ timeoutMs: disconnectWirelessTimeoutMs }));
+    await safeStop(() => { if (remotePcService && typeof remotePcService.stop === 'function') return remotePcService.stop(); });
+    await safeStop(() => { if (remotePcDetector && typeof remotePcDetector.close === 'function') return remotePcDetector.close(); });
+    await safeStop(() => { if (callbackServer && typeof callbackServer.stop === 'function') return callbackServer.stop(); });
+    await safeStop(() => { if (vivoesAuthServer && typeof vivoesAuthServer.stop === 'function') return vivoesAuthServer.stop(); });
+    if (stopServiceManager) {
+      await safeStop(() => { if (activeServiceManager && typeof activeServiceManager.stop === 'function') return activeServiceManager.stop(); });
+    }
+    if (closeServer && server) {
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      if (server.listening) {
+        await new Promise((resolve) => server.close(() => resolve()));
+      }
+    }
+  }
+
   return {
     server,
+    dispose,
     connector: connectors.phone,
     connectors,
     registry,

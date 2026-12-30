@@ -1,6 +1,7 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const { BufferQueue } = require('./buffer-queue');
 
 /**
  * Split an Annex-B byte stream into individual NAL units (without start codes).
@@ -128,28 +129,39 @@ class AnnexBStreamSplitter {
    */
   constructor(onFrame) {
     this.onFrame = typeof onFrame === 'function' ? onFrame : () => {};
-    this._buf = Buffer.alloc(0);
+    this._buf = new BufferQueue();
     this.sps = null;
     this.pps = null;
     this.codec = 'avc1.42e01f';
   }
 
   reset() {
-    this._buf = Buffer.alloc(0);
+    this._buf.clear();
   }
 
-  _findStartCode(buf, from = 0) {
-    for (let i = Math.max(0, from); i <= buf.length - 3; i++) {
-      if (buf[i] === 0x00 && buf[i + 1] === 0x00) {
-        if (i <= buf.length - 4 && buf[i + 2] === 0x00 && buf[i + 3] === 0x01) {
-          return { index: i, len: 4 };
-        }
-        if (buf[i + 2] === 0x01) {
-          return { index: i, len: 3 };
+  _findStartCodeInQueue(from = 0) {
+    let zeros = 0;
+    let found = null;
+    this._buf.forEachSlice(from, (buf, start, end, logicalOffset) => {
+      for (let i = start; i < end; i += 1) {
+        const b = buf[i];
+        if (b === 0x00) {
+          zeros += 1;
+        } else if (b === 0x01 && zeros >= 2) {
+          const pos = logicalOffset + (i - start);
+          if (zeros >= 3) {
+            found = { index: pos - 3, len: 4 };
+          } else {
+            found = { index: pos - 2, len: 3 };
+          }
+          return false;
+        } else {
+          zeros = 0;
         }
       }
-    }
-    return null;
+      return true;
+    });
+    return found;
   }
 
   _emitNalu(naluData) {
@@ -196,39 +208,25 @@ class AnnexBStreamSplitter {
    */
   push(chunk) {
     if (!Buffer.isBuffer(chunk) || chunk.length === 0) return;
-    this._buf = this._buf.length > 0 ? Buffer.concat([this._buf, chunk]) : Buffer.from(chunk);
+    this._buf.push(chunk);
 
     // Keep trailing 3 bytes in case a 4-byte start code straddles chunk boundaries
     while (this._buf.length >= 6) {
-      const first = this._findStartCode(this._buf, 0);
+      const first = this._findStartCodeInQueue(0);
       if (!first) {
-        this._buf = this._buf.subarray(Math.max(0, this._buf.length - 3));
+        this._buf.skip(Math.max(0, this._buf.length - 3));
         return;
       }
       if (first.index > 0) {
-        this._buf = this._buf.subarray(first.index);
+        this._buf.skip(first.index);
         continue;
       }
       const naluStart = first.len;
-      let next = null;
-      for (let i = naluStart; i <= this._buf.length - 3; i++) {
-        if (this._buf[i] === 0x00 && this._buf[i + 1] === 0x00) {
-          if (this._buf[i + 2] === 0x00) {
-            if (i + 3 >= this._buf.length) return;
-            if (this._buf[i + 3] === 0x01) {
-              next = { index: i, len: 4 };
-              break;
-            }
-          } else if (this._buf[i + 2] === 0x01) {
-            next = { index: i, len: 3 };
-            break;
-          }
-        }
-      }
+      const next = this._findStartCodeInQueue(naluStart);
       if (!next) return;
 
-      const naluData = Buffer.from(this._buf.subarray(naluStart, next.index));
-      this._buf = this._buf.subarray(next.index);
+      this._buf.skip(naluStart);
+      const naluData = this._buf.consume(next.index - naluStart);
       this._emitNalu(naluData);
     }
   }

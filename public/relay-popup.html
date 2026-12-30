@@ -604,26 +604,25 @@
           aac: { format: 'adts' },
         });
         const src = this.ctx.createMediaStreamSource(stream);
-        const proc = this.ctx.createScriptProcessor(1024, 2, 2);
         const silentGain = this.ctx.createGain();
         silentGain.gain.value = 0;
         let tsUs = 0;
-        proc.onaudioprocess = (ev) => {
+        const encodeStereoPlanar = (ch0, ch1, sampleRate) => {
           if (this.closed || !this.encoder || this.encoder.state !== 'configured') return;
-          const ib = ev.inputBuffer;
-          const frames = ib.length;
+          const frames = ch0.length;
+          if (!frames) return;
           const planar = new Float32Array(frames * 2);
-          planar.set(ib.getChannelData(0), 0);
-          planar.set(ib.numberOfChannels > 1 ? ib.getChannelData(1) : ib.getChannelData(0), frames);
+          planar.set(ch0, 0);
+          planar.set(ch1 || ch0, frames);
           const ad = new AudioData({
             format: 'f32-planar',
-            sampleRate: ib.sampleRate,
+            sampleRate,
             numberOfFrames: frames,
             numberOfChannels: 2,
             timestamp: tsUs,
             data: planar,
           });
-          tsUs += Math.round((frames / ib.sampleRate) * 1000000);
+          tsUs += Math.round((frames / sampleRate) * 1000000);
           try {
             this.encoder.encode(ad);
           } catch (_) {
@@ -632,19 +631,117 @@
             ad.close();
           }
         };
-        src.connect(proc);
-        proc.connect(silentGain);
-        silentGain.connect(this.ctx.destination);
-        this.micNode = { src, proc, silentGain };
+
+        let attachedWorklet = false;
+        if (
+          this.ctx.audioWorklet &&
+          typeof AudioWorkletNode === 'function' &&
+          typeof Blob === 'function' &&
+          typeof URL !== 'undefined' &&
+          typeof URL.createObjectURL === 'function'
+        ) {
+          let workletUrl = '';
+          try {
+            const workletCode = [
+              'class VivoCallMicProcessor extends AudioWorkletProcessor {',
+              '  constructor() {',
+              '    super();',
+              '    this._size = 1024;',
+              '    this._bufL = new Float32Array(this._size);',
+              '    this._bufR = new Float32Array(this._size);',
+              '    this._offset = 0;',
+              '    this._stopped = false;',
+              '    this.port.onmessage = (e) => { if (e && e.data && e.data.type === "stop") this._stopped = true; };',
+              '  }',
+              '  process(inputs) {',
+              '    if (this._stopped) return false;',
+              '    const input = inputs && inputs[0];',
+              '    if (!input || !input[0] || !input[0].length) return true;',
+              '    const inL = input[0];',
+              '    const inR = input.length > 1 && input[1] ? input[1] : inL;',
+              '    let idx = 0;',
+              '    while (idx < inL.length) {',
+              '      const take = Math.min(inL.length - idx, this._size - this._offset);',
+              '      this._bufL.set(inL.subarray(idx, idx + take), this._offset);',
+              '      this._bufR.set(inR.subarray(idx, idx + take), this._offset);',
+              '      this._offset += take;',
+              '      idx += take;',
+              '      if (this._offset >= this._size) {',
+              '        const outL = this._bufL;',
+              '        const outR = this._bufR;',
+              '        this.port.postMessage({ ch0: outL, ch1: outR }, [outL.buffer, outR.buffer]);',
+              '        this._bufL = new Float32Array(this._size);',
+              '        this._bufR = new Float32Array(this._size);',
+              '        this._offset = 0;',
+              '      }',
+              '    }',
+              '    return true;',
+              '  }',
+              '}',
+              'registerProcessor("vivo-call-mic-processor", VivoCallMicProcessor);',
+            ].join('\n');
+            workletUrl = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
+            await this.ctx.audioWorklet.addModule(workletUrl);
+            if (this.closed) {
+              try { URL.revokeObjectURL(workletUrl); } catch (_) {}
+              return;
+            }
+            const workletNode = new AudioWorkletNode(this.ctx, 'vivo-call-mic-processor', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              channelCount: 2,
+              outputChannelCount: [2],
+            });
+            workletNode.port.onmessage = (ev) => {
+              const d = ev && ev.data;
+              if (d && d.ch0 && d.ch1) {
+                encodeStereoPlanar(d.ch0, d.ch1, this.ctx.sampleRate);
+              }
+            };
+            src.connect(workletNode);
+            workletNode.connect(silentGain);
+            silentGain.connect(this.ctx.destination);
+            this.micNode = { src, proc: workletNode, silentGain, workletUrl, isWorklet: true };
+            attachedWorklet = true;
+          } catch (_) {
+            if (workletUrl) {
+              try { URL.revokeObjectURL(workletUrl); } catch (_) {}
+            }
+          }
+        }
+
+        if (!attachedWorklet) {
+          if (this.closed) return;
+          const proc = this.ctx.createScriptProcessor(1024, 2, 2);
+          proc.onaudioprocess = (ev) => {
+            const ib = ev.inputBuffer;
+            const ch0 = ib.getChannelData(0);
+            const ch1 = ib.numberOfChannels > 1 ? ib.getChannelData(1) : ch0;
+            encodeStereoPlanar(ch0, ch1, ib.sampleRate);
+          };
+          src.connect(proc);
+          proc.connect(silentGain);
+          silentGain.connect(this.ctx.destination);
+          this.micNode = { src, proc, silentGain, isWorklet: false };
+        }
       }
 
       stop() {
         if (this.closed) return;
         this.closed = true;
         if (this.micNode) {
+          if (this.micNode.isWorklet && this.micNode.proc && this.micNode.proc.port) {
+            try { this.micNode.proc.port.postMessage({ type: 'stop' }); } catch (_) {}
+            try { this.micNode.proc.port.onmessage = null; } catch (_) {}
+          } else if (this.micNode.proc) {
+            try { this.micNode.proc.onaudioprocess = null; } catch (_) {}
+          }
           try { this.micNode.src.disconnect(); } catch (_) {}
           try { this.micNode.proc.disconnect(); } catch (_) {}
           try { this.micNode.silentGain.disconnect(); } catch (_) {}
+          if (this.micNode.workletUrl) {
+            try { URL.revokeObjectURL(this.micNode.workletUrl); } catch (_) {}
+          }
           this.micNode = null;
         }
         if (this.micStream) {

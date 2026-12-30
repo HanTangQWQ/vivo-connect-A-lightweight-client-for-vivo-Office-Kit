@@ -9010,7 +9010,9 @@ async function run() {
   console.log('[PASS] testCodeReviewBatch3StabilityAndLeaks');
   await testCodeReviewBatch4PolishFixes();
   console.log('[PASS] testCodeReviewBatch4PolishFixes');
-  console.log('ALL TESTS PASSED (120/120)');
+  await testCodeReviewBatch5P3PerfAndWorklet();
+  console.log('[PASS] testCodeReviewBatch5P3PerfAndWorklet');
+  console.log('ALL TESTS PASSED (121/121)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -21151,6 +21153,169 @@ async function testCodeReviewBatch4PolishFixes() {
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testCodeReviewBatch5P3PerfAndWorklet() {
+  const rootDir = path.join(__dirname, '..');
+  const { BufferQueue } = require('../src/buffer-queue');
+  const { ScrcpyVideoParser, ScrcpyAudioParser } = require('../src/scrcpy-mirror');
+  const { AnnexBStreamSplitter } = require('../src/adb-mirror');
+  const { parseWsClientFrames } = require('../src/web-mirror');
+
+  // 1. BufferQueue cross-chunk reads, indexOf, skip, unpinned consume & slab release
+  {
+    const q = new BufferQueue();
+    const srcA = Buffer.from([0x12, 0x34, 0x56]);
+    const srcB = Buffer.from([0x78, 0x9a, 0xbc, 0xde, 0xf0]);
+    const srcC = Buffer.from([0x01, 0x02, 0x0d, 0x0a]);
+    const srcD = Buffer.from([0x0d, 0x0a, 0xff]);
+    q.push(srcA);
+    q.push(srcB);
+    q.push(srcC);
+    q.push(srcD);
+    assert.strictEqual(q.length, 15);
+    assert.strictEqual(q.peekUInt8(0), 0x12);
+    assert.strictEqual(q.peekUInt8(3), 0x78);
+    assert.strictEqual(q.readUInt16BE(2), 0x5678);
+    assert.strictEqual(q.readUInt32BE(1), 0x3456789a);
+    assert.strictEqual(q.readBigUInt64BE(0), 0x123456789abcdef0n);
+    assert.strictEqual(q.indexOf('\r\n\r\n'), 10);
+    assert.strictEqual(q.indexOf('\r\n\r\n', 11), -1);
+
+    const first4 = q.consume(4);
+    assert.deepStrictEqual(first4, Buffer.from([0x12, 0x34, 0x56, 0x78]));
+    srcA[0] = 0xee; // mutating original chunk must not mutate consumed Buffer
+    assert.strictEqual(first4[0], 0x12);
+    assert.strictEqual(q.length, 11);
+
+    q.skip(6);
+    assert.strictEqual(q.length, 5);
+    assert.strictEqual(q.indexOf('\r\n\r\n'), 0);
+    const rest = q.consume(5);
+    assert.deepStrictEqual(rest, Buffer.from([0x0d, 0x0a, 0x0d, 0x0a, 0xff]));
+    assert.strictEqual(q.length, 0);
+    assert.strictEqual(q._chunks.length, 0);
+    assert.strictEqual(q._headOffset, 0);
+  }
+
+  // 2. ScrcpyVideoParser & ScrcpyAudioParser with fragmented chunks
+  {
+    const metas = [];
+    const frames = [];
+    const vParser = new ScrcpyVideoParser({
+      expectDummyByte: true,
+      onMeta: (m) => metas.push(m),
+      onFrame: (f) => frames.push(f),
+      onError: (e) => { throw e; },
+    });
+    const sessionHdr = Buffer.alloc(12);
+    sessionHdr.writeBigUInt64BE(1n << 63n, 0);
+    sessionHdr.writeUInt32BE(1080, 4);
+    sessionHdr.writeUInt32BE(2400, 8);
+    const spsPps = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xe0, 0x1f, 0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x38, 0x80]);
+    const cfgHdr = Buffer.alloc(12);
+    cfgHdr.writeBigUInt64BE(1n << 62n, 0);
+    cfgHdr.writeUInt32BE(spsPps.length, 8);
+    const idrPayload = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00]);
+    const idrHdr = Buffer.alloc(12);
+    idrHdr.writeBigUInt64BE(1n << 61n, 0);
+    idrHdr.writeUInt32BE(idrPayload.length, 8);
+
+    const stream = Buffer.concat([Buffer.from([0x00]), Buffer.from('h264'), sessionHdr, cfgHdr, spsPps, idrHdr, idrPayload]);
+    for (let i = 0; i < stream.length; i += 3) {
+      vParser.push(stream.subarray(i, Math.min(stream.length, i + 3)));
+    }
+    assert.deepStrictEqual(metas, [{ width: 1080, height: 2400 }]);
+    assert.strictEqual(frames.length, 1);
+    assert.strictEqual(frames[0].isKey, true);
+    assert.strictEqual(vParser._buf.length, 0);
+    assert.strictEqual(vParser._buf._chunks.length, 0);
+
+    const audioFrames = [];
+    const aParser = new ScrcpyAudioParser({
+      expectDummyByte: false,
+      onAudioFrame: (p) => audioFrames.push(p),
+      onError: (e) => { throw e; },
+    });
+    const pcm = Buffer.from([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+    const aHdr = Buffer.alloc(12);
+    aHdr.writeBigUInt64BE(123n, 0);
+    aHdr.writeUInt32BE(pcm.length, 8);
+    const aStream = Buffer.concat([Buffer.from('raw\x00'), aHdr, pcm]);
+    for (let i = 0; i < aStream.length; i += 2) {
+      aParser.push(aStream.subarray(i, Math.min(aStream.length, i + 2)));
+    }
+    assert.strictEqual(audioFrames.length, 1);
+    assert.deepStrictEqual(audioFrames[0], pcm);
+    assert.strictEqual(aParser._buf.length, 0);
+  }
+
+  // 3. AnnexBStreamSplitter with start codes split across chunk boundaries
+  {
+    const emitted = [];
+    const splitter = new AnnexBStreamSplitter((f) => emitted.push(f));
+    const parts = [
+      Buffer.from([0x00, 0x00]),
+      Buffer.from([0x00, 0x01, 0x67, 0x42, 0xe0, 0x1f, 0x00, 0x00]),
+      Buffer.from([0x00, 0x01, 0x68, 0xce, 0x38, 0x80, 0x00, 0x00]),
+      Buffer.from([0x01, 0x65, 0xaa, 0xbb, 0xcc, 0x00, 0x00]),
+      Buffer.from([0x00, 0x01, 0x41, 0x01, 0x02]),
+    ];
+    for (const p of parts) splitter.push(p);
+    assert.strictEqual(emitted.length, 1);
+    assert.strictEqual(emitted[0].isKey, true);
+    assert.ok(Buffer.isBuffer(emitted[0].sps) && emitted[0].sps[0] === 0x67);
+    assert.ok(Buffer.isBuffer(emitted[0].pps) && emitted[0].pps[0] === 0x68);
+  }
+
+  // 4. parseWsClientFrames with legacy initial state.buf & oversized frame close (1009)
+  {
+    const msg = Buffer.from('hello-buffer-queue', 'utf8');
+    const mask = Buffer.from([0x37, 0xfa, 0x21, 0x3d]);
+    const masked = Buffer.alloc(msg.length);
+    for (let i = 0; i < msg.length; i += 1) masked[i] = msg[i] ^ mask[i % 4];
+    const frame = Buffer.concat([Buffer.from([0x81, 0x80 | msg.length]), mask, masked]);
+
+    const got = [];
+    const state = { buf: frame.subarray(0, 3) };
+    parseWsClientFrames(state, frame.subarray(3, 9), (op, p) => got.push({ op, p }));
+    assert.strictEqual(got.length, 0);
+    parseWsClientFrames(state, frame.subarray(9), (op, p) => got.push({ op, p }));
+    assert.strictEqual(got.length, 1);
+    assert.strictEqual(got[0].op, 0x1);
+    assert.strictEqual(got[0].p.toString('utf8'), 'hello-buffer-queue');
+    assert.strictEqual(state.queue.length, 0);
+
+    const closed = [];
+    const badHdr = Buffer.alloc(10);
+    badHdr[0] = 0x82;
+    badHdr[1] = 0x80 | 127;
+    badHdr.writeBigUInt64BE(BigInt(9 * 1024 * 1024), 2);
+    parseWsClientFrames(state, badHdr, (op, p) => closed.push({ op, p }));
+    assert.strictEqual(closed.length, 1);
+    assert.strictEqual(closed[0].op, 0x8);
+    assert.deepStrictEqual(closed[0].p, Buffer.from([0x03, 0xf1]));
+    assert.strictEqual(state.queue.length, 0);
+  }
+
+  // 5. relay-popup.html AudioWorkletNode upgrade with fallback and proper teardown
+  {
+    const relayHtml = fs.readFileSync(path.join(rootDir, 'public', 'relay-popup.html'), 'utf8');
+    assert.ok(relayHtml.includes('AudioWorkletNode'));
+    assert.ok(relayHtml.includes('audioWorklet.addModule'));
+    assert.ok(relayHtml.includes('vivo-call-mic-processor'));
+    assert.ok(relayHtml.includes('URL.revokeObjectURL'));
+    assert.ok(relayHtml.includes('createScriptProcessor'));
+  }
+
+  // 6. createAppServer exports idempotent dispose()
+  {
+    const app = createAppServer({ callbackPort: 0 });
+    assert.strictEqual(typeof app.dispose, 'function');
+    app.adbManager.disconnectAllWireless = async () => ({ ok: true, disconnected: [], failed: [] });
+    await app.dispose({ stopServiceManager: false });
+    await app.dispose({ stopServiceManager: false }); // idempotent second call
   }
 }
 

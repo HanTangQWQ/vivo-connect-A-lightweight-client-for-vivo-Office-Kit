@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { extractH264Nalus, buildAvcCodecString } = require('./adb-mirror');
+const { BufferQueue } = require('./buffer-queue');
 const {
   TOUCH_GUARD_DEVICE_DEX_PATH,
   parseTouchscreenEventPaths,
@@ -363,7 +364,7 @@ class ScrcpyVideoParser {
     this.onFrame = typeof onFrame === 'function' ? onFrame : () => {};
     this.onError = typeof onError === 'function' ? onError : () => {};
 
-    this._buf = Buffer.alloc(0);
+    this._buf = new BufferQueue();
     this._gotDummy = !this.expectDummyByte;
     this._gotCodec = false;
     this.codecId = 0;
@@ -374,20 +375,21 @@ class ScrcpyVideoParser {
 
   push(chunk) {
     if (!Buffer.isBuffer(chunk) || chunk.length === 0) return;
-    this._buf = this._buf.length > 0 ? Buffer.concat([this._buf, chunk]) : Buffer.from(chunk);
+    this._buf.push(chunk);
 
     if (!this._gotDummy) {
       if (this._buf.length < 1) return;
-      this._buf = this._buf.subarray(1);
+      this._buf.skip(1);
       this._gotDummy = true;
     }
 
     if (!this._gotCodec) {
       if (this._buf.length < 4) return;
       this.codecId = this._buf.readUInt32BE(0);
-      this._buf = this._buf.subarray(4);
+      this._buf.skip(4);
       this._gotCodec = true;
       if (this.codecId === 0 || this.codecId === 1) {
+        this._buf.clear();
         this.onError(new Error(`scrcpy 视频流被禁用或初始化失败 (code=${this.codecId})`));
         return;
       }
@@ -399,7 +401,7 @@ class ScrcpyVideoParser {
       if (isSession) {
         const width = this._buf.readUInt32BE(4);
         const height = this._buf.readUInt32BE(8);
-        this._buf = this._buf.subarray(12);
+        this._buf.skip(12);
         if (width > 0 && height > 0) {
           this.onMeta({ width, height });
         }
@@ -408,13 +410,14 @@ class ScrcpyVideoParser {
 
       const packetSize = this._buf.readUInt32BE(8);
       if (packetSize > 32 * 1024 * 1024) {
+        this._buf.clear();
         this.onError(new Error(`scrcpy 视频包长度异常: ${packetSize}`));
         return;
       }
       if (this._buf.length < 12 + packetSize) return;
 
-      const payload = Buffer.from(this._buf.subarray(12, 12 + packetSize));
-      this._buf = this._buf.subarray(12 + packetSize);
+      this._buf.skip(12);
+      const payload = this._buf.consume(packetSize);
 
       const isConfig = (ptsAndFlags & PACKET_FLAG_CONFIG) !== 0n;
       const isKey = (ptsAndFlags & PACKET_FLAG_KEY_FRAME) !== 0n;
@@ -470,7 +473,7 @@ class ScrcpyAudioParser {
     this.onDisabled = typeof onDisabled === 'function' ? onDisabled : () => {};
     this.onError = typeof onError === 'function' ? onError : () => {};
 
-    this._buf = Buffer.alloc(0);
+    this._buf = new BufferQueue();
     this._gotDummy = !this.expectDummyByte;
     this._gotCodec = false;
     this._disabled = false;
@@ -479,22 +482,22 @@ class ScrcpyAudioParser {
 
   push(chunk) {
     if (this._disabled || !Buffer.isBuffer(chunk) || chunk.length === 0) return;
-    this._buf = this._buf.length > 0 ? Buffer.concat([this._buf, chunk]) : Buffer.from(chunk);
+    this._buf.push(chunk);
 
     if (!this._gotDummy) {
       if (this._buf.length < 1) return;
-      this._buf = this._buf.subarray(1);
+      this._buf.skip(1);
       this._gotDummy = true;
     }
 
     if (!this._gotCodec) {
       if (this._buf.length < 4) return;
       this.codecId = this._buf.readUInt32BE(0);
-      this._buf = this._buf.subarray(4);
+      this._buf.skip(4);
       this._gotCodec = true;
       if (this.codecId === 0 || this.codecId === 1) {
         this._disabled = true;
-        this._buf = Buffer.alloc(0);
+        this._buf.clear();
         this.onDisabled(this.codecId);
         return;
       }
@@ -504,20 +507,20 @@ class ScrcpyAudioParser {
       const ptsAndFlags = this._buf.readBigUInt64BE(0);
       const isSession = (ptsAndFlags & PACKET_FLAG_SESSION) !== 0n;
       if (isSession) {
-        this._buf = this._buf.subarray(12);
+        this._buf.skip(12);
         continue;
       }
       const packetSize = this._buf.readUInt32BE(8);
       if (packetSize > 16 * 1024 * 1024) {
         this._disabled = true;
-        this._buf = Buffer.alloc(0);
+        this._buf.clear();
         this.onError(new Error(`scrcpy 音频包长度异常: ${packetSize}`));
         return;
       }
       if (this._buf.length < 12 + packetSize) return;
 
-      const payload = Buffer.from(this._buf.subarray(12, 12 + packetSize));
-      this._buf = this._buf.subarray(12 + packetSize);
+      this._buf.skip(12);
+      const payload = this._buf.consume(packetSize);
 
       const isConfig = (ptsAndFlags & PACKET_FLAG_CONFIG) !== 0n;
       if (isConfig || payload.length === 0) continue;

@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { SimpleWebSocket } = require('./ws-client');
+const { BufferQueue } = require('./buffer-queue');
 const { extractH264Nalus, buildAvcCodecString, AdbMirrorSession } = require('./adb-mirror');
 const { isPadModelHint } = require('./adb-manager');
 const {
@@ -116,14 +117,22 @@ function buildWsServerFrame(opcode, payloadBuf) {
  * @param {(opcode: number, payload: Buffer) => void} onFrame
  */
 function parseWsClientFrames(state, chunk, onFrame, { maxPayloadBytes = 8 * 1024 * 1024 } = {}) {
+  if (!(state.queue instanceof BufferQueue)) {
+    state.queue = new BufferQueue();
+  }
+  if (Buffer.isBuffer(state.buf) && state.buf.length > 0) {
+    state.queue.push(state.buf);
+    state.buf = Buffer.alloc(0);
+  }
   if (chunk && chunk.length > 0) {
-    state.buf = state.buf && state.buf.length > 0 ? Buffer.concat([state.buf, chunk]) : Buffer.from(chunk);
+    state.queue.push(chunk);
   }
   if (!state.frags) state.frags = [];
   if (state.fragOpcode === undefined) state.fragOpcode = 0;
   if (state.fragBytes === undefined) state.fragBytes = 0;
 
   const failTooLarge = () => {
+    state.queue.clear();
     state.buf = Buffer.alloc(0);
     state.frags = [];
     state.fragOpcode = 0;
@@ -131,14 +140,14 @@ function parseWsClientFrames(state, chunk, onFrame, { maxPayloadBytes = 8 * 1024
     onFrame(0x8, Buffer.from([0x03, 0xf1]));
   };
 
-  if (state.buf && state.buf.length > maxPayloadBytes + 14) {
+  if (state.queue.length > maxPayloadBytes + 14) {
     failTooLarge();
     return;
   }
 
-  while (state.buf && state.buf.length >= 2) {
-    const b0 = state.buf[0];
-    const b1 = state.buf[1];
+  while (state.queue.length >= 2) {
+    const b0 = state.queue.peekUInt8(0);
+    const b1 = state.queue.peekUInt8(1);
     const fin = (b0 & 0x80) !== 0;
     const opcode = b0 & 0x0f;
     const masked = (b1 & 0x80) !== 0;
@@ -146,12 +155,12 @@ function parseWsClientFrames(state, chunk, onFrame, { maxPayloadBytes = 8 * 1024
     let offset = 2;
 
     if (payloadLen === 126) {
-      if (state.buf.length < 4) return;
-      payloadLen = state.buf.readUInt16BE(2);
+      if (state.queue.length < 4) return;
+      payloadLen = state.queue.readUInt16BE(2);
       offset = 4;
     } else if (payloadLen === 127) {
-      if (state.buf.length < 10) return;
-      const bigLen = state.buf.readBigUInt64BE(2);
+      if (state.queue.length < 10) return;
+      const bigLen = state.queue.readBigUInt64BE(2);
       if (bigLen > BigInt(maxPayloadBytes)) {
         failTooLarge();
         return;
@@ -166,16 +175,11 @@ function parseWsClientFrames(state, chunk, onFrame, { maxPayloadBytes = 8 * 1024
     }
 
     const maskLen = masked ? 4 : 0;
-    if (state.buf.length < offset + maskLen + payloadLen) return;
+    if (state.queue.length < offset + maskLen + payloadLen) return;
 
-    let maskKey = null;
-    if (masked) {
-      maskKey = state.buf.subarray(offset, offset + 4);
-      offset += 4;
-    }
-
-    const payload = Buffer.from(state.buf.subarray(offset, offset + payloadLen));
-    state.buf = state.buf.subarray(offset + payloadLen);
+    state.queue.skip(offset);
+    const maskKey = masked ? state.queue.consume(4) : null;
+    const payload = state.queue.consume(payloadLen);
 
     if (maskKey) {
       for (let i = 0; i < payload.length; i++) {

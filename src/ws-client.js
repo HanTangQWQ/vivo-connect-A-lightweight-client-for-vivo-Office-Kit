@@ -4,6 +4,7 @@ const EventEmitter = require('events');
 const net = require('net');
 const tls = require('tls');
 const crypto = require('crypto');
+const { BufferQueue } = require('./buffer-queue');
 
 /**
  * Parse an HTTP proxy URL (supports `http://host:port`, `host:port`, optional `user:pass@`).
@@ -65,7 +66,7 @@ class SimpleWebSocket extends EventEmitter {
     this.protocol = '';
     this.socket = null;
     this._handshakeDone = false;
-    this._buffer = Buffer.alloc(0);
+    this._buffer = new BufferQueue();
     this._fragments = [];
     this._fragmentOpcode = 0;
     this._closeEmitted = false;
@@ -150,15 +151,22 @@ class SimpleWebSocket extends EventEmitter {
 
       socket.on('data', (chunk) => {
         if (this._failed) return;
-        this._buffer = Buffer.concat([this._buffer, chunk]);
+        this._buffer.push(chunk);
         if (!this._handshakeDone) {
           const headerEnd = this._buffer.indexOf('\r\n\r\n');
-          if (headerEnd === -1) return;
+          if (headerEnd === -1) {
+            if (this._buffer.length > 65536) {
+              clearTimeout(handshakeTimer);
+              this._handshakeTimer = null;
+              this._fail(new Error('WebSocket handshake headers too large'));
+            }
+            return;
+          }
 
           clearTimeout(handshakeTimer);
           this._handshakeTimer = null;
-          const rawHeaders = this._buffer.subarray(0, headerEnd).toString('utf8');
-          this._buffer = this._buffer.subarray(headerEnd + 4);
+          const rawHeaders = this._buffer.consume(headerEnd).toString('utf8');
+          this._buffer.skip(4);
 
           const lines = rawHeaders.split('\r\n');
           const statusLine = lines[0] || '';
@@ -282,7 +290,7 @@ class SimpleWebSocket extends EventEmitter {
           attachWsSocket(tlsSocket, false);
         } else {
           if (remainder.length > 0) {
-            this._buffer = Buffer.concat([this._buffer, remainder]);
+            this._buffer.push(remainder);
           }
           attachWsSocket(rawSocket, true);
         }
@@ -326,6 +334,9 @@ class SimpleWebSocket extends EventEmitter {
   _fail(err) {
     if (this._failed) return;
     this._failed = true;
+    this._buffer.clear();
+    this._fragments = [];
+    this._fragmentOpcode = 0;
     if (this.socket && !this.socket.destroyed) {
       this.socket.destroy();
     }
@@ -339,14 +350,17 @@ class SimpleWebSocket extends EventEmitter {
   _emitClose(code, reason) {
     if (this._closeEmitted) return;
     this._closeEmitted = true;
+    this._buffer.clear();
+    this._fragments = [];
+    this._fragmentOpcode = 0;
     this.readyState = 3;
     this.emit('close', { code, reason });
   }
 
   _drainFrames() {
     while (this._buffer.length >= 2) {
-      const b0 = this._buffer[0];
-      const b1 = this._buffer[1];
+      const b0 = this._buffer.peekUInt8(0);
+      const b1 = this._buffer.peekUInt8(1);
       const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0f;
       const masked = (b1 & 0x80) !== 0;
@@ -371,14 +385,9 @@ class SimpleWebSocket extends EventEmitter {
       const maskLen = masked ? 4 : 0;
       if (this._buffer.length < offset + maskLen + payloadLen) return;
 
-      let maskKey = null;
-      if (masked) {
-        maskKey = this._buffer.subarray(offset, offset + 4);
-        offset += 4;
-      }
-
-      const payload = Buffer.from(this._buffer.subarray(offset, offset + payloadLen));
-      this._buffer = this._buffer.subarray(offset + payloadLen);
+      this._buffer.skip(offset);
+      const maskKey = masked ? this._buffer.consume(4) : null;
+      const payload = this._buffer.consume(payloadLen);
 
       if (maskKey) {
         for (let i = 0; i < payload.length; i++) {

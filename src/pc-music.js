@@ -1,5 +1,9 @@
 'use strict';
 
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { spawn } = require('child_process');
 
 const PC_LOCAL_SERIAL = 'pc:local';
@@ -92,9 +96,27 @@ function EmitJson($obj) {
 $mgr = AwaitOp ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 $lastThumbKey = ''
 
-function SelectTargetSession() {
+function SelectTargetSession([string]$preferredAppId = '') {
   $sessions = @($mgr.GetSessions())
   if ($sessions.Count -eq 0) { return $null }
+  if ($preferredAppId) {
+    $want = $preferredAppId.Trim().ToLowerInvariant()
+    foreach ($s in $sessions) {
+      try {
+        $sid = if ($s.SourceAppUserModelId) { [string]$s.SourceAppUserModelId } else { '' }
+        if ($sid.Trim().ToLowerInvariant() -eq $want) {
+          $pb = $s.GetPlaybackInfo()
+          if ($pb -and [int]$pb.PlaybackStatus -eq 4) { return $s }
+        }
+      } catch {}
+    }
+    foreach ($s in $sessions) {
+      try {
+        $sid = if ($s.SourceAppUserModelId) { [string]$s.SourceAppUserModelId } else { '' }
+        if ($sid.Trim().ToLowerInvariant() -eq $want) { return $s }
+      } catch {}
+    }
+  }
   foreach ($s in $sessions) {
     try {
       $pb = $s.GetPlaybackInfo()
@@ -105,6 +127,52 @@ function SelectTargetSession() {
   try { $cur = $mgr.GetCurrentSession() } catch {}
   if ($cur) { return $cur }
   return $sessions[0]
+}
+
+$script:mediaKeyReady = $false
+$script:mediaKeyOnlyApps = @{}
+function SendMediaKey([byte]$vk) {
+  if (-not $script:mediaKeyReady) {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class VivoMediaKeySender { [DllImport("user32.dll", SetLastError = true)] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public static void Send(byte vk) { keybd_event(vk, 0, 0x0001, UIntPtr.Zero); keybd_event(vk, 0, 0x0003, UIntPtr.Zero); } }'
+    $script:mediaKeyReady = $true
+  }
+  [VivoMediaKeySender]::Send($vk)
+}
+
+function WaitForPlaybackState($sess, [bool]$wantPlaying, [int]$timeoutMs = 400) {
+  if ($null -eq $sess) { return $false }
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
+    Start-Sleep -Milliseconds 80
+    try {
+      $pb2 = $sess.GetPlaybackInfo()
+      if ($pb2) {
+        $isNowPlaying = ([int]$pb2.PlaybackStatus -eq 4)
+        if ($isNowPlaying -eq $wantPlaying) { return $true }
+      }
+    } catch {}
+  }
+  return $false
+}
+
+function WaitForTrackOrPosChange($sess, [string]$beforeTitle, [double]$beforePosMs, [int]$timeoutMs = 450) {
+  if ($null -eq $sess) { return $false }
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
+    Start-Sleep -Milliseconds 100
+    try {
+      $mp2 = AwaitOp ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+      $newTitle = if ($mp2 -and $mp2.Title) { [string]$mp2.Title } else { '' }
+      if ($beforeTitle -and $newTitle -and $newTitle -ne $beforeTitle) { return $true }
+      $tl2 = $sess.GetTimelineProperties()
+      if ($tl2 -and $beforePosMs -gt 3000) {
+        $posMs2 = [double]$tl2.Position.TotalMilliseconds - [double]$tl2.StartTime.TotalMilliseconds
+        if ($posMs2 -lt 0) { $posMs2 = [double]$tl2.Position.TotalMilliseconds }
+        if ($posMs2 -ge 0 -and $posMs2 -lt 2500) { return $true }
+      }
+    } catch {}
+  }
+  return $false
 }
 
 while ($true) {
@@ -123,8 +191,8 @@ while ($true) {
   if ($cmd -eq 'quit') { break }
 
   try {
-    $session = SelectTargetSession
     if ($cmd -eq 'poll') {
+      $session = SelectTargetSession ''
       if ($null -eq $session) {
         $lastThumbKey = ''
         EmitJson @{ id = $reqId; ok = $true; hasTrack = $false }
@@ -217,21 +285,136 @@ while ($true) {
     }
 
     if ($cmd -eq 'control') {
-      if ($null -eq $session) {
-        EmitJson @{ id = $reqId; ok = $false; error = '当前没有可用的电脑媒体会话' }
-        continue
-      }
+      $preferredAppId = if ($req.sourceAppId) { [string]$req.sourceAppId } else { '' }
+      $session = SelectTargetSession $preferredAppId
+      $pb = if ($session) { try { $session.GetPlaybackInfo() } catch { $null } } else { $null }
+      $statusCode = if ($pb) { [int]$pb.PlaybackStatus } else { 0 }
+      $appKeyRaw = if ($session -and $session.SourceAppUserModelId) { [string]$session.SourceAppUserModelId } else { $preferredAppId }
+      $appKey = if ($appKeyRaw) { $appKeyRaw.Trim().ToLowerInvariant() } else { '' }
+      $useMediaKeyDirect = [bool]($appKey -and $script:mediaKeyOnlyApps.ContainsKey($appKey))
       $action = [string]$req.action
       $ok = $false
+      $method = 'smtc'
       if ($action -eq 'play') {
-        $ok = [bool](AwaitOp ($session.TryPlayAsync()) ([bool]))
+        if ($session -and -not $useMediaKeyDirect) {
+          try { $ok = [bool](AwaitOp ($session.TryPlayAsync()) ([bool])) } catch { $ok = $false }
+          if (-not $ok -and $statusCode -ne 4) {
+            try { $ok = [bool](AwaitOp ($session.TryTogglePlayPauseAsync()) ([bool])) } catch { $ok = $false }
+            if ($ok) { $method = 'smtc_toggle' }
+          }
+          if ($ok -and $statusCode -ne 4) {
+            if (-not (WaitForPlaybackState $session $true 400)) {
+              if ($appKey) { $script:mediaKeyOnlyApps[$appKey] = $true }
+              $ok = $false
+            }
+          }
+        }
+        if (-not $ok -and ($null -eq $session -or $statusCode -ne 4)) {
+          SendMediaKey 0xB3
+          $ok = $true
+          $method = 'media_key'
+        }
       } elseif ($action -eq 'pause') {
-        $ok = [bool](AwaitOp ($session.TryPauseAsync()) ([bool]))
+        if ($session -and -not $useMediaKeyDirect) {
+          try { $ok = [bool](AwaitOp ($session.TryPauseAsync()) ([bool])) } catch { $ok = $false }
+          if (-not $ok -and $statusCode -eq 4) {
+            try { $ok = [bool](AwaitOp ($session.TryTogglePlayPauseAsync()) ([bool])) } catch { $ok = $false }
+            if ($ok) { $method = 'smtc_toggle' }
+          }
+          if ($ok -and $statusCode -eq 4) {
+            if (-not (WaitForPlaybackState $session $false 400)) {
+              if ($appKey) { $script:mediaKeyOnlyApps[$appKey] = $true }
+              $ok = $false
+            }
+          }
+        }
+        if (-not $ok -and ($null -eq $session -or $statusCode -eq 4)) {
+          SendMediaKey 0xB3
+          $ok = $true
+          $method = 'media_key'
+        }
+      } elseif ($action -eq 'toggle') {
+        $wasPlaying = ($statusCode -eq 4)
+        if ($session -and -not $useMediaKeyDirect) {
+          try { $ok = [bool](AwaitOp ($session.TryTogglePlayPauseAsync()) ([bool])) } catch { $ok = $false }
+          if ($ok) {
+            $method = 'smtc_toggle'
+          } else {
+            if ($wasPlaying) {
+              try { $ok = [bool](AwaitOp ($session.TryPauseAsync()) ([bool])) } catch { $ok = $false }
+            } else {
+              try { $ok = [bool](AwaitOp ($session.TryPlayAsync()) ([bool])) } catch { $ok = $false }
+            }
+          }
+          if ($ok) {
+            if (-not (WaitForPlaybackState $session (-not $wasPlaying) 400)) {
+              if ($appKey) { $script:mediaKeyOnlyApps[$appKey] = $true }
+              $ok = $false
+            }
+          }
+        }
+        if (-not $ok) {
+          SendMediaKey 0xB3
+          $ok = $true
+          $method = 'media_key'
+        }
       } elseif ($action -eq 'next') {
-        $ok = [bool](AwaitOp ($session.TrySkipNextAsync()) ([bool]))
+        if ($session -and -not $useMediaKeyDirect) {
+          $beforeTitle = ''
+          $beforePosMs = 0
+          try {
+            $mp0 = AwaitOp ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+            if ($mp0 -and $mp0.Title) { $beforeTitle = [string]$mp0.Title }
+            $tl0 = $session.GetTimelineProperties()
+            if ($tl0) {
+              $beforePosMs = [double]$tl0.Position.TotalMilliseconds - [double]$tl0.StartTime.TotalMilliseconds
+              if ($beforePosMs -lt 0) { $beforePosMs = [double]$tl0.Position.TotalMilliseconds }
+            }
+          } catch {}
+          try { $ok = [bool](AwaitOp ($session.TrySkipNextAsync()) ([bool])) } catch { $ok = $false }
+          if ($ok) {
+            if (-not (WaitForTrackOrPosChange $session $beforeTitle $beforePosMs 450)) {
+              if ($appKey) { $script:mediaKeyOnlyApps[$appKey] = $true }
+              $ok = $false
+            }
+          }
+        }
+        if (-not $ok) {
+          SendMediaKey 0xB0
+          $ok = $true
+          $method = 'media_key'
+        }
       } elseif ($action -eq 'previous') {
-        $ok = [bool](AwaitOp ($session.TrySkipPreviousAsync()) ([bool]))
+        if ($session -and -not $useMediaKeyDirect) {
+          $beforeTitle = ''
+          $beforePosMs = 0
+          try {
+            $mp0 = AwaitOp ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+            if ($mp0 -and $mp0.Title) { $beforeTitle = [string]$mp0.Title }
+            $tl0 = $session.GetTimelineProperties()
+            if ($tl0) {
+              $beforePosMs = [double]$tl0.Position.TotalMilliseconds - [double]$tl0.StartTime.TotalMilliseconds
+              if ($beforePosMs -lt 0) { $beforePosMs = [double]$tl0.Position.TotalMilliseconds }
+            }
+          } catch {}
+          try { $ok = [bool](AwaitOp ($session.TrySkipPreviousAsync()) ([bool])) } catch { $ok = $false }
+          if ($ok) {
+            if (-not (WaitForTrackOrPosChange $session $beforeTitle $beforePosMs 450)) {
+              if ($appKey) { $script:mediaKeyOnlyApps[$appKey] = $true }
+              $ok = $false
+            }
+          }
+        }
+        if (-not $ok) {
+          SendMediaKey 0xB1
+          $ok = $true
+          $method = 'media_key'
+        }
       } elseif ($action -eq 'seekTo') {
+        if ($null -eq $session) {
+          EmitJson @{ id = $reqId; ok = $false; method = 'smtc'; error = '当前没有可用的电脑媒体会话' }
+          continue
+        }
         $targetMs = [int64]$req.positionMs
         if ($targetMs -lt 0) { $targetMs = 0 }
         $tl = $session.GetTimelineProperties()
@@ -241,7 +424,7 @@ while ($true) {
         EmitJson @{ id = $reqId; ok = $false; error = ('Unsupported action: ' + $action) }
         continue
       }
-      EmitJson @{ id = $reqId; ok = $ok; error = $(if ($ok) { '' } else { '系统媒体控制未接受该操作' }) }
+      EmitJson @{ id = $reqId; ok = $ok; method = $method; error = $(if ($ok) { '' } else { '系统媒体控制未接受该操作' }) }
       continue
     }
 
@@ -252,19 +435,27 @@ while ($true) {
 }
 `;
 
-const ENCODED_SMTC_WORKER = Buffer.from(SMTC_WORKER_PS_SCRIPT, 'utf16le').toString('base64');
-
 class WindowsPcMusicProvider {
-  constructor({ spawnImpl = spawn, onLog = null, requestTimeoutMs = 3500 } = {}) {
+  constructor({ spawnImpl = spawn, onLog = null, requestTimeoutMs = 5000 } = {}) {
     this.spawnImpl = spawnImpl;
     this.onLog = typeof onLog === 'function' ? onLog : null;
-    this.requestTimeoutMs = Math.max(800, Number(requestTimeoutMs) || 3500);
+    this.requestTimeoutMs = Math.max(800, Number(requestTimeoutMs) || 5000);
     this._proc = null;
+    this._scriptPath = '';
     this._stdoutBuf = '';
     this._nextId = 1;
     this._pending = new Map();
     this._stopped = false;
     this._restartAfter = 0;
+  }
+
+  _cleanupScriptFile(filePath = '') {
+    const target = filePath || this._scriptPath;
+    if (!target) return;
+    if (target === this._scriptPath) this._scriptPath = '';
+    try {
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    } catch (_) {}
   }
 
   _log(level, msg) {
@@ -282,10 +473,14 @@ class WindowsPcMusicProvider {
     }
     if (Date.now() < this._restartAfter) return false;
 
+    let scriptPath = '';
     try {
+      scriptPath = path.join(os.tmpdir(), `vivo-pc-music-smtc-${process.pid}-${crypto.randomBytes(4).toString('hex')}.ps1`);
+      fs.writeFileSync(scriptPath, `\uFEFF${SMTC_WORKER_PS_SCRIPT}`, 'utf8');
+      this._scriptPath = scriptPath;
       const child = this.spawnImpl(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ENCODED_SMTC_WORKER],
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
         { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
       );
       this._proc = child;
@@ -314,6 +509,7 @@ class WindowsPcMusicProvider {
         }
       });
       const onDone = () => {
+        this._cleanupScriptFile(scriptPath);
         if (this._proc === child) {
           this._proc = null;
           this._stdoutBuf = '';
@@ -329,6 +525,7 @@ class WindowsPcMusicProvider {
       });
       return true;
     } catch (err) {
+      this._cleanupScriptFile(scriptPath);
       this._restartAfter = Date.now() + 10000;
       this._log('warn', `无法启动电脑媒体监听: ${err && err.message ? err.message : err}`);
       return false;
@@ -373,7 +570,14 @@ class WindowsPcMusicProvider {
 
   control(action, payload = {}) {
     const act = String(action || '').trim();
-    const extra = act === 'seekTo' ? { positionMs: Math.max(0, Math.round(Number(payload && payload.positionMs) || 0)) } : {};
+    const extra = {};
+    if (act === 'seekTo') {
+      extra.positionMs = Math.max(0, Math.round(Number(payload && payload.positionMs) || 0));
+    }
+    const sourceAppId = String((payload && payload.sourceAppId) || '').trim();
+    if (sourceAppId) {
+      extra.sourceAppId = sourceAppId;
+    }
     return this._send({ cmd: 'control', action: act, ...extra });
   }
 
@@ -381,8 +585,12 @@ class WindowsPcMusicProvider {
     this._stopped = true;
     this._rejectAllPending('电脑媒体监听已停止');
     const child = this._proc;
+    const scriptPath = this._scriptPath;
     this._proc = null;
-    if (!child) return;
+    if (!child) {
+      this._cleanupScriptFile(scriptPath);
+      return;
+    }
     try {
       if (child.stdin && !child.stdin.destroyed) {
         child.stdin.write('{"cmd":"quit"}\n', 'utf8');
@@ -393,6 +601,7 @@ class WindowsPcMusicProvider {
       try {
         if (!child.killed) child.kill();
       } catch (_) {}
+      this._cleanupScriptFile(scriptPath);
     }, 500);
     if (typeof killTimer.unref === 'function') killTimer.unref();
   }

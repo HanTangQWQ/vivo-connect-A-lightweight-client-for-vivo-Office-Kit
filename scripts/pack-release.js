@@ -17,6 +17,7 @@ const PROPRIETARY_RESOURCE_DIRS = [
   'vivoExtScreen',
   'vivorelay',
   'vivoCamera',
+  'vivoControl',
   'vdfs',
   'drivers',
 ];
@@ -67,7 +68,7 @@ function stopOccupyingProcesses(distDir) {
   const resolvedDist = path.resolve(distDir);
   const escapedDist = resolvedDist.replace(/'/g, "''");
   const psScript = [
-    "$names = @('vivo-connect','vivo-bt-helper','vivo-stylus-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer')",
+    "$names = @('vivo-connect','vivo-bt-helper','vivo-stylus-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer','vivo_remote_service')",
     'foreach ($n in $names) { Stop-Process -Name $n -Force -ErrorAction SilentlyContinue }',
     `$distPrefix = '${escapedDist}'`,
     "Get-Process -Name 'vivoesService_x64' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($distPrefix, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue",
@@ -200,6 +201,8 @@ function buildSetupComponentsScript() {
     'Copy-ComponentDir "vivoExtScreen" "vivoExtScreen" "VivoExtScreen"',
     'Copy-ComponentDir "vivorelay" "vivorelay" "vivorelay"',
     'Copy-ComponentDir "vivoCamera" "vivoCamera" "vCamera"',
+    'Copy-ComponentDir "vivoControl\\depends" "vivoControl\\depends" "vivoControl (远控核心)"',
+    'Copy-ComponentDir "drivers\\x64\\vivoControl" "drivers\\vivoControl\\x64" "vivoControl-driver(x64)"',
     'Copy-ComponentDir "vdfs" "vdfs" "vdfs"',
     '',
     'foreach ($arch in @("x64", "win32")) {',
@@ -215,6 +218,11 @@ function buildSetupComponentsScript() {
     'Write-Host ""',
     'Write-Host ("[setup] 组件同步完成: " + ($synced -join ", ")) -ForegroundColor Green',
     'Write-Host "[setup] 现在可运行 vivo-connect.exe。"',
+    'Write-Host ""',
+    'Write-Host "【卸载官方 vivo 办公套件注意事项】" -ForegroundColor Yellow',
+    'Write-Host "1. 请务必确认本次组件同步已完成，再卸载官方 vivo 办公套件。"',
+    'Write-Host "2. 卸载官方套件后重启 vivo 轻连，点击首页横幅「管理员授权启动（设为自启）」，将 vivoesService 系统服务重新指向当前 resources 目录。"',
+    'Write-Host "3. 若使用共享摄像头，卸载后请在「共享摄像头」页重新点击「注册驱动」；若 Dokan2 被卸载，虚拟磁盘可切换为免驱动 WebDAV 模式。"',
     'if ($FromInstaller) { Start-Sleep -Milliseconds 1200 }',
   ].join('\r\n') + '\r\n';
 }
@@ -231,6 +239,7 @@ function buildReleaseReadmeText(tag) {
     '  - VivoExtScreen.exe',
     '  - vivorelay.exe',
     '  - vCamera.exe / Filters.dll',
+    '  - vivoControl\\depends（可选，用于内置远控 PC 服务）',
     '  - vdfs.exe / vdfsServer.exe / dokan2.dll（可选，无此组件时仍可使用内置 WebDAV 虚拟盘符）',
     '',
     '首次使用请按以下步骤补齐组件：',
@@ -247,9 +256,19 @@ function buildReleaseReadmeText(tag) {
     '  - pcsuite\\vivoExtScreen\\*                   -> resources\\vivoExtScreen\\',
     '  - pcsuite\\vivorelay\\*                       -> resources\\vivorelay\\',
     '  - pcsuite\\vivoCamera\\*                      -> resources\\vivoCamera\\',
+    '  - pcsuite\\vivoControl\\depends\\*（可选）         -> resources\\vivoControl\\depends\\',
+    '  - pcsuite\\drivers\\x64\\vivoControl\\*（可选）     -> resources\\drivers\\vivoControl\\x64\\',
     '  - pcsuite\\vdfs\\*（可选）                       -> resources\\vdfs\\',
     '  - pcsuite\\drivers\\plugins\\x64\\camera\\Filters.dll   -> resources\\drivers\\camera\\x64\\Filters.dll',
     '  - pcsuite\\drivers\\plugins\\win32\\camera\\Filters.dll -> resources\\drivers\\camera\\win32\\Filters.dll',
+    '',
+    '卸载官方套件注意事项：',
+    '1. 使用 nobin 版时，务必先运行 setup-components.ps1 完成组件同步，再卸载官方 vivo 办公套件；',
+    '   否则 resources 目录为空，卸载后核心组件（vivoesService / adb / 投屏 / 协同 / 相机等）将缺失。',
+    '2. 同步完成后再卸载官方套件，重启 vivo 轻连并点击首页横幅「管理员授权启动（设为自启）」，',
+    '   将 vivoesService 系统服务重新指向当前 resources\\vivoesService\\vivoesService_x64.exe。',
+    '3. 若使用共享摄像头，卸载官方套件后请在「共享摄像头」页重新点击「注册驱动」修复 Filters.dll 注册表路径；',
+    '   若 Dokan2 驱动随官方套件被卸载，虚拟磁盘可切换为免驱动 WebDAV 模式继续使用。',
   ].join('\r\n') + '\r\n';
 }
 

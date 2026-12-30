@@ -5708,10 +5708,10 @@ async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
 
 async function testAppUpdaterAndPrefsEndpoints() {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.3.5');
+  assert.strictEqual(pkg.version, '1.3.6');
 
   const updater = require('../src/app-updater');
-  assert.strictEqual(updater.compareSemver('1.3.5', '1.3.0'), 1);
+  assert.strictEqual(updater.compareSemver('1.3.6', '1.3.0'), 1);
   assert.strictEqual(updater.compareSemver('v1.1.0', '1.1.0'), 0);
   assert.strictEqual(updater.compareSemver('1.1.0', '1.1.0-beta.1'), 1);
   assert.strictEqual(updater.compareSemver('1.0.9', '1.1.0'), -1);
@@ -5727,9 +5727,9 @@ async function testAppUpdaterAndPrefsEndpoints() {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          tag_name: mode === 'same' ? 'v1.3.5' : 'v1.4.0',
-          name: mode === 'same' ? 'v1.3.5' : 'v1.4.0 Release',
-          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.3.5' : 'v1.4.0'}`,
+          tag_name: mode === 'same' ? 'v1.3.6' : 'v1.4.0',
+          name: mode === 'same' ? 'v1.3.6' : 'v1.4.0 Release',
+          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.3.6' : 'v1.4.0'}`,
           published_at: '2026-12-18T12:00:00Z',
           body: 'Fix & polish',
         })
@@ -5738,7 +5738,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     }
     if (req.url.includes('/tags')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.3.6' }, { name: 'v1.0.0' }]));
+      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.3.7' }, { name: 'v1.0.0' }]));
       return;
     }
     res.writeHead(404);
@@ -5781,7 +5781,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     // 1. /api/app/info + /api/status version & links
     const infoRes = await reqJson('GET', '/api/app/info');
     assert.strictEqual(infoRes.status, 200);
-    assert.strictEqual(infoRes.data.version, '1.3.5');
+    assert.strictEqual(infoRes.data.version, '1.3.6');
     assert.strictEqual(infoRes.data.repoUrl, 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit');
     assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
 
@@ -5880,7 +5880,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const uTag = await reqJson('GET', '/api/app/check-update');
     assert.strictEqual(uTag.data.ok, true);
     assert.strictEqual(uTag.data.source, 'tag');
-    assert.strictEqual(uTag.data.latestVersion, '1.3.6');
+    assert.strictEqual(uTag.data.latestVersion, '1.3.7');
     assert.strictEqual(uTag.data.hasUpdate, true);
 
     mode = '404-empty';
@@ -5929,7 +5929,7 @@ async function testV110UiAndElectronGuards() {
   assert.ok(indexHtml.includes('id="btnCheckUpdate"'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ'));
-  assert.ok(indexHtml.includes('v1.3.5'));
+  assert.ok(indexHtml.includes('v1.3.6'));
 
   // Earbud noise card symmetry & hover tooltip cleanup
   assert.ok(indexHtml.includes('.tws-grid > .card { margin: 0 !important; display: flex; flex-direction: column; }'));
@@ -7022,13 +7022,13 @@ async function testInnoInstallerAndLocalePruning() {
   }
 
   // 2. Verify Inno Setup script generation for public (nobin) and full installers
-  assert.strictEqual(toNumericVersion('v1.3.5'), '1.3.5.0');
+  assert.strictEqual(toNumericVersion('v1.3.6'), '1.3.6.0');
   const nobinIss = generateInnoScript({
-    appVersion: '1.3.5',
-    tag: 'v1.3.5',
+    appVersion: '1.3.6',
+    tag: 'v1.3.6',
     sourceDir: 'C:\\stage\\nobin',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.3.5-win32-x64-setup-nobin',
+    outputBaseName: 'vivo-connect-v1.3.6-win32-x64-setup-nobin',
     licenseFile: 'C:\\repo\\LICENSE',
     isFull: false,
   });
@@ -7036,7 +7036,7 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('Compression=lzma2/ultra64'));
   assert.ok(nobinIss.includes('SolidCompression=yes'));
   assert.ok(nobinIss.includes('PrivilegesRequired=lowest'));
-  assert.ok(nobinIss.includes('VersionInfoVersion=1.3.5.0'));
+  assert.ok(nobinIss.includes('VersionInfoVersion=1.3.6.0'));
   assert.ok(nobinIss.includes('Name: "syncpcsuite"'));
   assert.ok(nobinIss.includes('setup-components.ps1'));
   assert.ok(nobinIss.includes('-FromInstaller'));
@@ -7044,16 +7044,16 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('[Messages]'));
 
   const fullIss = generateInnoScript({
-    appVersion: '1.3.5',
-    tag: 'v1.3.5',
+    appVersion: '1.3.6',
+    tag: 'v1.3.6',
     sourceDir: 'C:\\dist\\full',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.3.5-win32-x64-setup-full',
+    outputBaseName: 'vivo-connect-v1.3.6-win32-x64-setup-full',
     isFull: true,
     chineseIslPath: 'C:\\Inno\\Languages\\ChineseSimplified.isl',
   });
   assert.ok(fullIss.includes('SolidCompression=yes'));
-  assert.ok(fullIss.includes('VersionInfoVersion=1.3.5.0'));
+  assert.ok(fullIss.includes('VersionInfoVersion=1.3.6.0'));
   assert.ok(fullIss.includes('ChineseSimplified.isl'));
   assert.ok(!fullIss.includes('syncpcsuite'));
   assert.ok(!fullIss.includes('setup-components.ps1'));
@@ -8994,7 +8994,13 @@ async function run() {
   console.log('[PASS] testStylusAdbParsingMonitorAndUiGuards');
   await testStylusBleManagerRoutesAndMirrorLinkage();
   console.log('[PASS] testStylusBleManagerRoutesAndMirrorLinkage');
-  console.log('ALL TESTS PASSED (112/112)');
+  await testRemotePcOption2ServiceIpcAndApi();
+  console.log('[PASS] testRemotePcOption2ServiceIpcAndApi');
+  await testServiceEarlyExitAndQrCloudFallback();
+  console.log('[PASS] testServiceEarlyExitAndQrCloudFallback');
+  await testOfficialPcsuiteUninstallAndNobinDiagnostics();
+  console.log('[PASS] testOfficialPcsuiteUninstallAndNobinDiagnostics');
+  console.log('ALL TESTS PASSED (115/115)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -15125,7 +15131,70 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
   assert.strictEqual(fbPause.ok, true);
   assert.strictEqual(fbPause.state.isPlaying, false, 'toggle while playing must pause');
   assert.ok(fbCalls.some((c) => c.includes('cmd media_session dispatch pause')));
+  assert.ok(fbCalls.some((c) => c.includes('input keyevent 85')), 'empty media_session output must fall back to keyevent 85 (PLAY_PAUSE)');
+  const fbNext = await fbMon.control('next');
+  assert.strictEqual(fbNext.ok, true);
+  assert.ok(fbCalls.some((c) => c.includes('cmd media_session dispatch next')));
+  assert.ok(fbCalls.some((c) => c.includes('input keyevent 87')), 'unconfirmed media_session next must fall back to keyevent 87 (NEXT)');
   fbMon.stop();
+
+  // 5a-2. Permission Denial from media_session dispatch also falls back to input keyevent
+  const permCalls = [];
+  const permMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const cmd = String(args[3] || '');
+        permCalls.push(cmd);
+        if (cmd.includes('cmd app_function')) return { stdout: 'Unknown command: app_function', stderr: '' };
+        if (cmd.includes('dumpsys media_session')) return { stdout: a17PlayingDump, stderr: '' };
+        if (cmd.includes('cmd media_session dispatch')) return { stdout: 'SecurityException: Permission Denial', stderr: '' };
+        return { stdout: '', stderr: '' };
+      },
+    },
+    getTargetSerial: () => 'PERM_DEV',
+    fetchImpl: async () => ({ ok: false }),
+  });
+  await permMon.pollOnce();
+  const permToggle = await permMon.control('toggle');
+  assert.strictEqual(permToggle.ok, true);
+  assert.strictEqual(permToggle.source, 'keyevent');
+  assert.ok(permCalls.some((c) => c.includes('input keyevent 85')));
+  permMon.stop();
+
+  // 5a-3. Fake-success from cmd media_session dispatch (says Dispatching key yet stays PLAYING) falls back to keyevent and caches preference
+  const fakeOkCalls = [];
+  const fakeOkMon = new AdbMusicMonitor({
+    adbManager: {
+      adbPath: 'adb',
+      runAdb: async (args) => {
+        const cmd = String(args[3] || '');
+        fakeOkCalls.push(cmd);
+        if (cmd.includes('cmd app_function')) return { stdout: 'Unknown command: app_function', stderr: '' };
+        if (cmd.includes('dumpsys media_session')) return { stdout: a17PlayingDump, stderr: '' };
+        if (cmd.includes('cmd media_session dispatch')) return { stdout: 'Dispatching key: KeyEvent { action=ACTION_DOWN }', stderr: '' };
+        return { stdout: '', stderr: '' };
+      },
+    },
+    getTargetSerial: () => 'FAKE_OK_DEV',
+    fetchImpl: async () => ({ ok: false }),
+  });
+  await fakeOkMon.pollOnce();
+  const fakeToggle = await fakeOkMon.control('toggle');
+  assert.strictEqual(fakeToggle.ok, true);
+  assert.strictEqual(fakeToggle.source, 'keyevent', 'fake-success media_session must fall back to keyevent');
+  assert.ok(fakeOkCalls.some((c) => c.includes('input keyevent 85')));
+  const dispatchCountAfterFirst = fakeOkCalls.filter((c) => c.includes('cmd media_session dispatch')).length;
+  const fakeNext = await fakeOkMon.control('next');
+  assert.strictEqual(fakeNext.ok, true);
+  assert.strictEqual(fakeNext.source, 'keyevent');
+  assert.strictEqual(
+    fakeOkCalls.filter((c) => c.includes('cmd media_session dispatch')).length,
+    dispatchCountAfterFirst,
+    'after fake-success, subsequent commands should go straight to input keyevent'
+  );
+  assert.ok(fakeOkCalls.some((c) => c.includes('input keyevent 87')));
+  fakeOkMon.stop();
 
   // 5b. Multi-device fallback: first device (pad) idle, second device (phone) playing
   const mdMon = new AdbMusicMonitor({
@@ -15505,6 +15574,12 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
     'syncSlidingIndicator',
     'gs-slide-right',
     'gs-slide-left',
+    'gs-slide-out-left',
+    'gs-slide-out-right',
+    'gsSlideOutLeft',
+    'gsSlideOutRight',
+    'gs-results-stage',
+    'gs-results-ghost',
     'id="calViewSeg"',
     'id="drawerNavIndicator"',
     'id="noteBookIndicator"',
@@ -15632,8 +15707,8 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
       durationMs: 180000,
       canPlay: true,
       canPause: true,
-      canNext: true,
-      canPrevious: true,
+      canNext: false,
+      canPrevious: false,
       canSeek: true,
       thumbnailBase64: tinyPngB64,
     }),
@@ -15663,6 +15738,8 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
   assert.strictEqual(pcState.source, 'windows_smtc');
   assert.strictEqual(pcState.appName, '网易云音乐');
   assert.strictEqual(pcState.hasCover, true, 'SMTC thumbnailBase64 must populate cover cache');
+  assert.strictEqual(pcState.capabilities.playPause, true, 'PC playPause must remain enabled via SMTC/media-key fallback');
+  assert.strictEqual(pcState.capabilities.skip, true, 'PC skip must remain enabled even when SMTC reports canNext/canPrevious=false');
   assert.ok(pcState.devices.some((d) => d.serial === PC_LOCAL_SERIAL && d.deviceType === 'pc'));
   const favPc = await pcMon.control('toggleFavorite');
   assert.strictEqual(favPc.ok, false);
@@ -15673,7 +15750,18 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
   const seekPc = await pcMon.control('seekTo', { positionMs: 45000 });
   assert.strictEqual(seekPc.ok, true);
   assert.deepStrictEqual(pcControls.map((c) => c.action), ['pause', 'seekTo']);
+  assert.strictEqual(pcControls[0].payload.sourceAppId, 'cloudmusic.exe', 'PC control must forward sourceAppId for targeted session selection');
   pcMon.stop();
+
+  const pcMusicSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pc-music.js'), 'utf8');
+  assert.ok(pcMusicSrc.includes('TryTogglePlayPauseAsync'), 'pc-music.js should fall back to TryTogglePlayPauseAsync');
+  assert.ok(pcMusicSrc.includes('SendMediaKey') && pcMusicSrc.includes('keybd_event'), 'pc-music.js should include Win32 media key fallback');
+  assert.ok(pcMusicSrc.includes('mediaKeyOnlyApps') && pcMusicSrc.includes('WaitForPlaybackState') && pcMusicSrc.includes('WaitForTrackOrPosChange'), 'pc-music.js must detect fake-success SMTC responses and cache media-key fallback');
+  assert.ok(pcMusicSrc.includes("'-File'") && !pcMusicSrc.includes("'-EncodedCommand'"), 'pc-music.js must launch worker via temp -File to avoid Windows ENAMETOOLONG');
+  assert.ok(indexHtml.includes('position: fixed; top: 48px; left: 50%; z-index: 260;'), '.toast must sit above music island panel/backdrop');
+  assert.ok(indexHtml.includes('.mi-ctl-btn svg { width: calc(20px * var(--mi-panel-scale, 1)); height: calc(20px * var(--mi-panel-scale, 1)); fill: currentColor; pointer-events: none; }'), '.mi-ctl-btn svg must set pointer-events: none');
+  assert.ok(indexHtml.includes("getAttribute('data-icon-key')"), 'renderMusicIsland must guard button innerHTML writes with data-icon-key');
+  assert.ok(indexHtml.includes('serial: (extra && extra.serial) || (state.music && state.music.serial) || \'\''), 'musicControl must forward displayed track serial');
 
   const pcVizEvents = [];
   const mockPcVizRes = { writableEnded: false, destroyed: false, write: (s) => pcVizEvents.push(s), end: () => {} };
@@ -16065,8 +16153,8 @@ async function testAppIconAssetsSplashAndPackaging() {
 
   const { generateInnoScript } = require('../scripts/pack-installer');
   const issWithIcon = generateInnoScript({
-    appVersion: '1.3.5',
-    tag: 'v1.3.5',
+    appVersion: '1.3.6',
+    tag: 'v1.3.6',
     sourceDir: 'C:\\src',
     outputDir: 'C:\\out',
     outputBaseName: 'setup',
@@ -19148,6 +19236,683 @@ async function testStylusBleManagerRoutesAndMirrorLinkage() {
   assert.ok(indexHtml.includes('autoClipboardSync'), 'frontend must sync autoClipboardSync pref');
   assert.ok(indexHtml.includes('id="autoClipCheck" type="checkbox" checked'), '#autoClipCheck should default to checked');
   assert.ok(!indexHtml.includes('wrapAutoClip'), 'legacy frontend wrapAutoClip wrapper should be removed');
+}
+
+async function testRemotePcOption2ServiceIpcAndApi() {
+  const net = require('net');
+  const { EventEmitter } = require('events');
+  const {
+    RemotePcMaodunCipher,
+    aesEncryptRemoteInfo,
+    aesDecryptRemoteInfo,
+    formatDeviceNo,
+    NodeIpcPipeServer,
+    VivoRemotePcService,
+    VivoRemotePcDetector,
+  } = require('../src/remote-pc');
+  const { PROPRIETARY_RESOURCE_DIRS } = require('../scripts/pack-release');
+
+  // 1. Crypto & formatting helpers
+  const cipher = new RemotePcMaodunCipher();
+  const encSample = cipher.encrypt('hello-remote-pc');
+  assert.ok(typeof encSample === 'string' && encSample.length > 40);
+  assert.strictEqual(cipher.decrypt(encSample), 'hello-remote-pc');
+
+  const aesEnc = aesEncryptRemoteInfo('A1B2C3');
+  assert.ok(/^[0-9a-f]+$/.test(aesEnc) && aesEnc.length >= 32);
+  assert.strictEqual(aesDecryptRemoteInfo(aesEnc), 'A1B2C3');
+  assert.strictEqual(formatDeviceNo('123456789'), '123 456 789');
+
+  // 2. NodeIpcPipeServer \f-delimited framing round-trip on isolated pipe
+  const uniquePipe = NodeIpcPipeServer.resolvePipePath({
+    serverId: `vivoRemoteIpcTest_${process.pid}_${Date.now()}`,
+  });
+  const pipeSrv = new NodeIpcPipeServer({ pipePath: uniquePipe });
+  await pipeSrv.start();
+  try {
+    const srvReceived = [];
+    const srvConnected = new Promise((r) => pipeSrv.once('service-connect', r));
+    pipeSrv.on('service-message', (data) => srvReceived.push(data));
+
+    const cli = net.connect(uniquePipe);
+    await new Promise((r, j) => {
+      cli.once('connect', r);
+      cli.once('error', j);
+    });
+    await srvConnected;
+
+    const cliReceived = [];
+    let cliBuf = '';
+    cli.setEncoding('utf8');
+    cli.on('data', (chunk) => {
+      cliBuf += chunk;
+      let i;
+      while ((i = cliBuf.indexOf('\f')) !== -1) {
+        cliReceived.push(JSON.parse(cliBuf.slice(0, i)));
+        cliBuf = cliBuf.slice(i + 1);
+      }
+    });
+
+    cli.write(`${JSON.stringify({ type: 'vivoRemoteService.message', data: { id: 'checkServiceAck', value: 'ok' } })}\f`);
+    pipeSrv.sendToService('setAduioState', 1);
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.strictEqual(srvReceived.length, 1);
+    assert.strictEqual(srvReceived[0].id, 'checkServiceAck');
+    assert.strictEqual(cliReceived.length, 1);
+    assert.strictEqual(cliReceived[0].type, 'vivoRemoteIpcServer.message');
+    assert.strictEqual(cliReceived[0].data.id, 'setAduioState');
+    assert.strictEqual(cliReceived[0].data.value, 1);
+    cli.destroy();
+  } finally {
+    await pipeSrv.stop();
+  }
+
+  // 3. Full VivoRemotePcService lifecycle + 1002 token refresh retry + REST API routes
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-rc-opt2-'));
+  const fakeDepends = path.join(tmpDir, 'depends');
+  fs.mkdirSync(path.join(fakeDepends, 'x64'), { recursive: true });
+  fs.writeFileSync(path.join(fakeDepends, 'vivo_remote_service.exe'), 'fake-exe');
+  fs.writeFileSync(path.join(fakeDepends, 'x64', 'vivo_rtc.dll'), 'fake-rtc');
+  fs.writeFileSync(path.join(fakeDepends, 'eXosip.dll'), 'fake-sip');
+
+  let registCalls = 0;
+  let refreshCalls = 0;
+  let svcCipherRef = cipher;
+  const mockHttp = async (urlStr) => {
+    if (urlStr.includes('/remote-desk/v1/device/maodun/regist')) {
+      registCalls += 1;
+      return {
+        statusCode: 200,
+        json: {
+          code: 0,
+          data: {
+            deviceNo: '987654321',
+            deviceToken: `tok-${registCalls}`,
+            priDeviceToken: `pri-${registCalls}`,
+            tempPassword: svcCipherRef.encrypt(registCalls === 1 ? '111222' : '333444'),
+          },
+        },
+      };
+    }
+    if (urlStr.includes('/remote-desk/v1/device/maodun/refreshTempPassword')) {
+      refreshCalls += 1;
+      if (refreshCalls === 1) {
+        return { statusCode: 200, json: { code: 1002, msg: 'token expired' } };
+      }
+      return { statusCode: 200, json: { code: 0, data: { tempPassword: svcCipherRef.encrypt('555666') } } };
+    }
+    return { statusCode: 404, json: { code: -1, msg: 'not found' } };
+  };
+
+  class MockPipeServer extends EventEmitter {
+    constructor() {
+      super();
+      this.sent = [];
+      this.listening = false;
+    }
+    async start() {
+      this.listening = true;
+      return '\\\\.\\pipe\\mock-rc';
+    }
+    sendToService(id, value) {
+      this.sent.push({ id, value });
+      if (id === 'destroyApp') {
+        setTimeout(() => this.emit('service-message', { id: 'destroyAppAck' }), 15);
+      }
+      return true;
+    }
+    async stop() {
+      this.listening = false;
+    }
+  }
+
+  let activePipe = null;
+  let activeChild = null;
+  const testDetector = new VivoRemotePcDetector({
+    platform: 'win32',
+    existsSync: () => false,
+    queryRegistryFn: async () => [],
+  });
+  const svc = new VivoRemotePcService({
+    detector: testDetector,
+    dataDir: tmpDir,
+    env: { VIVO_REMOTE_PC_DEPENDS_DIR: fakeDepends },
+    httpRequestFn: mockHttp,
+    pipeServerFactory: () => {
+      activePipe = new MockPipeServer();
+      return activePipe;
+    },
+    spawnFn: (exe, args) => {
+      assert.strictEqual(exe, path.join(fakeDepends, 'vivo_remote_service.exe'));
+      assert.ok(args[0].startsWith(`${fakeDepends}|`));
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.killed = false;
+      child.exitCode = null;
+      child.kill = () => {
+        child.killed = true;
+        child.exitCode = 0;
+        child.emit('exit', 0, null);
+      };
+      activeChild = child;
+      setTimeout(() => {
+        activePipe.emit('service-connect');
+        activePipe.emit('service-message', { id: 'checkServiceAck', value: svc.dataBasePath });
+        activePipe.emit('service-message', { id: 'deviceReadyState', value: { type: 'updateState', value: 'success' } });
+      }, 20);
+      return child;
+    },
+  });
+  svcCipherRef = svc._cipher;
+
+  try {
+    const startSt = await svc.start();
+    assert.strictEqual(startSt.running, true);
+    assert.strictEqual(startSt.dependsAvailable, true);
+    assert.strictEqual(startSt.deviceNo, '987654321');
+    assert.strictEqual(startSt.deviceNoFormatted, '987 654 321');
+    assert.strictEqual(startSt.tempPassword, '111222');
+    assert.strictEqual(registCalls, 1);
+    assert.ok(fs.existsSync(path.join(svc.dataBasePath, 'vivocontrol', 'init.json')));
+    assert.ok(fs.existsSync(path.join(svc.dataBasePath, 'init.json')));
+    assert.ok(fs.existsSync(svc.configJsonPath));
+
+    await new Promise((r) => setTimeout(r, 80));
+    let st = await svc.getStatus();
+    assert.strictEqual(st.ipcConnected, true);
+    assert.strictEqual(st.ipcReady, true);
+    assert.strictEqual(st.readyState, 'ready');
+    assert.ok(activePipe.sent.some((m) => m.id === 'checkService'));
+    assert.ok(!activePipe.sent.some((m) => m.id === 'setAduioState'), 'must not send setAduioState while idle');
+    assert.ok(activePipe.sent.some((m) => m.id === 'deviceReadyStateAck'));
+
+    // Simulate incoming remote control & live audio toggle while controlled
+    activePipe.emit('service-message', {
+      id: 'deviceReadyState',
+      value: { type: 'controlled', value: JSON.stringify({ targetDeviceName: 'iQOO 13', targetDeviceNo: '100200300' }), connectionType: 1 },
+    });
+    st = await svc.getStatus();
+    assert.strictEqual(st.readyState, 'controlled');
+    assert.strictEqual(st.controlledBy.targetDeviceName, 'iQOO 13');
+
+    // Update live config while controlled (exact setAduioState typo + integer vivoav_control codes 1/4)
+    st = svc.updateConfig({ audioEnabled: false, autoLockScreen: true, verificationType: 3, customPassword: 'MySecret99' });
+    assert.strictEqual(st.audioEnabled, false);
+    assert.strictEqual(st.autoLockScreen, true);
+    assert.strictEqual(st.verificationType, 3);
+    assert.strictEqual(st.hasCustomPassword, true);
+    assert.ok(activePipe.sent.some((m) => m.id === 'setAduioState' && m.value === 1));
+    svc.updateConfig({ audioEnabled: true });
+    assert.ok(activePipe.sent.some((m) => m.id === 'setAduioState' && m.value === 4));
+
+    const disc = svc.disconnectSession();
+    assert.strictEqual(disc.ok, true);
+    assert.ok(activePipe.sent.some((m) => m.id === 'cancelRemoteControl'));
+
+    activePipe.emit('service-message', { id: 'deviceReadyState', value: { type: 'stopControl', value: 'success' } });
+    st = await svc.getStatus();
+    assert.strictEqual(st.readyState, 'ready');
+    assert.strictEqual(st.controlledBy, null);
+
+    // Refresh password triggers 1002 re-registration retry
+    const refSt = await svc.refreshTempPassword();
+    assert.strictEqual(registCalls, 2);
+    assert.strictEqual(refreshCalls, 2);
+    assert.strictEqual(refSt.tempPassword, '555666');
+
+    // Graceful stop sends destroyApp
+    const stopSt = await svc.stop();
+    assert.strictEqual(stopSt.running, false);
+    assert.strictEqual(stopSt.readyState, 'stopped');
+    assert.ok(activePipe.sent.some((m) => m.id === 'destroyApp'));
+    assert.ok(activeChild);
+  } finally {
+    await svc.stop().catch(() => {});
+  }
+
+  // 4. REST API routes via createAppServer
+  const app = createAppServer({
+    remotePcOptions: {
+      platform: 'win32',
+      existsSync: () => false,
+      queryRegistryFn: async () => [],
+    },
+    remotePcServiceOptions: {
+      dataDir: tmpDir,
+      env: { VIVO_REMOTE_PC_DEPENDS_DIR: fakeDepends },
+      httpRequestFn: mockHttp,
+      pipeServerFactory: () => new MockPipeServer(),
+      spawnFn: () => {
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.killed = false;
+        child.exitCode = null;
+        child.kill = () => { child.killed = true; child.exitCode = 0; child.emit('exit', 0, null); };
+        return child;
+      },
+    },
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  svcCipherRef = app.remotePcService._cipher;
+  const port = app.server.address().port;
+  const callApi = async (method, p, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}${p}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, data: await res.json() };
+  };
+  try {
+    const st1 = await callApi('GET', '/api/remote-pc/status');
+    assert.strictEqual(st1.status, 200);
+    assert.strictEqual(st1.data.dependsAvailable, true);
+    const start1 = await callApi('POST', '/api/remote-pc/start', {});
+    assert.strictEqual(start1.status, 200);
+    assert.strictEqual(start1.data.running, true);
+    const cfg1 = await callApi('POST', '/api/remote-pc/config', { audioEnabled: false, verificationType: 2 });
+    assert.strictEqual(cfg1.status, 200);
+    assert.strictEqual(cfg1.data.audioEnabled, false);
+    assert.strictEqual(cfg1.data.verificationType, 2);
+    const stop1 = await callApi('POST', '/api/remote-pc/stop', {});
+    assert.strictEqual(stop1.status, 200);
+    assert.strictEqual(stop1.data.running, false);
+  } finally {
+    await app.remotePcService.stop().catch(() => {});
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. UI & packaging guards
+  assert.ok(PROPRIETARY_RESOURCE_DIRS.includes('vivoControl'), 'pack-release must exclude vivoControl in nobin builds');
+  const { generateInnoScript } = require('../scripts/pack-installer');
+  const issOut = generateInnoScript({
+    appVersion: '1.3.6',
+    tag: 'v1.3.6',
+    sourceDir: 'C:\\tmp\\app',
+    outputDir: 'C:\\tmp\\out',
+    outputBaseName: 'test-setup',
+    isFull: true,
+  });
+  assert.ok(issOut.includes("'vivo_remote_service'") || issOut.includes("''vivo_remote_service''"), 'installer script must stop vivo_remote_service');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(!indexHtml.includes('复用官方无头远控内核'), 'should not expose internal headless wording in UI');
+  assert.ok(!indexHtml.includes('内置无头远控内核'), 'should not expose internal headless wording in sidebar tip');
+  assert.ok(indexHtml.includes('.seg-label') && indexHtml.includes("truncSel = '.hero-name, .feature-label, .info-v, .device-name, .seg-label'"), 'segmented switcher should support ellipsis and overflow tooltip');
+  assert.ok(!indexHtml.includes('nm.slice(0, 10)'), 'hero/files device switcher must not hard-truncate names at 10 chars');
+  for (const needle of [
+    'id="page-remote-pc"',
+    'id="rcDeviceNo"',
+    'id="rcTempPassword"',
+    'id="rcToggleServiceBtn"',
+    'id="rcLaunchLegacyBtn"',
+    'id="navRemotePcDot"',
+    'function refreshRemotePcPassword(',
+    'function toggleRemotePcService(',
+    'function disconnectRemotePcSession(',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing Remote PC UI hook: ${needle}`);
+  }
+}
+
+async function testServiceEarlyExitAndQrCloudFallback() {
+  const { parseCandidateIps, isSameSubnet } = require('../src/qr-connect');
+  const { EventEmitter } = require('events');
+
+  // 1. parseCandidateIps prioritizes PC's /24 subnet over cellular/unrelated IPv4
+  assert.strictEqual(isSameSubnet('192.168.6.215', '192.168.6.100', 3), true);
+  assert.strictEqual(isSameSubnet('10.23.199.165', '192.168.6.100', 3), false);
+  assert.deepStrictEqual(
+    parseCandidateIps('10.23.199.165,192.168.6.215,fe80::1', ['192.168.6.100']),
+    ['192.168.6.215', '10.23.199.165', 'fe80::1']
+  );
+
+  // 2. Unregistered vivoesService_x64.exe exiting immediately -> needsElevation + SCM register hint
+  const tmpSvcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-svc-exit-'));
+  const fakeExe = path.join(tmpSvcDir, 'vivoesService_x64.exe');
+  // A minimal node script isn't executable on Win32, so test with node.exe exiting immediately via stubbed exePath
+  fs.writeFileSync(fakeExe, 'stub');
+  try {
+    let online = false;
+    const bridge = {
+      baseUrl: 'http://127.0.0.1:9197/',
+      queryAdapter: async () => (online ? { available: true, serviceReachable: true } : { available: false, serviceReachable: false, error: 'refused' }),
+      sendAccountChange: async () => {},
+    };
+    const mgr = new VivoEsServiceManager(fakeExe);
+    mgr._execSc = async () => ({ ok: false, code: 1060, stdout: '', stderr: 'The specified service does not exist', message: '' });
+
+    // 2a. Stale binPath repair when service IS installed
+    const mgrRepair = new VivoEsServiceManager(fakeExe);
+    mgrRepair._execSc = async (args) => {
+      if (args[0] === 'query') return { ok: true, code: 0, stdout: 'SERVICE_NAME: vivoesService\nSTATE: 1 STOPPED\n', stderr: '', message: '' };
+      if (args[0] === 'qc') return { ok: true, code: 0, stdout: 'BINARY_PATH_NAME : "Z:\\nonexistent_old_pcsuite\\vivoesService_x64.exe"\n', stderr: '', message: '' };
+      return { ok: false, code: 2, stdout: '', stderr: 'cannot find file', message: '' };
+    };
+    const repNoElev = await mgrRepair.ensureRunning(bridge, { allowElevation: false });
+    assert.strictEqual(repNoElev.running, false);
+    assert.strictEqual(repNoElev.needsElevation, true);
+    assert.strictEqual(mgrRepair.serviceBinPathMissing, true);
+    assert.ok(repNoElev.error.includes('已失效'));
+
+    let capturedRepairOpts = null;
+    mgrRepair._startElevated = async (opts) => {
+      capturedRepairOpts = opts;
+      online = true;
+      return { ok: true, canceled: false };
+    };
+    const repOk = await mgrRepair.ensureRunning(bridge, { allowElevation: true, setAutoStart: true });
+    assert.strictEqual(repOk.running, true);
+    assert.strictEqual(capturedRepairOpts.useWindowsService, true);
+    assert.strictEqual(capturedRepairOpts.repairBinPath, true);
+
+    // 2b. Unregistered service where spawned vivoesService_x64.exe exits immediately -> needsElevation: true + SCM register hint
+    online = false;
+    const mgrExit = new VivoEsServiceManager(fakeExe, {
+      spawnFn: () => {
+        const fakeChild = new EventEmitter();
+        fakeChild.pid = 4321;
+        fakeChild.killed = false;
+        fakeChild.kill = () => { fakeChild.killed = true; };
+        setTimeout(() => fakeChild.emit('exit', 0, null), 10);
+        return fakeChild;
+      },
+    });
+    mgrExit._execSc = async () => ({ ok: false, code: 1060, stdout: '', stderr: '1060', message: '' });
+    const resExit = await mgrExit.ensureRunning(bridge, { allowElevation: false });
+    assert.strictEqual(resExit.running, false);
+    assert.strictEqual(resExit.needsElevation, true);
+    assert.ok(resExit.error.includes('Windows 系统服务') && resExit.error.includes('管理员授权启动'));
+
+    let capturedCreateOpts = null;
+    mgrExit._startElevated = async (opts) => {
+      capturedCreateOpts = opts;
+      online = true;
+      return { ok: true, canceled: false };
+    };
+    const resCreateOk = await mgrExit.ensureRunning(bridge, { allowElevation: true, setAutoStart: true });
+    assert.strictEqual(resCreateOk.running, true);
+    assert.strictEqual(capturedCreateOpts.useWindowsService, false);
+    assert.strictEqual(capturedCreateOpts.setAutoStart, true);
+  } finally {
+    fs.rmSync(tmpSvcDir, { recursive: true, force: true });
+  }
+
+  // 3. QR scan in logged-in mode falls back to cloudManager when 10380 direct LAN fails
+  const mockQr = new EventEmitter();
+  mockQr.cancel = () => {};
+  mockQr.status = 'idle';
+  const mockAcct = {
+    account: { openId: 'oid-qr-1', token: 'tok-qr-1', nickName: 'TestUser' },
+    getRawAccount: () => ({ openId: 'oid-qr-1', token: 'tok-qr-1' }),
+    getPublicAccount: () => ({ loggedIn: true, openId: 'oid-qr-1', nickName: 'TestUser' }),
+    refreshProfile: async () => ({ updated: false }),
+  };
+  let cloudConnectedCid = '';
+  const mockCloud = new EventEmitter();
+  mockCloud.wsConnected = true;
+  mockCloud.remoteDeviceIds = ['cloud-dev-x300'];
+  mockCloud.knownDevices = new Map([
+    ['cloud-dev-x300', { cloudDeviceId: 'cloud-dev-x300', mobileDeviceId: 'ble-x300', deviceName: 'vivo X300 Pro', deviceType: 'phone' }],
+  ]);
+  mockCloud.peers = new Map();
+  mockCloud.connectWs = async () => {};
+  mockCloud.queryConnectedDevices = async () => ['cloud-dev-x300'];
+  mockCloud.connectDevice = async (cid, opts) => {
+    cloudConnectedCid = cid;
+    return { cloudDeviceId: cid, deviceName: opts.deviceName, deviceType: opts.deviceType };
+  };
+  mockCloud.getStatus = () => ({ wsConnected: true, peers: [], knownDevices: [] });
+  mockCloud.disconnectWs = () => {};
+
+  const app = createAppServer({
+    qrConnect: mockQr,
+    accountManager: mockAcct,
+    cloudManager: mockCloud,
+  });
+  try {
+    // Force passive connector failure immediately
+    const phoneConn = app.registry.get('phone');
+    if (phoneConn) {
+      phoneConn.connect = async () => { throw new Error('socket hang up'); };
+    }
+    mockQr.emit('scanned', {
+      sid: 'sid-test',
+      ip: '10.23.199.165',
+      ips: ['10.23.199.165'],
+      deviceName: 'vivo X300 Pro',
+      deviceType: 'phone',
+      bleId: 'ble-x300',
+      token: 'tok-1',
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.strictEqual(cloudConnectedCid, 'cloud-dev-x300', 'QR scan must fall back to cloudManager when LAN 10380 fails in logged-in mode');
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+
+  // 4. Single-line expandable logs & log export endpoints + Settings About button
+  const tmpLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-log-exp-'));
+  let dialogReturnPath = path.join(tmpLogDir, 'exported-test.log');
+  const logApp = createAppServer({
+    onSaveFileDialog: async () => dialogReturnPath,
+  });
+  await new Promise((r) => logApp.server.listen(0, '127.0.0.1', r));
+  const logPort = logApp.server.address().port;
+  try {
+    const getRes = await fetch(`http://127.0.0.1:${logPort}/api/logs/export`);
+    assert.strictEqual(getRes.status, 200);
+    assert.ok((getRes.headers.get('content-type') || '').includes('text/plain'));
+    assert.ok((getRes.headers.get('content-disposition') || '').includes('attachment;'));
+    const txt = await getRes.text();
+    assert.ok(txt.includes('vivo 轻连 运行诊断日志'));
+    assert.ok(txt.includes('vivoesService:'));
+
+    const postSave = await fetch(`http://127.0.0.1:${logPort}/api/logs/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ choosePath: true }),
+    });
+    const saveJson = await postSave.json();
+    assert.strictEqual(postSave.status, 200);
+    assert.strictEqual(saveJson.ok, true);
+    assert.strictEqual(saveJson.filePath, dialogReturnPath);
+    assert.ok(fs.existsSync(dialogReturnPath));
+    assert.ok(fs.readFileSync(dialogReturnPath, 'utf8').includes('vivo 轻连 运行诊断日志'));
+
+    dialogReturnPath = '';
+    const postCancel = await fetch(`http://127.0.0.1:${logPort}/api/logs/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ choosePath: true }),
+    });
+    const cancelJson = await postCancel.json();
+    assert.strictEqual(cancelJson.ok, false);
+    assert.strictEqual(cancelJson.canceled, true);
+  } finally {
+    await logApp.callbackServer.stop();
+    if (typeof logApp.server.closeAllConnections === 'function') logApp.server.closeAllConnections();
+    await new Promise((r) => logApp.server.close(r));
+    fs.rmSync(tmpLogDir, { recursive: true, force: true });
+  }
+
+  const idxHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(idxHtml.includes('.log-line.expanded'));
+  assert.ok(idxHtml.includes('id="btnExportLogsAbout"'));
+  assert.ok(idxHtml.includes('id="btnExportLogsPage"'));
+  assert.ok(idxHtml.includes('async function exportAppLogs('));
+  assert.ok(/\.seg::before\s*\{[^}]*z-index:\s*2/.test(idxHtml), '.seg::before must sit above active button fill for uniform border/glow');
+  const aboutStart = idxHtml.indexOf('data-settings-cat="about"');
+  assert.ok(aboutStart > 0 && idxHtml.indexOf('id="btnExportLogsAbout"', aboutStart) > aboutStart);
+}
+
+async function testOfficialPcsuiteUninstallAndNobinDiagnostics() {
+  const { buildComponentHealthSummary } = require('../src/server');
+  const { CameraShareManager } = require('../src/camera-share');
+  const { buildSetupComponentsScript, buildReleaseReadmeText } = require('../scripts/pack-release');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-nobin-diag-'));
+  try {
+    const fakeExe = path.join(tmpDir, 'vivoesService_x64.exe');
+    const missingExe = path.join(tmpDir, 'missing', 'vivoesService_x64.exe');
+    const mockBridge = {
+      baseUrl: 'http://127.0.0.1:9197',
+      queryAdapter: async () => ({ available: false, serviceReachable: false, error: 'down' }),
+    };
+
+    // 1. serviceInstalled && serviceBinPathMissing && !bundledAvailable => no UAC loop
+    const svcMissing = new VivoEsServiceManager(missingExe);
+    svcMissing._queryWindowsService = async () => ({
+      installed: true,
+      running: false,
+      raw: '',
+      binPath: 'C:\\deleted\\pcsuite\\vivoesService_x64.exe',
+      binPathMissing: true,
+    });
+    svcMissing._tryStartWindowsService = async () => ({
+      attempted: true,
+      ok: false,
+      accessDenied: true,
+      binPathMissing: true,
+      error: '系统服务 vivoesService 指向的原路径已失效',
+    });
+    const r1 = await svcMissing.ensureRunning(mockBridge, { allowElevation: false });
+    assert.strictEqual(r1.running, false);
+    assert.strictEqual(r1.needsElevation, false, 'Must not trigger UAC loop when local vivoesService_x64.exe is missing');
+    assert.strictEqual(svcMissing.getStatus().serviceBinPathMissing, true);
+    assert.strictEqual(svcMissing.getStatus().serviceBinPath, 'C:\\deleted\\pcsuite\\vivoesService_x64.exe');
+    assert.ok(r1.error.includes('setup-components.ps1'), 'Error message must guide user to setup-components.ps1');
+
+    // 2. serviceInstalled && serviceBinPathMissing && bundledAvailable => offer UAC repair
+    fs.writeFileSync(fakeExe, 'MZ');
+    const svcRepairable = new VivoEsServiceManager(fakeExe);
+    svcRepairable._queryWindowsService = async () => ({
+      installed: true,
+      running: false,
+      raw: '',
+      binPath: 'C:\\deleted\\pcsuite\\vivoesService_x64.exe',
+      binPathMissing: true,
+    });
+    svcRepairable._tryStartWindowsService = async () => ({
+      attempted: true,
+      ok: false,
+      accessDenied: true,
+      binPathMissing: true,
+      error: '系统服务 vivoesService 指向的原路径已失效',
+    });
+    const r2 = await svcRepairable.ensureRunning(mockBridge, { allowElevation: false });
+    assert.strictEqual(r2.running, false);
+    assert.strictEqual(r2.needsElevation, true, 'Must offer UAC repair when local vivoesService_x64.exe exists');
+    assert.strictEqual(svcRepairable.getStatus().serviceBinPathMissing, true);
+    assert.ok(r2.error.includes('自动修复'));
+
+    // 3. CameraShareManager detects stale InprocServer32 registration when DLL deleted
+    const cam = new CameraShareManager({ exePath: fakeExe, configPath: path.join(tmpDir, 'cam.json'), pcsuiteConfigPath: '' });
+    const origExecFile = require('child_process').execFile;
+    if (process.platform === 'win32') {
+      cam._queryRegisteredFilterDllEntries = async () => [
+        { key: 'HKLM\\SOFTWARE\\Classes\\CLSID\\...\\InprocServer32', path: path.join(tmpDir, 'deleted-Filters.dll'), exists: false },
+      ];
+      // Stub reg query via temporary child_process.execFile patch
+      const cp = require('child_process');
+      cp.execFile = (file, args, opts, cb) => {
+        if (file === 'reg' && Array.isArray(args) && args.includes('FriendlyName')) {
+          cb(null, '    FriendlyName    REG_SZ    vivo办公套件摄像头\r\n', '');
+          return;
+        }
+        return origExecFile(file, args, opts, cb);
+      };
+      try {
+        const camCheck = await cam.checkVirtualCameraInstalled({ force: true });
+        assert.strictEqual(camCheck.installed, false);
+        assert.strictEqual(camCheck.driverPathMissing, true);
+        assert.strictEqual(cam.getStatus().driverPathMissing, true);
+        assert.ok(cam.getStatus().staleDriverPath.includes('deleted-Filters.dll'));
+      } finally {
+        cp.execFile = origExecFile;
+      }
+    }
+
+    // 4. buildComponentHealthSummary covers all 5 states
+    const allPresent = {
+      serviceStatus: { bundledAvailable: true, running: true, serviceBinPathMissing: false },
+      esStatus: { available: true },
+      adbPath: 'C:\\ok\\adb.exe',
+      screenMirrorExePath: 'C:\\ok\\vivoScreen.exe',
+      extScreenExePath: 'C:\\ok\\VivoExtScreen.exe',
+      keyMouseExePath: 'C:\\ok\\vivorelay.exe',
+      pcModeExePath: 'C:\\ok\\PCMode.exe',
+      cameraShareStatus: { available: true, driverPathMissing: false },
+      remotePcStatus: { dependsAvailable: true },
+      vdfsStatus: { available: true },
+      existsSyncFn: (p) => String(p).startsWith('C:\\ok\\'),
+    };
+    assert.strictEqual(buildComponentHealthSummary(allPresent).state, 'ok');
+
+    const staleCam = buildComponentHealthSummary({
+      ...allPresent,
+      cameraShareStatus: { available: true, driverPathMissing: true },
+    });
+    assert.strictEqual(staleCam.state, 'stale_camera_driver');
+    assert.strictEqual(staleCam.severity, 'info');
+
+    const staleSvc = buildComponentHealthSummary({
+      ...allPresent,
+      serviceStatus: { bundledAvailable: true, running: false, serviceBinPathMissing: true },
+      esStatus: { available: false },
+    });
+    assert.strictEqual(staleSvc.state, 'stale_service_repairable');
+    assert.strictEqual(staleSvc.severity, 'warn');
+
+    const unsyncedNobin = buildComponentHealthSummary({
+      ...allPresent,
+      isNobinPackage: true,
+      serviceStatus: { bundledAvailable: false, running: true, serviceBinPathMissing: false },
+      esStatus: { available: true },
+      screenMirrorExePath: '',
+    });
+    assert.strictEqual(unsyncedNobin.state, 'unsynced_nobin_relying_on_official');
+    assert.strictEqual(unsyncedNobin.severity, 'warn');
+    assert.ok(unsyncedNobin.missingCore.some((x) => x.key === 'vivoesService'));
+    assert.ok(unsyncedNobin.missingCore.some((x) => x.key === 'vivoScreen'));
+
+    const missingAfterUninstall = buildComponentHealthSummary({
+      ...allPresent,
+      isNobinPackage: true,
+      serviceStatus: { bundledAvailable: false, running: false, serviceBinPathMissing: true },
+      esStatus: { available: false },
+      adbPath: 'adb',
+      screenMirrorExePath: '',
+    });
+    assert.strictEqual(missingAfterUninstall.state, 'missing_after_uninstall');
+    assert.strictEqual(missingAfterUninstall.severity, 'error');
+    assert.ok(missingAfterUninstall.solutions.length >= 2);
+
+    // 5. Release script and README contain uninstall official pcsuite guidance
+    const setupScript = buildSetupComponentsScript();
+    const readmeText = buildReleaseReadmeText('v1.3.6');
+    assert.ok(setupScript.includes('卸载官方 vivo 办公套件注意事项'));
+    assert.ok(setupScript.includes('管理员授权启动（设为自启）'));
+    assert.ok(readmeText.includes('卸载官方套件注意事项'));
+    assert.ok(readmeText.includes('setup-components.ps1'));
+    assert.ok(readmeText.includes('WebDAV'));
+
+    // 6. UI contains componentWarnBanner, renderComponentHealth, and aboutComponentHealthText
+    const idxHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(idxHtml.includes('id="componentWarnBanner"'));
+    assert.ok(idxHtml.includes('function renderComponentHealth('));
+    assert.ok(idxHtml.includes('id="aboutComponentHealthText"'));
+    assert.ok(idxHtml.includes('/api/app/reveal-setup-script'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 run().catch((err) => {

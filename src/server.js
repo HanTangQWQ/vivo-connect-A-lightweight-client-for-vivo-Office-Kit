@@ -58,12 +58,12 @@ const { VivoStylusManager } = require('./vivo-stylus-manager');
 const { AppPrefsStore } = require('./app-prefs');
 const { SavedDevicesStore } = require('./device-history');
 const { REPO_URL, AUTHOR_URL, checkForUpdates } = require('./app-updater');
-const { VivoRemotePcDetector } = require('./remote-pc');
+const { VivoRemotePcDetector, VivoRemotePcService } = require('./remote-pc');
 const { performGlobalSearch } = require('./global-search');
 const { AiAssistantService } = require('./ai-assistant');
 const { BatteryAlertTracker, buildTrayBatterySummary } = require('./battery-monitor');
 
-const APP_VERSION = String((require('../package.json') || {}).version || '1.3.5');
+const APP_VERSION = String((require('../package.json') || {}).version || '1.3.6');
 
 const PUBLIC_HTML_PATH = path.resolve(__dirname, '..', 'public', 'index.html');
 const MIRROR_HTML_PATH = path.resolve(__dirname, '..', 'public', 'mirror.html');
@@ -436,6 +436,123 @@ function readWindowsRegistryAccentColor() {
   return query('AccentColor', 'abgr').then((hex) => hex || query('ColorizationColor', 'argb'));
 }
 
+function buildComponentHealthSummary({
+  isNobinPackage = false,
+  setupScriptPath = '',
+  serviceStatus = null,
+  esStatus = null,
+  adbPath = '',
+  screenMirrorExePath = '',
+  extScreenExePath = '',
+  keyMouseExePath = '',
+  pcModeExePath = '',
+  cameraShareStatus = null,
+  remotePcStatus = null,
+  vdfsStatus = null,
+  existsSyncFn = fs.existsSync,
+} = {}) {
+  const safeExists = (p) => {
+    const s = String(p || '').trim();
+    if (!s) return false;
+    try {
+      return Boolean(existsSyncFn(s));
+    } catch (_) {
+      return false;
+    }
+  };
+  const svc = serviceStatus && typeof serviceStatus === 'object' ? serviceStatus : {};
+  const es = esStatus && typeof esStatus === 'object' ? esStatus : {};
+  const cam = cameraShareStatus && typeof cameraShareStatus === 'object' ? cameraShareStatus : {};
+  const rpc = remotePcStatus && typeof remotePcStatus === 'object' ? remotePcStatus : {};
+  const vdfs = vdfsStatus && typeof vdfsStatus === 'object' ? vdfsStatus : {};
+
+  const svcBundled = Boolean(svc.bundledAvailable);
+  const svcRunning = Boolean(svc.running || es.available);
+  const serviceBinPathMissing = Boolean(svc.serviceBinPathMissing);
+  const cameraDriverPathMissing = Boolean(cam.driverPathMissing);
+
+  const components = {
+    vivoesService: { label: 'vivoesService', required: true, present: svcBundled },
+    adb: {
+      label: 'ADB',
+      required: true,
+      present: Boolean(adbPath && String(adbPath).trim() !== 'adb' && safeExists(adbPath)),
+    },
+    vivoScreen: { label: 'vivoScreen 投屏', required: true, present: safeExists(screenMirrorExePath) },
+    pcMode: { label: 'PCMode 电脑模式', required: true, present: safeExists(pcModeExePath) },
+    vivoExtScreen: { label: 'VivoExtScreen 扩展屏', required: true, present: safeExists(extScreenExePath) },
+    vivorelay: { label: 'vivorelay 键鼠协同', required: true, present: safeExists(keyMouseExePath) },
+    vivoCamera: { label: 'vCamera 共享摄像头', required: true, present: Boolean(cam.available) },
+    vivoControl: { label: 'vivoControl 远控', required: false, present: Boolean(rpc.dependsAvailable) },
+    vdfs: { label: 'VDFS 虚拟磁盘', required: false, present: Boolean(vdfs.available) },
+  };
+
+  const missingCore = Object.entries(components)
+    .filter(([, v]) => v.required && !v.present)
+    .map(([key, v]) => ({ key, label: v.label }));
+  const missingOptional = Object.entries(components)
+    .filter(([, v]) => !v.required && !v.present)
+    .map(([key, v]) => ({ key, label: v.label }));
+
+  const missingCoreLabels = missingCore.map((x) => x.label).join('、');
+  let state = 'ok';
+  let severity = 'ok';
+  let title = '核心官方组件完整';
+  let message = '当前程序目录已包含全部核心官方组件，可独立于官方 vivo 办公套件运行。';
+  let solutions = [];
+
+  if (missingCore.length > 0 && !svcBundled && (!svcRunning || serviceBinPathMissing)) {
+    state = 'missing_after_uninstall';
+    severity = 'error';
+    title = '检测到缺少核心官方组件（可能已卸载官方套件）';
+    message = `缺少 ${missingCore.length} 项核心组件：${missingCoreLabels}。若您使用的是无组件版（nobin）且在卸载官方 vivo 办公套件前未运行 setup-components.ps1 同步组件，卸载后将无法启动 vivoesService、官方投屏、键鼠协同等功能。`;
+    solutions = [
+      '方案一：重新安装官方 vivo 办公套件，然后运行程序目录中的 setup-components.ps1 同步组件到本地 resources 目录（完成后再按需卸载官方套件）。',
+      '方案二：直接下载并使用包含官方组件的完整版（full），无需依赖本机官方套件。',
+    ];
+  } else if (missingCore.length > 0 && (Boolean(isNobinPackage) || (!svcBundled && svcRunning))) {
+    state = 'unsynced_nobin_relying_on_official';
+    severity = 'warn';
+    title = '当前为未同步官方组件的 nobin 环境';
+    message = `缺少 ${missingCore.length} 项本地核心组件：${missingCoreLabels}。软件目前可能正依赖本机已安装的官方 vivo 办公套件运行；请务必先运行 setup-components.ps1 同步组件后再卸载官方套件。`;
+    solutions = [
+      '在卸载官方 vivo 办公套件之前，先运行 setup-components.ps1 将组件同步到本地 resources 目录。',
+      '或者改用包含官方组件的完整版（full）。',
+    ];
+  } else if (svcBundled && serviceBinPathMissing && !svcRunning) {
+    state = 'stale_service_repairable';
+    severity = 'warn';
+    title = 'vivoesService 原官方路径已失效（可直接修复）';
+    message = '本地核心组件完整，但系统服务 vivoesService 仍指向已卸载的官方套件目录。点击上方「管理员授权启动（设为自启）」即可自动修复服务路径并启动。';
+    solutions = [
+      '点击「管理员授权启动（设为自启）」自动将 vivoesService 指向当前 resources 目录并启动。',
+    ];
+  } else if (missingCore.length === 0 && cameraDriverPathMissing) {
+    state = 'stale_camera_driver';
+    severity = 'info';
+    title = '共享摄像头驱动注册路径已失效';
+    message = '虚拟摄像头 COM 注册仍指向已删除的官方套件 Filters.dll 路径，不影响其他功能，但第三方软件可能无法调用虚拟摄像头。';
+    solutions = [
+      '前往「共享摄像头」页面重新点击「注册驱动」，即可将注册表指向当前本地 Filters.dll。',
+    ];
+  }
+
+  return {
+    state,
+    severity,
+    isNobinPackage: Boolean(isNobinPackage),
+    setupScriptPath: setupScriptPath || '',
+    missingCore,
+    missingOptional,
+    serviceBinPathMissing,
+    cameraDriverPathMissing,
+    title,
+    message,
+    solutions,
+    components,
+  };
+}
+
 function createAppServer({
   callbackPort = 9199,
   accountManager = null,
@@ -492,6 +609,7 @@ function createAppServer({
   onRestartDependencies = null,
   onFactoryReset = null,
   remotePcOptions = null,
+  remotePcServiceOptions = null,
   adbMusicOptions = null,
   adbMusicVisualizerOptions = null,
   albumManager: injectedAlbumManager = null,
@@ -590,6 +708,20 @@ function createAppServer({
   }
   let activeSlot = 'phone';
   const activeAccountMgr = accountManager || new VivoAccountManager();
+  const remotePcDataDir = (remotePcServiceOptions && remotePcServiceOptions.dataDir)
+    || (dataDirManager && typeof dataDirManager.getPaths === 'function' ? dataDirManager.getPaths().dataDir : '')
+    || (appPrefsPath ? path.dirname(appPrefsPath) : '');
+  const remotePcService = new VivoRemotePcService({
+    detector: remotePcDetector,
+    dataDir: remotePcDataDir,
+    getAccount: () => activeAccountMgr.account,
+    onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'REMOTE-PC', message }),
+    ...(remotePcServiceOptions || {}),
+  });
+  remotePcService.syncAccount(activeAccountMgr.account);
+  remotePcService.on('change', (st) => {
+    broadcastSse('remote-pc', st);
+  });
   if (activeAccountMgr.account && activeAccountMgr.account.openId && !activeAccountMgr.account.nickName) {
     activeAccountMgr
       .refreshProfile()
@@ -2114,6 +2246,88 @@ function createAppServer({
     broadcastSse('log', entry);
   }
 
+  function buildDefaultLogFileName(now = new Date()) {
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    return `vivo-connect-logs-${stamp}.log`;
+  }
+
+  let lastRemotePcStatus = null;
+
+  function resolveSetupScriptPath() {
+    const candidates = [
+      process.resourcesPath ? path.join(path.dirname(process.resourcesPath), 'setup-components.ps1') : '',
+      process.execPath ? path.join(path.dirname(process.execPath), 'setup-components.ps1') : '',
+    ].filter(Boolean);
+    for (const p of candidates) {
+      try {
+        if (fs.existsSync(p)) return p;
+      } catch (_) {
+        // ignore fs error
+      }
+    }
+    return '';
+  }
+
+  function getComponentHealthSnapshot({ esStatus = null, remotePcStatus = null } = {}) {
+    const setupScriptPath = resolveSetupScriptPath();
+    const svcStatus = activeServiceManager
+      ? activeServiceManager.getStatus()
+      : {
+        mode: esStatus && esStatus.available ? 'external' : 'none',
+        running: Boolean(esStatus && esStatus.available),
+        bundledAvailable: false,
+        serviceBinPathMissing: false,
+        lastError: esStatus && !esStatus.available ? (esStatus.error || '') : '',
+      };
+    return buildComponentHealthSummary({
+      isNobinPackage: Boolean(setupScriptPath),
+      setupScriptPath,
+      serviceStatus: svcStatus,
+      esStatus,
+      adbPath: adbManager && adbManager.adbPath ? adbManager.adbPath : '',
+      screenMirrorExePath: screenMirror && screenMirror.exePath ? screenMirror.exePath : '',
+      extScreenExePath: extScreen && extScreen.exePath ? extScreen.exePath : '',
+      keyMouseExePath: keyMouse && keyMouse.exePath ? keyMouse.exePath : '',
+      pcModeExePath: pcMode && pcMode.exePath ? pcMode.exePath : '',
+      cameraShareStatus: cameraShare ? cameraShare.getStatus() : null,
+      remotePcStatus: remotePcStatus || lastRemotePcStatus,
+      vdfsStatus: vdfsManager ? vdfsManager.getStatus() : null,
+    });
+  }
+
+  function formatLogsExportText() {
+    const now = new Date();
+    const svc = activeServiceManager ? activeServiceManager.getStatus() : { mode: 'none', running: false, lastError: '' };
+    const ch = getComponentHealthSnapshot();
+    const connSummaries = registry.values().map((c) => {
+      const slot = c.slot || '?';
+      const name = (c.deviceInfo && c.deviceInfo.mobileDeviceName) || '';
+      return `${slot}: ${c.status || 'disconnected'}${c.mode ? ` (${c.mode})` : ''}${name ? ` ${name}` : ''}`;
+    });
+    const headerLines = [
+      '=== vivo 轻连 运行诊断日志 ===',
+      `应用版本: v${APP_VERSION}`,
+      `导出时间: ${now.toISOString()}`,
+      `系统环境: ${os.platform()} ${os.release()} (${os.arch()})`,
+      `vivoesService: mode=${svc.mode || 'none'}, running=${Boolean(svc.running)}, serviceInstalled=${Boolean(svc.serviceInstalled)}, needsElevation=${Boolean(svc.needsElevation)}${svc.lastError ? `, lastError=${svc.lastError}` : ''}`,
+      `componentHealth: state=${ch.state}, isNobin=${ch.isNobinPackage}, missingCore=${ch.missingCore.map((x) => x.key).join(',') || 'none'}, serviceBinPathMissing=${ch.serviceBinPathMissing}, cameraDriverPathMissing=${ch.cameraDriverPathMissing}`,
+      `设备槽位: ${connSummaries.length ? connSummaries.join(' | ') : '无'}`,
+      `日志条数: ${logs.length}`,
+      '================================',
+      '',
+    ];
+    const bodyLines = logs.map((e) => {
+      const time = e && e.time ? e.time : '';
+      const lvl = String((e && e.level) || 'info').toUpperCase();
+      const tag = String((e && e.tag) || 'SYS');
+      const slotPart = e && e.slot ? `(${e.slot})` : '';
+      const msg = String((e && e.message) ?? '');
+      return `[${time}] [${lvl}] [${tag}${slotPart}] ${msg}`;
+    });
+    return [...headerLines, ...bodyLines].join('\r\n') + '\r\n';
+  }
+
   function broadcastSse(event, data) {
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const res of sseClients) {
@@ -2701,7 +2915,90 @@ function createAppServer({
     broadcastSse('lan-device', device);
   });
 
-  activeQrConnect.on('scanned', (evt) => {
+  async function tryCloudFallbackForQrScan(evt, slot) {
+    const rawAcct = activeAccountMgr && typeof activeAccountMgr.getRawAccount === 'function'
+      ? activeAccountMgr.getRawAccount()
+      : null;
+    if (!rawAcct || !rawAcct.openId || !rawAcct.token || !cloudManager) {
+      return { ok: false, reason: 'not-logged-in' };
+    }
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: 'QR',
+      message: '局域网 10380 直连不可达，正在尝试云端跨网远程互联 (x-trans)...',
+    });
+    try {
+      if (!cloudManager.wsConnected) {
+        await cloudManager.connectWs();
+      }
+      const remoteIds = await cloudManager.queryConnectedDevices({ timeoutMs: 5000 }).catch(() => cloudManager.remoteDeviceIds || []);
+      const onlineSet = new Set(Array.isArray(remoteIds) ? remoteIds.filter(Boolean) : []);
+      const targetName = String(evt.deviceName || '').trim().toLowerCase();
+      const targetType = String(evt.deviceType || 'phone').toLowerCase() === 'pad' ? 'pad' : 'phone';
+      const targetBle = String(evt.bleId || '').trim().toLowerCase();
+      let matchedId = '';
+
+      if (cloudManager.knownDevices && typeof cloudManager.knownDevices.values === 'function') {
+        const known = Array.from(cloudManager.knownDevices.values());
+        const findMatch = (list) => {
+          if (targetBle) {
+            const byBle = list.find((d) => String(d.mobileDeviceId || '').trim().toLowerCase() === targetBle);
+            if (byBle) return byBle.cloudDeviceId;
+          }
+          if (targetName) {
+            const byName = list.find((d) => String(d.deviceName || '').trim().toLowerCase() === targetName);
+            if (byName) return byName.cloudDeviceId;
+          }
+          return '';
+        };
+        const onlineKnown = known.filter((d) => onlineSet.size === 0 || onlineSet.has(d.cloudDeviceId));
+        matchedId = findMatch(onlineKnown) || findMatch(known);
+        if (!matchedId && onlineKnown.length === 1) {
+          matchedId = onlineKnown[0].cloudDeviceId;
+        }
+        if (!matchedId) {
+          const byType = onlineKnown.filter((d) => (String(d.deviceType || '').toLowerCase() === 'pad' ? 'pad' : 'phone') === targetType);
+          if (byType.length === 1) matchedId = byType[0].cloudDeviceId;
+        }
+      }
+      if (!matchedId && onlineSet.size === 1) {
+        matchedId = Array.from(onlineSet)[0];
+      }
+      if (!matchedId) {
+        return { ok: false, reason: 'no-online-cloud-device' };
+      }
+      const peer = await cloudManager.connectDevice(matchedId, {
+        deviceName: evt.deviceName || '',
+        deviceType: targetType,
+        timeout: 12,
+      });
+      qrStatus = {
+        status: 'cloud-connected',
+        deviceName: (peer && peer.deviceName) || evt.deviceName,
+        cloudDeviceId: matchedId,
+        slot,
+      };
+      broadcastSse('qr-status', qrStatus);
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'info',
+        tag: 'QR',
+        message: `已自动切换为云端跨网远程互联: ${(peer && peer.deviceName) || evt.deviceName} (${matchedId})`,
+      });
+      return { ok: true, peer, cloudDeviceId: matchedId };
+    } catch (err) {
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'warn',
+        tag: 'QR',
+        message: `云端跨网回退连接失败: ${err.message}`,
+      });
+      return { ok: false, reason: err.message };
+    }
+  }
+
+  activeQrConnect.on('scanned', async (evt) => {
     const { slot, connector: targetConn } = resolveSlotAllocation({
       deviceType: evt.deviceType,
       deviceId: evt.bleId,
@@ -2710,35 +3007,63 @@ function createAppServer({
     activeSlot = slot;
     qrStatus = { status: 'scanned', deviceName: evt.deviceName, ip: evt.ip };
     broadcastSse('qr-status', qrStatus);
+    const candidateIps = Array.from(
+      new Set((Array.isArray(evt.ips) && evt.ips.length ? evt.ips : [evt.ip]).map((s) => String(s || '').trim()).filter(Boolean))
+    );
     pushLog({
       time: new Date().toISOString(),
       level: 'info',
       tag: 'QR',
-      message: `设备已扫码 (${slot}): ${evt.deviceName} (${evt.ip})，正在建立 10380 连接...`,
+      message: `设备已扫码 (${slot}): ${evt.deviceName} (${candidateIps.join(', ')})，正在建立 10380 连接...`,
     });
+    // Abort any overlapping in-flight handshake so repeated QR scans never interleave retries
+    if (targetConn && targetConn.status === 'connecting') {
+      await targetConn.disconnect(false).catch(() => {});
+    }
     const auth = getActiveAuth();
-    targetConn
-      .connect({
-        mode: 'passive',
-        ip: evt.ip,
-        port: 10380,
-        token: evt.token || '',
-        deviceId: evt.bleId || '',
-        deviceType: evt.deviceType || registry.inferBaseType({ slot }),
-        openid: auth.openid || evt.openId || '',
-        pcLoginAccount: auth.pcLoginAccount || evt.userName || '',
-        vivoesBridge,
-        preferredScheme: 'auto',
-      })
-      .catch(async (err) => {
-        pushLog({
-          time: new Date().toISOString(),
-          level: 'error',
-          tag: 'QR',
-          message: `扫码建链失败: ${err.message}`,
+    let lastErr = null;
+    for (let i = 0; i < candidateIps.length; i += 1) {
+      const candIp = candidateIps[i];
+      try {
+        await targetConn.connect({
+          mode: 'passive',
+          ip: candIp,
+          port: 10380,
+          token: evt.token || '',
+          deviceId: evt.bleId || '',
+          deviceType: evt.deviceType || registry.inferBaseType({ slot }),
+          openid: auth.openid || evt.openId || '',
+          pcLoginAccount: auth.pcLoginAccount || evt.userName || '',
+          vivoesBridge,
+          preferredScheme: 'auto',
+          ...(i > 0 ? { maxAttempts: 1 } : {}),
         });
-        await releaseFailedSlot(slot, targetConn);
-      });
+        return;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    const cloudRes = await tryCloudFallbackForQrScan(evt, slot);
+    if (cloudRes && cloudRes.ok) {
+      await releaseFailedSlot(slot, targetConn);
+      return;
+    }
+
+    const localIps = getLocalIpv4s();
+    const hintSuffix = cloudRes && cloudRes.reason === 'not-logged-in'
+      ? '（跨网或不同 Wi-Fi 请先登录 vivo 账号后使用「连接中心 → 云端跨网远程互联」）'
+      : '（若手机处于蜂窝网络或不同 Wi-Fi，请确认两端同属同一局域网，或前往「连接中心 → 云端跨网远程互联」）';
+    const finalMsg = `${(lastErr && lastErr.message) || `无法连接 ${evt.ip}:10380`} ${hintSuffix}`;
+    qrStatus = { status: 'failed', message: finalMsg, deviceName: evt.deviceName, ip: evt.ip, localIps };
+    broadcastSse('qr-status', qrStatus);
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'error',
+      tag: 'QR',
+      message: `扫码建链失败: ${finalMsg}`,
+    });
+    await releaseFailedSlot(slot, targetConn);
   });
 
   activeQrConnect.on('expired', (evt) => {
@@ -3141,7 +3466,9 @@ function createAppServer({
           ]);
         }
         const esStatus = await vivoesBridge.queryAdapter();
-        const remotePcStatus = await remotePcDetector.detect().catch(() => ({ installed: false, exePath: '', source: 'error', checkedAt: Date.now() }));
+        const remotePcStatus = await remotePcService.getStatus().catch(() => ({ installed: false, dependsAvailable: false, exePath: '', source: 'error', running: false, readyState: 'stopped' }));
+        lastRemotePcStatus = remotePcStatus;
+        const componentHealth = getComponentHealthSnapshot({ esStatus, remotePcStatus });
         sendJson(res, 200, {
           ok: true,
           appVersion: APP_VERSION,
@@ -3151,6 +3478,7 @@ function createAppServer({
           gpuDisabledAtLaunch: Boolean(gpuDisabledAtLaunch),
           canToggleGpuAcceleration: Boolean(canToggleGpuAcceleration),
           remotePc: remotePcStatus,
+          componentHealth,
           adbPath: adbManager.adbPath,
           localIps: getLocalIpv4s(),
           es: esStatus,
@@ -3976,6 +4304,23 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/app/reveal-setup-script') {
+        const scriptPath = resolveSetupScriptPath();
+        if (!scriptPath) {
+          sendJson(res, 404, { ok: false, error: '当前目录未找到 setup-components.ps1' });
+          return;
+        }
+        if (onShowItemInFolder) {
+          try {
+            onShowItemInFolder(scriptPath);
+          } catch (_) {
+            // best-effort reveal
+          }
+        }
+        sendJson(res, 200, { ok: true, path: scriptPath, revealed: Boolean(onShowItemInFolder) });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/app/check-update') {
         const result = await checkForUpdates({
           currentVersion: APP_VERSION,
@@ -3985,9 +4330,105 @@ function createAppServer({
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/logs/export') {
+        const defaultName = buildDefaultLogFileName();
+        const content = formatLogsExportText();
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${defaultName}"`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(content, 'utf8');
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/logs/export') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const choosePath = body.choosePath !== false;
+        let targetPath = String(body.targetPath || '').trim();
+        const defaultName = buildDefaultLogFileName();
+        const content = formatLogsExportText();
+        if (!targetPath && choosePath && onSaveFileDialog) {
+          const defaultDir = resolvePcReceiveDir(customReceiveDir).saveDir;
+          const chosen = await onSaveFileDialog(path.join(defaultDir, defaultName));
+          if (!chosen) {
+            sendJson(res, 200, { ok: false, canceled: true });
+            return;
+          }
+          targetPath = chosen;
+        }
+        if (targetPath) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, content, 'utf8');
+          sendJson(res, 200, {
+            ok: true,
+            filePath: targetPath,
+            filename: path.basename(targetPath),
+            count: logs.length,
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          downloadUrl: '/api/logs/export',
+          filename: defaultName,
+          count: logs.length,
+        });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/remote-pc/status') {
         const force = urlObj.searchParams.get('refresh') === '1';
-        const status = await remotePcDetector.detect({ force });
+        const status = await remotePcService.getStatus({ force });
+        sendJson(res, 200, { ok: true, ...status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/remote-pc/start') {
+        try {
+          const status = await remotePcService.start();
+          sendJson(res, 200, { ok: true, ...status });
+        } catch (err) {
+          sendJson(res, err.statusCode === 404 ? 404 : 500, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/remote-pc/stop') {
+        try {
+          const status = await remotePcService.stop();
+          sendJson(res, 200, { ok: true, ...status });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/remote-pc/refresh-password') {
+        try {
+          const status = await remotePcService.refreshTempPassword();
+          sendJson(res, 200, { ok: true, ...status });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/remote-pc/disconnect-session') {
+        const result = remotePcService.disconnectSession();
+        sendJson(res, result.ok ? 200 : 400, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/remote-pc/config') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const status = remotePcService.updateConfig({
+          audioEnabled: body.audioEnabled,
+          autoLockScreen: body.autoLockScreen,
+          verificationType: body.verificationType,
+          customPassword: body.customPassword,
+          receiveFilesPath: body.receiveFilesPath,
+        });
         sendJson(res, 200, { ok: true, ...status });
         return;
       }
@@ -4028,6 +4469,7 @@ function createAppServer({
         }
         await onOpenLoginWindow();
         const pub = activeAccountMgr.getPublicAccount();
+        remotePcService.syncAccount(activeAccountMgr.account);
         broadcastSse('account', pub);
         pushLog({
           time: new Date().toISOString(),
@@ -4041,6 +4483,7 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/account/logout') {
         const pub = await activeAccountMgr.logout({ vivoesBridge });
+        remotePcService.syncAccount(null);
         notesManager.clearDocumentsState();
         if (typeof onAccountLogout === 'function') {
           try {
@@ -7839,6 +8282,7 @@ function createAppServer({
     vivoTws,
     vivoStylus,
     remotePcDetector,
+    remotePcService,
     vdfsManager,
     webdavDrive,
     cloudManager,
@@ -7887,7 +8331,7 @@ async function main() {
   });
   dataDirManager.resolveAtStartup();
   const dataPaths = dataDirManager.getPaths();
-  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, adbMusic, adbMusicVisualizer, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, vivoStylus, remotePcDetector, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager, disconnectWirelessAdbOnExit } = createAppServer({
+  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, adbMusic, adbMusicVisualizer, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, vivoStylus, remotePcDetector, remotePcService, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager, disconnectWirelessAdbOnExit } = createAppServer({
     serviceManager,
     dataDirManager,
     appPrefsPath: dataPaths.appPrefsPath,
@@ -7938,6 +8382,7 @@ async function main() {
       if (typeof disconnectWirelessAdbOnExit === 'function') {
         await disconnectWirelessAdbOnExit({ timeoutMs: 3000 }).catch(() => {});
       }
+      if (remotePcService) await remotePcService.stop().catch(() => {});
       if (remotePcDetector) await remotePcDetector.close().catch(() => {});
       await callbackServer.stop();
       if (vivoesAuthServer) await vivoesAuthServer.stop();
@@ -7961,4 +8406,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createAppServer, listenWithRetry, parseWindowsDwmAccentColor };
+module.exports = { createAppServer, listenWithRetry, parseWindowsDwmAccentColor, buildComponentHealthSummary };

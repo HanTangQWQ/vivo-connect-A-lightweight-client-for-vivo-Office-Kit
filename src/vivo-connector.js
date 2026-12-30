@@ -372,6 +372,7 @@ class VivoConnector extends EventEmitter {
     preQueriedDeviceInfo = null,
     vivoesBridge = null,
     preferredScheme = 'auto',
+    maxAttempts: requestedMaxAttempts = 0,
   }) {
     await this.disconnect(true);
 
@@ -587,7 +588,15 @@ class VivoConnector extends EventEmitter {
       let versionOut = null;
       let lastVersionErr = null;
       const isEsMode = ['es-preconnect', 'es-ssdp', 'es-ble'].includes(mode);
-      const maxAttempts = isEsMode ? 1 : mode === 'passive' ? 5 : 3;
+      const sameSubnetPassive = mode === 'passive' && localIps.some((loc) => {
+        if (!/^\d+\.\d+\.\d+\.\d+$/.test(loc) || !/^\d+\.\d+\.\d+\.\d+$/.test(this.ip)) return false;
+        const a = loc.split('.');
+        const b = this.ip.split('.');
+        return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+      });
+      const maxAttempts = requestedMaxAttempts > 0
+        ? requestedMaxAttempts
+        : (isEsMode ? 1 : mode === 'passive' ? (sameSubnetPassive ? 3 : 2) : 3);
       const retryDelayMs = isEsMode || mode === 'passive' ? 1000 : 1200;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         ensureActive();
@@ -624,6 +633,15 @@ class VivoConnector extends EventEmitter {
         if (isEsMode) {
           const detail = (lastVersionErr && lastVersionErr.message) || '设备未响应 10380 端口';
           const err = new Error(`请先解锁手机屏幕后重试（/version 未通过：${detail}）`);
+          if (lastVersionErr && lastVersionErr.code) err.code = lastVersionErr.code;
+          throw err;
+        }
+        if (mode === 'passive') {
+          const detail = (lastVersionErr && lastVersionErr.message) || '设备未响应 10380 端口';
+          const subnetHint = sameSubnetPassive
+            ? '可能存在路由器 AP 隔离或手机防火墙拦截'
+            : `手机地址 ${this.ip} 与本机 (${localIps.join(', ') || '无局域网 IP'}) 不在同一网段`;
+          const err = new Error(`局域网 ${this.ip}:${this.port} 握手失败（${subnetHint}；原始原因：${detail}）`);
           if (lastVersionErr && lastVersionErr.code) err.code = lastVersionErr.code;
           throw err;
         }

@@ -47,18 +47,48 @@ function maskHostName(name) {
   return s;
 }
 
+function isIpv4(ip) {
+  return /^\d+\.\d+\.\d+\.\d+$/.test(String(ip || '').trim());
+}
+
+function isSameSubnet(ipA, ipB, prefixOctets = 3) {
+  const a = String(ipA || '').trim();
+  const b = String(ipB || '').trim();
+  if (!isIpv4(a) || !isIpv4(b)) return false;
+  const pa = a.split('.');
+  const pb = b.split('.');
+  for (let i = 0; i < prefixOctets; i += 1) {
+    if (pa[i] !== pb[i]) return false;
+  }
+  return true;
+}
+
+function candidateIpRank(ip, localIps = []) {
+  const clean = String(ip || '').trim();
+  if (!isIpv4(clean)) return 10;
+  const locals = Array.isArray(localIps) ? localIps.filter(isIpv4) : [];
+  if (locals.some((loc) => isSameSubnet(clean, loc, 3))) return 0;
+  if (locals.some((loc) => isSameSubnet(clean, loc, 2))) return 1;
+  if (/^192\.168\./.test(clean)) return 2;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return 3;
+  if (/^10\./.test(clean)) return 4;
+  return 5;
+}
+
 /**
  * Parse comma/semicolon-separated IP lists from phone responses (e.g. "192.168.6.215,").
- * Prioritizes IPv4 addresses and removes empty trailing items.
+ * Prioritizes IPv4 addresses matching the PC's local subnet, then RFC1918 IPv4, then IPv6.
  * @param {string} rawIp
+ * @param {string[]} [localIps]
  * @returns {string[]}
  */
-function parseCandidateIps(rawIp) {
+function parseCandidateIps(rawIp, localIps = null) {
+  const locals = Array.isArray(localIps) ? localIps : getLocalIpv4s();
   const parts = String(rawIp || '')
     .split(/[,;\s]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  parts.sort((a, b) => (/^\d+\.\d+\.\d+\.\d+$/.test(a) ? 0 : 1) - (/^\d+\.\d+\.\d+\.\d+$/.test(b) ? 0 : 1));
+  parts.sort((a, b) => candidateIpRank(a, locals) - candidateIpRank(b, locals));
   return parts;
 }
 
@@ -267,4 +297,4 @@ class QrConnectManager extends EventEmitter {
   }
 }
 
-module.exports = { QrConnectManager, rsaEncryptPid, maskHostName, parseCandidateIps };
+module.exports = { QrConnectManager, rsaEncryptPid, maskHostName, parseCandidateIps, isSameSubnet };

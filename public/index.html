@@ -519,6 +519,7 @@
       justify-content: center;
       flex-shrink: 0;
       cursor: pointer;
+      -webkit-app-region: no-drag;
       opacity: 1;
       margin-left: 0;
       overflow: hidden;
@@ -540,7 +541,7 @@
       background: color-mix(in srgb, var(--md-on-surface) 18%, transparent);
     }
     .mi-pill-play:active { transform: scale(.9); }
-    .mi-pill-play svg { width: 10px; height: 10px; fill: currentColor; }
+    .mi-pill-play svg { width: 10px; height: 10px; fill: currentColor; pointer-events: none; }
     /* Compact orb when global search is focused or style is compact */
     .tb-search-wrap.has-island.search-focused .mi-pill,
     .tb-search-wrap.has-island.mi-pill-compact .mi-pill {
@@ -861,6 +862,7 @@
       overflow: hidden;
       isolation: isolate;
       z-index: 95;
+      -webkit-app-region: no-drag;
       background: rgba(16, 17, 23, .92);
       backdrop-filter: blur(28px) saturate(150%);
       -webkit-backdrop-filter: blur(28px) saturate(150%);
@@ -944,6 +946,7 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      -webkit-app-region: no-drag;
       box-shadow: none !important;
       transition: opacity .16s ease, background-color .16s ease, transform .16s ease, color .16s ease;
     }
@@ -1042,6 +1045,7 @@
       justify-content: space-between;
       gap: 8px;
       cursor: pointer;
+      -webkit-app-region: no-drag;
       box-shadow: none !important;
       transition: background-color .14s ease, color .14s ease;
     }
@@ -1193,6 +1197,7 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      -webkit-app-region: no-drag;
       box-shadow: none !important;
       transition: opacity .16s ease, background-color .16s ease, transform .16s ease, color .16s ease;
     }
@@ -1406,6 +1411,7 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      -webkit-app-region: no-drag;
       box-shadow: none !important;
       transition: background-color .16s ease, transform .18s cubic-bezier(0.22, 1, 0.36, 1), opacity .16s ease, color .16s ease;
     }
@@ -1418,7 +1424,7 @@
     }
     .mi-ctl-btn:active:not(:disabled) { transform: scale(.88); }
     .mi-ctl-btn:disabled { opacity: .28; cursor: not-allowed; }
-    .mi-ctl-btn svg { width: calc(20px * var(--mi-panel-scale, 1)); height: calc(20px * var(--mi-panel-scale, 1)); fill: currentColor; }
+    .mi-ctl-btn svg { width: calc(20px * var(--mi-panel-scale, 1)); height: calc(20px * var(--mi-panel-scale, 1)); fill: currentColor; pointer-events: none; }
     .mi-ctl-btn.mi-play-main {
       width: calc(46px * var(--mi-panel-scale, 1));
       height: calc(46px * var(--mi-panel-scale, 1));
@@ -1602,6 +1608,7 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      -webkit-app-region: no-drag;
       box-shadow: none !important;
     }
     .tb-search-clear:hover {
@@ -1685,15 +1692,25 @@
       border-color: transparent;
     }
     @keyframes gsSlideFromRight {
-      from { opacity: 0; transform: translateX(22px); }
+      from { opacity: 0; transform: translateX(56px); }
       to { opacity: 1; transform: translateX(0); }
     }
     @keyframes gsSlideFromLeft {
-      from { opacity: 0; transform: translateX(-22px); }
+      from { opacity: 0; transform: translateX(-56px); }
       to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes gsSlideOutLeft {
+      from { opacity: 1; transform: translateX(0); }
+      to { opacity: 0; transform: translateX(-56px); }
+    }
+    @keyframes gsSlideOutRight {
+      from { opacity: 1; transform: translateX(0); }
+      to { opacity: 0; transform: translateX(56px); }
     }
     .gs-results.gs-slide-right { animation: gsSlideFromRight .26s cubic-bezier(0.22, 1, 0.36, 1) both; }
     .gs-results.gs-slide-left { animation: gsSlideFromLeft .26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .gs-results-ghost.gs-slide-out-left { animation: gsSlideOutLeft .24s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .gs-results-ghost.gs-slide-out-right { animation: gsSlideOutRight .24s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
     .ui-slide-indicator {
       position: absolute;
       top: 0;
@@ -1731,11 +1748,27 @@
       background: var(--md-secondary-container);
     }
     .gs-tab-cnt { font-size: 10.5px; opacity: .78; }
+    .gs-results-stage {
+      position: relative;
+      flex: 1;
+      min-height: 120px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
     .gs-results {
       flex: 1;
       min-height: 120px;
       overflow-y: auto;
       padding: 8px 10px 10px;
+    }
+    .gs-results-ghost {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      overflow: hidden;
+      pointer-events: none;
+      background: transparent;
     }
     .gs-group-title {
       font-size: 11px;
@@ -1926,7 +1959,7 @@
     .log-details[open] > summary::before { transform: rotate(90deg); }
     .log-details pre { margin: 4px 0 6px 18px; padding: 8px 10px; background: var(--md-surface-container); border-radius: 10px; white-space: pre-wrap; word-break: break-all; font: inherit; }
     .toast {
-      position: fixed; top: 48px; left: 50%; z-index: 80; transform: translate(-50%, -200%);
+      position: fixed; top: 48px; left: 50%; z-index: 260; transform: translate(-50%, -200%);
       opacity: 0; visibility: hidden;
       display: flex; align-items: center; gap: 12px; max-width: 80vw;
       background: var(--md-on-surface); color: var(--md-surface); padding: 10px 12px 10px 20px;
@@ -2721,11 +2754,14 @@
     .tag.err { background: color-mix(in srgb, var(--md-error-container) 70%, transparent); color: var(--md-error); }
 
     /* segmented */
-    .seg { position: relative; display: inline-flex; border: 1px solid var(--md-outline); border-radius: 20px; overflow: hidden; }
-    .seg button { position: relative; z-index: 1; border-radius: 0; background: transparent; color: var(--md-on-surface); height: 34px; padding: 0 16px; box-shadow: none !important; filter: none !important; transition: color .24s ease, background-color .28s cubic-bezier(0.22, 1, 0.36, 1); }
+    .seg { position: relative; display: inline-flex; max-width: 100%; border: 1px solid var(--md-outline); border-radius: 20px; overflow: hidden; }
+    .seg button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 58px; flex: 0 1 auto; overflow: hidden; border-radius: 0; background: transparent; color: var(--md-on-surface); height: 34px; padding: 0 16px; box-shadow: none !important; filter: none !important; transition: color .24s ease, background-color .28s cubic-bezier(0.22, 1, 0.36, 1); }
+    .seg button .seg-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #heroSlotSeg button { max-width: 360px; }
+    #fmSlotSeg button { max-width: 220px; }
     .seg button:hover:not(:disabled):not(.active) { background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
     .seg button:focus:not(:focus-visible) { outline: none; }
-    .seg button + button { border-left: 1px solid var(--md-outline); }
+    .seg button + button { border-left: 1px solid color-mix(in srgb, var(--md-outline) 65%, transparent); }
     .seg button.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
     .seg.has-slide-ind button.active { background: transparent !important; }
     .fm-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
@@ -2757,7 +2793,7 @@
         radial-gradient(500px 260px at 70% 120%, color-mix(in srgb, var(--md-tertiary) 18%, transparent), transparent 70%),
         var(--md-surface-container);
     }
-    .hero-main { position: relative; z-index: 1; max-width: 70%; }
+    .hero-main { position: relative; z-index: 1; max-width: calc(100% - 230px); }
     .hero-name { font-size: 34px; font-weight: 500; line-height: 1.2; margin: 18px 0 6px; letter-spacing: -.3px; word-break: break-all; }
     .hero-meta { color: var(--md-on-surface-variant); font-size: 14px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
     .hero-meta b { color: var(--md-primary); font-weight: 500; }
@@ -2946,7 +2982,51 @@
       height: calc(100vh - 320px); min-height: 280px; overflow-y: auto;
       font-family: "JetBrains Mono", Consolas, "Courier New", var(--app-font-family), monospace; font-size: 12px; line-height: 1.6;
     }
-    .log-line { margin-bottom: 3px; white-space: pre-wrap; word-break: break-all; }
+    .log-line {
+      margin-bottom: 2px;
+      padding: 3px 6px;
+      border-radius: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      transition: background-color .14s ease;
+    }
+    .log-line:hover { background: color-mix(in srgb, var(--md-on-surface) 6%, transparent); }
+    .log-line.expanded {
+      white-space: pre-wrap;
+      overflow: visible;
+      text-overflow: clip;
+      word-break: break-all;
+      background: color-mix(in srgb, var(--md-primary) 7%, transparent);
+    }
+    .log-line.has-details {
+      overflow: visible;
+      text-overflow: clip;
+    }
+    .log-line .log-details > summary {
+      list-style: none;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+    .log-line .log-details > summary::-webkit-details-marker { display: none; }
+    .log-line .log-details[open] > summary {
+      white-space: pre-wrap;
+      overflow: visible;
+      text-overflow: clip;
+      word-break: break-all;
+    }
+    .log-line .log-details pre {
+      margin: 4px 0 2px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--md-on-surface) 5%, transparent);
+      white-space: pre-wrap;
+      word-break: break-all;
+      overflow-x: auto;
+    }
     .log-time { color: var(--md-outline); }
     .log-tag { color: var(--md-primary); font-weight: 600; }
     .log-warn .log-msg { color: var(--md-warn); }
@@ -4757,6 +4837,14 @@
       color: var(--md-on-surface); font-size: 13px;
     }
     .service-warn-banner.show { display: flex; }
+    .service-warn-banner.is-error {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.48);
+    }
+    .service-warn-banner.is-info {
+      background: rgba(59, 130, 246, 0.13);
+      border-color: rgba(59, 130, 246, 0.42);
+    }
     .service-warn-title { font-weight: 600; margin-bottom: 2px; }
     .service-warn-sub { font-size: 12px; color: var(--md-on-surface-var); line-height: 1.5; }
     .album-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -5206,6 +5294,10 @@
     :root[data-has-wallpaper="1"] select,
     :root[data-has-wallpaper="1"] textarea {
       background-color: color-mix(in srgb, var(--md-surface-low) var(--wp-sub-alpha, 38%), transparent);
+    }
+    :root[data-has-wallpaper="1"] .seg button.active,
+    :root[data-has-wallpaper="1"] .seg .ui-slide-indicator.seg-ind {
+      background: color-mix(in srgb, var(--md-secondary-container) 78%, transparent);
     }
     :root[data-has-wallpaper="1"] .ui-select-menu,
     :root[data-has-wallpaper="1"] .help-bubble,
@@ -5911,6 +6003,11 @@
       display: none;
     }
 
+    /* Keep segmented control inner glow/border above active button fill for uniform look */
+    .seg::before {
+      z-index: 2;
+    }
+
     /* Activation: :active everywhere, :hover only on hover-capable devices */
     :is(
       .card, .hero, .tws-hero-card, .notes-col, .drawer-card, .drop-zone, .transfer-dock, .browser-relay-card, .gs-panel, .mi-panel,
@@ -6002,6 +6099,8 @@
     :root[data-reduce-motion="1"] .mi-stage-meteor-head,
     :root[data-reduce-motion="1"] .gs-results.gs-slide-right,
     :root[data-reduce-motion="1"] .gs-results.gs-slide-left,
+    :root[data-reduce-motion="1"] .gs-results-ghost.gs-slide-out-left,
+    :root[data-reduce-motion="1"] .gs-results-ghost.gs-slide-out-right,
     :root[data-reduce-motion="1"] .settings-anim-forward,
     :root[data-reduce-motion="1"] .settings-anim-back,
     :root[data-reduce-motion="1"] .app-ambient-orb {
@@ -6017,6 +6116,86 @@
     :root[data-reduce-motion="1"] .mi-backdrop,
     :root[data-reduce-motion="1"] .mi-stage-lyrics,
     :root[data-reduce-motion="1"] .mi-stage-content,
+    /* ===== 远控 PC ===== */
+    .rc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+      margin-top: 14px;
+    }
+    .rc-code-box {
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: var(--md-surface-low);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rc-code-label {
+      font-size: 12px;
+      color: var(--md-on-surface-variant);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .rc-code-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--md-on-surface);
+      line-height: 1.25;
+      user-select: all;
+    }
+    .rc-code-val.pwd {
+      font-size: 22px;
+      letter-spacing: 0.14em;
+    }
+    .rc-code-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+    .rc-setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 28%, transparent);
+    }
+    .rc-setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .rc-setting-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .rc-setting-title { font-size: 13.5px; font-weight: 600; color: var(--md-on-surface); }
+    .rc-setting-sub { font-size: 12px; color: var(--md-on-surface-variant); }
+    .rc-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 16px;
+      margin-bottom: 14px;
+      border: 1px solid color-mix(in srgb, var(--md-primary) 42%, transparent);
+      background: color-mix(in srgb, var(--md-primary) 12%, transparent);
+    }
+    .rc-banner.err {
+      border-color: color-mix(in srgb, var(--md-err, #f2b8b5) 45%, transparent);
+      background: color-mix(in srgb, var(--md-err, #f2b8b5) 12%, transparent);
+      color: var(--md-err, #f2b8b5);
+    }
+    .rc-steps {
+      margin: 12px 0 0;
+      padding: 10px 14px 10px 28px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--md-surface-low) 75%, transparent);
+      font-size: 12.5px;
+      color: var(--md-on-surface-variant);
+      line-height: 1.75;
+    }
     :root[data-reduce-motion="1"] .mi-stage-meteor,
     :root[data-reduce-motion="1"] .mi-panel,
     :root[data-reduce-motion="1"] .mi-cover-wrap,
@@ -6452,7 +6631,9 @@
   <div id="globalSearchBackdrop" class="gs-backdrop" onclick="closeGlobalSearch()"></div>
   <div id="globalSearchPanel" class="gs-panel" role="dialog" aria-label="全局搜索">
     <div id="globalSearchTabs" class="gs-tabs"></div>
-    <div id="globalSearchResults" class="gs-results"></div>
+    <div id="globalSearchResultsStage" class="gs-results-stage">
+      <div id="globalSearchResults" class="gs-results"></div>
+    </div>
     <div class="gs-foot">
       <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
       <span class="gs-foot-right">
@@ -6612,7 +6793,7 @@
             <div class="nav-group-items" data-sidebar-group-items="cloud">
               <button class="nav" data-page="cloud-service" data-cloud-service="clouddisk" data-sidebar-key="clouddisk" data-tip="vivo 云盘 · 云端文件管理与下载" onclick="openCloudServicePage('clouddisk')"><svg class="ic"><use href="#i-cloud"/></svg>云盘</button>
               <button class="nav" data-page="cloud-service" data-cloud-service="findphone" data-sidebar-key="findphone" data-tip="查找设备 · 远程定位、响铃与锁定" onclick="openCloudServicePage('findphone')"><svg class="ic"><use href="#i-finddevice"/></svg>查找设备</button>
-              <button id="navRemotePcBtn" class="nav" data-page="remote-pc" data-sidebar-key="remotepc" data-tip="打开已安装的 vivo 远控 PC" onclick="launchVivoRemotePc()" style="display:none;"><svg class="ic"><use href="#i-remote"/></svg>远控 PC</button>
+              <button id="navRemotePcBtn" class="nav" data-page="remote-pc" data-sidebar-key="remotepc" data-tip="手机跨网远程控制本机桌面" onclick="openAppPage('remote-pc')" style="display:none;"><svg class="ic"><use href="#i-remote"/></svg><span class="grow">远控 PC</span><span class="nav-dot" id="navRemotePcDot"></span></button>
             </div>
           </div>
         </div>
@@ -6647,6 +6828,18 @@
             <button id="btnRetryVivoService" class="primary sm" type="button" onclick="retryStartVivoService()">重试启动服务</button>
             <button class="sm" type="button" onclick="navTo('connect')">连接中心</button>
             <button class="sm text" type="button" onclick="dismissServiceWarnBanner()">忽略</button>
+          </div>
+        </div>
+
+        <div id="componentWarnBanner" class="service-warn-banner" role="alert">
+          <div style="min-width:0; flex:1;">
+            <div id="componentWarnTitle" class="service-warn-title">⚠ 官方组件完整度提示</div>
+            <div id="componentWarnMsg" class="service-warn-sub"></div>
+          </div>
+          <div class="row" style="gap:8px; flex-wrap:wrap;">
+            <button id="btnRevealSetupScript" class="primary sm" type="button" style="display:none;" onclick="revealSetupScript()">定位同步脚本</button>
+            <button id="btnComponentGoCamera" class="sm" type="button" style="display:none;" onclick="navTo('camera')">前往共享摄像头</button>
+            <button class="sm text" type="button" onclick="dismissComponentWarnBanner()">忽略</button>
           </div>
         </div>
 
@@ -7001,6 +7194,7 @@
             <div class="page-sub">连通性测试与协议日志</div>
           </div>
           <div class="chips">
+            <button id="btnExportLogsPage" class="sm" onclick="exportAppLogs()">导出日志</button>
             <button class="sm" onclick="copyLogs()">复制日志</button>
             <button class="sm danger" onclick="clearLogs()">清空</button>
           </div>
@@ -8290,6 +8484,141 @@
         </div>
       </section>
 
+      <!-- ===== 远控 PC ===== -->
+      <section class="page" id="page-remote-pc">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">远控 PC</h1>
+            <div class="page-sub">手机跨网远程控制本机桌面</div>
+          </div>
+          <div class="chips">
+            <span id="rcStateBadge" class="badge">未启动</span>
+            <button id="rcToggleServiceBtn" type="button" class="primary sm" onclick="toggleRemotePcService()">开启远控服务</button>
+            <button id="rcLaunchLegacyBtn" type="button" class="sm" onclick="launchVivoRemotePc()" style="display:none;">打开官方窗口</button>
+          </div>
+        </div>
+
+        <div id="rcControlledBanner" class="rc-banner" style="display:none;">
+          <div>
+            <div id="rcControlledText" style="font-weight:700; color:var(--md-primary);">正在被远程控制</div>
+            <div id="rcControlledMeta" class="hint" style="margin-top:2px;"></div>
+          </div>
+          <button type="button" class="danger sm" onclick="disconnectRemotePcSession()">断开当前远控</button>
+        </div>
+
+        <div id="rcErrorBanner" class="rc-banner err" style="display:none;">
+          <span id="rcErrorText"></span>
+          <button type="button" class="sm" onclick="refreshRemotePcStatus(true)">重试检测</button>
+        </div>
+
+        <div id="rcMissingDependsCard" class="card" style="display:none;">
+          <div class="card-head">
+            <h3>未检测到远控核心组件</h3>
+            <span class="tag">vivoControl\depends</span>
+          </div>
+          <div class="hint" style="line-height:1.7;">
+            当前轻量化远控界面需要复用官方远控后台服务组件（<code>vivo_remote_service.exe</code>、<code>x64\vivo_rtc.dll</code>、<code>eXosip.dll</code>）。<br/>
+            请在本机安装官方 <strong>vivo 办公套件</strong>，或将 <code>pcsuite\vivoControl\depends</code> 同步到程序目录 <code>resources\vivoControl\depends</code> 后点击刷新。
+          </div>
+          <div class="row" style="gap:8px; margin-top:12px;">
+            <button type="button" class="primary sm" onclick="refreshRemotePcStatus(true)">重新检测组件</button>
+          </div>
+        </div>
+
+        <div id="rcMainContent" class="rc-grid">
+          <div class="card">
+            <div class="card-head">
+              <h3>本机设备代码与临时密码</h3>
+              <span id="rcDependsSourceTag" class="tag">检测中</span>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:12px;">
+              <div class="rc-code-box">
+                <div class="rc-code-label">
+                  <span>本机设备代码</span>
+                  <span id="rcServiceConnHint">服务未启动</span>
+                </div>
+                <div id="rcDeviceNo" class="rc-code-val">--- --- ---</div>
+                <div class="rc-code-actions">
+                  <button type="button" class="sm" onclick="copyRemotePcField('deviceNo')">复制设备代码</button>
+                </div>
+              </div>
+
+              <div class="rc-code-box">
+                <div class="rc-code-label">
+                  <span>临时连接密码</span>
+                  <span id="rcPwdModeHint">仅临时密码</span>
+                </div>
+                <div id="rcTempPassword" class="rc-code-val pwd">••••••</div>
+                <div class="rc-code-actions">
+                  <button id="rcTogglePwdBtn" type="button" class="sm" onclick="toggleRemotePcPwdVisible()">显示密码</button>
+                  <button type="button" class="sm" onclick="copyRemotePcField('password')">复制密码</button>
+                  <button id="rcRefreshPwdBtn" type="button" class="sm" onclick="refreshRemotePcPassword()">刷新密码</button>
+                  <button type="button" class="sm" onclick="copyRemotePcField('all')">复制全部信息</button>
+                </div>
+              </div>
+            </div>
+
+            <ol class="rc-steps">
+              <li>点击右上角「<strong>开启远控服务</strong>」，等待状态变为「<strong>已就绪 · 等待连接</strong>」。</li>
+              <li>在 vivo 手机打开「<strong>vivo 办公套件</strong>」或系统自带「<strong>远控 PC</strong>」入口。</li>
+              <li>输入上方<strong>设备代码</strong>与<strong>临时密码</strong>（或同账号免密）即可开始远程控制。</li>
+            </ol>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>安全与远控设置</h3>
+              <span id="rcAccountChip" class="tag">游客模式</span>
+            </div>
+
+            <div class="rc-setting-row">
+              <div class="rc-setting-meta">
+                <div class="rc-setting-title">远程传输电脑声音</div>
+                <div class="rc-setting-sub">控制端可实时收听本机系统音频输出</div>
+              </div>
+              <label class="switch">
+                <input id="rcAudioToggle" type="checkbox" checked onchange="saveRemotePcSetting({ audioEnabled: this.checked })" />
+                <span class="track"></span>
+              </label>
+            </div>
+
+            <div class="rc-setting-row">
+              <div class="rc-setting-meta">
+                <div class="rc-setting-title">远控结束后自动锁屏</div>
+                <div class="rc-setting-sub">手机断开连接后自动锁定 Windows 桌面以保护隐私</div>
+              </div>
+              <label class="switch">
+                <input id="rcAutoLockToggle" type="checkbox" onchange="saveRemotePcSetting({ autoLockScreen: this.checked })" />
+                <span class="track"></span>
+              </label>
+            </div>
+
+            <div class="rc-setting-row">
+              <div class="rc-setting-meta">
+                <div class="rc-setting-title">连接验证方式</div>
+                <div class="rc-setting-sub">决定手机端需要哪种密码才能发起控制</div>
+              </div>
+              <select id="rcVerifyTypeSelect" style="max-width:175px;" onchange="saveRemotePcSetting({ verificationType: Number(this.value) })">
+                <option value="1">仅临时密码</option>
+                <option value="3">临时或安全密码</option>
+                <option value="2">仅自定义安全密码</option>
+              </select>
+            </div>
+
+            <div class="rc-setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+              <div class="rc-setting-meta">
+                <div class="rc-setting-title">自定义安全密码</div>
+                <div class="rc-setting-sub" id="rcCustomPwdStatus">未设置（推荐无人值守时配置）</div>
+              </div>
+              <div class="row" style="gap:8px;">
+                <input id="rcCustomPwdInput" type="password" placeholder="输入新的安全密码（6-20位）" style="flex:1; min-width:0;" />
+                <button type="button" class="sm primary" onclick="saveRemotePcCustomPassword()">保存安全密码</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ===== 设置（右侧页面视图） ===== -->
       <section class="page" id="page-settings">
         <div class="topbar">
@@ -8298,7 +8627,7 @@
             <div class="page-sub">外观配色、窗口行为、日历与跨端工具偏好</div>
           </div>
           <div class="chips">
-            <span class="tag ok" id="settingsTopVerBadge">v1.3.5</span>
+            <span class="tag ok" id="settingsTopVerBadge">v1.3.6</span>
           </div>
         </div>
 
@@ -8373,7 +8702,7 @@
                 <span class="settings-cat-name">关于与更新</span>
                 <span class="settings-cat-desc">版本检测、自动更新、演示模式与项目链接</span>
               </span>
-              <span class="settings-cat-summary" id="settingsSummaryAbout">v1.3.5</span>
+              <span class="settings-cat-summary" id="settingsSummaryAbout">v1.3.6</span>
               <svg class="settings-cat-chevron" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.29 6.71a1 1 0 0 0 0 1.41L13.17 12l-3.88 3.88a1 1 0 1 0 1.41 1.41l4.59-4.59a1 1 0 0 0 0-1.41L10.7 6.7a1 1 0 0 0-1.41.01z"/></svg>
             </button>
           </div>
@@ -9000,7 +9329,7 @@
                 <div style="min-width:0;">
                   <div class="row" style="gap:8px; flex-wrap:wrap;">
                     <span style="font-size:17px; font-weight:700;">vivo 轻连</span>
-                    <span class="tag ok" id="aboutVersionBadge">v1.3.5</span>
+                    <span class="tag ok" id="aboutVersionBadge">v1.3.6</span>
                   </div>
                   <div class="settings-item-sub">vivo 办公套件轻量化跨端桌面客户端 · 作者 HanTangQWQ</div>
                 </div>
@@ -9027,6 +9356,20 @@
                 <div class="settings-item-sub">重新体验新用户引导（亮/暗色外观、开机自启、关闭主面板行为与无线 ADB 提示）</div>
               </div>
               <button id="btnTestOnboarding" type="button" class="sm" onclick="openOnboardingTutorial({ isTest: true })">测试首次使用教程</button>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">官方组件完整度</div>
+                <div class="settings-item-sub" id="aboutComponentHealthText">检测中...</div>
+              </div>
+              <button id="btnRevealSetupScriptAbout" type="button" class="sm" style="display:none;" onclick="revealSetupScript()">定位同步脚本</button>
+            </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">导出运行日志</div>
+                <div class="settings-item-sub">将当前运行与协议诊断日志导出为 .log 文件，便于排查连接或服务异常</div>
+              </div>
+              <button id="btnExportLogsAbout" type="button" class="sm" onclick="exportAppLogs()">导出日志</button>
             </div>
             <div class="about-links">
               <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit')">GitHub 项目仓库</button>
@@ -9803,10 +10146,30 @@
       },
       remotePc: {
         installed: false,
+        dependsAvailable: false,
+        legacyExeInstalled: false,
         exePath: '',
         source: 'unknown',
+        deviceNo: '',
+        deviceNoFormatted: '',
+        tempPassword: '',
+        hasCustomPassword: false,
+        verificationType: 1,
+        audioEnabled: true,
+        autoLockScreen: false,
+        accountBound: false,
+        running: false,
+        starting: false,
+        ipcConnected: false,
+        ipcReady: false,
+        readyState: 'stopped',
+        controlledBy: null,
+        rtcStats: null,
+        lastError: '',
       },
       serviceWarnDismissed: false,
+      componentWarnDismissed: false,
+      lastComponentHealth: null,
       usbDevices: [],
       lanDevices: [],
       esDevices: [],
@@ -10287,6 +10650,12 @@
       }).join(''));
     }
 
+    function toggleLogLineExpanded(el) {
+      if (!el) return;
+      const sel = window.getSelection ? String(window.getSelection() || '') : '';
+      if (sel) return;
+      el.classList.toggle('expanded');
+    }
     let hbLines = {};
     const HB_RE = /^\s*\{\s*"state"\s*:\s*"normal"\s*\}\s*$/;
     function appendLog(entry) {
@@ -10310,6 +10679,7 @@
         const el = document.createElement('div');
         el.className = 'log-line log-info';
         el.innerHTML = `<span class="log-time">[${escapeHtml(time)}]</span> <span class="log-tag">[${escapeHtml(tagText)}]</span> <span class="log-msg">${escapeHtml(msg)}</span> <span class="tag" style="margin-left:6px;">×1</span>`;
+        el.addEventListener('click', () => toggleLogLineExpanded(el));
         box.appendChild(el);
         hbLines[key] = { el, entry, count: 1, timeEl: el.querySelector('.log-time'), cntEl: el.querySelector('.tag') };
         box.scrollTop = box.scrollHeight;
@@ -10323,10 +10693,19 @@
       if (/^WS[←→]/.test(entry.tag || '')) {
         let pretty = msg;
         try { pretty = JSON.stringify(JSON.parse(msg), null, 2); } catch (_) {}
-        const preview = msg.replace(/\s+/g, ' ').slice(0, 72) + (msg.length > 72 ? '…' : '');
+        const preview = msg.replace(/\s+/g, ' ');
+        div.classList.add('has-details');
         div.innerHTML = `<details class="log-details"><summary>${head}<span class="log-msg">${escapeHtml(preview)}</span></summary><pre>${escapeHtml(pretty)}</pre></details>`;
       } else {
-        div.innerHTML = `${head}<span class="log-msg">${escapeHtml(msg)}</span>`;
+        const oneLine = msg.replace(/\s+/g, ' ');
+        div.innerHTML = `${head}<span class="log-msg">${escapeHtml(oneLine)}</span>`;
+        div.addEventListener('click', () => {
+          const sel = window.getSelection ? String(window.getSelection() || '') : '';
+          if (sel) return;
+          const expanded = div.classList.toggle('expanded');
+          const msgEl = div.querySelector('.log-msg');
+          if (msgEl) msgEl.textContent = expanded ? msg : oneLine;
+        });
       }
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
@@ -11395,7 +11774,7 @@
 
     function applySidebarVisibility() {
       const vis = getEffectiveSidebarVisible();
-      const remoteInstalled = Boolean(state.remotePc && state.remotePc.installed);
+      const remoteInstalled = Boolean(state.remotePc && (state.remotePc.dependsAvailable || state.remotePc.installed));
       document.querySelectorAll('[data-sidebar-key]').forEach((el) => {
         const key = el.getAttribute('data-sidebar-key');
         if (!key) return;
@@ -11912,15 +12291,273 @@
       toggleSidebarItem('logs', Boolean(on));
     }
 
+    let _rcPwdVisible = false;
     function applyRemotePcStatus(info) {
       if (info && typeof info === 'object') {
         state.remotePc = {
-          installed: Boolean(info.installed),
+          ...(state.remotePc || {}),
+          ...info,
+          installed: Boolean(info.dependsAvailable || info.installed),
+          dependsAvailable: Boolean(info.dependsAvailable),
+          legacyExeInstalled: Boolean(info.legacyExeInstalled),
           exePath: String(info.exePath || ''),
           source: String(info.source || 'unknown'),
         };
       }
       applySidebarVisibility();
+      if (typeof renderRemotePcPage === 'function') renderRemotePcPage();
+    }
+
+    function renderRemotePcPage() {
+      const rc = state.remotePc || {};
+      const dot = document.getElementById('navRemotePcDot');
+      if (dot) {
+        if (rc.readyState === 'controlled') {
+          dot.className = 'nav-dot on';
+          dot.style.background = 'var(--md-primary)';
+          dot.style.display = '';
+        } else if (rc.readyState === 'ready') {
+          dot.className = 'nav-dot on';
+          dot.style.background = 'var(--md-ok, #6dd58c)';
+          dot.style.display = '';
+        } else if (rc.readyState === 'connecting' || rc.starting) {
+          dot.className = 'nav-dot on';
+          dot.style.background = 'var(--md-warn, #f7c948)';
+          dot.style.display = '';
+        } else {
+          dot.className = 'nav-dot';
+          dot.style.background = '';
+          dot.style.display = 'none';
+        }
+      }
+
+      const badge = document.getElementById('rcStateBadge');
+      const toggleBtn = document.getElementById('rcToggleServiceBtn');
+      const legacyBtn = document.getElementById('rcLaunchLegacyBtn');
+      const missCard = document.getElementById('rcMissingDependsCard');
+      const mainGrid = document.getElementById('rcMainContent');
+      const ctrlBanner = document.getElementById('rcControlledBanner');
+      const ctrlText = document.getElementById('rcControlledText');
+      const ctrlMeta = document.getElementById('rcControlledMeta');
+      const errBanner = document.getElementById('rcErrorBanner');
+      const errText = document.getElementById('rcErrorText');
+
+      const stateLabels = {
+        stopped: '未启动',
+        connecting: '连接云端中...',
+        ready: '已就绪 · 等待连接',
+        controlled: '正在被控制',
+        offline: '网络离线',
+        error: '启动异常',
+      };
+      const stKey = rc.starting ? 'connecting' : String(rc.readyState || 'stopped');
+      if (badge) {
+        badge.textContent = stateLabels[stKey] || stKey;
+        badge.className = 'badge' + (stKey === 'ready' || stKey === 'controlled' ? ' ok' : (stKey === 'error' ? ' err' : ''));
+      }
+      if (toggleBtn) {
+        const busy = Boolean(rc.starting);
+        toggleBtn.disabled = busy || !rc.dependsAvailable;
+        toggleBtn.textContent = rc.running ? '停止服务' : (busy ? '启动中...' : '开启远控服务');
+        toggleBtn.className = rc.running ? 'danger sm' : 'primary sm';
+      }
+      if (legacyBtn) {
+        legacyBtn.style.display = rc.legacyExeInstalled ? '' : 'none';
+      }
+      if (missCard) missCard.style.display = rc.dependsAvailable ? 'none' : '';
+      if (mainGrid) mainGrid.style.display = rc.dependsAvailable ? '' : 'none';
+
+      if (ctrlBanner) {
+        const isCtrl = stKey === 'controlled';
+        ctrlBanner.style.display = isCtrl ? '' : 'none';
+        if (isCtrl && ctrlText) {
+          const who = (rc.controlledBy && (rc.controlledBy.targetDeviceName || rc.controlledBy.targetDeviceNo)) || '未知设备';
+          ctrlText.textContent = `正在被 ${who} 远程控制`;
+        }
+        if (isCtrl && ctrlMeta) {
+          const stats = rc.rtcStats;
+          if (stats && typeof stats === 'object' && (stats.fps || stats.bitrate)) {
+            ctrlMeta.textContent = `帧率 ${stats.fps || '--'} fps · 码率 ${stats.bitrate || '--'}`;
+          } else {
+            ctrlMeta.textContent = '如需终止当前远控会话，请点击右侧按钮。';
+          }
+        }
+      }
+
+      if (errBanner && errText) {
+        const errMsg = String(rc.lastError || '').trim();
+        errBanner.style.display = errMsg ? '' : 'none';
+        if (errMsg) errText.textContent = errMsg;
+      }
+
+      const devEl = document.getElementById('rcDeviceNo');
+      if (devEl) devEl.textContent = rc.deviceNoFormatted || rc.deviceNo || '--- --- ---';
+
+      const connHint = document.getElementById('rcServiceConnHint');
+      if (connHint) {
+        if (rc.readyState === 'controlled') connHint.textContent = '控制中';
+        else if (rc.readyState === 'ready') connHint.textContent = '云端在线';
+        else if (rc.ipcConnected) connHint.textContent = '管道已连接';
+        else if (rc.running) connHint.textContent = '正在建立通道...';
+        else connHint.textContent = '服务未启动';
+      }
+
+      const srcTag = document.getElementById('rcDependsSourceTag');
+      if (srcTag) {
+        const srcMap = {
+          bundled: '内置组件',
+          workspace: '工作区组件',
+          env: '环境变量指定',
+          'standard-path': '本机套件',
+          'legacy-registry': '本机套件',
+          'legacy-pcsuite-registry': '本机套件',
+          'legacy-standard-path': '本机套件',
+        };
+        srcTag.textContent = srcMap[rc.dependsSource] || (rc.dependsAvailable ? '已就绪' : '未安装');
+      }
+
+      const pwdEl = document.getElementById('rcTempPassword');
+      const pwdBtn = document.getElementById('rcTogglePwdBtn');
+      const rawPwd = String(rc.tempPassword || '');
+      if (pwdEl) {
+        pwdEl.textContent = rawPwd ? (_rcPwdVisible ? rawPwd : '•'.repeat(Math.max(6, rawPwd.length))) : '------';
+      }
+      if (pwdBtn) pwdBtn.textContent = _rcPwdVisible ? '隐藏密码' : '显示密码';
+
+      const pwdHint = document.getElementById('rcPwdModeHint');
+      if (pwdHint) {
+        const vt = Number(rc.verificationType || 1);
+        pwdHint.textContent = vt === 2 ? '当前仅允许安全密码' : (vt === 3 ? '临时或安全密码' : '仅临时密码');
+      }
+
+      const audioChk = document.getElementById('rcAudioToggle');
+      if (audioChk) audioChk.checked = rc.audioEnabled !== false;
+      const lockChk = document.getElementById('rcAutoLockToggle');
+      if (lockChk) lockChk.checked = Boolean(rc.autoLockScreen);
+      const vtSel = document.getElementById('rcVerifyTypeSelect');
+      if (vtSel) vtSel.value = String(rc.verificationType || 1);
+      const customPwdStatus = document.getElementById('rcCustomPwdStatus');
+      if (customPwdStatus) {
+        customPwdStatus.textContent = rc.hasCustomPassword ? '已设置自定义安全密码（重新输入可覆盖，留空保存可清除）' : '未设置（推荐无人值守时配置）';
+      }
+      const acctChip = document.getElementById('rcAccountChip');
+      if (acctChip) {
+        acctChip.textContent = rc.accountBound ? '已同步 vivo 账号' : '游客模式 · 设备码直连';
+      }
+    }
+
+    async function refreshRemotePcStatus(force = false) {
+      try {
+        const res = await api(`/api/remote-pc/status${force ? '?refresh=1' : ''}`);
+        if (res && res.ok) applyRemotePcStatus(res);
+      } catch (err) {
+        showErrorToast('读取远控 PC 状态失败', err);
+      }
+    }
+
+    async function toggleRemotePcService() {
+      const rc = state.remotePc || {};
+      const btn = document.getElementById('rcToggleServiceBtn');
+      if (btn) btn.disabled = true;
+      try {
+        if (rc.running) {
+          const res = await api('/api/remote-pc/stop', 'POST', {});
+          if (res && res.ok) {
+            applyRemotePcStatus(res);
+            showToast('已停止远控 PC 服务', '', null, 'info');
+          }
+        } else {
+          const res = await api('/api/remote-pc/start', 'POST', {});
+          if (res && res.ok) {
+            applyRemotePcStatus(res);
+            showToast('远控 PC 服务已启动', '等待云端就绪后即可连接', null, 'success');
+          }
+        }
+      } catch (err) {
+        showErrorToast(rc.running ? '停止远控服务失败' : '启动远控服务失败', err);
+        await refreshRemotePcStatus(false);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function refreshRemotePcPassword() {
+      const btn = document.getElementById('rcRefreshPwdBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/remote-pc/refresh-password', 'POST', {});
+        if (res && res.ok) {
+          applyRemotePcStatus(res);
+          showToast('临时密码已刷新', '', null, 'success');
+        }
+      } catch (err) {
+        showErrorToast('刷新临时密码失败', err);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function toggleRemotePcPwdVisible() {
+      _rcPwdVisible = !_rcPwdVisible;
+      renderRemotePcPage();
+    }
+
+    async function copyRemotePcField(kind) {
+      const rc = state.remotePc || {};
+      let text = '';
+      if (kind === 'deviceNo') text = rc.deviceNo || '';
+      else if (kind === 'password') text = rc.tempPassword || '';
+      else if (kind === 'all') {
+        text = `设备代码: ${rc.deviceNoFormatted || rc.deviceNo || ''}\n临时密码: ${rc.tempPassword || ''}`;
+      }
+      if (!text) {
+        showToast('暂无可复制内容', '请先开启远控服务获取设备代码与临时密码', null, 'warn');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('已复制到剪贴板', '', null, 'success');
+      } catch (err) {
+        showErrorToast('复制失败', err);
+      }
+    }
+
+    async function disconnectRemotePcSession() {
+      try {
+        const res = await api('/api/remote-pc/disconnect-session', 'POST', {});
+        if (res && res.ok) showToast('已断开当前远控会话', '', null, 'info');
+        else showErrorToast('断开远控失败', res && res.error);
+      } catch (err) {
+        showErrorToast('断开远控失败', err);
+      }
+    }
+
+    async function saveRemotePcSetting(patch) {
+      try {
+        const res = await api('/api/remote-pc/config', 'POST', patch || {});
+        if (res && res.ok) applyRemotePcStatus(res);
+      } catch (err) {
+        showErrorToast('保存远控设置失败', err);
+      }
+    }
+
+    async function saveRemotePcCustomPassword() {
+      const inp = document.getElementById('rcCustomPwdInput');
+      const val = inp ? String(inp.value || '').trim() : '';
+      if (val && val.length < 6) {
+        showToast('安全密码至少 6 位', '', null, 'warn');
+        return;
+      }
+      try {
+        const res = await api('/api/remote-pc/config', 'POST', { customPassword: val });
+        if (res && res.ok) {
+          if (inp) inp.value = '';
+          applyRemotePcStatus(res);
+          showToast(val ? '安全密码已更新' : '已清除安全密码', '', null, 'success');
+        }
+      } catch (err) {
+        showErrorToast('保存安全密码失败', err);
+      }
     }
 
     async function openAiAssistantWindow() {
@@ -12030,7 +12667,7 @@
     state.canToggleGpuAcceleration = Boolean(window.vivoWin);
     state.gpuDisabledAtLaunch = false;
     state.appInfo = {
-      version: '1.3.5',
+      version: '1.3.6',
       author: 'HanTangQWQ',
       authorUrl: 'https://github.com/HanTangQWQ',
       repoUrl: 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit',
@@ -13076,7 +13713,7 @@
         state.appInfo = { ...state.appInfo, ...info };
         if (info.prefs) applyAppPrefs(info.prefs);
       }
-      const ver = `v${String(state.appInfo.version || '1.3.5').replace(/^v/i, '')}`;
+      const ver = `v${String(state.appInfo.version || '1.3.6').replace(/^v/i, '')}`;
       const b1 = document.getElementById('aboutVersionBadge');
       const b2 = document.getElementById('settingsTopVerBadge');
       if (b1) b1.textContent = ver;
@@ -13413,7 +14050,7 @@
         const base = String(recv.saveDir).split(/[\\/]/).filter(Boolean).pop() || recv.saveDir;
         setTxt('settingsSummaryStorage', `${recv.source === 'custom' ? '自定义' : '默认'} · ${base}`);
       }
-      const ver = (state.appInfo && state.appInfo.version) || document.getElementById('aboutVersionBadge')?.textContent || 'v1.3.5';
+      const ver = (state.appInfo && state.appInfo.version) || document.getElementById('aboutVersionBadge')?.textContent || 'v1.3.6';
       const demo = p.demoMode ? ' · 演示模式' : '';
       setTxt('settingsSummaryAbout', `${String(ver).startsWith('v') ? ver : 'v' + ver}${demo}`);
     }
@@ -14080,6 +14717,88 @@
       if (banner) banner.classList.remove('show');
     }
 
+    function dismissComponentWarnBanner() {
+      state.componentWarnDismissed = true;
+      const banner = document.getElementById('componentWarnBanner');
+      if (banner) banner.classList.remove('show');
+    }
+
+    async function revealSetupScript() {
+      try {
+        const res = await api('/api/app/reveal-setup-script', 'POST', {});
+        if (res && res.ok) {
+          showToast(res.revealed ? '已在资源管理器中定位 setup-components.ps1，请右键使用 PowerShell 运行' : `脚本路径: ${res.path}`, '', null, 'success', 7000);
+        } else {
+          showToast((res && res.error) || '当前目录未找到 setup-components.ps1', '', null, 'warn', 6000);
+        }
+      } catch (err) {
+        showErrorToast('定位同步脚本失败', err);
+      }
+    }
+
+    function renderComponentHealth(health, service, es) {
+      if (health && typeof health === 'object') {
+        state.lastComponentHealth = health;
+      }
+      const ch = state.lastComponentHealth;
+      const banner = document.getElementById('componentWarnBanner');
+      const titleEl = document.getElementById('componentWarnTitle');
+      const msgEl = document.getElementById('componentWarnMsg');
+      const revealBtn = document.getElementById('btnRevealSetupScript');
+      const camBtn = document.getElementById('btnComponentGoCamera');
+      const aboutText = document.getElementById('aboutComponentHealthText');
+      const aboutRevealBtn = document.getElementById('btnRevealSetupScriptAbout');
+
+      if (!ch) return;
+
+      const missingCore = Array.isArray(ch.missingCore) ? ch.missingCore : [];
+      const missingOpt = Array.isArray(ch.missingOptional) ? ch.missingOptional : [];
+      const hasScript = Boolean(ch.setupScriptPath);
+
+      if (aboutText) {
+        if (missingCore.length > 0) {
+          const names = missingCore.map((x) => x.label).join('、');
+          aboutText.textContent = `缺少 ${missingCore.length} 项核心组件（${names}）${missingOpt.length > 0 ? `；另缺 ${missingOpt.length} 项可选组件` : ''}`;
+        } else if (ch.cameraDriverPathMissing) {
+          aboutText.textContent = '核心组件完整；共享摄像头驱动注册路径已失效，可在「共享摄像头」页重新注册';
+        } else if (ch.serviceBinPathMissing) {
+          aboutText.textContent = '核心组件完整；vivoesService 服务路径已失效，授权启动即可自动修复';
+        } else if (missingOpt.length > 0) {
+          const optNames = missingOpt.map((x) => x.label).join('、');
+          aboutText.textContent = `核心组件完整；缺少 ${missingOpt.length} 项可选组件（${optNames}）`;
+        } else {
+          aboutText.textContent = '核心组件与可选组件均完整，可独立于官方套件运行';
+        }
+      }
+      if (aboutRevealBtn) {
+        aboutRevealBtn.style.display = hasScript && (missingCore.length > 0 || missingOpt.length > 0) ? '' : 'none';
+      }
+
+      if (!banner) return;
+      banner.classList.remove('is-error', 'is-info');
+
+      const showStates = new Set(['missing_after_uninstall', 'unsynced_nobin_relying_on_official', 'stale_camera_driver']);
+      if (!showStates.has(ch.state) || state.componentWarnDismissed) {
+        banner.classList.remove('show');
+        return;
+      }
+
+      if (ch.severity === 'error') banner.classList.add('is-error');
+      else if (ch.severity === 'info') banner.classList.add('is-info');
+
+      if (titleEl) {
+        const icon = ch.severity === 'error' ? '⛔ ' : ch.severity === 'info' ? 'ℹ ' : '⚠ ';
+        titleEl.textContent = `${icon}${ch.title || '官方组件完整度提示'}`;
+      }
+      if (msgEl) {
+        const solText = Array.isArray(ch.solutions) && ch.solutions.length > 0 ? ` ${ch.solutions.join(' ')}` : '';
+        msgEl.textContent = `${ch.message || ''}${solText}`.trim();
+      }
+      if (revealBtn) revealBtn.style.display = hasScript && missingCore.length > 0 ? '' : 'none';
+      if (camBtn) camBtn.style.display = ch.state === 'stale_camera_driver' ? '' : 'none';
+      banner.classList.add('show');
+    }
+
     function renderServiceWarnBanner(service, es) {
       const banner = document.getElementById('serviceWarnBanner');
       const msgEl = document.getElementById('serviceWarnMsg');
@@ -14099,9 +14818,16 @@
       if (retryBtn && !retryBtn.disabled) {
         retryBtn.textContent = needsElev ? '管理员授权启动（设为自启）' : '重试启动服务';
       }
-      const detail = (service && service.lastError) || (es && es.error) || '未检测到正在运行的 vivoesService 服务';
+      const isRepairableAfterUninstall = Boolean(
+        state.lastComponentHealth && state.lastComponentHealth.state === 'stale_service_repairable'
+      ) || Boolean(service && service.serviceBinPathMissing && service.bundledAvailable);
+      const detail = isRepairableAfterUninstall
+        ? '本地核心组件已就绪，但系统服务 vivoesService 仍指向已卸载的官方套件目录。点击「管理员授权启动（设为自启）」即可自动修复路径并启动。'
+        : ((service && service.lastError) || (es && es.error) || '未检测到正在运行的 vivoesService 服务');
       if (msgEl) {
-        msgEl.textContent = `原因：${detail}。近场发现 / 蓝牙唤醒暂不可用；USB / 无线 ADB、扫码与局域网互联仍可正常使用。`;
+        msgEl.textContent = isRepairableAfterUninstall
+          ? `${detail}（近场发现 / 蓝牙唤醒暂不可用；USB / 无线 ADB、扫码与局域网互联仍可正常使用）`
+          : `原因：${detail}。近场发现 / 蓝牙唤醒暂不可用；USB / 无线 ADB、扫码与局域网互联仍可正常使用。`;
       }
       banner.classList.add('show');
     }
@@ -14162,6 +14888,7 @@
         }
       }
       renderServiceWarnBanner(service, es);
+      renderComponentHealth(null, service, es);
     }
 
     function renderAccount(acc, canNativeLogin) {
@@ -14882,10 +15609,10 @@
         const fallback = isPadSlot(d.slot) ? '平板' : '手机';
         const cPeer = d.status !== 'connected' ? getCloudPeerForSlot(d.slot) : null;
         const nm = (d.deviceInfo && d.deviceInfo.mobileDeviceName) || (cPeer && cPeer.deviceName) || '';
-        const short = demoMode
+        const label = demoMode
           ? (nm ? maskDeviceName(nm, { slot: d.slot, isPad: isPadSlot(d.slot) }) : `${fallback}${d.slot.includes('-') ? ' ' + d.slot.split('-')[1] : ''}`)
-          : (nm ? nm.slice(0, 10) : `${fallback}${d.slot.includes('-') ? ' ' + d.slot.split('-')[1] : ''}`);
-        return `<button class="${d.slot === activeSlot ? 'active' : ''}" data-slot-tab="${escapeHtml(d.slot)}" onclick="switchActiveSlot('${escapeHtml(d.slot)}')">${escapeHtml(short)}</button>`;
+          : (nm || `${fallback}${d.slot.includes('-') ? ' ' + d.slot.split('-')[1] : ''}`);
+        return `<button class="${d.slot === activeSlot ? 'active' : ''}" data-slot-tab="${escapeHtml(d.slot)}" onclick="switchActiveSlot('${escapeHtml(d.slot)}')"><span class="seg-label">${escapeHtml(label)}</span></button>`;
       }).join('');
       const heroSeg = document.getElementById('heroSlotSeg');
       if (heroSeg) setHtmlIfChanged(heroSeg, segHtml);
@@ -15067,6 +15794,33 @@
       }).catch(() => {});
     }
 
+    async function exportAppLogs() {
+      try {
+        const res = await api('/api/logs/export', 'POST', { choosePath: true });
+        if (res && res.canceled) return;
+        if (res && res.ok && res.filePath) {
+          showToast(
+            `已导出运行日志 (${res.count || 0} 条)`,
+            '打开位置',
+            () => api('/api/relay/picture/open-location', 'POST', { filePath: res.filePath }).catch(() => {}),
+            'success'
+          );
+          return;
+        }
+        if (res && res.ok && res.downloadUrl) {
+          const a = document.createElement('a');
+          a.href = res.downloadUrl;
+          a.download = res.filename || 'vivo-connect-logs.log';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          showToast(`已导出运行日志 (${res.count || 0} 条)`, '', null, 'success');
+        }
+      } catch (err) {
+        showErrorToast('导出日志失败', err);
+      }
+    }
+
     function initSse() {
       const es = new EventSource('/api/events');
       es.addEventListener('connections', (ev) => renderConnections(JSON.parse(ev.data)));
@@ -15162,6 +15916,12 @@
       });
       es.addEventListener('stylus-learn', () => {
         if (typeof renderStylusLearnSection === 'function') renderStylusLearnSection(getBleStylusState());
+      });
+      es.addEventListener('remote-pc', (ev) => {
+        try {
+          const info = JSON.parse(ev.data || '{}');
+          applyRemotePcStatus(info);
+        } catch (_) {}
       });
       es.addEventListener('vdfs-status', (ev) => {
         const vdfs = JSON.parse(ev.data || '{}');
@@ -17491,6 +18251,7 @@
         renderEarbudsPage();
         if (typeof renderNavStylusList === 'function') renderNavStylusList();
         if (typeof renderCloudCard === 'function') renderCloudCard();
+        if (status.componentHealth) renderComponentHealth(status.componentHealth, status.service, status.es);
         renderServiceBadge(status.service, status.es);
         renderAccount(status.account, status.canNativeLogin);
         renderQrStatus(status.qrStatus);
@@ -17571,7 +18332,16 @@
             appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'AUTO', message: `自动预连接跳过: ${autoErr.message}` });
           }
         } else if (!status.es || !status.es.available) {
-          if (status.service && status.service.needsElevation && !sessionStorage.getItem('vivo_svc_auto_elev_tried')) {
+          const chState = status.componentHealth && status.componentHealth.state;
+          if (chState === 'missing_after_uninstall') {
+            showToast(
+              '检测到缺少核心官方组件（可能已卸载官方套件），请查看首页顶部提示进行同步或改用完整版',
+              '查看提示',
+              () => navTo('overview'),
+              'error',
+              11000
+            );
+          } else if (status.service && status.service.needsElevation && !sessionStorage.getItem('vivo_svc_auto_elev_tried')) {
             sessionStorage.setItem('vivo_svc_auto_elev_tried', '1');
             retryStartVivoService({ auto: true }).catch(() => {});
           } else {
@@ -18005,7 +18775,7 @@
       const payload = {
         isDark,
         lang: 'zh_CN',
-        version: String((state.appInfo && state.appInfo.version) || '1.3.5'),
+        version: String((state.appInfo && state.appInfo.version) || '1.3.6'),
       };
       try {
         wv.send('theme-change', { isDark });
@@ -18982,7 +19752,7 @@
 
     (function initTips() {
       const tip = document.getElementById('tip');
-      const truncSel = '.hero-name, .feature-label, .info-v, .device-name';
+      const truncSel = '.hero-name, .feature-label, .info-v, .device-name, .seg-label';
       const skipTitleTags = new Set(['SVG', 'TITLE', 'SCRIPT', 'STYLE', 'IFRAME']);
       let activeTarget = null;
       let showTimer = null;
@@ -20173,6 +20943,7 @@
           if (page === 'camera') loadCameraStatus(false).catch(() => {});
           if (page === 'earbuds') loadTwsStatus(true).catch(() => {});
           if (page === 'stylus') loadStylusStatus().catch(() => {});
+        if (page === 'remote-pc') refreshRemotePcStatus(false).catch(() => {});
           return;
         }
         if (page === 'notes' && !state.notes.loaded) syncNotes(false).catch(() => {});
@@ -20199,6 +20970,7 @@
         if (page === 'camera') loadCameraStatus(false).catch(() => {});
         if (page === 'earbuds') loadTwsStatus(true).catch(() => {});
         if (page === 'stylus') loadStylusStatus().catch(() => {});
+        if (page === 'remote-pc') refreshRemotePcStatus(false).catch(() => {});
       };
       if (navTo(page, { onProceed: loadPage }) === false) return;
       loadPage();
@@ -30846,7 +31618,7 @@
       { key: 'stylus', title: '手写笔专区', sub: 'vivo / iQOO 手写笔蓝牙直连与按键遥控', icon: 'i-stylus', kw: 'stylus pencil shouxiebi 手写笔 翻页 ppt', run: () => openAppPage('stylus') },
       { key: 'clouddisk', title: 'vivo 云盘', sub: '云端文件管理与下载', icon: 'i-cloud', kw: 'clouddisk yunpan 云盘 网盘', run: () => openCloudServicePage('clouddisk') },
       { key: 'findphone', title: '查找设备', sub: '远程定位、响铃与锁定', icon: 'i-finddevice', kw: 'findphone chazhao 查找设备 定位 响铃', run: () => openCloudServicePage('findphone') },
-      { key: 'remotepc', title: '远控 PC', sub: '打开已安装的 vivo 远控 PC', icon: 'i-remote', kw: 'remotepc yuankong 远控 pc 远程桌面', check: () => Boolean(state.remotePc && state.remotePc.installed), run: () => launchVivoRemotePc() },
+      { key: 'remotepc', title: '远控 PC', sub: '手机跨网远程控制本机桌面', icon: 'i-remote', kw: 'remotepc yuankong 远控 pc 远程桌面', check: () => Boolean(state.remotePc && (state.remotePc.dependsAvailable || state.remotePc.installed)), run: () => openAppPage('remote-pc') },
       { key: 'settings', title: '设置', sub: '壁纸、主题色、托盘、更新与侧边栏', icon: 'i-settings', kw: 'settings shezhi 设置 壁纸 主题 暗色 亮色 更新 侧边栏', run: () => openSettings() },
       { key: 'logs', title: '运行日志', sub: '协议日志与连通性调试', icon: 'i-log', kw: 'logs rizhi 日志 调试 报错', run: () => navTo('logs') },
     ];
@@ -31252,6 +32024,7 @@
       const backdrop = document.getElementById('globalSearchBackdrop');
       const wrap = document.getElementById('globalSearchWrap');
       globalSearchState.open = false;
+      _clearGlobalSearchGhost();
       if (panel) panel.classList.remove('open');
       if (backdrop) backdrop.classList.remove('open');
       if (wrap) wrap.classList.remove('search-focused');
@@ -31271,28 +32044,66 @@
       runGlobalSearch('');
     }
 
+    function _clearGlobalSearchGhost() {
+      if (globalSearchState._ghostTimer) {
+        clearTimeout(globalSearchState._ghostTimer);
+        globalSearchState._ghostTimer = null;
+      }
+      const stageEl = document.getElementById('globalSearchResultsStage');
+      if (stageEl) {
+        stageEl.querySelectorAll('.gs-results-ghost').forEach((el) => el.remove());
+      }
+    }
+
     function setGlobalSearchTab(tabKey) {
       const nextTab = tabKey || 'all';
       const prevTab = globalSearchState.tab || 'all';
       const prevIdx = GLOBAL_SEARCH_TABS.findIndex((t) => t.key === prevTab);
       const nextIdx = GLOBAL_SEARCH_TABS.findIndex((t) => t.key === nextTab);
+      _clearGlobalSearchGhost();
+      const canSlide = prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx
+        && !(typeof isMotionReduced === 'function' && isMotionReduced());
+      const stageEl = document.getElementById('globalSearchResultsStage');
+      const resEl = document.getElementById('globalSearchResults');
+      if (canSlide && stageEl && resEl && resEl.innerHTML.trim()) {
+        const prevScrollTop = resEl.scrollTop;
+        const ghost = resEl.cloneNode(true);
+        ghost.removeAttribute('id');
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.querySelectorAll('[data-gs-idx],[onclick]').forEach((el) => {
+          el.removeAttribute('data-gs-idx');
+          el.removeAttribute('onclick');
+        });
+        const outCls = nextIdx > prevIdx ? 'gs-slide-out-left' : 'gs-slide-out-right';
+        ghost.className = `gs-results gs-results-ghost ${outCls}`;
+        stageEl.appendChild(ghost);
+        ghost.scrollTop = prevScrollTop;
+        const removeGhost = () => {
+          if (globalSearchState._ghostTimer) {
+            clearTimeout(globalSearchState._ghostTimer);
+            globalSearchState._ghostTimer = null;
+          }
+          if (ghost.isConnected) ghost.remove();
+        };
+        ghost.addEventListener('animationend', removeGhost, { once: true });
+        globalSearchState._ghostTimer = setTimeout(removeGhost, 320);
+      }
       globalSearchState.tab = nextTab;
       globalSearchState.activeIndex = 0;
       renderGlobalSearchPanel();
-      if (prevIdx !== nextIdx) {
-        const resEl = document.getElementById('globalSearchResults');
-        if (resEl && !(typeof isMotionReduced === 'function' && isMotionReduced())) {
-          const cls = nextIdx > prevIdx ? 'gs-slide-right' : 'gs-slide-left';
-          resEl.classList.remove('gs-slide-right', 'gs-slide-left');
-          void resEl.offsetWidth;
-          resEl.classList.add(cls);
-        }
+      if (canSlide && resEl) {
+        resEl.scrollTop = 0;
+        const inCls = nextIdx > prevIdx ? 'gs-slide-right' : 'gs-slide-left';
+        resEl.classList.remove('gs-slide-right', 'gs-slide-left');
+        void resEl.offsetWidth;
+        resEl.classList.add(inCls);
       }
     }
 
     function runGlobalSearch(rawQuery) {
       const q = String(rawQuery || '');
       globalSearchState.query = q;
+      _clearGlobalSearchGhost();
       const clearBtn = document.getElementById('globalSearchClearBtn');
       const kbd = document.getElementById('globalSearchKbd');
       const trimmed = q.trim();
@@ -33241,7 +34052,11 @@
 
       const pillPlayBtn = document.getElementById('miPillPlayBtn');
       if (pillPlayBtn) {
-        pillPlayBtn.innerHTML = hasTrack && m.isPlaying ? MI_SVG_PAUSE : MI_SVG_PLAY;
+        const iconKey = hasTrack && m.isPlaying ? 'pause' : 'play';
+        if (pillPlayBtn.getAttribute('data-icon-key') !== iconKey) {
+          pillPlayBtn.setAttribute('data-icon-key', iconKey);
+          pillPlayBtn.innerHTML = iconKey === 'pause' ? MI_SVG_PAUSE : MI_SVG_PLAY;
+        }
         pillPlayBtn.style.display = hasTrack ? '' : 'none';
       }
 
@@ -33289,19 +34104,34 @@
       const loopBtn = document.getElementById('miLoopBtn');
       const bar = document.getElementById('miProgressBar');
 
-      if (playBtn) playBtn.innerHTML = m.isPlaying ? MI_SVG_PAUSE : MI_SVG_PLAY;
-      if (prevBtn) prevBtn.disabled = caps.skip === false;
-      if (nextBtn) nextBtn.disabled = caps.skip === false;
+      if (playBtn) {
+        const playKey = m.isPlaying ? 'pause' : 'play';
+        if (playBtn.getAttribute('data-icon-key') !== playKey) {
+          playBtn.setAttribute('data-icon-key', playKey);
+          playBtn.innerHTML = playKey === 'pause' ? MI_SVG_PAUSE : MI_SVG_PLAY;
+        }
+        playBtn.disabled = !hasTrack || caps.playPause === false;
+      }
+      if (prevBtn) prevBtn.disabled = !hasTrack || caps.skip === false;
+      if (nextBtn) nextBtn.disabled = !hasTrack || caps.skip === false;
       if (favBtn) {
-        favBtn.disabled = caps.favorite === false;
+        favBtn.disabled = !hasTrack || caps.favorite === false;
         favBtn.classList.toggle('mi-fav-active', Boolean(m.isFavorite));
-        favBtn.innerHTML = m.isFavorite ? MI_SVG_HEART_FILLED : MI_SVG_HEART_OUTLINE;
+        const favKey = m.isFavorite ? 'filled' : 'outline';
+        if (favBtn.getAttribute('data-icon-key') !== favKey) {
+          favBtn.setAttribute('data-icon-key', favKey);
+          favBtn.innerHTML = favKey === 'filled' ? MI_SVG_HEART_FILLED : MI_SVG_HEART_OUTLINE;
+        }
         favBtn.title = caps.favorite === false ? '当前设备未启用 AppFunctions，暂不支持红心收藏' : (m.isFavorite ? '取消红心' : '红心收藏');
       }
       if (loopBtn) {
-        loopBtn.disabled = caps.loopMode === false;
+        loopBtn.disabled = !hasTrack || caps.loopMode === false;
         const lm = m.loopMode;
-        loopBtn.innerHTML = lm === 2 ? MI_SVG_LOOP_ONE : lm === 3 ? MI_SVG_SHUFFLE : MI_SVG_LOOP_ALL;
+        const loopKey = lm === 2 ? 'one' : lm === 3 ? 'shuffle' : 'all';
+        if (loopBtn.getAttribute('data-icon-key') !== loopKey) {
+          loopBtn.setAttribute('data-icon-key', loopKey);
+          loopBtn.innerHTML = lm === 2 ? MI_SVG_LOOP_ONE : lm === 3 ? MI_SVG_SHUFFLE : MI_SVG_LOOP_ALL;
+        }
         loopBtn.classList.toggle('active-mode', lm === 2 || lm === 3);
         loopBtn.title = caps.loopMode === false
           ? '当前设备未启用 AppFunctions，暂不支持切换循环模式'
@@ -33387,10 +34217,17 @@
 
     async function musicControl(action, extra = {}) {
       try {
-        const res = await api('/api/adb/music/control', 'POST', { action, ...extra });
+        const body = {
+          action,
+          ...(extra || {}),
+          serial: (extra && extra.serial) || (state.music && state.music.serial) || '',
+        };
+        const res = await api('/api/adb/music/control', 'POST', body);
         if (res && res.music) applyMusicState(res.music);
       } catch (err) {
-        showToast(err && err.message ? err.message : '音乐控制失败');
+        const msg = err && err.message ? err.message : '音乐控制失败';
+        try { appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'MUSIC', message: msg }); } catch (_) {}
+        showToast(msg);
       }
     }
 

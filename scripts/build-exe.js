@@ -20,6 +20,8 @@ const SRC_EXTSCREEN = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoExtScreen');
 const SRC_VIVORELAY = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivorelay');
 const SRC_VIVOCAMERA = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoCamera');
 const SRC_VDFS = path.join(WORKSPACE_ROOT, 'pcsuite', 'vdfs');
+const SRC_VIVOCONTROL_DEPENDS = path.join(WORKSPACE_ROOT, 'pcsuite', 'vivoControl', 'depends');
+const SRC_VIVOCONTROL_DRIVER_X64 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'x64', 'vivoControl');
 const SRC_CAM_FILTER_X64 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'x64', 'camera', 'Filters.dll');
 const SRC_CAM_FILTER_X86 = path.join(WORKSPACE_ROOT, 'pcsuite', 'drivers', 'plugins', 'win32', 'camera', 'Filters.dll');
 const LOCAL_ELECTRON_DIST = path.join(PROJECT_ROOT, 'node_modules', 'electron', 'dist');
@@ -54,7 +56,7 @@ function pruneUnusedLocales(appDir, keepSet = KEEP_LOCALES) {
   return { removedCount, savedBytes, kept };
 }
 
-function copyDirSync(src, dest) {
+function copyDirSync(src, dest, shouldSkip = null) {
   if (!fs.existsSync(src)) {
     throw new Error(`Missing source directory: ${src}`);
   }
@@ -62,8 +64,9 @@ function copyDirSync(src, dest) {
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
+    if (shouldSkip && shouldSkip(srcPath, entry)) continue;
     if (entry.isDirectory()) {
-      copyDirSync(srcPath, destPath);
+      copyDirSync(srcPath, destPath, shouldSkip);
     } else {
       fs.copyFileSync(srcPath, destPath);
     }
@@ -269,6 +272,24 @@ async function build() {
     hasVdfs = true;
   }
 
+  const destVivoControlDepends = path.join(resDir, 'vivoControl', 'depends');
+  let hasVivoControl = false;
+  if (fs.existsSync(SRC_VIVOCONTROL_DEPENDS)) {
+    console.log('[build-exe] Copying vivoControl/depends (Remote PC service)...');
+    copyDirSync(SRC_VIVOCONTROL_DEPENDS, destVivoControlDepends, (srcPath, entry) => {
+      const lower = entry.name.toLowerCase();
+      if (entry.isDirectory() && lower === 'x32') return true;
+      if (lower === 'winmemorycleaner.exe' || lower === 'vivo_remote_watch.xml' || lower.endsWith('.log')) return true;
+      return false;
+    });
+    hasVivoControl = fs.existsSync(path.join(destVivoControlDepends, 'vivo_remote_service.exe'))
+      && fs.existsSync(path.join(destVivoControlDepends, 'x64', 'vivo_rtc.dll'));
+  }
+  if (fs.existsSync(SRC_VIVOCONTROL_DRIVER_X64)) {
+    console.log('[build-exe] Copying vivoControl x64 driver...');
+    copyDirSync(SRC_VIVOCONTROL_DRIVER_X64, path.join(resDir, 'drivers', 'vivoControl', 'x64'));
+  }
+
   if (fs.existsSync(SRC_CAM_FILTER_X64)) {
     const x64Dir = path.join(destCamDrivers, 'x64');
     fs.mkdirSync(x64Dir, { recursive: true });
@@ -305,6 +326,13 @@ async function build() {
   const expectedArtifacts = [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path, btHelperExePath, stylusHelperExePath];
   if (hasVdfs) {
     expectedArtifacts.push(path.join(destVdfs, 'vdfs.exe'), path.join(destVdfs, 'vdfsServer.exe'));
+  }
+  if (hasVivoControl) {
+    expectedArtifacts.push(
+      path.join(destVivoControlDepends, 'vivo_remote_service.exe'),
+      path.join(destVivoControlDepends, 'x64', 'vivo_rtc.dll'),
+      path.join(destVivoControlDepends, 'eXosip.dll')
+    );
   }
 
   for (const p of expectedArtifacts) {

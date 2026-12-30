@@ -150,7 +150,14 @@ class CameraShareManager extends EventEmitter {
     this.thirdPartyApps = [];
     this.lastAuth = null; // { code, message, at }
     this.lastError = '';
-    this.driverCheck = { checked: false, installed: false, friendlyName: VCAM_FRIENDLY_NAME, checkedAt: null };
+    this.driverCheck = {
+      checked: false,
+      installed: false,
+      driverPathMissing: false,
+      stalePath: '',
+      friendlyName: VCAM_FRIENDLY_NAME,
+      checkedAt: null,
+    };
 
     this._child = null;
     this._wsPeer = null;
@@ -464,13 +471,20 @@ class CameraShareManager extends EventEmitter {
 
   async checkVirtualCameraInstalled({ force = false } = {}) {
     if (process.platform !== 'win32') {
-      this.driverCheck = { checked: true, installed: false, friendlyName: VCAM_FRIENDLY_NAME, checkedAt: Date.now() };
+      this.driverCheck = {
+        checked: true,
+        installed: false,
+        driverPathMissing: false,
+        stalePath: '',
+        friendlyName: VCAM_FRIENDLY_NAME,
+        checkedAt: Date.now(),
+      };
       return this.driverCheck;
     }
     if (this.driverCheck.checked && !force && Date.now() - (this.driverCheck.checkedAt || 0) < 30000) {
       return this.driverCheck;
     }
-    const installed = await new Promise((resolve) => {
+    const friendlyInstalled = await new Promise((resolve) => {
       execFile('reg', ['query', VCAM_CLSID_REG_KEY, '/v', 'FriendlyName'], { timeout: 3000, windowsHide: true }, (err, stdout) => {
         if (err) {
           resolve(false);
@@ -479,9 +493,22 @@ class CameraShareManager extends EventEmitter {
         resolve(/FriendlyName/i.test(String(stdout || '')));
       });
     });
+    let installed = friendlyInstalled;
+    let driverPathMissing = false;
+    let stalePath = '';
+    if (friendlyInstalled) {
+      const entries = await this._queryRegisteredFilterDllEntries();
+      if (entries.length > 0 && entries.every((e) => !e.exists)) {
+        installed = false;
+        driverPathMissing = true;
+        stalePath = entries[0].path;
+      }
+    }
     this.driverCheck = {
       checked: true,
       installed,
+      driverPathMissing,
+      stalePath,
       friendlyName: VCAM_FRIENDLY_NAME,
       checkedAt: Date.now(),
     };
@@ -514,7 +541,7 @@ class CameraShareManager extends EventEmitter {
     return check;
   }
 
-  async _queryRegisteredFilterDllPaths() {
+  async _queryRegisteredFilterDllEntries() {
     if (process.platform !== 'win32') return [];
     const keys = [
       'HKLM\\SOFTWARE\\Classes\\CLSID\\{8E14549A-DB61-4309-AFA1-3578E927E933}\\InprocServer32',
@@ -529,9 +556,16 @@ class CameraShareManager extends EventEmitter {
           resolve(m && m[1] ? m[1].trim().replace(/^"|"$/g, '') : '');
         });
       });
-      if (val && fs.existsSync(val)) results.push(val);
+      if (val) {
+        results.push({ key, path: val, exists: fs.existsSync(val) });
+      }
     }
     return results;
+  }
+
+  async _queryRegisteredFilterDllPaths() {
+    const entries = await this._queryRegisteredFilterDllEntries();
+    return entries.filter((e) => e.exists).map((e) => e.path);
   }
 
   async uninstallVirtualCameraDriver() {
@@ -1094,6 +1128,8 @@ class CameraShareManager extends EventEmitter {
       friendlyName: VCAM_FRIENDLY_NAME,
       driverInstalled: Boolean(this.driverCheck.installed),
       driverChecked: Boolean(this.driverCheck.checked),
+      driverPathMissing: Boolean(this.driverCheck.driverPathMissing),
+      staleDriverPath: this.driverCheck.stalePath || '',
       running: Boolean(this.running),
       starting: Boolean(this.starting),
       paused: Boolean(this.paused),

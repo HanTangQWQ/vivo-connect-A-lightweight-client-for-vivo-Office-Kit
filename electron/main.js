@@ -2767,6 +2767,7 @@ app.on('before-quit', async (event) => {
       if (typeof runtime.disconnectWirelessAdbOnExit === 'function') {
         await runtime.disconnectWirelessAdbOnExit({ timeoutMs: 3000 }).catch(() => {});
       }
+      if (runtime.remotePcService) await runtime.remotePcService.stop().catch(() => {});
       if (runtime.remotePcDetector) await runtime.remotePcDetector.close().catch(() => {});
       await runtime.callbackServer.stop();
       if (typeof runtime.server.closeAllConnections === 'function') {

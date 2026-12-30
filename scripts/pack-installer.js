@@ -126,7 +126,7 @@ function generateInnoScript({
   compression = DEFAULT_COMPRESSION,
   chineseIslPath = '',
 }) {
-  const version = String(appVersion || '1.3.5').trim().replace(/^v/i, '');
+  const version = String(appVersion || '1.3.6').trim().replace(/^v/i, '');
   const releaseTag = String(tag || `v${version}`).trim();
   const numericVersion = toNumericVersion(version);
   const lines = [
@@ -263,7 +263,7 @@ function generateInnoScript({
     'begin',
     '  EscapedAppDir := AppDir;',
     "  StringChangeEx(EscapedAppDir, '''', '''''', True);",
-    "  PsCmd := '$names = @(''vivo-connect'',''vivo-bt-helper'',''vCamera'',''PCMode'',''vivoScreen'',''VivoExtScreen'',''vivorelay''); ' +",
+    "  PsCmd := '$names = @(''vivo-connect'',''vivo-bt-helper'',''vivo-stylus-helper'',''vCamera'',''PCMode'',''vivoScreen'',''VivoExtScreen'',''vivorelay'',''vdfs'',''vdfsServer'',''vivo_remote_service''); ' +",
     "           'foreach ($n in $names) { Stop-Process -Name $n -Force -ErrorAction SilentlyContinue }; ' +",
     "           '$prefix = ''' + EscapedAppDir + '''; ' +",
     "           'Get-Process -Name ''vivoesService_x64'' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue';",

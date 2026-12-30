@@ -1103,10 +1103,12 @@ class AdbMusicMonitor extends EventEmitter {
     this._running = false;
     this._pollTimer = null;
     this._confirmTimer = null;
+    this._confirmTimer2 = null;
     this._busy = false;
     this._demoModeOverride = null;
 
     this._afSupportBySerial = new Map(); // serial -> { supported: boolean, checkedAt: number }
+    this._preferKeyeventBySerial = new Set(); // serials where cmd media_session dispatch returned fake success
     this._lyricsCache = new Map(); // trackKey -> { lines: Array, fetchedAt: number }
     this._coverCache = new Map(); // trackKey -> { buffer: Buffer, contentType: string, at: number }
     this._appIconCache = new Map(); // packageName -> { buffer: Buffer, contentType: string, at: number }
@@ -1540,6 +1542,10 @@ class AdbMusicMonitor extends EventEmitter {
     if (this._confirmTimer) {
       clearTimeout(this._confirmTimer);
       this._confirmTimer = null;
+    }
+    if (this._confirmTimer2) {
+      clearTimeout(this._confirmTimer2);
+      this._confirmTimer2 = null;
     }
     if (this.pcMusicProvider && typeof this.pcMusicProvider.stop === 'function') {
       try {
@@ -2066,8 +2072,8 @@ class AdbMusicMonitor extends EventEmitter {
           error: '',
           cachedSupport: false,
           pcCapabilities: {
-            playPause: res.canPlay !== false || res.canPause !== false,
-            skip: res.canNext !== false || res.canPrevious !== false,
+            playPause: true,
+            skip: true,
             seek: Boolean(res.canSeek),
           },
         };
@@ -2340,12 +2346,19 @@ class AdbMusicMonitor extends EventEmitter {
 
   _scheduleConfirmRefresh() {
     if (this._confirmTimer) clearTimeout(this._confirmTimer);
+    if (this._confirmTimer2) clearTimeout(this._confirmTimer2);
     this._confirmTimer = setTimeout(() => {
       this._confirmTimer = null;
       if (!this._running || this._effectiveDemoMode()) return;
       this.pollOnce({ force: false }).catch(() => {});
     }, 450);
     if (typeof this._confirmTimer.unref === 'function') this._confirmTimer.unref();
+    this._confirmTimer2 = setTimeout(() => {
+      this._confirmTimer2 = null;
+      if (!this._running || this._effectiveDemoMode()) return;
+      this.pollOnce({ force: false }).catch(() => {});
+    }, 1400);
+    if (typeof this._confirmTimer2.unref === 'function') this._confirmTimer2.unref();
   }
 
   async control(action, payload = {}) {
@@ -2384,7 +2397,11 @@ class AdbMusicMonitor extends EventEmitter {
       return { ok: true, state: this._cloneState(st), source: 'demo' };
     }
 
-    const serial = this._getCurrentSerial();
+    const requestedSerial = String((payload && payload.serial) || '').trim();
+    const candidates = this._getCandidateSerials();
+    const serial = (requestedSerial && (candidates.includes(requestedSerial) || requestedSerial === this._state.serial))
+      ? requestedSerial
+      : this._getCurrentSerial();
     if (!serial) {
       return { ok: false, error: '当前没有已连接的音乐来源设备' };
     }
@@ -2396,21 +2413,28 @@ class AdbMusicMonitor extends EventEmitter {
       if (!this._hasPcProvider() || typeof this.pcMusicProvider.control !== 'function') {
         return { ok: false, error: '电脑媒体控制不可用' };
       }
-      const pcRes = await this.pcMusicProvider.control(act, payload);
+      const sourceAppId = String((payload && payload.sourceAppId) || this._state.packageName || '').trim();
+      const pcRes = await this.pcMusicProvider.control(act, { ...payload, sourceAppId });
       if (!pcRes || !pcRes.ok) {
+        this._log('warn', `电脑音乐控制失败 (${act}): ${(pcRes && pcRes.error) || '未知错误'}`);
         return { ok: false, error: (pcRes && pcRes.error) || '电脑媒体控制失败' };
       }
+      const src = pcRes.method === 'media_key' ? 'windows_media_key' : 'windows_smtc';
+      this._log('info', `已执行电脑音乐控制: ${act} (${src})`);
       const optimistic = { ...this._state, updatedAt: Date.now() };
       if (act === 'play') optimistic.isPlaying = true;
       else if (act === 'pause') optimistic.isPlaying = false;
       else if (act === 'seekTo') optimistic.positionMs = Math.max(0, Math.round(Number(payload && payload.positionMs) || 0));
       const st = this._setState(optimistic);
       this._scheduleConfirmRefresh();
-      return { ok: true, state: st, source: 'windows_smtc' };
+      return { ok: true, state: st, source: src };
     }
 
     const afSupported = this._getAfSupport(serial);
-    if (afSupported !== false) {
+    const shouldTryAf =
+      afSupported !== false &&
+      (this._state.source !== 'media_session' || act === 'toggleFavorite' || act === 'seekTo' || act === 'switchLoopMode');
+    if (shouldTryAf) {
       const params =
         act === 'seekTo'
           ? { positionMs: Math.max(0, Math.round(Number(payload && payload.positionMs) || 0)) }
@@ -2450,35 +2474,71 @@ class AdbMusicMonitor extends EventEmitter {
     }
 
     const keyMap = { play: 126, pause: 127, next: 87, previous: 88 };
+    const keyCode = rawAct === 'toggle' ? 85 : keyMap[act];
     let dispatched = false;
-    try {
-      const { stdout, stderr } = await this.adbManager.runAdb(
-        ['-s', serial, 'shell', `cmd media_session dispatch ${act}`],
-        4000
-      );
-      const out = `${stdout || ''}\n${stderr || ''}`;
-      if (!/(Unknown|Error|Exception|not found|No active)/i.test(out)) {
-        dispatched = true;
+    let usedSource = 'media_session';
+    if (!this._preferKeyeventBySerial.has(serial)) {
+      try {
+        const { stdout, stderr } = await this.adbManager.runAdb(
+          ['-s', serial, 'shell', `cmd media_session dispatch ${act}`],
+          4000
+        );
+        const out = `${stdout || ''}\n${stderr || ''}`.trim();
+        const hasErr = /(Unknown|Error|Exception|not found|No active|Permission|Denied|Usage:|Invalid|Failed|Security|cannot|unable)/i.test(out);
+        if (!hasErr && /dispatch/i.test(out)) {
+          dispatched = true;
+        } else if (out) {
+          this._log('info', `media_session dispatch 未确认 (${act}): ${out.slice(0, 120)}`);
+        }
+      } catch (err) {
+        this._log('warn', `media_session dispatch 异常 (${act}): ${err && err.message ? err.message : err}`);
+        dispatched = false;
       }
-    } catch (_) {
-      dispatched = false;
+
+      if (dispatched && this._state.serial === serial && this._state.hasTrack) {
+        const beforeTitle = this._state.trackName || '';
+        const beforePosMs = Number(this._state.positionMs) || 0;
+        await new Promise((r) => setTimeout(r, 350));
+        try {
+          const { stdout: checkOut } = await this.adbManager.runAdb(['-s', serial, 'shell', MEDIA_SESSION_DUMP_CMD], 3500);
+          const after = parseDumpsysMediaSession(checkOut);
+          if (after && after.hasTrack) {
+            let changed = true;
+            if (act === 'play') changed = Boolean(after.isPlaying);
+            else if (act === 'pause') changed = !after.isPlaying;
+            else if (act === 'next' || act === 'previous') {
+              const titleChanged = Boolean(beforeTitle && after.trackName && after.trackName !== beforeTitle);
+              const posReset = beforePosMs > 3000 && Number(after.positionMs) < 2500;
+              changed = titleChanged || posReset;
+            }
+            if (!changed) {
+              this._preferKeyeventBySerial.add(serial);
+              this._log('info', `media_session dispatch 无实际状态变化 (${act})，改用 input keyevent ${keyCode} 兜底`);
+              dispatched = false;
+            }
+          }
+        } catch (_) {}
+      }
     }
 
     if (!dispatched) {
       try {
-        await this.adbManager.runAdb(['-s', serial, 'shell', `input keyevent ${keyMap[act]}`], 4000);
+        await this.adbManager.runAdb(['-s', serial, 'shell', `input keyevent ${keyCode}`], 4000);
         dispatched = true;
+        usedSource = 'keyevent';
       } catch (err) {
+        this._log('warn', `input keyevent 失败 (${act}/${keyCode}): ${err && err.message ? err.message : err}`);
         return { ok: false, error: err && err.message ? err.message : '媒体控制命令失败' };
       }
     }
 
+    this._log('info', `已执行设备音乐控制: ${act} (${usedSource}, ${serial})`);
     const optimistic = { ...this._state, updatedAt: Date.now() };
     if (act === 'play') optimistic.isPlaying = true;
     else if (act === 'pause') optimistic.isPlaying = false;
     const st = this._setState(optimistic);
     this._scheduleConfirmRefresh();
-    return { ok: true, state: st, source: 'media_session' };
+    return { ok: true, state: st, source: usedSource };
   }
 }
 

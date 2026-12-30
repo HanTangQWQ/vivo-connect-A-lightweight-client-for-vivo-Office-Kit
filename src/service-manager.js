@@ -10,14 +10,17 @@ const { spawn, execFile } = require('child_process');
  * spawns the lightweight bundled binary, or attempts to start the Windows service when needed.
  */
 class VivoEsServiceManager {
-  constructor(exePath = '') {
+  constructor(exePath = '', { spawnFn = spawn } = {}) {
     this.exePath = exePath || VivoEsServiceManager.resolveBundledExePath();
+    this.spawnFn = typeof spawnFn === 'function' ? spawnFn : spawn;
     this.mode = 'none'; // none | external | bundled
     this.child = null;
     this.lastError = '';
     this.startupStatus = 'idle'; // idle | starting | running | failed
     this.needsElevation = false;
     this.serviceInstalled = false;
+    this.serviceBinPathMissing = false;
+    this.serviceBinPath = '';
   }
 
   static resolveBundledExePath() {
@@ -54,52 +57,90 @@ class VivoEsServiceManager {
 
   async _queryWindowsService() {
     if (process.platform !== 'win32') {
-      return { installed: false, running: false, raw: '' };
+      return { installed: false, running: false, raw: '', binPath: '', binPathMissing: false };
     }
     const q = await this._execSc(['query', 'vivoesService'], 2500);
     const raw = `${q.stdout}\n${q.stderr}`;
     const installed = Boolean(q.ok || /SERVICE_NAME\s*:\s*vivoesService/i.test(q.stdout));
     const running = installed && /\b(RUNNING|START_PENDING)\b/i.test(q.stdout);
-    return { installed, running, raw };
+    let binPath = '';
+    let binPathMissing = false;
+    if (installed) {
+      try {
+        const qc = await this._execSc(['qc', 'vivoesService'], 2500);
+        if (qc && qc.ok && qc.stdout) {
+          const m = qc.stdout.match(/BINARY_PATH_NAME\s*:\s*(.+)/i);
+          if (m) {
+            const cleaned = m[1].trim();
+            if (cleaned.startsWith('"')) {
+              const end = cleaned.indexOf('"', 1);
+              binPath = end > 1 ? cleaned.slice(1, end).trim() : cleaned.replace(/^"+|"+$/g, '').trim();
+            } else {
+              const exeM = cleaned.match(/^(.+?\.exe)(?:\s|$)/i);
+              binPath = exeM ? exeM[1].trim() : cleaned;
+            }
+            if (binPath) binPathMissing = !fs.existsSync(binPath);
+          }
+        }
+      } catch (_) {
+        // ignore sc qc failure
+      }
+    }
+    return { installed, running, raw, binPath, binPathMissing };
   }
 
   async _tryStartWindowsService({ onLog = () => {} } = {}) {
     if (process.platform !== 'win32') {
-      return { attempted: false, ok: false, accessDenied: false, error: '' };
+      return { attempted: false, ok: false, accessDenied: false, binPathMissing: false, error: '' };
     }
     const q = await this._queryWindowsService();
     if (!q.installed) {
-      return { attempted: false, ok: false, accessDenied: false, error: '' };
+      return { attempted: false, ok: false, accessDenied: false, binPathMissing: false, error: '' };
     }
     if (q.running) {
-      return { attempted: true, ok: true, accessDenied: false };
+      return { attempted: true, ok: true, accessDenied: false, binPathMissing: false };
+    }
+    if (q.binPathMissing) {
+      const msg = `系统服务 vivoesService 指向的原路径已失效 (${q.binPath})，需要管理员授权修复并启动`;
+      onLog('warn', msg);
+      return { attempted: true, ok: false, accessDenied: true, binPathMissing: true, error: msg };
     }
     onLog('info', '检测到系统服务 vivoesService 未运行，正在尝试启动...');
     const startRes = await this._execSc(['start', 'vivoesService'], 4000);
     const combined = `${startRes.stdout}\n${startRes.stderr}\n${startRes.message}`;
     if (startRes.ok || /\b(RUNNING|START_PENDING|1056)\b/i.test(combined)) {
-      return { attempted: true, ok: true, accessDenied: false };
+      return { attempted: true, ok: true, accessDenied: false, binPathMissing: false };
     }
-    const accessDenied = /\b5\b|Access is denied|拒绝访问|FAILED\s+5/i.test(combined);
-    const errMsg = accessDenied
-      ? '系统服务 vivoesService 当前为手动启动且未运行，需要管理员授权启动'
-      : '系统服务 vivoesService 启动失败';
+    const accessDenied = /\b5\b|Access is denied|拒绝访问|FAILED\s+5|\b1058\b|cannot be started|已禁用/i.test(combined);
+    const missingBin = /\b[23]\b|cannot find the file|cannot find the path|找不到指定的文件|找不到指定的路径/i.test(combined);
+    const errMsg = missingBin
+      ? '系统服务 vivoesService 指向的原路径已失效，需要管理员授权修复并启动'
+      : accessDenied
+        ? '系统服务 vivoesService 当前为手动启动/已禁用且未运行，需要管理员授权启动'
+        : '系统服务 vivoesService 启动失败';
     onLog('warn', `${errMsg}: ${startRes.stderr || startRes.message || startRes.stdout}`.trim());
-    return { attempted: true, ok: false, accessDenied, error: errMsg };
+    return { attempted: true, ok: false, accessDenied: accessDenied || missingBin, binPathMissing: missingBin, error: errMsg };
   }
 
-  _startElevated({ useWindowsService = false, setAutoStart = true, onLog = () => {} } = {}) {
+  _startElevated({ useWindowsService = false, setAutoStart = true, repairBinPath = false, onLog = () => {} } = {}) {
     if (process.platform !== 'win32') {
       return Promise.resolve({ ok: false, canceled: false, error: '当前平台不支持 Windows UAC 提权' });
     }
     const escPs = (s) => String(s || '').replace(/'/g, "''");
     let psCmd = '';
     if (useWindowsService) {
-      const cmdInner = setAutoStart
-        ? 'sc config vivoesService start= auto & sc start vivoesService'
-        : 'sc start vivoesService';
+      const parts = [];
+      if (repairBinPath && this.exePath && fs.existsSync(this.exePath)) {
+        const exeQuoted = this.exePath.replace(/"/g, '');
+        parts.push(`sc config vivoesService binPath= "${exeQuoted}"`);
+      }
+      if (setAutoStart) {
+        parts.push('sc config vivoesService start= auto');
+      }
+      parts.push('sc start vivoesService');
+      const cmdInner = parts.join(' & ');
       psCmd = `Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','${escPs(cmdInner)}' -Verb RunAs -Wait`;
-      onLog('info', '正在请求管理员授权启动系统服务 vivoesService...');
+      onLog('info', repairBinPath ? '正在请求管理员授权修复并启动系统服务 vivoesService...' : '正在请求管理员授权启动系统服务 vivoesService...');
     } else if (this.exePath) {
       if (setAutoStart) {
         const exeQuoted = this.exePath.replace(/"/g, '');
@@ -237,9 +278,15 @@ class VivoEsServiceManager {
     if (canCheckWinSvc) {
       const q = await this._queryWindowsService();
       this.serviceInstalled = q.installed;
+      this.serviceBinPathMissing = Boolean(q.binPathMissing);
+      this.serviceBinPath = q.binPath || '';
     } else {
       this.serviceInstalled = false;
+      this.serviceBinPathMissing = false;
+      this.serviceBinPath = '';
     }
+
+    const hasLocalExe = Boolean(this.exePath && fs.existsSync(this.exePath));
 
     // Step A: if Windows system service vivoesService is installed, try starting it first (non-elevated)
     if (canCheckWinSvc && this.serviceInstalled) {
@@ -257,20 +304,33 @@ class VivoEsServiceManager {
         }
         errors.push('已尝试启动系统服务 vivoesService，但等待就绪超时 (4500ms)');
       } else if (svcRes.accessDenied) {
-        sawElevationNeeded = true;
+        if (svcRes.binPathMissing) {
+          this.serviceBinPathMissing = true;
+          if (hasLocalExe) {
+            sawElevationNeeded = true;
+          } else {
+            errors.push(
+              `系统服务 vivoesService 指向的原路径已失效 (${this.serviceBinPath || '已卸载的官方套件'})，且当前程序目录缺少内置 vivoesService_x64.exe（若使用无组件版 nobin，请在卸载官方套件前运行 setup-components.ps1 同步组件，或改用完整版）`
+            );
+          }
+        } else {
+          sawElevationNeeded = true;
+        }
       } else if (svcRes.attempted && svcRes.error) {
         errors.push(svcRes.error);
       }
     }
 
     // Step B: try spawning bundled/local vivoesService_x64.exe when no system service is installed
+    let requiresScmRegister = false;
     if (!this.serviceInstalled) {
-      if (this.exePath && fs.existsSync(this.exePath)) {
+      if (hasLocalExe) {
         onLog('info', `正在启动精简内置服务: ${this.exePath}`);
         let spawnError = '';
         let earlyExited = false;
+        let earlyExitCode = null;
         try {
-          const child = spawn(this.exePath, [], {
+          const child = this.spawnFn(this.exePath, [], {
             cwd: path.dirname(this.exePath),
             windowsHide: true,
             stdio: 'ignore',
@@ -282,8 +342,9 @@ class VivoEsServiceManager {
             if (this.mode === 'bundled') this.mode = 'none';
             onLog('warn', `内置 vivoesService 启动异常: ${spawnError}`);
           });
-          child.on('exit', () => {
+          child.on('exit', (code) => {
             earlyExited = true;
+            earlyExitCode = code;
             if (this.child === child) this.child = null;
             if (this.mode === 'bundled') this.mode = 'none';
           });
@@ -326,34 +387,43 @@ class VivoEsServiceManager {
               errors.push(`启动内置 vivoesService 失败: ${spawnError}`);
             }
           } else if (earlyExited) {
-            errors.push('内置 vivoesService 启动后立即退出');
+            if (process.platform === 'win32' && isOfficialPort) {
+              sawElevationNeeded = true;
+              requiresScmRegister = true;
+              onLog('warn', `内置 vivoesService_x64.exe 启动后立即退出 (code=${earlyExitCode ?? '?'})，需注册为 Windows 系统服务后由系统拉起`);
+            } else {
+              errors.push('内置 vivoesService 启动后立即退出');
+            }
           } else {
             errors.push('等待内置 vivoesService 就绪超时 (4500ms)');
           }
         }
       } else {
-        errors.push('未找到内置或官方 vivoesService_x64.exe');
+        errors.push('未找到内置或官方 vivoesService_x64.exe（若使用无组件版 nobin，请先运行 setup-components.ps1 从官方套件同步组件，或下载完整版）');
       }
     }
 
     // Step C: sanctioned Windows UAC elevation fallback (+ optional auto-start so future launches never need UAC)
     if (sawElevationNeeded && allowElevation && process.platform === 'win32' && isOfficialPort) {
+      const effectiveAutoStart = Boolean(setAutoStart || requiresScmRegister);
       const elevRes = await this._startElevated({
         useWindowsService: this.serviceInstalled,
-        setAutoStart: Boolean(setAutoStart),
+        setAutoStart: effectiveAutoStart,
+        repairBinPath: Boolean(this.serviceInstalled && this.serviceBinPathMissing),
         onLog,
       });
       if (elevRes.ok) {
         const readyAdapter = await this._pollBridgeReady(bridge, 6000, 300);
         if (readyAdapter) {
-          this.mode = this.serviceInstalled || setAutoStart ? 'external' : 'bundled';
+          this.mode = this.serviceInstalled || effectiveAutoStart ? 'external' : 'bundled';
           this.lastError = '';
           this.needsElevation = false;
+          this.serviceBinPathMissing = false;
           this.startupStatus = 'running';
           await this._syncBridgeAccount(bridge, { appDataDir, account, sendAppData: !this.serviceInstalled });
           onLog(
             'info',
-            setAutoStart
+            effectiveAutoStart
               ? 'vivoesService 已通过管理员授权启动并设为开机自启'
               : 'vivoesService 已通过管理员授权启动就绪'
           );
@@ -383,9 +453,13 @@ class VivoEsServiceManager {
     this.startupStatus = 'failed';
     this.needsElevation = sawElevationNeeded;
     if (sawElevationNeeded) {
-      this.lastError = this.serviceInstalled
-        ? '系统服务 vivoesService 当前为手动启动且未运行，需要管理员授权启动（授权一次后将自动设为开机自启，无需先打开官方套件）'
-        : 'vivoesService_x64.exe 需要管理员权限启动（授权一次后可设为开机自启，无需先打开官方套件）';
+      if (!this.serviceInstalled) {
+        this.lastError = '内置 vivoesService 为 Windows 系统服务，需点击「管理员授权启动（设为自启）」完成一次性注册启动（授权一次后开机自动就绪，无需安装官方套件）';
+      } else if (this.serviceBinPathMissing) {
+        this.lastError = '系统服务 vivoesService 指向的原官方套件路径已失效（常见于卸载官方套件后），本地组件已就绪，请点击「管理员授权启动（设为自启）」自动修复服务路径并启动';
+      } else {
+        this.lastError = '系统服务 vivoesService 当前为手动启动且未运行，需要管理员授权启动（授权一次后将自动设为开机自启，无需先打开官方套件）';
+      }
     } else {
       this.lastError = errors.filter(Boolean).join('；') || 'vivo 后台服务未能启动';
     }
@@ -399,6 +473,8 @@ class VivoEsServiceManager {
       running: this.mode === 'bundled' || this.mode === 'external',
       bundledAvailable: Boolean(this.exePath && fs.existsSync(this.exePath)),
       serviceInstalled: Boolean(this.serviceInstalled),
+      serviceBinPathMissing: Boolean(this.serviceBinPathMissing),
+      serviceBinPath: this.serviceBinPath || '',
       needsElevation: Boolean(this.needsElevation),
       pid: this.child ? this.child.pid : null,
       lastError: this.lastError || '',

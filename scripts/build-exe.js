@@ -218,7 +218,11 @@ async function build() {
       icon: fs.existsSync(APP_ICON_ICO) ? APP_ICON_ICO : undefined,
       asar: true,
       overwrite: true,
-      ignore: [/^\/(dist|test|scripts|vendor)(\/|$)/],
+      ignore: [
+        /^\/(dist|test|scripts|vendor|data|release|docs|screenshots|\.git|\.codegraph|\.claude|\.cursor|\.gemini)(\/|$)/,
+        /^\/\.env(\.|$)/,
+        /\.(log|bak)$/i,
+      ],
     });
     if (!appPaths || appPaths.length === 0) {
       throw new Error('@electron/packager did not return output directory');

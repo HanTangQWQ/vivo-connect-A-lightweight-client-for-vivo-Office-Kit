@@ -263,6 +263,19 @@ function parseWlanIpOutput(stdout = '') {
   return '';
 }
 
+function extractHardwareIdFromMdnsName(rawName = '') {
+  const cleaned = String(rawName || '')
+    .trim()
+    .replace(/\.$/, '')
+    .replace(/\._adb-tls-connect\._tcp(?:\.local)?$/i, '')
+    .trim();
+  const m = cleaned.match(/^adb-(.+)-([A-Za-z0-9]{4,12})$/i);
+  if (!m) return '';
+  const hw = String(m[1] || '').trim();
+  if (hw.length < 4 || /\s/.test(hw)) return '';
+  return hw;
+}
+
 function parseAdbMdnsServices(stdout = '') {
   const results = [];
   const seen = new Set();
@@ -284,6 +297,7 @@ function parseAdbMdnsServices(stdout = '') {
       ip,
       port,
       serial,
+      hardwareId: extractHardwareIdFromMdnsName(m[1]),
     });
   }
   return results;
@@ -431,9 +445,31 @@ function extractMdnsConnectServices(records, fallbackIp = '') {
       ip,
       port: srv.port,
       serial,
+      hardwareId: extractHardwareIdFromMdnsName(shortName),
     });
   }
   return out;
+}
+
+function getMdnsIpv4Interfaces(interfacesMap = null) {
+  const seen = new Set();
+  const addrs = [];
+  try {
+    const map = interfacesMap && typeof interfacesMap === 'object' ? interfacesMap : os.networkInterfaces();
+    for (const list of Object.values(map || {})) {
+      for (const a of list || []) {
+        if (!a || a.family !== 'IPv4' || a.internal || !a.address) continue;
+        const addr = String(a.address).trim();
+        if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(addr)) continue;
+        // Skip APIPA (169.254.x.x) and RFC 2544 / proxy TUN virtual NICs (198.18.x.x - 198.19.x.x)
+        if (addr.startsWith('169.254.') || addr.startsWith('198.18.') || addr.startsWith('198.19.')) continue;
+        if (seen.has(addr)) continue;
+        seen.add(addr);
+        addrs.push(addr);
+      }
+    }
+  } catch (_) {}
+  return addrs;
 }
 
 function discoverMdnsConnectServicesUdp({
@@ -443,8 +479,8 @@ function discoverMdnsConnectServicesUdp({
   return new Promise((resolve) => {
     const found = new Map();
     const recordsBySender = new Map();
+    const activeSockets = new Set();
     let settled = false;
-    let activeSock = null;
     let timer = null;
 
     const finish = () => {
@@ -454,33 +490,38 @@ function discoverMdnsConnectServicesUdp({
         clearTimeout(timer);
         timer = null;
       }
-      if (activeSock) {
-        try { activeSock.close(); } catch (_) {}
-        activeSock = null;
+      for (const sock of activeSockets) {
+        try { sock.close(); } catch (_) {}
       }
+      activeSockets.clear();
       resolve(Array.from(found.values()));
     };
 
-    const getIpv4Ifaces = () => {
-      const addrs = [];
-      try {
-        const map = os.networkInterfaces();
-        for (const list of Object.values(map)) {
-          for (const a of list || []) {
-            if (a && a.family === 'IPv4' && !a.internal && a.address) {
-              addrs.push(a.address);
-            }
-          }
-        }
-      } catch (_) {}
-      return addrs;
-    };
+    const qQu = buildMdnsPtrQuery(service, true);
+    const qQm = buildMdnsPtrQuery(service, false);
 
-    const attachSocket = (sock, isPort5353) => {
-      activeSock = sock;
+    const openForInterface = (addr, usePort5353) => {
+      if (settled) return;
+      let sock;
+      try {
+        sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      } catch (_) {
+        return;
+      }
+      activeSockets.add(sock);
+      let bound = false;
+      let fellBack = false;
+
       sock.on('error', () => {
-        if (!isPort5353) finish();
+        if (bound || settled) return;
+        activeSockets.delete(sock);
+        try { sock.close(); } catch (_) {}
+        if (usePort5353 && !fellBack) {
+          fellBack = true;
+          openForInterface(addr, false);
+        }
       });
+
       sock.on('message', (msg, rinfo) => {
         try {
           const sender = (rinfo && rinfo.address) || '';
@@ -494,51 +535,258 @@ function discoverMdnsConnectServicesUdp({
           }
         } catch (_) {}
       });
-      sock.bind(isPort5353 ? 5353 : 0, () => {
-        const ifaces = getIpv4Ifaces();
-        const qQu = buildMdnsPtrQuery(service, true);
-        const qQm = isPort5353 ? buildMdnsPtrQuery(service, false) : null;
-        if (ifaces.length > 0) {
-          for (const addr of ifaces) {
-            if (isPort5353) {
-              try { sock.addMembership('224.0.0.251', addr); } catch (_) {}
-            }
+
+      const bindOpts = addr
+        ? { port: usePort5353 ? 5353 : 0, address: addr }
+        : { port: usePort5353 ? 5353 : 0 };
+      try {
+        sock.bind(bindOpts, () => {
+          if (settled) return;
+          bound = true;
+          if (usePort5353) {
             try {
-              sock.setMulticastInterface(addr);
-              sock.send(qQu, 5353, '224.0.0.251');
-              if (qQm) sock.send(qQm, 5353, '224.0.0.251');
+              if (addr) sock.addMembership('224.0.0.251', addr);
+              else sock.addMembership('224.0.0.251');
             } catch (_) {}
           }
-        } else {
-          try {
-            sock.send(qQu, 5353, '224.0.0.251');
-            if (qQm) sock.send(qQm, 5353, '224.0.0.251');
-          } catch (_) {}
+          if (addr) {
+            try { sock.setMulticastInterface(addr); } catch (_) {}
+          }
+          try { sock.send(qQu, 5353, '224.0.0.251'); } catch (_) {}
+          if (usePort5353) {
+            try { sock.send(qQm, 5353, '224.0.0.251'); } catch (_) {}
+          }
+        });
+      } catch (_) {
+        activeSockets.delete(sock);
+        try { sock.close(); } catch (_) {}
+        if (usePort5353 && !fellBack) {
+          fellBack = true;
+          openForInterface(addr, false);
         }
-        timer = setTimeout(finish, Math.max(200, Number(timeoutMs) || 1200));
-        if (typeof timer.unref === 'function') timer.unref();
-      });
+      }
     };
 
+    const ifaces = getMdnsIpv4Interfaces();
+    if (ifaces.length > 0) {
+      for (const addr of ifaces) {
+        openForInterface(addr, true);
+      }
+    } else {
+      openForInterface('', true);
+    }
+
+    timer = setTimeout(finish, Math.max(200, Number(timeoutMs) || 1200));
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+}
+
+class MdnsAdbWatcher extends EventEmitter {
+  constructor({
+    service = '_adb-tls-connect._tcp.local',
+    emitCooldownMs = 10000,
+    cacheTtlMs = 120000,
+    onLog = () => {},
+  } = {}) {
+    super();
+    this.service = service;
+    this.emitCooldownMs = Math.max(0, Number(emitCooldownMs) || 0);
+    this.cacheTtlMs = Math.max(1000, Number(cacheTtlMs) || 120000);
+    this.onLog = typeof onLog === 'function' ? onLog : () => {};
+    this._sockets = []; // [{ addr, sock, bound }]
+    this._stopped = false;
+    this._recordsBySender = new Map(); // senderIp -> { ts, records[] }
+    this._known = new Map(); // serial -> { ...svc, lastSeenAt }
+    this._lastEmitAt = new Map(); // serial -> { ts, hardwareId }
+  }
+
+  _getIpv4Ifaces() {
+    return getMdnsIpv4Interfaces();
+  }
+
+  _pruneKnown(now = Date.now()) {
+    for (const [k, v] of this._known.entries()) {
+      if (!v || now - (Number(v.lastSeenAt) || 0) > this.cacheTtlMs) {
+        this._known.delete(k);
+      }
+    }
+    while (this._known.size > 64) {
+      const oldestKey = this._known.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._known.delete(oldestKey);
+    }
+    for (const [sender, entry] of this._recordsBySender.entries()) {
+      if (!entry || now - (Number(entry.ts) || 0) > 5000) {
+        this._recordsBySender.delete(sender);
+      }
+    }
+    while (this._recordsBySender.size > 64) {
+      const oldestSender = this._recordsBySender.keys().next().value;
+      if (oldestSender === undefined) break;
+      this._recordsBySender.delete(oldestSender);
+    }
+  }
+
+  _handleMessage(msg, rinfo = {}) {
     try {
-      const sock5353 = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-      let fellBack = false;
-      sock5353.once('error', () => {
-        if (fellBack || settled) return;
-        fellBack = true;
-        try { sock5353.close(); } catch (_) {}
-        try {
-          const sockEphemeral = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-          attachSocket(sockEphemeral, false);
-        } catch (_) {
-          finish();
+      const now = Date.now();
+      this._pruneKnown(now);
+      const sender = String((rinfo && rinfo.address) || '').trim();
+      const recs = parseMdnsResponsePacket(msg);
+      if (!recs.length) return [];
+      const prev = sender ? this._recordsBySender.get(sender) : null;
+      const merged = ((prev && now - prev.ts <= 5000 ? prev.records : []).concat(recs)).slice(-64);
+      if (sender) {
+        this._recordsBySender.set(sender, { ts: now, records: merged });
+      }
+      const services = extractMdnsConnectServices(merged, sender);
+      const emitted = [];
+      for (const svc of services) {
+        const entry = {
+          name: svc.name,
+          serviceType: svc.serviceType,
+          ip: svc.ip,
+          port: svc.port,
+          serial: svc.serial,
+          hardwareId: svc.hardwareId || extractHardwareIdFromMdnsName(svc.name),
+          lastSeenAt: now,
+        };
+        const prevKnown = this._known.get(entry.serial);
+        if (prevKnown && prevKnown.hardwareId && !entry.hardwareId) {
+          entry.hardwareId = prevKnown.hardwareId;
+        }
+        this._known.set(entry.serial, entry);
+
+        const lastEm = this._lastEmitAt.get(entry.serial);
+        const gainedHw = Boolean(entry.hardwareId && (!lastEm || !lastEm.hardwareId));
+        const cooldownExpired = !lastEm || now - lastEm.ts >= this.emitCooldownMs;
+        if (gainedHw || cooldownExpired) {
+          this._lastEmitAt.set(entry.serial, { ts: now, hardwareId: entry.hardwareId });
+          const payload = {
+            name: entry.name,
+            serviceType: entry.serviceType,
+            ip: entry.ip,
+            port: entry.port,
+            serial: entry.serial,
+            hardwareId: entry.hardwareId,
+          };
+          emitted.push(payload);
+          this.emit('service', payload);
+        }
+      }
+      return emitted;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  start() {
+    if (this._sockets.length > 0) return true;
+    this._stopped = false;
+    const ifaces = this._getIpv4Ifaces();
+    const targets = ifaces.length > 0 ? ifaces : [''];
+    let startedAny = false;
+
+    for (const addr of targets) {
+      let sock = null;
+      try {
+        sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      } catch (err) {
+        this.onLog('warn', `mDNS 被动监听创建失败 (${addr || '0.0.0.0'}): ${err.message}`);
+        continue;
+      }
+      const entry = { addr, sock, bound: false };
+      this._sockets.push(entry);
+      startedAny = true;
+
+      sock.on('error', (err) => {
+        this.onLog('warn', `mDNS 被动监听异常 (${addr || '0.0.0.0'}): ${err.message}`);
+        if (!entry.bound) {
+          this._sockets = this._sockets.filter((item) => item !== entry);
+          try { sock.close(); } catch (_) {}
         }
       });
-      attachSocket(sock5353, true);
-    } catch (_) {
-      finish();
+      sock.on('message', (msg, rinfo) => this._handleMessage(msg, rinfo));
+
+      try {
+        const bindOpts = addr ? { port: 5353, address: addr } : { port: 5353 };
+        sock.bind(bindOpts, () => {
+          if (this._stopped || entry.sock !== sock) return;
+          entry.bound = true;
+          try {
+            if (addr) sock.addMembership('224.0.0.251', addr);
+            else sock.addMembership('224.0.0.251');
+          } catch (_) {}
+          if (addr) {
+            try { sock.setMulticastInterface(addr); } catch (_) {}
+          }
+          try { sock.unref(); } catch (_) {}
+          this._sendQueryOnEntry(entry);
+        });
+        try { sock.unref(); } catch (_) {}
+      } catch (err) {
+        this.onLog('warn', `mDNS 被动监听绑定失败 (${addr || '0.0.0.0'}): ${err.message}`);
+        this._sockets = this._sockets.filter((item) => item !== entry);
+        try { sock.close(); } catch (_) {}
+      }
     }
-  });
+    return startedAny && this._sockets.length > 0;
+  }
+
+  _sendQueryOnEntry(entry) {
+    if (!entry || !entry.sock || !entry.bound) return false;
+    try {
+      const qQu = buildMdnsPtrQuery(this.service, true);
+      const qQm = buildMdnsPtrQuery(this.service, false);
+      entry.sock.send(qQu, 5353, '224.0.0.251');
+      entry.sock.send(qQm, 5353, '224.0.0.251');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  sendQuery() {
+    let sent = false;
+    for (const entry of this._sockets) {
+      if (this._sendQueryOnEntry(entry)) sent = true;
+    }
+    return sent;
+  }
+
+  getKnownServices(maxAgeMs = this.cacheTtlMs) {
+    const now = Date.now();
+    const limit = Math.max(0, Number(maxAgeMs) || 0);
+    const out = [];
+    for (const entry of this._known.values()) {
+      if (!entry) continue;
+      if (limit > 0 && now - (Number(entry.lastSeenAt) || 0) > limit) continue;
+      out.push({
+        name: entry.name,
+        serviceType: entry.serviceType,
+        ip: entry.ip,
+        port: entry.port,
+        serial: entry.serial,
+        hardwareId: entry.hardwareId || '',
+      });
+    }
+    return out;
+  }
+
+  stop() {
+    this._stopped = true;
+    const list = this._sockets;
+    this._sockets = [];
+    for (const entry of list) {
+      entry.bound = false;
+      if (entry.sock) {
+        try { entry.sock.close(); } catch (_) {}
+      }
+    }
+    this._recordsBySender.clear();
+    this._known.clear();
+    this._lastEmitAt.clear();
+  }
 }
 
 function parseBatteryOutput(stdout = '') {
@@ -2138,9 +2386,12 @@ module.exports = {
   parseBatteryOutput,
   parseStylusOutput,
   parseAdbMdnsServices,
+  extractHardwareIdFromMdnsName,
   buildMdnsPtrQuery,
   parseMdnsResponsePacket,
   extractMdnsConnectServices,
+  getMdnsIpv4Interfaces,
   discoverMdnsConnectServicesUdp,
+  MdnsAdbWatcher,
   parseContentQueryOutput,
 };

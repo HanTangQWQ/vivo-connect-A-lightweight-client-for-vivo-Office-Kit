@@ -7976,7 +7976,7 @@ async function testSavedDevicesQuickConnectMdnsAndAutoReconnect() {
     assert.strictEqual(mdns[0].serial, '192.168.1.50:41992');
 
     // 3. /api/devices/quick-connect via mDNS dynamic port, fallback :5555, and /api/devices/auto-reconnect
-    const app = createAppServer({ callbackPort: 0, savedDevicesPath: cfgPath });
+    const app = createAppServer({ callbackPort: 0, savedDevicesPath: cfgPath, enableMdnsWatcher: false });
     app.savedDevices.recordConnected({
       status: 'connected',
       mode: 'adb',
@@ -9000,7 +9000,11 @@ async function run() {
   console.log('[PASS] testServiceEarlyExitAndQrCloudFallback');
   await testOfficialPcsuiteUninstallAndNobinDiagnostics();
   console.log('[PASS] testOfficialPcsuiteUninstallAndNobinDiagnostics');
-  console.log('ALL TESTS PASSED (115/115)');
+  await testMdnsRebootAutoReconnectAndHardwareIdMatch();
+  console.log('[PASS] testMdnsRebootAutoReconnectAndHardwareIdMatch');
+  await testCodeReviewBatch1Fixes();
+  console.log('[PASS] testCodeReviewBatch1Fixes');
+  console.log('ALL TESTS PASSED (117/117)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -9919,6 +9923,7 @@ async function testOfflineWirelessAdbAutoCleanupAndAutoDisconnect() {
     conn.disconnect = async () => {
       disconnectedCount += 1;
       conn.status = 'disconnected';
+      conn.serial = '';
     };
 
     const res = await new Promise((resolve, reject) => {
@@ -13467,6 +13472,7 @@ async function testUdpMdnsFallbackAndTrayCloseBehaviorConsistency() {
       ip: '192.168.6.240',
       port: 38125,
       serial: '192.168.6.240:38125',
+      hardwareId: '',
     },
   ]);
 
@@ -19910,6 +19916,521 @@ async function testOfficialPcsuiteUninstallAndNobinDiagnostics() {
     assert.ok(idxHtml.includes('function renderComponentHealth('));
     assert.ok(idxHtml.includes('id="aboutComponentHealthText"'));
     assert.ok(idxHtml.includes('/api/app/reveal-setup-script'));
+
+    // 7. Recorder source badge keeps rounded corners and ellipsis truncation
+    assert.ok(/\.tag\.rec-src-tag\s*\{[^}]*display:\s*inline-block[^}]*max-width:\s*100%[^}]*border-radius:\s*999px[^}]*text-overflow:\s*ellipsis/s.test(idxHtml));
+    assert.ok(idxHtml.includes('class="tag rec-src-tag"'));
+    assert.ok(!idxHtml.includes('max-width:136px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:inline-flex;'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testMdnsRebootAutoReconnectAndHardwareIdMatch() {
+  const {
+    extractHardwareIdFromMdnsName,
+    getMdnsIpv4Interfaces,
+    MdnsAdbWatcher,
+    extractMdnsConnectServices,
+  } = require('../src/adb-manager');
+
+  const filteredIfaces = getMdnsIpv4Interfaces({
+    Meta: [{ family: 'IPv4', internal: false, address: '198.18.0.1' }],
+    Apipa: [{ family: 'IPv4', internal: false, address: '169.254.1.2' }],
+    Loopback: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+    Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.6.219' }],
+    WLAN: [{ family: 'IPv4', internal: false, address: '10.23.221.61' }],
+  });
+  assert.deepStrictEqual(filteredIfaces, ['192.168.6.219', '10.23.221.61']);
+
+  const encodeDnsName = (name) => {
+    const parts = String(name).replace(/\.$/, '').split('.');
+    const bufs = [];
+    for (const p of parts) {
+      const b = Buffer.from(p, 'utf8');
+      bufs.push(Buffer.from([b.length]), b);
+    }
+    bufs.push(Buffer.from([0]));
+    return Buffer.concat(bufs);
+  };
+  const buildMdnsPacket = ({ instance, host, ip, port }) => {
+    const header = Buffer.alloc(12);
+    header.writeUInt16BE(0x8400, 2); // response
+    header.writeUInt16BE(3, 6); // 3 answer records
+    const svcType = encodeDnsName('_adb-tls-connect._tcp.local');
+    const instName = encodeDnsName(`${instance}._adb-tls-connect._tcp.local`);
+    const hostName = encodeDnsName(host);
+    const rrHeader = (nameBuf, type, rdlen) => {
+      const h = Buffer.alloc(10);
+      h.writeUInt16BE(type, 0);
+      h.writeUInt16BE(1, 2);
+      h.writeUInt32BE(120, 4);
+      h.writeUInt16BE(rdlen, 8);
+      return Buffer.concat([nameBuf, h]);
+    };
+    const ptrRr = Buffer.concat([rrHeader(svcType, 12, instName.length), instName]);
+    const srvData = Buffer.alloc(6);
+    srvData.writeUInt16BE(port, 4);
+    const srvRr = Buffer.concat([rrHeader(instName, 33, srvData.length + hostName.length), srvData, hostName]);
+    const ipBytes = Buffer.from(ip.split('.').map((n) => Number(n)));
+    const aRr = Buffer.concat([rrHeader(hostName, 1, 4), ipBytes]);
+    return Buffer.concat([header, ptrRr, srvRr, aRr]);
+  };
+
+  // 1. Hardware ID extraction across helpers
+  assert.strictEqual(extractHardwareIdFromMdnsName('adb-10AD99123456-ab12CD'), '10AD99123456');
+  assert.strictEqual(extractHardwareIdFromMdnsName('adb-10AD99123456-ab12CD._adb-tls-connect._tcp.local'), '10AD99123456');
+  assert.strictEqual(extractHardwareIdFromMdnsName('adb-SN-998877-xyz123'), 'SN-998877');
+  assert.strictEqual(extractHardwareIdFromMdnsName('custom-device'), '');
+
+  const parsedLines = parseAdbMdnsServices(
+    'List of discovered mdns services\nadb-10AD99123456-ab12CD\t_adb-tls-connect._tcp.\t192.168.1.99:41234\n'
+  );
+  assert.strictEqual(parsedLines.length, 1);
+  assert.strictEqual(parsedLines[0].hardwareId, '10AD99123456');
+
+  const extracted = extractMdnsConnectServices([
+    { type: 'PTR', name: '_adb-tls-connect._tcp.local', ptr: 'adb-HW998877-zz1122._adb-tls-connect._tcp.local' },
+    { type: 'SRV', name: 'adb-HW998877-zz1122._adb-tls-connect._tcp.local', port: 43210, target: 'phone.local' },
+    { type: 'A', name: 'phone.local', ip: '192.168.2.55' },
+  ]);
+  assert.strictEqual(extracted.length, 1);
+  assert.strictEqual(extracted[0].hardwareId, 'HW998877');
+  assert.strictEqual(extracted[0].serial, '192.168.2.55:43210');
+
+  // 2. MdnsAdbWatcher._handleMessage binary packet parsing & cooldown dedup
+  const watcher = new MdnsAdbWatcher({ emitCooldownMs: 60000 });
+  const emitted = [];
+  watcher.on('service', (s) => emitted.push(s));
+  const pkt = buildMdnsPacket({
+    instance: 'adb-HWREBOOT01-k9m2',
+    host: 'vivo-x300.local',
+    ip: '192.168.10.222',
+    port: 39876,
+  });
+  const e1 = watcher._handleMessage(pkt, { address: '192.168.10.222' });
+  const e2 = watcher._handleMessage(pkt, { address: '192.168.10.222' });
+  assert.strictEqual(e1.length, 1);
+  assert.strictEqual(e2.length, 0, 'Duplicate packet inside cooldown must not re-emit');
+  assert.strictEqual(emitted.length, 1);
+  assert.strictEqual(emitted[0].serial, '192.168.10.222:39876');
+  assert.strictEqual(emitted[0].hardwareId, 'HWREBOOT01');
+  watcher.stop();
+
+  // 3. Server integration: saved device rebooted with new IP & port, slot rebind, guards & hint SSE
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-mdns-reboot-'));
+  const prefsPath = path.join(tmpDir, 'prefs.json');
+  const savedPath = path.join(tmpDir, 'saved.json');
+  const connectedSerials = [];
+  const disconnectedSerials = [];
+  let liveDevices = [];
+
+  const mockWatcher = new EventEmitter();
+  mockWatcher.getKnownServices = () => [];
+  mockWatcher.sendQuery = () => true;
+  mockWatcher.stop = () => {};
+
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: prefsPath,
+    savedDevicesPath: savedPath,
+    mdnsWatcher: mockWatcher,
+    enableMdnsWatcher: false,
+  });
+
+  // Stub adbManager methods cleanly
+  app.adbManager.listMdnsConnectServices = async () => [];
+  app.adbManager.connectWireless = async (ip, port) => {
+    const serial = `${ip}:${port}`;
+    connectedSerials.push(serial);
+    liveDevices = [
+      {
+        serial,
+        state: 'device',
+        transport: 'wireless',
+        hardwareId: 'HWREBOOT01',
+        deviceType: 'phone',
+        model: 'vivo X300 Pro',
+        brand: 'vivo',
+        brandLabel: 'vivo',
+        isVivoBrand: true,
+        pcsuiteInstalled: true,
+        wlanIp: ip,
+      },
+    ];
+    return { serial };
+  };
+  app.adbManager.disconnectWireless = async (serial) => {
+    disconnectedSerials.push(serial);
+    liveDevices = liveDevices.filter((d) => d.serial !== serial);
+    return { ok: true };
+  };
+  app.adbManager.listDevices = async () => liveDevices;
+  app.adbManager.queryDeviceInfo = async (serial) => ({
+    serial,
+    hardwareId: 'HWREBOOT01',
+    deviceType: 'phone',
+    mobileDeviceName: 'vivo X300 Pro',
+    wlanIp: serial.split(':')[0],
+    batteryLevel: 88,
+    batteryCharging: false,
+  });
+
+  const phoneConn = app.connectors.phone;
+  const origConnect = phoneConn.connect.bind(phoneConn);
+  phoneConn.connect = async (opts) => {
+    if (opts && opts.mode === 'adb') {
+      phoneConn.status = 'connected';
+      phoneConn.mode = 'adb';
+      phoneConn.serial = opts.serial;
+      phoneConn.hardwareId = 'HWREBOOT01';
+      phoneConn.ip = opts.serial.split(':')[0];
+      phoneConn.deviceType = 'phone';
+      phoneConn.deviceInfo = {
+        mobileDeviceName: 'vivo X300 Pro',
+        hardwareId: 'HWREBOOT01',
+        deviceType: 'phone',
+        wlanIp: phoneConn.ip,
+      };
+      return phoneConn.getSnapshot();
+    }
+    return origConnect(opts);
+  };
+
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+
+  // Capture SSE wireless-adb-hint
+  let sseRaw = '';
+  const sseReq = http.get(`http://127.0.0.1:${port}/api/events`, (res) => {
+    res.on('data', (chunk) => { sseRaw += chunk.toString('utf8'); });
+  });
+  await new Promise((r) => setTimeout(r, 80));
+
+  try {
+    // Seed saved device with OLD IP and OLD port
+    app.savedDevices.recordConnected(
+      {
+        status: 'connected',
+        mode: 'adb',
+        serial: '192.168.10.101:31111',
+        hardwareId: 'HWREBOOT01',
+        ip: '192.168.10.101',
+        deviceType: 'phone',
+        deviceInfo: {
+          mobileDeviceName: 'vivo X300 Pro',
+          hardwareId: 'HWREBOOT01',
+          deviceType: 'phone',
+          wlanIp: '192.168.10.101',
+        },
+      },
+      { adbBinding: { hardwareId: 'HWREBOOT01', serial: '192.168.10.101:31111', wirelessSerial: '192.168.10.101:31111', transport: 'wireless' } }
+    );
+
+    // 3a. Guard: autoWirelessAdb=false must skip auto-reconnect
+    await new Promise((resolve) => {
+      const data = Buffer.from(JSON.stringify({ autoWirelessAdb: false }));
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: '/api/app/prefs', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': data.length } },
+        (res) => { res.resume(); res.on('end', resolve); }
+      );
+      req.write(data);
+      req.end();
+    });
+    const skippedDisabled = await app.handleDiscoveredMdnsService({
+      name: 'adb-HWREBOOT01-r1',
+      ip: '192.168.10.222',
+      port: 44444,
+      serial: '192.168.10.222:44444',
+      hardwareId: 'HWREBOOT01',
+    });
+    assert.strictEqual(skippedDisabled.reason, 'disabled');
+    assert.strictEqual(connectedSerials.length, 0);
+
+    // Re-enable autoWirelessAdb
+    await new Promise((resolve) => {
+      const data = Buffer.from(JSON.stringify({ autoWirelessAdb: true }));
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: '/api/app/prefs', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': data.length } },
+        (res) => { res.resume(); res.on('end', resolve); }
+      );
+      req.write(data);
+      req.end();
+    });
+
+    // 3b. Saved device offline after reboot (NEW IP & NEW port) -> auto reconnect + stale cleanup + saved update
+    const rSaved = await app.handleDiscoveredMdnsService({
+      name: 'adb-HWREBOOT01-r2',
+      ip: '192.168.10.222',
+      port: 44444,
+      serial: '192.168.10.222:44444',
+      hardwareId: 'HWREBOOT01',
+    });
+    assert.strictEqual(rSaved.ok, true);
+    assert.strictEqual(rSaved.path, 'saved-reconnect');
+    assert.strictEqual(rSaved.serial, '192.168.10.222:44444');
+    assert.ok(disconnectedSerials.includes('192.168.10.101:31111'), 'Old wireless serial must be cleaned up');
+    const updatedSaved = app.savedDevices.list().find((d) => d.hardwareId === 'HWREBOOT01');
+    assert.strictEqual(updatedSaved.wlanIp, '192.168.10.222');
+    assert.strictEqual(updatedSaved.wirelessSerial, '192.168.10.222:44444');
+
+    // 3c. Already-connected 10380 slot rebinds onto new IP/port without duplicate slot
+    liveDevices = [];
+    app.adbBindings.delete('phone');
+    phoneConn.status = 'connected';
+    phoneConn.mode = 'lan';
+    phoneConn.ip = '192.168.10.233';
+    phoneConn.hardwareId = 'HWREBOOT01';
+    phoneConn.deviceInfo = { mobileDeviceName: 'vivo X300 Pro', hardwareId: 'HWREBOOT01', deviceType: 'phone', wlanIp: '192.168.10.233' };
+    const rRebind = await app.handleDiscoveredMdnsService({
+      name: 'adb-HWREBOOT01-r3',
+      ip: '192.168.10.233',
+      port: 45555,
+      serial: '192.168.10.233:45555',
+      hardwareId: 'HWREBOOT01',
+    });
+    assert.strictEqual(rRebind.ok, true);
+    assert.strictEqual(rRebind.path, 'slot-rebind');
+    assert.strictEqual(rRebind.slot, 'phone');
+    assert.strictEqual(app.adbBindings.get('phone').wirelessSerial, '192.168.10.233:45555');
+
+    // 3d. 10380 connected with NO mDNS broadcast emits wireless-adb-hint once (kind: not-found)
+    liveDevices = [];
+    app.adbBindings.delete('phone');
+    app.adbManager.connectWireless = async () => { throw new Error('ECONNREFUSED'); };
+    await app.autoConnectWirelessAdbForSlot('phone', phoneConn, { force: false, bypassThrottle: true });
+    await app.autoConnectWirelessAdbForSlot('phone', phoneConn, { force: false, bypassThrottle: true });
+    await new Promise((r) => setTimeout(r, 80));
+    const hintCount = (sseRaw.match(/event:\s*wireless-adb-hint/g) || []).length;
+    assert.strictEqual(hintCount, 1, 'wireless-adb-hint must be emitted once per connection session');
+
+    // 3d-2. When mDNS DOES discover a port but connectWireless fails (TLS unpaired), emit unpaired hint
+    sseRaw = '';
+    app.adbManager.listMdnsConnectServices = async () => [
+      {
+        name: 'adb-HWREBOOT01-r9',
+        serviceType: '_adb-tls-connect._tcp',
+        ip: '192.168.10.233',
+        port: 49999,
+        serial: '192.168.10.233:49999',
+        hardwareId: 'HWREBOOT01',
+      },
+    ];
+    await app.autoConnectWirelessAdbForSlot('phone', phoneConn, { force: false, bypassThrottle: true });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(sseRaw.includes('"kind":"unpaired"'), 'Must emit unpaired hint when mDNS port exists but TLS handshake fails');
+    assert.ok(sseRaw.includes('配对码'), 'Unpaired hint must instruct user to pair with pairing code');
+    assert.ok(!sseRaw.includes('未发现无线调试端口'), 'Must NOT falsely say not found when mDNS discovered a port');
+
+    // 3e. Guard: autoConnectSuspended blocks passive mDNS reconnect
+    await new Promise((resolve) => {
+      const req = http.request({ hostname: '127.0.0.1', port, path: '/api/app/command/disconnect-all', method: 'POST' }, (res) => {
+        res.resume();
+        res.on('end', resolve);
+      });
+      req.end();
+    });
+    const skippedSusp = await app.handleDiscoveredMdnsService({
+      name: 'adb-HWREBOOT01-r4',
+      ip: '192.168.10.244',
+      port: 46666,
+      serial: '192.168.10.244:46666',
+      hardwareId: 'HWREBOOT01',
+    });
+    assert.strictEqual(skippedSusp.reason, 'auto-connect-suspended');
+
+    // 3f. UI SSE listener exists and does not duplicate backend pushLog
+    const idxHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const hintIdx = idxHtml.indexOf("es.addEventListener('wireless-adb-hint'");
+    assert.ok(hintIdx > 0);
+    const hintBlock = idxHtml.slice(hintIdx, hintIdx + 420);
+    assert.ok(hintBlock.includes('showToast('));
+    assert.ok(!hintBlock.includes('appendLog('), 'wireless-adb-hint listener must not duplicate backend pushLog');
+    assert.ok(!idxHtml.includes('存储：已用 ${formatBytes(used)}'), 'heroStorage must not duplicate storage/battery text');
+  } finally {
+    sseReq.destroy();
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testCodeReviewBatch1Fixes() {
+  const rootDir = path.join(__dirname, '..');
+  const { AiAssistantService } = require('../src/ai-assistant');
+  const { searchLocalCaches } = require('../src/global-search');
+  const { buildContentDisposition } = require('../src/note-export');
+
+  // 1. public/index.html: zero broken toast() calls and safe webview attributes
+  const idxHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  assert.strictEqual((idxHtml.match(/\btoast\(/g) || []).length, 0, 'Stylus must not call undefined toast()');
+  assert.ok(idxHtml.includes('function showStylusToast('));
+  assert.ok(!idxHtml.includes("setAttribute('nodeintegration', 'false')"), 'Must not use boolean nodeintegration attribute');
+  assert.ok(idxHtml.includes("setAttribute('webpreferences', 'contextIsolation=yes,nodeIntegration=no,sandbox=yes')"));
+
+  // 2. electron/main.js: will-attach-webview guard
+  const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes("contents.on('will-attach-webview'"));
+  assert.ok(mainJs.includes('webPreferences.sandbox = true'));
+  assert.ok(mainJs.includes('webPreferences.nodeIntegration = false'));
+
+  // 3. VivoBtHelper.cs: x64-safe WSADATA buffer and WSACleanup
+  const btCs = fs.readFileSync(path.join(rootDir, 'scripts', 'bt-helper', 'VivoBtHelper.cs'), 'utf8');
+  assert.ok(btCs.includes('new byte[512]'), 'WSADATA buffer must be >= 408 bytes on x64');
+  assert.ok(!btCs.includes('new byte[400]'));
+  assert.ok(btCs.includes('WSACleanup()'));
+
+  // 4. scripts/build-exe.js: packager fallback ignores sensitive dirs
+  const buildExeJs = fs.readFileSync(path.join(rootDir, 'scripts', 'build-exe.js'), 'utf8');
+  assert.ok(/dist\|test\|scripts\|vendor\|data\|release/.test(buildExeJs), 'packager fallback must ignore data and release');
+
+  // 5. src/server.js: main() destructures extTouchInput
+  const serverJs = fs.readFileSync(path.join(rootDir, 'src', 'server.js'), 'utf8');
+  const mainIdx = serverJs.indexOf('async function main()');
+  assert.ok(mainIdx > 0);
+  const mainTail = serverJs.slice(mainIdx, mainIdx + 1200);
+  assert.ok(mainTail.includes('extTouchInput'), 'main() must destructure extTouchInput for shutdown()');
+
+  // 6. VivoAccountManager.getStatus()
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-batch1-'));
+  try {
+    const acct = new VivoAccountManager({ storePath: path.join(tmpDir, 'account.json') });
+    const loggedOut = acct.getStatus();
+    assert.strictEqual(loggedOut.loggedIn, false);
+    assert.strictEqual(loggedOut.userId, '');
+    acct.account = { openId: 'oid-1', userId: 'uid-1', phone: '13800000000', nickName: 'tester', token: 'secret' };
+    const loggedIn = acct.getStatus();
+    assert.strictEqual(loggedIn.loggedIn, true);
+    assert.strictEqual(loggedIn.openId, 'oid-1');
+    assert.strictEqual(loggedIn.token, undefined);
+
+    // 7. buildContentDisposition inline vs attachment & escaping
+    assert.ok(buildContentDisposition('demo.pdf', 'inline').startsWith('inline;'));
+    assert.ok(buildContentDisposition('demo.pdf', 'attachment').startsWith('attachment;'));
+    assert.ok(buildContentDisposition('demo.pdf', 'evil').startsWith('attachment;'));
+    const trickyDisp = buildContentDisposition('a\\b;c.pdf', 'inline');
+    assert.ok(!/filename="[^"]*\\[^"]*"/.test(trickyDisp), 'asciiFallback must escape backslashes');
+    assert.ok(!/filename="[^"]*;[^"]*"/.test(trickyDisp), 'asciiFallback must escape semicolons');
+
+    // 8. searchLocalCaches: ev.dtStart, n.noteBookGuid, recorder transcriptText/summaryText
+    const searchRes = await searchLocalCaches({
+      query: '会议',
+      notesManager: {
+        notes: [{ guid: 'n1', title: '会议纪要', content: '内容', noteBookGuid: 'nb-99', updateTime: 2000 }],
+        documents: [],
+      },
+      calendarManager: {
+        events: [{ guid: 'e1', title: '会议提醒', dtStart: 1735550000000 }],
+      },
+      recorderManager: {
+        getList: () => [{ id: 'r1', title: '录音1', fileName: 'rec.m4a', transcriptText: '今天的会议安排', summaryText: '总结' }],
+      },
+    });
+    assert.strictEqual(searchRes.notes[0].notebookGuid, 'nb-99');
+    assert.strictEqual(searchRes.calendar[0].startTime, 1735550000000);
+    assert.strictEqual(searchRes.recorder.length, 1);
+    assert.ok(searchRes.recorder[0].snippet.includes('总结'));
+
+    // 9. AiAssistantService: OriginOS attachment guard + apiKey exfiltration + SSRF guard
+    let seenAuthHeader = null;
+    const aiSvc = new AiAssistantService({
+      configPath: path.join(tmpDir, 'ai-config.json'),
+      fetchImpl: async (_url, opts) => {
+        seenAuthHeader = (opts && opts.headers && opts.headers.Authorization) || null;
+        return {
+          ok: true,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }),
+        };
+      },
+      notesManager: {
+        getNoteDetail: async (guid) => {
+          if (guid === 'with-img') return { guid, title: 'T', content: '<vnote-image id="1"></vnote-image>', noteBookGuid: '0' };
+          if (guid === 'with-res') return { guid, title: 'T', content: '<p>hi</p>', resources: [{ id: 'r1' }], noteBookGuid: '0' };
+          return { guid, title: 'T', content: '<p>plain</p>', noteBookGuid: '0' };
+        },
+        saveNote: async (p) => p,
+      },
+    });
+    aiSvc.updateConfig({ baseUrl: 'https://primary.invalid/v1', apiKey: 'sk-saved-secret', model: 'm1' });
+    // Different origin without explicit apiKey MUST NOT leak saved apiKey
+    seenAuthHeader = 'sentinel';
+    await aiSvc.testConnection({ baseUrl: 'https://other.invalid/v1' });
+    assert.strictEqual(seenAuthHeader, null, 'Must not send saved apiKey to a different origin');
+    // Same origin without explicit apiKey keeps saved apiKey
+    seenAuthHeader = null;
+    await aiSvc.testConnection({ baseUrl: 'https://primary.invalid/v2' });
+    assert.strictEqual(seenAuthHeader, 'Bearer sk-saved-secret');
+    // Metadata IP rejected
+    await assert.rejects(() => aiSvc.testConnection({ baseUrl: 'http://169.254.169.254/latest/meta-data' }), /HTTPS|链路本地/);
+    await assert.rejects(() => aiSvc.testConnection({ baseUrl: 'https://169.254.169.254' }), /链路本地/);
+    // Changing config baseUrl origin clears stored apiKey unless explicitly provided
+    aiSvc.updateConfig({ baseUrl: 'https://moved.invalid/v1' });
+    assert.strictEqual(aiSvc.configStore.getRaw().apiKey, '');
+    // OriginOS attachment guard
+    const readImg = await aiSvc.tools.find((t) => t.name === 'read_note').execute({ guid: 'with-img' });
+    assert.strictEqual(readImg.hasAttachments, true);
+    const editTool = aiSvc.tools.find((t) => t.name === 'edit_note');
+    await assert.rejects(() => editTool.prepare({ guid: 'with-img', mode: 'replace', markdown: 'new' }), /附件/);
+    await assert.rejects(() => editTool.prepare({ guid: 'with-res', mode: 'replace', markdown: 'new' }), /附件/);
+
+    // 10. DeviceRegistry.ensureSlot sets conn.slot + createAppServer wiring + malformed URL
+    const pcModeStartCalls = [];
+    const app = createAppServer({
+      appPrefsPath: path.join(tmpDir, 'prefs.json'),
+      aiConfigPath: path.join(tmpDir, 'srv-ai.json'),
+      savedDevicesPath: path.join(tmpDir, 'saved.json'),
+      relayConfigPath: path.join(tmpDir, 'relay.json'),
+      cloudOptions: { storePath: path.join(tmpDir, 'cloud.json') },
+      keyMouseOptions: { configPath: path.join(tmpDir, 'km.json') },
+      cameraShareOptions: { configPath: path.join(tmpDir, 'cam.json') },
+      pcModeOptions: { configPath: path.join(tmpDir, 'pm.json') },
+      stylusOptions: { configPath: path.join(tmpDir, 'stylus.json') },
+      enableMdnsWatcher: false,
+    });
+    app.pcMode.start = async (conn, opts) => {
+      pcModeStartCalls.push({ conn, opts });
+      return { running: true, slots: {} };
+    };
+    const dyn = app.registry.ensureSlot('phone-2');
+    assert.strictEqual(dyn.connector.slot, 'phone-2');
+    const st = app.aiAssistant.getAppStatus();
+    const entry2 = st.devices.find((d) => d.slot === 'phone-2');
+    assert.ok(entry2, 'aiAssistant.getAppStatus must expose real slot names');
+    await app.aiAssistant.featureActions.toggleFeature({ feature: 'pcmode', enabled: true, slot: 'phone' });
+    assert.strictEqual(pcModeStartCalls.length, 1);
+    assert.strictEqual(pcModeStartCalls[0].conn, app.connectors.phone, 'toggleFeature(pcmode) must pass VivoConnector');
+
+    const port = await listenWithRetry(app.server, 0);
+    try {
+      const logRes = await new Promise((resolve, reject) => {
+        http.get({ hostname: '127.0.0.1', port, path: '/api/logs/export' }, (res) => {
+          let buf = '';
+          res.on('data', (c) => { buf += c; });
+          res.on('end', () => resolve({ status: res.statusCode, content: buf }));
+        }).on('error', reject);
+      });
+      assert.strictEqual(logRes.status, 200);
+      assert.ok(logRes.content.includes('phone-2:'), 'exported logs must include real slot name');
+      assert.ok(!logRes.content.includes('设备槽位: ?:'), 'exported logs must not emit ?: slot');
+
+      // Malformed request URL returns 400 instead of unhandled rejection
+      const badUrlResp = await new Promise((resolve, reject) => {
+        const s = net.connect(port, '127.0.0.1', () => {
+          s.write('GET http://[invalid/path HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n');
+        });
+        let raw = '';
+        s.on('data', (c) => { raw += c.toString('utf8'); });
+        s.on('end', () => resolve(raw));
+        s.on('error', reject);
+      });
+      assert.ok(badUrlResp.includes('400 Bad Request'), `Expected 400 for malformed URL, got: ${badUrlResp.slice(0, 80)}`);
+    } finally {
+      await app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

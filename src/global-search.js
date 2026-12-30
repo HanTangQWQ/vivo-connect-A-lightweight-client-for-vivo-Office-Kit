@@ -137,7 +137,7 @@ function searchLocalCaches({
       guid: String(n.guid),
       title,
       snippet: buildMatchSnippet(snippetSource, tokens, 90),
-      notebookGuid: String(n.notebookGuid || ''),
+      notebookGuid: String(n.noteBookGuid || n.notebookGuid || ''),
       updateTime: ts,
       _score: score,
       _time: ts,
@@ -183,7 +183,7 @@ function searchLocalCaches({
       { text: friendlyName, weight: 1 },
     ], tokens);
     if (!score) continue;
-    const ts = Number(ev.startTime || ev.dtstart || 0);
+    const ts = Number(ev.dtStart || ev.startTime || ev.dtstart || 0);
     calendar.push({
       guid: String(ev.guid),
       title,
@@ -203,9 +203,13 @@ function searchLocalCaches({
     const fileName = String(rec.fileName || '').trim();
     const deviceName = String(rec.deviceName || '').trim();
     const category = String(rec.category || 'record').trim();
+    const summaryText = String(rec.summaryText || '').trim();
+    const transcriptText = String(rec.transcriptText || '').trim();
     const score = scoreTextMatch([
       { text: title, weight: 4 },
       { text: fileName, weight: 3 },
+      { text: summaryText, weight: 2 },
+      { text: transcriptText, weight: 1.5 },
       { text: deviceName, weight: 1 },
       { text: category, weight: 1 },
     ], tokens);
@@ -216,6 +220,7 @@ function searchLocalCaches({
       title,
       fileName,
       filePath: String(rec.filePath || ''),
+      snippet: buildMatchSnippet(summaryText || transcriptText, tokens, 90),
       category,
       source: String(rec.source || 'device'),
       slot: String(rec.slot || ''),

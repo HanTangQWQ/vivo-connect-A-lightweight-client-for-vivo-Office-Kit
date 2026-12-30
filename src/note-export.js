@@ -15,11 +15,12 @@ function sanitizeExportFileName(name, fallback = 'note') {
   return cleaned.length > 80 ? cleaned.slice(0, 80).trim() : cleaned;
 }
 
-function buildContentDisposition(filename) {
+function buildContentDisposition(filename, disposition = 'attachment') {
+  const disp = disposition === 'inline' ? 'inline' : 'attachment';
   const safe = String(filename || 'note').replace(/[\r\n"]/g, '_');
-  const asciiFallback = safe.replace(/[^\x20-\x7e]/g, '_').replace(/_{2,}/g, '_') || 'note';
+  const asciiFallback = safe.replace(/[\\;]/g, '_').replace(/[^\x20-\x7e]/g, '_').replace(/_{2,}/g, '_') || 'note';
   const encoded = encodeURIComponent(safe).replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\*/g, '%2A');
-  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+  return `${disp}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
 /* ======================== Pure-JS ZIP Builder ======================== */

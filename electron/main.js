@@ -5,7 +5,7 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 const zlib = require('zlib');
 const { app, BrowserWindow, ipcMain, clipboard, shell, nativeImage, dialog, screen, session, desktopCapturer, Tray, Menu, Notification, systemPreferences } = require('electron');
 const { resolveOfficialPcDeviceId } = require('../src/vivo-connector');
@@ -2686,7 +2686,42 @@ app.whenReady().then(async () => {
       });
     } catch (_) {}
   });
+  const allowedCloudPreload = path.resolve(__dirname, 'cloud-webview-preload.js').toLowerCase();
   app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event, webPreferences, params) => {
+      webPreferences.nodeIntegration = false;
+      webPreferences.nodeIntegrationInSubFrames = false;
+      webPreferences.contextIsolation = true;
+      webPreferences.sandbox = true;
+      webPreferences.webSecurity = true;
+      webPreferences.allowRunningInsecureContent = false;
+      if (webPreferences.preload) {
+        let preloadPath = String(webPreferences.preload);
+        if (/^file:/i.test(preloadPath)) {
+          try {
+            preloadPath = fileURLToPath(preloadPath);
+          } catch (_) {
+            preloadPath = '';
+          }
+        }
+        const normalized = preloadPath ? path.resolve(preloadPath).toLowerCase() : '';
+        if (normalized !== allowedCloudPreload) {
+          delete webPreferences.preload;
+        }
+      }
+      const targetSrc = String((params && params.src) || '').trim();
+      if (targetSrc && targetSrc !== 'about:blank') {
+        try {
+          const u = new URL(targetSrc);
+          const okHost = u.hostname === 'vivo.com.cn' || u.hostname.endsWith('.vivo.com.cn');
+          if (u.protocol !== 'https:' || !okHost) {
+            event.preventDefault();
+          }
+        } catch (_) {
+          event.preventDefault();
+        }
+      }
+    });
     if (contents && typeof contents.getType === 'function' && contents.getType() === 'webview') {
       if (typeof contents.setWebRTCIPHandlingPolicy === 'function') {
         try {

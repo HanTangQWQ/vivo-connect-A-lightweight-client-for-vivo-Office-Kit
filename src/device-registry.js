@@ -54,10 +54,13 @@ class DeviceRegistry {
     let conn = this.map.get(key);
     if (!conn) {
       conn = this._createConnector(key);
+      if (conn && typeof conn === 'object') conn.slot = key;
       this.map.set(key, conn);
       if (this._onRegister) {
         this._onRegister(key, conn);
       }
+    } else if (conn && typeof conn === 'object' && !conn.slot) {
+      conn.slot = key;
     }
     return { slot: key, connector: conn };
   }

@@ -91,15 +91,6 @@ namespace VivoBtHelper
             public uint port;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WSADATA
-        {
-            public ushort wVersion;
-            public ushort wHighVersion;
-            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 396)]
-            public byte[] padding;
-        }
-
         [DllImport("bthprops.cpl", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr BluetoothFindFirstDevice(ref BLUETOOTH_DEVICE_SEARCH_PARAMS pbtsp, ref BLUETOOTH_DEVICE_INFO pbtdi);
 
@@ -129,6 +120,9 @@ namespace VivoBtHelper
 
         [DllImport("ws2_32.dll")]
         private static extern int WSAStartup(ushort wVersionRequested, byte[] lpWSAData);
+
+        [DllImport("ws2_32.dll")]
+        private static extern int WSACleanup();
 
         [DllImport("ws2_32.dll")]
         private static extern int WSAGetLastError();
@@ -673,7 +667,7 @@ namespace VivoBtHelper
                 }
             }
 
-            byte[] wsaData = new byte[400];
+            byte[] wsaData = new byte[512];
             int wsaRc = WSAStartup(0x0202, wsaData);
             if (wsaRc != 0)
             {
@@ -681,115 +675,122 @@ namespace VivoBtHelper
                 return 1;
             }
 
-            IntPtr sock = socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM);
-            IntPtr invalidSocket = new IntPtr(-1);
-            if (sock == IntPtr.Zero || sock == invalidSocket)
+            try
             {
-                int err = WSAGetLastError();
-                WriteJsonLine(string.Format("{{\"event\":\"error\",\"code\":{0},\"message\":\"创建蓝牙 socket 失败 (WSA {0})\"}}", err));
-                return 1;
-            }
-
-            SOCKADDR_BTH sa = new SOCKADDR_BTH();
-            sa.addressFamily = AF_BTH;
-            sa.btAddr = addr;
-            sa.serviceClassId = serviceGuid;
-            sa.port = port;
-
-            int saLen = Marshal.SizeOf(typeof(SOCKADDR_BTH));
-            if (connect(sock, ref sa, saLen) != 0)
-            {
-                int err = WSAGetLastError();
-                closesocket(sock);
-                WriteJsonLine(string.Format(
-                    "{{\"event\":\"error\",\"code\":{0},\"message\":\"RFCOMM 连接失败 (WSA {0})。请确认耳机已与 Windows 配对、已开机在范围内，且未被其他设备或控制软件独占通道。\"}}",
-                    err
-                ));
-                return 1;
-            }
-
-            uint timeoutMs = 1000;
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, ref timeoutMs, 4);
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, ref timeoutMs, 4);
-
-            WriteJsonLine(string.Format("{{\"event\":\"connected\",\"mac\":\"{0}\"}}", EscapeJson(cleanMac)));
-
-            StopFlag stopFlag = new StopFlag();
-            Thread readerThread = new Thread(delegate()
-            {
-                byte[] rxBuf = new byte[1024];
-                while (!stopFlag.Value)
+                IntPtr sock = socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM);
+                IntPtr invalidSocket = new IntPtr(-1);
+                if (sock == IntPtr.Zero || sock == invalidSocket)
                 {
-                    int n = recv(sock, rxBuf, rxBuf.Length, 0);
-                    if (n > 0)
+                    int err = WSAGetLastError();
+                    WriteJsonLine(string.Format("{{\"event\":\"error\",\"code\":{0},\"message\":\"创建蓝牙 socket 失败 (WSA {0})\"}}", err));
+                    return 1;
+                }
+
+                SOCKADDR_BTH sa = new SOCKADDR_BTH();
+                sa.addressFamily = AF_BTH;
+                sa.btAddr = addr;
+                sa.serviceClassId = serviceGuid;
+                sa.port = port;
+
+                int saLen = Marshal.SizeOf(typeof(SOCKADDR_BTH));
+                if (connect(sock, ref sa, saLen) != 0)
+                {
+                    int err = WSAGetLastError();
+                    closesocket(sock);
+                    WriteJsonLine(string.Format(
+                        "{{\"event\":\"error\",\"code\":{0},\"message\":\"RFCOMM 连接失败 (WSA {0})。请确认耳机已与 Windows 配对、已开机在范围内，且未被其他设备或控制软件独占通道。\"}}",
+                        err
+                    ));
+                    return 1;
+                }
+
+                uint timeoutMs = 1000;
+                setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, ref timeoutMs, 4);
+                setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, ref timeoutMs, 4);
+
+                WriteJsonLine(string.Format("{{\"event\":\"connected\",\"mac\":\"{0}\"}}", EscapeJson(cleanMac)));
+
+                StopFlag stopFlag = new StopFlag();
+                Thread readerThread = new Thread(delegate()
+                {
+                    byte[] rxBuf = new byte[1024];
+                    while (!stopFlag.Value)
                     {
-                        WriteJsonLine(string.Format("{{\"event\":\"rx\",\"hex\":\"{0}\"}}", ToHex(rxBuf, n)));
-                        continue;
-                    }
-                    if (n == 0)
-                    {
+                        int n = recv(sock, rxBuf, rxBuf.Length, 0);
+                        if (n > 0)
+                        {
+                            WriteJsonLine(string.Format("{{\"event\":\"rx\",\"hex\":\"{0}\"}}", ToHex(rxBuf, n)));
+                            continue;
+                        }
+                        if (n == 0)
+                        {
+                            if (!stopFlag.Value)
+                            {
+                                WriteJsonLine("{\"event\":\"closed\",\"reason\":\"remote\"}");
+                            }
+                            break;
+                        }
+                        int err = WSAGetLastError();
+                        if (err == 10060 || err == 10035)
+                        {
+                            continue;
+                        }
                         if (!stopFlag.Value)
                         {
-                            WriteJsonLine("{\"event\":\"closed\",\"reason\":\"remote\"}");
+                            WriteJsonLine(string.Format("{{\"event\":\"closed\",\"code\":{0},\"reason\":\"recv-error\"}}", err));
                         }
                         break;
                     }
-                    int err = WSAGetLastError();
-                    if (err == 10060 || err == 10035)
-                    {
-                        continue;
-                    }
-                    if (!stopFlag.Value)
-                    {
-                        WriteJsonLine(string.Format("{{\"event\":\"closed\",\"code\":{0},\"reason\":\"recv-error\"}}", err));
-                    }
-                    break;
-                }
-            });
-            readerThread.IsBackground = true;
-            readerThread.Start();
+                });
+                readerThread.IsBackground = true;
+                readerThread.Start();
 
-            try
-            {
-                string line;
-                while ((line = Console.In.ReadLine()) != null)
+                try
                 {
-                    string trimmed = line.Trim();
-                    if (trimmed.Length == 0) continue;
-                    if (string.Equals(trimmed, "CLOSE", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(trimmed, "QUIT", StringComparison.OrdinalIgnoreCase))
+                    string line;
+                    while ((line = Console.In.ReadLine()) != null)
                     {
-                        break;
-                    }
-                    if (trimmed.StartsWith("TX ", StringComparison.OrdinalIgnoreCase))
-                    {
-                        byte[] payload = ParseHex(trimmed.Substring(3));
-                        if (payload != null && payload.Length > 0)
+                        string trimmed = line.Trim();
+                        if (trimmed.Length == 0) continue;
+                        if (string.Equals(trimmed, "CLOSE", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(trimmed, "QUIT", StringComparison.OrdinalIgnoreCase))
                         {
-                            int sent = send(sock, payload, payload.Length, 0);
-                            if (sent < 0)
+                            break;
+                        }
+                        if (trimmed.StartsWith("TX ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            byte[] payload = ParseHex(trimmed.Substring(3));
+                            if (payload != null && payload.Length > 0)
                             {
-                                int err = WSAGetLastError();
-                                WriteJsonLine(string.Format("{{\"event\":\"error\",\"code\":{0},\"message\":\"RFCOMM 发送失败 (WSA {0})\"}}", err));
-                                break;
+                                int sent = send(sock, payload, payload.Length, 0);
+                                if (sent < 0)
+                                {
+                                    int err = WSAGetLastError();
+                                    WriteJsonLine(string.Format("{{\"event\":\"error\",\"code\":{0},\"message\":\"RFCOMM 发送失败 (WSA {0})\"}}", err));
+                                    break;
+                                }
                             }
                         }
                     }
                 }
-            }
-            catch
-            {
-                // stdin closed or aborted
+                catch
+                {
+                    // stdin closed or aborted
+                }
+                finally
+                {
+                    stopFlag.Value = true;
+                    try { closesocket(sock); } catch { }
+                    try { readerThread.Join(1200); } catch { }
+                }
+
+                WriteJsonLine("{\"event\":\"closed\",\"reason\":\"local\"}");
+                return 0;
             }
             finally
             {
-                stopFlag.Value = true;
-                try { closesocket(sock); } catch { }
-                try { readerThread.Join(1200); } catch { }
+                try { WSACleanup(); } catch { }
             }
-
-            WriteJsonLine("{\"event\":\"closed\",\"reason\":\"local\"}");
-            return 0;
         }
     }
 }

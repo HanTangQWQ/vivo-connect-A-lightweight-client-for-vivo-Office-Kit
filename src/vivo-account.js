@@ -373,6 +373,10 @@ class VivoAccountManager {
     return page.url;
   }
 
+  getStatus() {
+    return this.getPublicAccount();
+  }
+
   getRawAccount() {
     return this.account;
   }
@@ -385,6 +389,7 @@ class VivoAccountManager {
       return {
         loggedIn: false,
         openId: '',
+        userId: '',
         phone: '',
         nickName: '',
         avatar: '',

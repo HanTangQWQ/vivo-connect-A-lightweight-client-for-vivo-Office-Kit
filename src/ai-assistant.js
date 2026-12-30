@@ -37,6 +37,44 @@ const BLOCKED_BASENAMES = new Set([
 
 const BLOCKED_PATH_PARTS = new Set(['.ssh', '.gnupg', '.aws']);
 
+const NOTE_ATTACHMENT_RE = /<(?:img|video|audio|vnote-image|vnote-audio2?|vnote-video|vnote-doc|vnote-share|vnote-hdw)\b|vnote-media|data-attachment/i;
+
+function noteHasAttachments(note, rawHtml = '') {
+  const html = String(rawHtml || (note && (note.content || note.text)) || '');
+  if (NOTE_ATTACHMENT_RE.test(html)) return true;
+  if (note && Array.isArray(note.resources) && note.resources.length > 0) return true;
+  return false;
+}
+
+function getUrlOriginSafe(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    return new URL(s).origin.toLowerCase();
+  } catch (_) {
+    return '';
+  }
+}
+
+function validateLlmBaseUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch (_) {
+    throw new Error('AI API Base URL 格式非法');
+  }
+  const proto = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (proto !== 'https:' && !(proto === 'http:' && isLoopback)) {
+    throw new Error('AI API Base URL 仅允许使用 HTTPS（或本地回环 HTTP）');
+  }
+  if (/^169\.254\./.test(host) || /^fe80:/i.test(host)) {
+    throw new Error('AI API Base URL 禁止指向链路本地 / 元数据地址');
+  }
+  return parsed.toString();
+}
+
 function normalizeChatCompletionsUrl(baseUrl) {
   const raw = String(baseUrl || '').trim().replace(/\/+$/, '');
   if (!raw) return '';
@@ -130,13 +168,18 @@ class AiConfigStore {
   update(patch) {
     const src = patch && typeof patch === 'object' ? patch : {};
     const next = { ...this.config, allowedPcDirs: [...(this.config.allowedPcDirs || [])] };
+    const prevOrigin = getUrlOriginSafe(this.config.baseUrl);
     if (src.baseUrl !== undefined) {
       next.baseUrl = String(src.baseUrl || '').trim().replace(/\/+$/, '');
     }
+    const nextOrigin = getUrlOriginSafe(next.baseUrl);
+    const explicitApiKey = src.apiKey !== undefined && String(src.apiKey).trim() !== '';
     if (src.clearApiKey === true) {
       next.apiKey = '';
-    } else if (src.apiKey !== undefined && String(src.apiKey).trim() !== '') {
+    } else if (explicitApiKey) {
       next.apiKey = String(src.apiKey).trim();
+    } else if (src.baseUrl !== undefined && prevOrigin && nextOrigin !== prevOrigin) {
+      next.apiKey = '';
     }
     if (src.model !== undefined) {
       next.model = String(src.model || '').trim();
@@ -501,7 +544,7 @@ class AiAssistantService {
           const isHandwrite = Boolean(note.isHandwrite || Number(note.type) === 100);
           const isLocked = Boolean(note.isLocked || Number(note.encryptType) === 1);
           const rawHtml = String(note.content || note.text || '');
-          const hasAttachments = /<img\b|vnote-media|data-attachment/i.test(rawHtml);
+          const hasAttachments = noteHasAttachments(note, rawHtml);
           const md = isHandwrite || isLocked ? '' : (svc.vnoteHtmlToMarkdown(rawHtml, { title: note.title || '' }).markdown || '');
           return {
             guid: note.guid,
@@ -1247,7 +1290,7 @@ class AiAssistantService {
             throw new Error('禁止修改已加锁的隐私笔记');
           }
           const rawHtml = String(note.content || note.text || '');
-          const hasAttachments = /<img\b|vnote-media|data-attachment/i.test(rawHtml);
+          const hasAttachments = noteHasAttachments(note, rawHtml);
           if (mode === 'replace' && hasAttachments) {
             throw new Error('该笔记包含图片或附件，禁止整篇替换（以免丢失附件）；请改用 append 追加模式');
           }
@@ -1278,7 +1321,7 @@ class AiAssistantService {
           if (args.mode === 'append') {
             const oldHtml = String(latest.content || latest.text || '');
             nextHtml = oldHtml ? `${oldHtml}\n${addHtml}` : addHtml;
-          } else if (/<img\b|vnote-media|data-attachment/i.test(String(latest.content || latest.text || ''))) {
+          } else if (noteHasAttachments(latest)) {
             throw new Error('该笔记包含附件，已拦截全文替换');
           }
           const saved = await svc.notesManager.saveNote({
@@ -1815,9 +1858,19 @@ class AiAssistantService {
   }
 
   async _callLlm(messages, { overrideConfig = null, useTools = true, stream = false, signal = null, onDelta = null } = {}) {
-    const cfg = overrideConfig ? { ...this.configStore.getRaw(), ...overrideConfig } : this.configStore.getRaw();
+    const savedCfg = this.configStore.getRaw();
+    const cfg = overrideConfig ? { ...savedCfg, ...overrideConfig } : savedCfg;
+    if (overrideConfig && overrideConfig.baseUrl !== undefined) {
+      const overrideKey = overrideConfig.apiKey !== undefined ? String(overrideConfig.apiKey || '').trim() : '';
+      const savedOrigin = getUrlOriginSafe(savedCfg.baseUrl);
+      const overrideOrigin = getUrlOriginSafe(overrideConfig.baseUrl);
+      if (!overrideKey && overrideOrigin !== savedOrigin) {
+        cfg.apiKey = '';
+      }
+    }
     const url = normalizeChatCompletionsUrl(cfg.baseUrl);
     if (!url) throw new Error('尚未配置 AI API Base URL，请先点击右上角「API 设置」填写');
+    validateLlmBaseUrl(url);
     if (!cfg.model) throw new Error('尚未配置 AI 模型名称，请先在「API 设置」中填写');
     const headers = { 'Content-Type': 'application/json' };
     if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;

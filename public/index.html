@@ -2752,6 +2752,20 @@
     .tag.ok { background: var(--md-ok-container); color: var(--md-ok); }
     .tag.warn { background: var(--md-warn-container); color: var(--md-warn); }
     .tag.err { background: color-mix(in srgb, var(--md-error-container) 70%, transparent); color: var(--md-error); }
+    .tag.rec-src-tag {
+      display: inline-block;
+      vertical-align: middle;
+      max-width: 100%;
+      box-sizing: border-box;
+      height: 22px;
+      line-height: 22px;
+      padding: 0 9px;
+      margin-right: 0;
+      border-radius: 999px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
     /* segmented */
     .seg { position: relative; display: inline-flex; max-width: 100%; border: 1px solid var(--md-outline); border-radius: 20px; overflow: hidden; }
@@ -7652,7 +7666,7 @@
               <table class="fm-table">
                 <colgroup>
                   <col />
-                  <col style="width:142px;" />
+                  <col style="width:156px;" />
                   <col style="width:90px;" />
                   <col style="width:160px;" />
                   <col style="width:clamp(262px, calc(270px * var(--app-font-scale, 1)), 348px);" />
@@ -7664,7 +7678,7 @@
               <table class="fm-table">
                 <colgroup>
                   <col />
-                  <col style="width:142px;" />
+                  <col style="width:156px;" />
                   <col style="width:90px;" />
                   <col style="width:160px;" />
                   <col style="width:clamp(262px, calc(270px * var(--app-font-scale, 1)), 348px);" />
@@ -15832,6 +15846,12 @@
         state.adbMdns = JSON.parse(ev.data || '[]') || [];
         syncWirelessAdbMdnsUi();
       });
+      es.addEventListener('wireless-adb-hint', (ev) => {
+        if (document.body.classList.contains('note-standalone') || (state.appPrefs && state.appPrefs.demoMode)) return;
+        const d = JSON.parse(ev.data || '{}') || {};
+        if (!d.message) return;
+        showToast(d.message, '连接中心', () => navTo('connect'), undefined, 9000);
+      });
       es.addEventListener('state', (ev) => renderConnection(JSON.parse(ev.data)));
       es.addEventListener('step', () => {
         if (state.connection) renderConnection(state.connection);
@@ -18888,8 +18908,7 @@
       wv.className = 'cloud-svc-webview';
       wv.setAttribute('partition', 'persist:vivo-cloud');
       wv.setAttribute('allowpopups', '');
-      wv.setAttribute('contextisolation', 'true');
-      wv.setAttribute('nodeintegration', 'false');
+      wv.setAttribute('webpreferences', 'contextIsolation=yes,nodeIntegration=no,sandbox=yes');
       if (cloudSvcPreloadUrl) wv.setAttribute('preload', cloudSvcPreloadUrl);
 
       const entry = { el: wv, loadedAccountId: '', lastUrl: '', targetUrl, loading: false, failed: false, lastZoom: 1, naturalMinWidth: 0 };
@@ -19629,24 +19648,31 @@
       const { availByte: avail, totalByte: total } = resolveDeviceStorageBytes(d);
       const stEl = document.getElementById('heroStorage');
       const bar = document.getElementById('heroStorageBar');
-      const batTxt = d.batteryLevel !== null && d.batteryLevel !== undefined ? ` · 电量 ${d.batteryLevel}%${d.batteryCharging ? '⚡' : ''}` : '';
       if (effOk && total > 0) {
         const used = Math.max(0, total - (avail || 0));
-        const prefix = adbOnly ? `${d.brandLabel || d.mobileBrand || 'Android'} · ` : cloudPeer ? 'vivo 云端 · ' : '';
-        stEl.textContent = `${prefix}存储：已用 ${formatBytes(used)} / ${formatBytes(total)}${batTxt}`;
+        stEl.textContent = '';
+        stEl.style.display = 'none';
         bar.style.width = `${Math.min(100, (used / total) * 100).toFixed(1)}%`;
       } else if (ok && adbOnly) {
         const brandTxt = d.brandLabel || d.mobileBrand || 'Android';
-        stEl.textContent = `${brandTxt} · 通用 ADB 已连接${batTxt}`;
+        stEl.textContent = `${brandTxt} · 通用 ADB 已连接`;
+        stEl.style.display = '';
         bar.style.width = '0';
       } else if (cloudPeer) {
         const cloudInfo = (state.features && state.features.cloud) || state.cloud || {};
         const tr = cloudInfo.traffic;
         const remainTxt = tr && tr.total > 0 ? ` · 剩余流量 ${formatBytes(Math.max(0, tr.total - (tr.used || 0)))}` : '';
         stEl.textContent = `vivo 云端跨网互联${remainTxt}${driveSuffix}`;
+        stEl.style.display = '';
         bar.style.width = '0';
       } else {
-        stEl.textContent = ok ? `已连接${batTxt}` : '前往「连接中心」建立连接';
+        if (ok) {
+          stEl.textContent = '';
+          stEl.style.display = 'none';
+        } else {
+          stEl.textContent = '前往「连接中心」建立连接';
+          stEl.style.display = '';
+        }
         bar.style.width = '0';
       }
       const art = document.getElementById('heroArt');
@@ -27011,8 +27037,8 @@
           ? '云端'
           : `${isPadSlot(item.slot || 'phone') ? '平板' : '手机'} · ${fullName.replace(/^.+?的\s*/, '')}`;
         const srcBadge = item.source === 'cloud'
-          ? '<span class="tag ok" style="max-width:136px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:inline-flex;">云端</span>'
-          : `<span class="tag" style="max-width:136px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:inline-flex;" title="${escapeHtml(fullName)}">${escapeHtml(shortSrc)}</span>`;
+          ? '<span class="tag ok rec-src-tag">云端</span>'
+          : `<span class="tag rec-src-tag" title="${escapeHtml(fullName)}">${escapeHtml(shortSrc)}</span>`;
         const cloudMeta = getCloudTranscriptInfo(item);
         const cloudTags = item.source === 'cloud'
           ? `${cloudMeta.hasSummary ? '<span class="tag ok" style="margin-left:6px;">含纪要</span>' : ''}${cloudMeta.hasTranscript ? '<span class="tag" style="margin-left:4px;">含转写</span>' : ''}`
@@ -29758,6 +29784,11 @@
       }
     }
 
+    function showStylusToast(message, level = '') {
+      const variant = level === 'ok' ? 'success' : level === 'err' ? 'error' : level === 'warn' ? 'warn' : '';
+      showToast(message, '', null, variant);
+    }
+
     async function updateStylusAppSwitchEnabled(enabled) {
       try {
         const res = await api('/api/stylus/app-rules', 'POST', { autoAppSwitchEnabled: Boolean(enabled) });
@@ -29767,7 +29798,7 @@
         }
         renderStylusPage();
       } catch (err) {
-        toast('切换自动预设失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('切换自动预设失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -29776,7 +29807,7 @@
       const sel = document.getElementById('selStylusRulePreset');
       const proc = String((inp && inp.value) || '').trim().toLowerCase().replace(/\.exe$/i, '');
       const preset = (sel && sel.value) || 'ppt';
-      if (!proc) { toast('请输入进程名（例如 powerpnt）', 'err'); return; }
+      if (!proc) { showStylusToast('请输入进程名（例如 powerpnt）', 'err'); return; }
       const ble = getBleStylusState();
       const cur = (ble && ble.config && Array.isArray(ble.config.appProfileRules)) ? [...ble.config.appProfileRules] : [];
       const idx = cur.findIndex((r) => r.process === proc);
@@ -29791,7 +29822,7 @@
         if (inp) inp.value = '';
         renderStylusPage();
       } catch (err) {
-        toast('添加规则失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('添加规则失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -29817,7 +29848,7 @@
         }
         renderStylusPage();
       } catch (err) {
-        toast('切换屏幕指示器失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('切换屏幕指示器失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -29848,7 +29879,7 @@
     async function recenterStylusImu() {
       try {
         await api('/api/stylus/overlay', 'POST', { recenter: true });
-        toast('已回中隔空指针', 'ok');
+        showStylusToast('已回中隔空指针', 'ok');
       } catch (_) {}
     }
 
@@ -29861,7 +29892,7 @@
         }
         renderStylusPage();
       } catch (err) {
-        toast('更新硬件参数失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('更新硬件参数失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -29872,11 +29903,11 @@
     async function testStylusPressureGesture(pinchId) {
       const ble = getBleStylusState();
       const act = (ble && ble.config && ble.config.pressureBindings && ble.config.pressureBindings[pinchId]) || 'none';
-      if (act === 'none') { toast('当前捏合手势未绑定动作'); return; }
+      if (act === 'none') { showStylusToast('当前捏合手势未绑定动作'); return; }
       try {
         const res = await api('/api/stylus/test-action', 'POST', { action: act });
-        if (res && res.ok) toast(`已触发：${res.label || act}`, 'ok');
-        else toast((res && res.error) || '测试失败', 'err');
+        if (res && res.ok) showStylusToast(`已触发：${res.label || act}`, 'ok');
+        else showStylusToast((res && res.error) || '测试失败', 'err');
       } catch (_) {}
     }
 
@@ -30036,9 +30067,9 @@
           state.features.stylus = res.stylus;
         }
         renderNavStylusList();
-        if (res && !res.ok && res.error) toast('扫描手写笔失败：' + res.error, 'err');
+        if (res && !res.ok && res.error) showStylusToast('扫描手写笔失败：' + res.error, 'err');
       } catch (err) {
-        toast('扫描手写笔失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('扫描手写笔失败：' + (err && err.message ? err.message : err), 'err');
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -30095,9 +30126,9 @@
           state.features.stylus = res.stylus;
         }
         renderNavStylusList();
-        toast('手写笔 BLE 已连接', 'ok');
+        showStylusToast('手写笔 BLE 已连接', 'ok');
       } catch (err) {
-        toast('连接手写笔失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('连接手写笔失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30113,9 +30144,9 @@
           }
           renderNavStylusList();
           renderStylusPage();
-          toast(wasDemo ? '已退出演示模式' : '已断开手写笔 BLE 直连');
+          showStylusToast(wasDemo ? '已退出演示模式' : '已断开手写笔 BLE 直连');
         } catch (err) {
-          toast('断开失败：' + (err && err.message ? err.message : err), 'err');
+          showStylusToast('断开失败：' + (err && err.message ? err.message : err), 'err');
         }
       } else {
         await connectStylusBle((ble && ble.mac) || '', (ble && ble.name) || '');
@@ -30133,7 +30164,7 @@
         renderNavStylusList();
       } catch (err) {
         renderStylusPage();
-        toast('保存手写笔设置失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('保存手写笔设置失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30148,7 +30179,7 @@
 
     async function resetStylusCustomBindings() {
       await updateStylusConfigPatch({ preset: 'custom', customBindings: { ...STYLUS_DEFAULT_PPT_BINDINGS } });
-      toast('已恢复默认自定义映射', 'ok');
+      showStylusToast('已恢复默认自定义映射', 'ok');
     }
 
     async function onStylusGestureBindingChange(gestureId, actionId) {
@@ -30170,7 +30201,7 @@
           }
           renderStylusPage();
         } catch (err) {
-          toast('保存自定义手势失败：' + (err && err.message ? err.message : err), 'err');
+          showStylusToast('保存自定义手势失败：' + (err && err.message ? err.message : err), 'err');
         }
         return;
       }
@@ -30389,7 +30420,7 @@
       const actionId = `hotkey:${merged.join('+')}`;
       cancelStylusHotkeyCapture();
       onStylusGestureBindingChange(gid, actionId).then(() => {
-        toast(`已绑定自定义快捷键：${formatStylusHotkeyLabelClient(actionId)}`, 'ok');
+        showStylusToast(`已绑定自定义快捷键：${formatStylusHotkeyLabelClient(actionId)}`, 'ok');
       }).catch(() => {});
     }
 
@@ -30555,7 +30586,7 @@
       const ble = getBleStylusState();
       const next = !(ble && ble.learn && ble.learn.active);
       if (next && !(ble && ble.connected)) {
-        toast('请先连接一台 BLE 手写笔设备后再开始识别', 'err');
+        showStylusToast('请先连接一台 BLE 手写笔设备后再开始识别', 'err');
         return;
       }
       try {
@@ -30565,9 +30596,9 @@
           state.features.stylus = res.stylus;
         }
         renderStylusPage();
-        toast(next ? '已开启学习模式，请按一下手写笔按键' : '已退出学习模式', 'ok');
+        showStylusToast(next ? '已开启学习模式，请按一下手写笔按键' : '已退出学习模式', 'ok');
       } catch (err) {
-        toast('切换学习模式失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('切换学习模式失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30617,7 +30648,7 @@
           state.features.stylus = res.stylus;
         }
         renderStylusLearnSection(getBleStylusState());
-        toast(exists ? '已取消屏蔽该特征通道' : '已屏蔽该特征通道', 'ok');
+        showStylusToast(exists ? '已取消屏蔽该特征通道' : '已屏蔽该特征通道', 'ok');
       } catch (_) {}
     }
 
@@ -30629,7 +30660,7 @@
           state.features.stylus = res.stylus;
         }
         renderStylusLearnSection(getBleStylusState());
-        toast('已恢复默认屏蔽规则', 'ok');
+        showStylusToast('已恢复默认屏蔽规则', 'ok');
       } catch (_) {}
     }
 
@@ -30650,12 +30681,12 @@
           if (lEl) lEl.value = '';
           if (hEl) hEl.value = '';
           renderStylusLearnSection(getBleStylusState());
-          toast(`已添加自定义手势：${(res.gesture && res.gesture.label) || label}`, 'ok');
+          showStylusToast(`已添加自定义手势：${(res.gesture && res.gesture.label) || label}`, 'ok');
         } else {
-          toast((res && res.error) || '添加失败，请检查特征 UUID 与 Hex', 'err');
+          showStylusToast((res && res.error) || '添加失败，请检查特征 UUID 与 Hex', 'err');
         }
       } catch (err) {
-        toast('添加失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('添加失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30667,9 +30698,9 @@
           state.features.stylus = res.stylus;
         }
         renderStylusLearnSection(getBleStylusState());
-        toast('已删除自定义手势');
+        showStylusToast('已删除自定义手势');
       } catch (err) {
-        toast('删除失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('删除失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30685,9 +30716,9 @@
         a.download = `stylus-profile-${(profile.model || 'custom').replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        toast('已导出手写笔配置文件', 'ok');
+        showStylusToast('已导出手写笔配置文件', 'ok');
       } catch (err) {
-        toast('导出失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('导出失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30711,9 +30742,9 @@
           state.features.stylus = res.stylus;
         }
         renderStylusPage();
-        toast(`已导入配置（含 ${res.importedCount || 0} 条自定义手势）`, 'ok');
+        showStylusToast(`已导入配置（含 ${res.importedCount || 0} 条自定义手势）`, 'ok');
       } catch (err) {
-        toast('导入配置失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('导入配置失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30729,15 +30760,15 @@
         act = (ble && ble.effectiveBindings && ble.effectiveBindings[gestureId]) || STYLUS_DEFAULT_PPT_BINDINGS[gestureId] || 'none';
       }
       if (act === 'none') {
-        toast('当前手势未绑定动作');
+        showStylusToast('当前手势未绑定动作');
         return;
       }
       try {
         const res = await api('/api/stylus/test-action', 'POST', { action: act });
-        if (res && res.ok) toast(`已发送测试动作：${res.label || act}`, 'ok');
-        else toast((res && res.error) || '测试失败', 'err');
+        if (res && res.ok) showStylusToast(`已发送测试动作：${res.label || act}`, 'ok');
+        else showStylusToast((res && res.error) || '测试失败', 'err');
       } catch (err) {
-        toast('测试失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('测试失败：' + (err && err.message ? err.message : err), 'err');
       }
     }
 
@@ -30767,7 +30798,7 @@
         renderNavStylusList();
         renderStylusPage();
       } catch (err) {
-        toast('刷新手写笔失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('刷新手写笔失败：' + (err && err.message ? err.message : err), 'err');
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -30811,7 +30842,7 @@
         await Promise.all(tasks);
         if (_stylusModalSlot) renderStylusDetailModal(_stylusModalSlot);
       } catch (err) {
-        toast('刷新手写笔失败：' + (err && err.message ? err.message : err), 'err');
+        showStylusToast('刷新手写笔失败：' + (err && err.message ? err.message : err), 'err');
       } finally {
         if (btn) btn.disabled = false;
       }

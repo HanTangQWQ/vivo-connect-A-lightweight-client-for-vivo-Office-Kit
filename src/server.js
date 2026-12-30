@@ -6,7 +6,13 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
-const { AdbManager, isPadModelHint, parseDfStorageOutput } = require('./adb-manager');
+const {
+  AdbManager,
+  isPadModelHint,
+  parseDfStorageOutput,
+  extractHardwareIdFromMdnsName,
+  MdnsAdbWatcher,
+} = require('./adb-manager');
 const { SsdpScanner } = require('./ssdp-scanner');
 const { VivoEsBridge } = require('./vivoes-bridge');
 const { VivoEsAuthServer } = require('./vivoes-auth');
@@ -613,6 +619,8 @@ function createAppServer({
   adbMusicOptions = null,
   adbMusicVisualizerOptions = null,
   albumManager: injectedAlbumManager = null,
+  mdnsWatcher = null,
+  enableMdnsWatcher = true,
   recorderManager: injectedRecorderManager = null,
 } = {}) {
   const adbManager = new AdbManager();
@@ -794,6 +802,16 @@ function createAppServer({
   let lastMdnsSig = '';
   const autoWirelessInFlight = new Map();
   const autoWirelessAttempted = new Map();
+  const wirelessAdbHintSent = new Map();
+  const mdnsAutoConnectInFlight = new Set();
+  const mdnsAutoConnectCooldown = new Map();
+  const activeMdnsWatcher =
+    mdnsWatcher ||
+    (enableMdnsWatcher
+      ? new MdnsAdbWatcher({
+        onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'mDNS', message }),
+      })
+      : null);
   let adbPollTimer = null;
   let adbBatteryPollTimer = null;
   let lastTraySummarySig = '';
@@ -1032,9 +1050,16 @@ function createAppServer({
             });
           }
           if (resolveSlotLanIp(conn)) {
+            for (const k of Array.from(autoWirelessAttempted.keys())) {
+              if (k.startsWith(`${slot}|`)) autoWirelessAttempted.delete(k);
+            }
+            clearWirelessAdbHintsForSlot(slot);
+            if (activeMdnsWatcher && typeof activeMdnsWatcher.sendQuery === 'function') {
+              activeMdnsWatcher.sendQuery();
+            }
             refreshMdnsServices().catch(() => {});
             if (appPrefs.get().autoWirelessAdb) {
-              autoConnectWirelessAdbForSlot(slot, conn, { force: false }).catch(() => {});
+              autoConnectWirelessAdbForSlot(slot, conn, { force: false, bypassThrottle: true }).catch(() => {});
             }
           }
         }
@@ -1046,6 +1071,10 @@ function createAppServer({
         }
       }
       if (snapshot && snapshot.status === 'disconnected') {
+        for (const k of Array.from(autoWirelessAttempted.keys())) {
+          if (k.startsWith(`${slot}|`)) autoWirelessAttempted.delete(k);
+        }
+        clearWirelessAdbHintsForSlot(slot);
         taskRelay.onConnectorDisconnected(slot);
         keyMouse.onConnectorDisconnected(slot);
         cameraShare.onConnectorDisconnected(slot);
@@ -1896,6 +1925,9 @@ function createAppServer({
       if (typeof adbBatteryPollTimer.unref === 'function') adbBatteryPollTimer.unref();
     }
     if (adbMusic) adbMusic.start();
+    if (activeMdnsWatcher && !mdnsWatcher && typeof activeMdnsWatcher.start === 'function') {
+      activeMdnsWatcher.start();
+    }
   }
 
   function isLanIpv4(ip) {
@@ -1916,19 +1948,92 @@ function createAppServer({
     return '';
   }
 
+  function mergeMdnsServiceLists(...lists) {
+    const bySerial = new Map();
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const raw of list) {
+        if (!raw || !raw.serial) continue;
+        const serial = String(raw.serial).trim();
+        const hw = String(raw.hardwareId || extractHardwareIdFromMdnsName(raw.name) || '').trim();
+        const prev = bySerial.get(serial);
+        if (!prev) {
+          bySerial.set(serial, {
+            name: String(raw.name || '').trim(),
+            serviceType: String(raw.serviceType || '_adb-tls-connect._tcp').trim(),
+            ip: String(raw.ip || '').trim(),
+            port: Number(raw.port) || 0,
+            serial,
+            hardwareId: hw,
+          });
+        } else if (!prev.hardwareId && hw) {
+          prev.hardwareId = hw;
+          if (!prev.name && raw.name) prev.name = String(raw.name).trim();
+        }
+      }
+    }
+    return Array.from(bySerial.values());
+  }
+
+  async function cleanupStaleWirelessSerials(hardwareId, activeSerial, extraCandidates = []) {
+    if (typeof adbManager.disconnectWireless !== 'function') return [];
+    const targetHw = String(hardwareId || '').trim();
+    const keepSerial = String(activeSerial || '').trim();
+    const stale = new Set();
+    const consider = (ser) => {
+      const s = String(ser || '').trim();
+      if (!s || s === keepSerial) return;
+      if (AdbManager.classifyTransport(s) !== 'wireless') return;
+      stale.add(s);
+    };
+    if (targetHw) {
+      if (Array.isArray(lastUsbDevices)) {
+        for (const d of lastUsbDevices) {
+          if (d && d.hardwareId === targetHw && d.transport === 'wireless') consider(d.serial);
+        }
+      }
+      for (const binding of adbBindings.values()) {
+        if (binding && binding.hardwareId === targetHw && binding.wirelessSerial) {
+          consider(binding.wirelessSerial);
+        }
+      }
+      const savedList = typeof savedDevices.list === 'function' ? savedDevices.list() : [];
+      for (const entry of savedList) {
+        if (entry && entry.hardwareId === targetHw && entry.wirelessSerial) {
+          consider(entry.wirelessSerial);
+        }
+      }
+    }
+    for (const extra of Array.isArray(extraCandidates) ? extraCandidates : []) {
+      consider(extra);
+    }
+    const disconnected = [];
+    for (const oldSer of stale) {
+      try {
+        await adbManager.disconnectWireless(oldSer);
+        disconnected.push(oldSer);
+      } catch (_) {}
+    }
+    return disconnected;
+  }
+
   async function refreshMdnsServices() {
-    if (typeof adbManager.listMdnsConnectServices !== 'function') {
-      return lastMdnsServices;
+    const watched =
+      activeMdnsWatcher && typeof activeMdnsWatcher.getKnownServices === 'function'
+        ? activeMdnsWatcher.getKnownServices()
+        : [];
+    let live = [];
+    if (typeof adbManager.listMdnsConnectServices === 'function') {
+      try {
+        const raw = await adbManager.listMdnsConnectServices();
+        live = Array.isArray(raw) ? raw : [];
+      } catch (_) {
+        live = [];
+      }
     }
-    let services = [];
-    try {
-      const raw = await adbManager.listMdnsConnectServices();
-      services = Array.isArray(raw) ? raw : [];
-    } catch (_) {
-      services = [];
-    }
+    const services = mergeMdnsServiceLists(live, watched);
     lastMdnsServices = services;
-    const sig = JSON.stringify(services.map((s) => `${s.serial}|${s.name || ''}`));
+    const sig = JSON.stringify(services.map((s) => `${s.serial}|${s.name || ''}|${s.hardwareId || ''}`));
     if (sig !== lastMdnsSig) {
       lastMdnsSig = sig;
       broadcastSse('adb-mdns', services);
@@ -1936,44 +2041,109 @@ function createAppServer({
     return services;
   }
 
-  async function findWirelessPortCandidatesForIp(ip, _slot = '') {
+  async function findWirelessPortCandidatesForIp(ip, _slot = '', { hardwareId = '' } = {}) {
     const cleanIp = String(ip || '').trim();
-    const mdnsServices = await refreshMdnsServices().catch(() => lastMdnsServices);
-    if (!isLanIpv4(cleanIp)) {
+    const targetHw = String(hardwareId || '').trim();
+    const watched =
+      activeMdnsWatcher && typeof activeMdnsWatcher.getKnownServices === 'function'
+        ? activeMdnsWatcher.getKnownServices()
+        : [];
+    const liveServices = await refreshMdnsServices().catch(() => lastMdnsServices);
+    const mdnsServices = mergeMdnsServiceLists(liveServices, watched);
+    if (!isLanIpv4(cleanIp) && !targetHw) {
       return { mdnsServices, mdnsMatches: [], candidates: [] };
     }
     const candidates = [];
     const seen = new Set();
     const pushCand = (cand) => {
+      if (!cand || !cand.ip || !(Number(cand.port) > 0)) return;
       const serial = `${cand.ip}:${cand.port}`;
       if (seen.has(serial)) return;
       seen.add(serial);
       candidates.push({ ...cand, serial });
     };
 
-    const mdnsMatches = mdnsServices.filter((s) => s && s.ip === cleanIp && Number(s.port) > 0);
-    for (const svc of mdnsMatches) {
-      pushCand({ ip: svc.ip, port: Number(svc.port), source: 'mdns', name: svc.name || '' });
+    const mdnsHwMatches = targetHw
+      ? mdnsServices.filter((s) => s && s.hardwareId && s.hardwareId === targetHw && Number(s.port) > 0)
+      : [];
+    for (const svc of mdnsHwMatches) {
+      pushCand({ ip: svc.ip, port: Number(svc.port), source: 'mdns-hw', name: svc.name || '', hardwareId: svc.hardwareId || '' });
     }
 
-    const savedList = typeof savedDevices.list === 'function' ? savedDevices.list() : [];
-    for (const entry of savedList) {
-      if (!entry) continue;
-      if (entry.lanIp !== cleanIp && entry.wlanIp !== cleanIp) continue;
-      const wl = String(entry.wirelessSerial || '').trim();
-      if (wl.startsWith(`${cleanIp}:`)) {
-        const port = Number(wl.slice(cleanIp.length + 1));
-        if (port > 0 && port <= 65535) {
-          pushCand({ ip: cleanIp, port, source: 'saved' });
+    const mdnsIpMatches = isLanIpv4(cleanIp)
+      ? mdnsServices.filter((s) => s && s.ip === cleanIp && Number(s.port) > 0)
+      : [];
+    for (const svc of mdnsIpMatches) {
+      pushCand({ ip: svc.ip, port: Number(svc.port), source: 'mdns', name: svc.name || '', hardwareId: svc.hardwareId || '' });
+    }
+
+    if (isLanIpv4(cleanIp)) {
+      const savedList = typeof savedDevices.list === 'function' ? savedDevices.list() : [];
+      for (const entry of savedList) {
+        if (!entry) continue;
+        if (entry.lanIp !== cleanIp && entry.wlanIp !== cleanIp) continue;
+        const wl = String(entry.wirelessSerial || '').trim();
+        if (wl.startsWith(`${cleanIp}:`)) {
+          const port = Number(wl.slice(cleanIp.length + 1));
+          if (port > 0 && port <= 65535) {
+            pushCand({ ip: cleanIp, port, source: 'saved' });
+          }
         }
       }
+      pushCand({ ip: cleanIp, port: 5555, source: 'tcpip5555' });
     }
-
-    pushCand({ ip: cleanIp, port: 5555, source: 'tcpip5555' });
+    const mdnsMatches = mergeMdnsServiceLists(mdnsHwMatches, mdnsIpMatches);
     return { mdnsServices, mdnsMatches, candidates };
   }
 
-  async function autoConnectWirelessAdbForSlot(slot, conn, { force = false, fallback5555 = true } = {}) {
+  function resolveTargetHardwareIdForSlot(slot, conn) {
+    if (conn && conn.hardwareId) return String(conn.hardwareId).trim();
+    const binding = adbBindings.get(slot);
+    if (binding && binding.hardwareId) return String(binding.hardwareId).trim();
+    const dInfo = (conn && conn.deviceInfo) || {};
+    const ip = resolveSlotLanIp(conn);
+    const devId = String((conn && conn.connectedDeviceId) || dInfo.phoneBleId || '').trim();
+    const name = String(dInfo.mobileDeviceName || '').trim().toLowerCase();
+    const savedList = typeof savedDevices.list === 'function' ? savedDevices.list() : [];
+    const byId = devId ? savedList.find((e) => e && e.hardwareId && e.deviceId === devId) : null;
+    if (byId) return String(byId.hardwareId).trim();
+    const byIp = ip ? savedList.find((e) => e && e.hardwareId && (e.lanIp === ip || e.wlanIp === ip)) : null;
+    if (byIp) return String(byIp.hardwareId).trim();
+    const byName = name
+      ? savedList.find((e) => e && e.hardwareId && String(e.name || '').trim().toLowerCase() === name)
+      : null;
+    return byName ? String(byName.hardwareId).trim() : '';
+  }
+
+  function clearWirelessAdbHintsForSlot(slot) {
+    const prefix = `${slot}:`;
+    for (const k of Array.from(wirelessAdbHintSent.keys())) {
+      if (k === slot || k.startsWith(prefix)) wirelessAdbHintSent.delete(k);
+    }
+  }
+
+  function emitWirelessAdbHintOnce(slot, conn, ip, { kind = 'not-found', discoveredSerial = '' } = {}) {
+    if (!conn || conn.mode === 'adb') return;
+    const hintKey = `${slot}:${kind}`;
+    if (wirelessAdbHintSent.has(hintKey)) return;
+    wirelessAdbHintSent.set(hintKey, Date.now());
+    const dInfo = conn.deviceInfo || {};
+    const deviceName = String(dInfo.mobileDeviceName || slot);
+    const message =
+      kind === 'unpaired'
+        ? `已通过 mDNS 发现无线调试端口 (${discoveredSerial || ip})，但 TLS 握手被拒（可能尚未与本机完成无线调试配对）。请前往「连接中心 → 配对」使用手机配对码配对一次，后续重启变 IP/端口即可自动重连。`
+        : '设备已连接，但未发现无线调试端口（设备重启后 Android 会默认关闭无线调试）。下拉手机通知栏点击「无线调试」开关，电脑将在 1-3 秒内自动重连无线 ADB。';
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: 'ADB',
+      slot,
+      message: `${deviceName}: ${message}`,
+    });
+    broadcastSse('wireless-adb-hint', { slot, kind, discoveredSerial, deviceName, ip, message });
+  }
+
+  async function autoConnectWirelessAdbForSlot(slot, conn, { force = false, fallback5555 = true, bypassThrottle = false } = {}) {
     if (!conn || conn.status !== 'connected' || conn.mode === 'adb') {
       return { ok: false, skipped: true, reason: 'not-eligible' };
     }
@@ -1992,21 +2162,24 @@ function createAppServer({
       return { ok: true, alreadyConnected: true, serial: existingBinding.wirelessSerial };
     }
     const ip = resolveSlotLanIp(conn);
-    if (!ip) {
+    const targetHardwareId = resolveTargetHardwareIdForSlot(slot, conn);
+    if (!ip && !targetHardwareId) {
       return { ok: false, skipped: true, reason: 'no-lan-ip' };
     }
     if (autoWirelessInFlight.has(slot)) {
       return autoWirelessInFlight.get(slot);
     }
-    const attemptKey = `${slot}|${ip}`;
+    const attemptKey = `${slot}|${ip || targetHardwareId}`;
     const lastTryAt = autoWirelessAttempted.get(attemptKey) || 0;
-    if (!force && Date.now() - lastTryAt < 30000) {
+    if (!force && !bypassThrottle && Date.now() - lastTryAt < 30000) {
       return { ok: false, skipped: true, reason: 'throttled', ip };
     }
     autoWirelessAttempted.set(attemptKey, Date.now());
 
     const task = (async () => {
-      const { mdnsServices, candidates } = await findWirelessPortCandidatesForIp(ip, slot);
+      const { mdnsServices, mdnsMatches, candidates } = await findWirelessPortCandidatesForIp(ip, slot, {
+        hardwareId: targetHardwareId,
+      });
       const effectiveCandidates = fallback5555
         ? candidates
         : candidates.filter((c) => c.source !== 'tcpip5555');
@@ -2014,8 +2187,27 @@ function createAppServer({
         try {
           await adbManager.connectWireless(cand.ip, cand.port);
           autoWirelessAttempted.delete(attemptKey);
+          clearWirelessAdbHintsForSlot(slot);
+          const effectiveHw = cand.hardwareId || targetHardwareId;
+          await cleanupStaleWirelessSerials(effectiveHw, cand.serial);
           const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
           applyAdbDevices(devices);
+          try {
+            const snap = conn.getSnapshot();
+            if (snap && snap.status === 'connected') {
+              const b = adbBindings.get(slot) || {
+                hardwareId: effectiveHw,
+                serial: cand.serial,
+                transport: 'wireless',
+                wirelessSerial: cand.serial,
+              };
+              savedDevices.recordConnected(
+                { ...snap, ip: cand.ip, hardwareId: effectiveHw || snap.hardwareId },
+                { adbBinding: b }
+              );
+              broadcastSse('saved-devices', savedDevices.list());
+            }
+          } catch (_) {}
           await pollAdbBatteryLevels({ force: true }).catch(() => {});
           pushLog({
             time: new Date().toISOString(),
@@ -2037,6 +2229,14 @@ function createAppServer({
           // continue to next candidate
         }
       }
+      if (mdnsMatches && mdnsMatches.length > 0) {
+        emitWirelessAdbHintOnce(slot, conn, ip, {
+          kind: 'unpaired',
+          discoveredSerial: mdnsMatches[0].serial,
+        });
+      } else {
+        emitWirelessAdbHintOnce(slot, conn, ip, { kind: 'not-found' });
+      }
       return {
         ok: false,
         ip,
@@ -2053,6 +2253,256 @@ function createAppServer({
         autoWirelessInFlight.delete(slot);
       }
     }
+  }
+
+  async function connectSavedViaAdbSerial(serialStr, hintDevice = null, preferredType = '') {
+    const queriedInfo = typeof adbManager.queryDeviceInfo === 'function'
+      ? await adbManager.queryDeviceInfo(serialStr, hintDevice)
+      : null;
+    const existing = findConnectedSlotForIdentity({
+      hardwareId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || '',
+      serial: serialStr,
+      wirelessSerial: /:\d+$/.test(serialStr) ? serialStr : '',
+      usbSerial: !/:\d+$/.test(serialStr) ? serialStr : '',
+      ip: (queriedInfo && queriedInfo.wlanIp) || '',
+    });
+    if (existing) {
+      activeSlot = existing.slot;
+      if (queriedInfo && typeof queriedInfo.batteryLevel === 'number') {
+        applyAdbBatteryToConnector(existing.connector, queriedInfo);
+      }
+      if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
+      broadcastConnections();
+      return {
+        slot: existing.slot,
+        connection: existing.connector.getSnapshot(),
+        alreadyConnected: true,
+      };
+    }
+    const { slot, connector: targetConn } = resolveSlotAllocation({
+      deviceType: preferredType || (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || '',
+      serial: serialStr,
+      deviceId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || serialStr,
+      hardwareId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || '',
+      product: (queriedInfo && (queriedInfo.product || queriedInfo.mobileDeviceName)) || (hintDevice && hintDevice.model) || '',
+    });
+    activeSlot = slot;
+    try {
+      const snapshot = await targetConn.connect({
+        mode: 'adb',
+        serial: serialStr,
+        deviceType: preferredType || (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || registry.inferBaseType({ slot }),
+        adbManager,
+        deviceHint: hintDevice,
+        preQueriedDeviceInfo: queriedInfo,
+      });
+      if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
+      return { slot, connection: snapshot };
+    } catch (err) {
+      await releaseFailedSlot(slot, targetConn);
+      throw err;
+    }
+  }
+
+  async function handleDiscoveredMdnsService(rawSvc) {
+    if (!rawSvc || !rawSvc.ip || !(Number(rawSvc.port) > 0)) return { ok: false, skipped: true, reason: 'invalid' };
+    const svc = {
+      name: String(rawSvc.name || '').trim(),
+      serviceType: String(rawSvc.serviceType || '_adb-tls-connect._tcp').trim(),
+      ip: String(rawSvc.ip).trim(),
+      port: Number(rawSvc.port),
+      serial: `${String(rawSvc.ip).trim()}:${Number(rawSvc.port)}`,
+      hardwareId: String(rawSvc.hardwareId || extractHardwareIdFromMdnsName(rawSvc.name) || '').trim(),
+    };
+
+    const merged = mergeMdnsServiceLists(lastMdnsServices, [svc]);
+    const sig = JSON.stringify(merged.map((s) => `${s.serial}|${s.name || ''}|${s.hardwareId || ''}`));
+    lastMdnsServices = merged;
+    if (sig !== lastMdnsSig) {
+      lastMdnsSig = sig;
+      broadcastSse('adb-mdns', merged);
+    }
+
+    if (autoConnectSuspended) return { ok: false, skipped: true, reason: 'auto-connect-suspended' };
+    if (!appPrefs.get().autoWirelessAdb) return { ok: false, skipped: true, reason: 'disabled' };
+    if (lastUsbDevices.some((d) => d && d.serial === svc.serial && d.state === 'device')) {
+      return { ok: false, skipped: true, reason: 'already-online' };
+    }
+    if (mdnsAutoConnectInFlight.has(svc.serial)) {
+      return { ok: false, skipped: true, reason: 'in-flight' };
+    }
+    const lastFailAt = mdnsAutoConnectCooldown.get(svc.serial) || 0;
+    if (Date.now() - lastFailAt < 15000) {
+      return { ok: false, skipped: true, reason: 'cooldown' };
+    }
+
+    mdnsAutoConnectInFlight.add(svc.serial);
+    try {
+      // Path 1: already-connected non-ADB (10380) slot missing wireless ADB or with stale wireless serial
+      let matchedSlot = '';
+      let matchedConn = null;
+      let matchedHw = '';
+      for (const [slot, conn] of registry.entries()) {
+        if (!conn || conn.status !== 'connected' || conn.mode === 'adb') continue;
+        const binding = adbBindings.get(slot);
+        if (binding && binding.wirelessSerial === svc.serial) continue;
+        const slotHw = resolveTargetHardwareIdForSlot(slot, conn);
+        const slotIp = resolveSlotLanIp(conn);
+        if (svc.hardwareId && slotHw && svc.hardwareId === slotHw) {
+          matchedSlot = slot;
+          matchedConn = conn;
+          matchedHw = slotHw;
+          break;
+        }
+        if (!matchedSlot && slotIp && slotIp === svc.ip) {
+          matchedSlot = slot;
+          matchedConn = conn;
+          matchedHw = slotHw;
+        }
+      }
+
+      if (matchedSlot && matchedConn) {
+        try {
+          await adbManager.connectWireless(svc.ip, svc.port);
+          let qInfo = null;
+          if (!svc.hardwareId && typeof adbManager.queryDeviceInfo === 'function') {
+            qInfo = await adbManager.queryDeviceInfo(svc.serial, null).catch(() => null);
+            if (matchedHw && qInfo && qInfo.hardwareId && qInfo.hardwareId !== matchedHw) {
+              await adbManager.disconnectWireless(svc.serial).catch(() => {});
+              mdnsAutoConnectCooldown.set(svc.serial, Date.now());
+              return { ok: false, skipped: true, reason: 'hardware-mismatch' };
+            }
+          }
+          const effectiveHw = svc.hardwareId || (qInfo && qInfo.hardwareId) || matchedHw;
+          await cleanupStaleWirelessSerials(effectiveHw, svc.serial);
+          const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+          applyAdbDevices(devices);
+          clearWirelessAdbHintsForSlot(matchedSlot);
+          try {
+            const snap = matchedConn.getSnapshot();
+            if (snap && snap.status === 'connected') {
+              const b = adbBindings.get(matchedSlot) || {
+                hardwareId: effectiveHw,
+                serial: svc.serial,
+                transport: 'wireless',
+                wirelessSerial: svc.serial,
+              };
+              savedDevices.recordConnected(
+                { ...snap, ip: svc.ip, hardwareId: effectiveHw || snap.hardwareId },
+                { adbBinding: b }
+              );
+              broadcastSse('saved-devices', savedDevices.list());
+            }
+          } catch (_) {}
+          pushLog({
+            time: new Date().toISOString(),
+            level: 'info',
+            tag: 'ADB',
+            slot: matchedSlot,
+            message: `检测到无线调试上线 (mDNS)，已自动绑定 (${matchedSlot}): ${svc.serial}`,
+          });
+          return { ok: true, path: 'slot-rebind', slot: matchedSlot, serial: svc.serial };
+        } catch (err) {
+          mdnsAutoConnectCooldown.set(svc.serial, Date.now());
+          emitWirelessAdbHintOnce(matchedSlot, matchedConn, svc.ip, {
+            kind: 'unpaired',
+            discoveredSerial: svc.serial,
+          });
+          return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+      }
+
+      // Path 2: saved device offline after reboot (IP and port both may have changed)
+      const savedList = typeof savedDevices.list === 'function' ? savedDevices.list() : [];
+      const candidateEntry =
+        (svc.hardwareId
+          ? savedList.find(
+            (e) =>
+              e &&
+              e.autoReconnect !== false &&
+              !manualDisconnectedIds.has(e.id) &&
+              e.hardwareId &&
+              e.hardwareId === svc.hardwareId
+          )
+          : null) ||
+        (!svc.hardwareId
+          ? savedList.find(
+            (e) =>
+              e &&
+              e.autoReconnect !== false &&
+              !manualDisconnectedIds.has(e.id) &&
+              ((e.wlanIp && e.wlanIp === svc.ip) || (e.lanIp && e.lanIp === svc.ip))
+          )
+          : null);
+
+      if (!candidateEntry) {
+        return { ok: false, skipped: true, reason: 'no-matching-device' };
+      }
+
+      const alreadyConnected = findConnectedSlotForIdentity({
+        hardwareId: candidateEntry.hardwareId,
+        deviceId: candidateEntry.deviceId,
+        usbSerial: candidateEntry.usbSerial,
+        wirelessSerial: candidateEntry.wirelessSerial,
+        ip: candidateEntry.lanIp || candidateEntry.wlanIp,
+      });
+      if (alreadyConnected && adbBindings.get(alreadyConnected.slot)?.serial) {
+        return { ok: false, skipped: true, reason: 'already-bound' };
+      }
+
+      try {
+        await adbManager.connectWireless(svc.ip, svc.port);
+        const qInfo =
+          typeof adbManager.queryDeviceInfo === 'function'
+            ? await adbManager.queryDeviceInfo(svc.serial, { model: candidateEntry.name, deviceType: candidateEntry.deviceType }).catch(() => null)
+            : null;
+        if (candidateEntry.hardwareId && qInfo && qInfo.hardwareId && qInfo.hardwareId !== candidateEntry.hardwareId) {
+          await adbManager.disconnectWireless(svc.serial).catch(() => {});
+          mdnsAutoConnectCooldown.set(svc.serial, Date.now());
+          return { ok: false, skipped: true, reason: 'hardware-mismatch' };
+        }
+        const effectiveHw = candidateEntry.hardwareId || (qInfo && qInfo.hardwareId) || svc.hardwareId;
+        await cleanupStaleWirelessSerials(effectiveHw, svc.serial, [candidateEntry.wirelessSerial]);
+        const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
+        applyAdbDevices(devices);
+        const r = await connectSavedViaAdbSerial(svc.serial, qInfo, candidateEntry.deviceType);
+        try {
+          if (r && r.connection && r.connection.status === 'connected') {
+            savedDevices.recordConnected(
+              { ...r.connection, ip: svc.ip, hardwareId: effectiveHw || r.connection.hardwareId },
+              {
+                adbBinding: adbBindings.get(r.slot) || {
+                  hardwareId: effectiveHw,
+                  serial: svc.serial,
+                  transport: 'wireless',
+                  wirelessSerial: svc.serial,
+                },
+              }
+            );
+            broadcastSse('saved-devices', savedDevices.list());
+          }
+        } catch (_) {}
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'info',
+          tag: 'ADB',
+          slot: r.slot,
+          message: `检测到已保存设备无线调试上线 (mDNS)，已自动重连: ${candidateEntry.name || r.slot} (${svc.serial})`,
+        });
+        return { ok: true, path: 'saved-reconnect', slot: r.slot, serial: svc.serial };
+      } catch (err) {
+        mdnsAutoConnectCooldown.set(svc.serial, Date.now());
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+    } finally {
+      mdnsAutoConnectInFlight.delete(svc.serial);
+    }
+  }
+
+  if (activeMdnsWatcher && typeof activeMdnsWatcher.on === 'function') {
+    activeMdnsWatcher.on('service', (svc) => {
+      handleDiscoveredMdnsService(svc).catch(() => {});
+    });
   }
 
   let adbBatteryBusy = false;
@@ -2185,13 +2635,14 @@ function createAppServer({
 
   function evaluateBatteryAndTray() {
     const demoMode = Boolean(appPrefs.get().demoMode);
-    const devices = registry.values().map((conn) => {
+    const devices = registry.entries().map(([slot, conn]) => {
       const info = (conn && conn.deviceInfo) || {};
+      const effSlot = slot || (conn && conn.slot) || '';
       return {
-        slot: conn.slot,
+        slot: effSlot,
         connected: Boolean(conn && conn.status === 'connected'),
         deviceType: info.deviceType || conn.deviceType || '',
-        deviceName: info.mobileDeviceName || conn.ip || conn.slot || '',
+        deviceName: info.mobileDeviceName || conn.ip || effSlot || '',
         deviceInfo: info,
       };
     });
@@ -2300,8 +2751,8 @@ function createAppServer({
     const now = new Date();
     const svc = activeServiceManager ? activeServiceManager.getStatus() : { mode: 'none', running: false, lastError: '' };
     const ch = getComponentHealthSnapshot();
-    const connSummaries = registry.values().map((c) => {
-      const slot = c.slot || '?';
+    const connSummaries = registry.entries().map(([slotKey, c]) => {
+      const slot = slotKey || (c && c.slot) || '?';
       const name = (c.deviceInfo && c.deviceInfo.mobileDeviceName) || '';
       return `${slot}: ${c.status || 'disconnected'}${c.mode ? ` (${c.mode})` : ''}${name ? ` ${name}` : ''}`;
     });
@@ -2399,13 +2850,14 @@ function createAppServer({
     getAppStatus: () => ({
       activeSlot,
       account: activeAccountMgr ? activeAccountMgr.getPublicAccount() : { loggedIn: false },
-      devices: registry.values().map((c) => {
+      devices: registry.entries().map(([slotKey, c]) => {
         const d = c.deviceInfo || {};
+        const slot = slotKey || c.slot || '';
         return {
-          slot: c.slot,
-          type: c.deviceType || (String(c.slot || '').startsWith('pad') ? 'pad' : 'phone'),
+          slot,
+          type: c.deviceType || (String(slot).startsWith('pad') ? 'pad' : 'phone'),
           status: c.status,
-          name: d.mobileDeviceName || c.ip || c.slot,
+          name: d.mobileDeviceName || c.ip || slot,
           batteryLevel: d.batteryLevel,
           storage: {
             available: d.availableStorage || '',
@@ -2498,7 +2950,18 @@ function createAppServer({
         }
         if (feature === 'pcmode') {
           if (enabled) {
-            await pcMode.start(effSlot, { ipcPort: callbackServer.port || 9199 });
+            const targetConn = getTargetConnector(effSlot);
+            if (targetConn && targetConn.mode === 'adb') {
+              throw new Error('通用 ADB 设备暂不支持手机端电脑模式（需 vivo 办公套件 10380 协议）');
+            }
+            const clipSt = clipboardSync.getStatus();
+            const clipEnabled =
+              clipSt && clipSt.slots && clipSt.slots[effSlot] ? Boolean(clipSt.slots[effSlot].enabled) : true;
+            await pcMode.start(targetConn, {
+              slot: effSlot,
+              clipboardEnabled: clipEnabled,
+              timeoutMs: 10000,
+            });
           } else {
             pcMode.stop(effSlot, 'ai-assistant');
           }
@@ -3072,10 +3535,17 @@ function createAppServer({
   });
 
   const server = http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url, 'http://127.0.0.1');
-    const pathname = urlObj.pathname;
+    let urlObj;
+    let pathname = '';
 
     try {
+      try {
+        urlObj = new URL(req.url, 'http://127.0.0.1');
+      } catch (_) {
+        sendJson(res, 400, { ok: false, error: '非法请求 URL' });
+        return;
+      }
+      pathname = urlObj.pathname;
       if (req.method === 'GET' && (pathname === '/icon.svg' || pathname === '/icon.png' || pathname === '/favicon.ico')) {
         const assetMap = {
           '/icon.svg': { filePath: PUBLIC_ICON_SVG_PATH, contentType: 'image/svg+xml; charset=utf-8' },
@@ -4974,7 +5444,23 @@ function createAppServer({
       if (req.method === 'POST' && pathname === '/api/adb/wireless-connect') {
         autoConnectSuspended = false;
         const body = await readJsonBody(req);
-        const result = await adbManager.connectWireless(body.ip, body.port);
+        let result;
+        try {
+          result = await adbManager.connectWireless(body.ip, body.port);
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err);
+          const cleanIp = String(body.ip || '').trim();
+          const cleanPort = Number(body.port) || 5555;
+          const targetSer = `${cleanIp}:${cleanPort}`;
+          const isMdnsDiscovered =
+            cleanPort !== 5555 &&
+            Array.isArray(lastMdnsServices) &&
+            lastMdnsServices.some((s) => s && s.serial === targetSer);
+          if (/failed to connect/i.test(msg) && isMdnsDiscovered) {
+            throw new Error(`${msg}（该动态端口已通过 mDNS 发现但被设备拒绝，请先在「配对」中用手机配对码配对一次）`);
+          }
+          throw err;
+        }
         const devices = await adbManager.listDevices().catch(() => lastUsbDevices);
         applyAdbDevices(devices);
         await pollAdbBatteryLevels({ force: true }).catch(() => {});
@@ -7546,55 +8032,6 @@ function createAppServer({
         return;
       }
 
-      const connectSavedViaAdbSerial = async (serialStr, hintDevice = null, preferredType = '') => {
-        const queriedInfo = typeof adbManager.queryDeviceInfo === 'function'
-          ? await adbManager.queryDeviceInfo(serialStr, hintDevice)
-          : null;
-        const existing = findConnectedSlotForIdentity({
-          hardwareId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || '',
-          serial: serialStr,
-          wirelessSerial: /:\d+$/.test(serialStr) ? serialStr : '',
-          usbSerial: !/:\d+$/.test(serialStr) ? serialStr : '',
-          ip: (queriedInfo && queriedInfo.wlanIp) || '',
-        });
-        if (existing) {
-          activeSlot = existing.slot;
-          if (queriedInfo && typeof queriedInfo.batteryLevel === 'number') {
-            applyAdbBatteryToConnector(existing.connector, queriedInfo);
-          }
-          if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
-          broadcastConnections();
-          return {
-            slot: existing.slot,
-            connection: existing.connector.getSnapshot(),
-            alreadyConnected: true,
-          };
-        }
-        const { slot, connector: targetConn } = resolveSlotAllocation({
-          deviceType: preferredType || (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || '',
-          serial: serialStr,
-          deviceId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || serialStr,
-          hardwareId: (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || '',
-          product: (queriedInfo && (queriedInfo.product || queriedInfo.mobileDeviceName)) || (hintDevice && hintDevice.model) || '',
-        });
-        activeSlot = slot;
-        try {
-          const snapshot = await targetConn.connect({
-            mode: 'adb',
-            serial: serialStr,
-            deviceType: preferredType || (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || registry.inferBaseType({ slot }),
-            adbManager,
-            deviceHint: hintDevice,
-            preQueriedDeviceInfo: queriedInfo,
-          });
-          if (lastUsbDevices.length) applyAdbDevices(lastUsbDevices);
-          return { slot, connection: snapshot };
-        } catch (err) {
-          await releaseFailedSlot(slot, targetConn);
-          throw err;
-        }
-      };
-
       const quickConnectSavedDevice = async (savedId, { fastOnly = false } = {}) => {
         const entry = savedDevices.get(savedId);
         if (!entry) throw new Error('未找到该历史设备记录');
@@ -7675,14 +8112,23 @@ function createAppServer({
           return { ok: true, ...r, strategy: 'adb-wireless-online' };
         }
 
-        // 3. Android 11+ mDNS wireless debugging auto-discovery (handles dynamic ports)
-        if (typeof adbManager.listMdnsConnectServices === 'function') {
-          const mdnsList = await adbManager.listMdnsConnectServices().catch(() => []);
-          const sortedMdns = mdnsList.slice().sort((a, b) => {
-            const aMatch = entry.wlanIp && a.ip === entry.wlanIp ? 0 : 1;
-            const bMatch = entry.wlanIp && b.ip === entry.wlanIp ? 0 : 1;
-            return aMatch - bMatch;
-          });
+        // 3. Android 11+ mDNS wireless debugging auto-discovery (handles dynamic IP & ports)
+        if (typeof adbManager.listMdnsConnectServices === 'function' || activeMdnsWatcher) {
+          const watched =
+            activeMdnsWatcher && typeof activeMdnsWatcher.getKnownServices === 'function'
+              ? activeMdnsWatcher.getKnownServices()
+              : [];
+          const liveMdns =
+            typeof adbManager.listMdnsConnectServices === 'function'
+              ? await adbManager.listMdnsConnectServices().catch(() => [])
+              : [];
+          const mdnsList = mergeMdnsServiceLists(liveMdns, watched);
+          const rankMdns = (svc) => {
+            if (entry.hardwareId && svc.hardwareId && svc.hardwareId === entry.hardwareId) return 0;
+            if (entry.wlanIp && svc.ip === entry.wlanIp) return 1;
+            return 2;
+          };
+          const sortedMdns = mdnsList.slice().sort((a, b) => rankMdns(a) - rankMdns(b));
           for (const svc of sortedMdns.slice(0, 4)) {
             try {
               await adbManager.connectWireless(svc.ip, svc.port);
@@ -8137,9 +8583,13 @@ function createAppServer({
         time: new Date().toISOString(),
         level: 'error',
         tag: 'API',
-        message: `${pathname} 失败: ${err.message}`,
+        message: `${pathname || req.url || 'request'} 失败: ${err.message}`,
       });
-      sendJson(res, 500, { ok: false, error: err.message });
+      if (!res.headersSent) {
+        sendJson(res, 500, { ok: false, error: err.message });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
@@ -8186,6 +8636,9 @@ function createAppServer({
       clearInterval(adbBatteryPollTimer);
       adbBatteryPollTimer = null;
     }
+    if (activeMdnsWatcher && typeof activeMdnsWatcher.stop === 'function') {
+      activeMdnsWatcher.stop();
+    }
     if (adbMusic) adbMusic.stop();
     if (adbMusicVisualizer) adbMusicVisualizer.stop();
   });
@@ -8198,6 +8651,9 @@ function createAppServer({
     if (adbBatteryPollTimer) {
       clearInterval(adbBatteryPollTimer);
       adbBatteryPollTimer = null;
+    }
+    if (activeMdnsWatcher && typeof activeMdnsWatcher.stop === 'function') {
+      activeMdnsWatcher.stop();
     }
     try { if (adbMusicVisualizer) adbMusicVisualizer.stop(); } catch (_) {}
     try { if (adbMusic) adbMusic.stop(); } catch (_) {}
@@ -8213,6 +8669,7 @@ function createAppServer({
     };
     for (const binding of adbBindings.values()) {
       if (binding && binding.serial) collectIfWireless(binding.serial);
+      if (binding && binding.wirelessSerial) collectIfWireless(binding.wirelessSerial);
     }
     if (Array.isArray(lastUsbDevices)) {
       for (const d of lastUsbDevices) {
@@ -8220,6 +8677,7 @@ function createAppServer({
       }
     }
     for (const conn of registry.values()) {
+      if (conn && conn.serial) collectIfWireless(conn.serial);
       if (conn && conn.adbSerial) collectIfWireless(conn.adbSerial);
       if (conn && conn.deviceInfo && conn.deviceInfo.adbSerial) collectIfWireless(conn.deviceInfo.adbSerial);
     }
@@ -8257,6 +8715,8 @@ function createAppServer({
     applyAdbDevices,
     refreshAdbDevices,
     refreshMdnsServices,
+    mdnsWatcher: activeMdnsWatcher,
+    handleDiscoveredMdnsService,
     autoConnectWirelessAdbForSlot,
     pollAdbBatteryLevels,
     ssdpScanner,
@@ -8331,7 +8791,7 @@ async function main() {
   });
   dataDirManager.resolveAtStartup();
   const dataPaths = dataDirManager.getPaths();
-  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, adbMusic, adbMusicVisualizer, webExtScreen, keyMouse, cameraShare, pcMode, vivoTws, vivoStylus, remotePcDetector, remotePcService, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager, disconnectWirelessAdbOnExit } = createAppServer({
+  const { server, registry, callbackServer, taskRelay, adbTaskRelay, adbClipboard, adbMusic, adbMusicVisualizer, webExtScreen, extTouchInput, keyMouse, cameraShare, pcMode, vivoTws, vivoStylus, remotePcDetector, remotePcService, vdfsManager, webdavDrive, cloudManager, vivoesAuthServer, vivoesBridge, accountManager, disconnectWirelessAdbOnExit } = createAppServer({
     serviceManager,
     dataDirManager,
     appPrefsPath: dataPaths.appPrefsPath,
@@ -8362,34 +8822,39 @@ async function main() {
   }
 
   const shutdown = async () => {
-    try {
-      if (pcMode) pcMode.stop('all', 'shutdown');
-      if (vivoTws) vivoTws.stop();
-      if (vivoStylus) vivoStylus.stop();
-      if (vdfsManager) await vdfsManager.stopAll({ unmount: false });
-      if (webdavDrive) await webdavDrive.stopAll();
-      if (cloudManager) cloudManager.disconnectWs();
-      if (cameraShare) cameraShare.stop('shutdown');
-      if (keyMouse) await keyMouse.stopProcess();
-      if (adbTaskRelay) adbTaskRelay.stopAll();
-      if (adbClipboard) adbClipboard.stopAll();
-      if (adbMusicVisualizer) adbMusicVisualizer.stop();
-      if (adbMusic) adbMusic.stop();
-      if (webExtScreen) webExtScreen.stop('all');
-      if (extTouchInput) extTouchInput.stop();
-      if (taskRelay) taskRelay.stop();
-      await Promise.all(registry.values().map((c) => c.disconnect(true)));
-      if (typeof disconnectWirelessAdbOnExit === 'function') {
-        await disconnectWirelessAdbOnExit({ timeoutMs: 3000 }).catch(() => {});
+    const safeStop = async (fn) => {
+      try {
+        await fn();
+      } catch (_) {
+        // ignore individual shutdown errors on exit
       }
-      if (remotePcService) await remotePcService.stop().catch(() => {});
-      if (remotePcDetector) await remotePcDetector.close().catch(() => {});
-      await callbackServer.stop();
-      if (vivoesAuthServer) await vivoesAuthServer.stop();
-      serviceManager.stop();
-    } catch (_) {
-      // ignore disconnect errors on exit
-    }
+    };
+    await safeStop(() => { if (pcMode) pcMode.stop('all', 'shutdown'); });
+    await safeStop(() => { if (vivoTws) vivoTws.stop(); });
+    await safeStop(() => { if (vivoStylus) vivoStylus.stop(); });
+    await safeStop(() => { if (vdfsManager) return vdfsManager.stopAll({ unmount: false }); });
+    await safeStop(() => { if (webdavDrive) return webdavDrive.stopAll(); });
+    await safeStop(() => { if (cloudManager) cloudManager.disconnectWs(); });
+    await safeStop(() => { if (cameraShare) cameraShare.stop('shutdown'); });
+    await safeStop(() => { if (keyMouse) return keyMouse.stopProcess(); });
+    await safeStop(() => { if (adbTaskRelay) adbTaskRelay.stopAll(); });
+    await safeStop(() => { if (adbClipboard) adbClipboard.stopAll(); });
+    await safeStop(() => { if (adbMusicVisualizer) adbMusicVisualizer.stop(); });
+    await safeStop(() => { if (adbMusic) adbMusic.stop(); });
+    await safeStop(() => { if (webExtScreen) webExtScreen.stop('all'); });
+    await safeStop(() => { if (extTouchInput) extTouchInput.stop(); });
+    await safeStop(() => { if (taskRelay) taskRelay.stop(); });
+    await safeStop(() => Promise.allSettled(registry.values().map((c) => c.disconnect(true))));
+    await safeStop(async () => {
+      if (typeof disconnectWirelessAdbOnExit === 'function') {
+        await disconnectWirelessAdbOnExit({ timeoutMs: 3000 });
+      }
+    });
+    await safeStop(async () => { if (remotePcService) await remotePcService.stop().catch(() => {}); });
+    await safeStop(async () => { if (remotePcDetector) await remotePcDetector.close().catch(() => {}); });
+    await safeStop(() => callbackServer.stop());
+    await safeStop(() => { if (vivoesAuthServer) return vivoesAuthServer.stop(); });
+    await safeStop(() => serviceManager.stop());
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 1000).unref();

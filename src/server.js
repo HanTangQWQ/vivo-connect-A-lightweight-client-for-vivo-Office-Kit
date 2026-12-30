@@ -5033,14 +5033,21 @@ function createAppServer({
 
       if (req.method === 'POST' && pathname === '/api/remote-pc/config') {
         const body = await readJsonBody(req).catch(() => ({}));
-        const status = remotePcService.updateConfig({
-          audioEnabled: body.audioEnabled,
-          autoLockScreen: body.autoLockScreen,
-          verificationType: body.verificationType,
-          customPassword: body.customPassword,
-          receiveFilesPath: body.receiveFilesPath,
-        });
-        sendJson(res, 200, { ok: true, ...status });
+        try {
+          const status = await remotePcService.updateConfigAsync({
+            audioEnabled: body.audioEnabled,
+            autoLockScreen: body.autoLockScreen,
+            verificationType: body.verificationType,
+            updateFrequency: body.updateFrequency,
+            customPassword: body.customPassword,
+            receiveFilesPath: body.receiveFilesPath,
+            autoStart: body.autoStart,
+            preventSleep: body.preventSleep,
+          });
+          sendJson(res, 200, { ok: true, ...status });
+        } catch (err) {
+          sendJson(res, err.statusCode === 400 ? 400 : 500, { ok: false, error: err.message });
+        }
         return;
       }
 
@@ -9075,6 +9082,9 @@ async function main() {
     account: accountManager ? accountManager.getRawAccount() : null,
   }).catch(() => {});
   await callbackServer.start().catch(() => {});
+  if (remotePcService && typeof remotePcService.isAutoStartEnabled === 'function' && remotePcService.isAutoStartEnabled()) {
+    remotePcService.start().catch(() => {});
+  }
   const basePort = Number(process.env.PORT) || 18380;
   const port = await listenWithRetry(server, basePort);
   const url = `http://127.0.0.1:${port}`;

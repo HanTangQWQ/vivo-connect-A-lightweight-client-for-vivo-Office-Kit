@@ -9012,7 +9012,9 @@ async function run() {
   console.log('[PASS] testCodeReviewBatch4PolishFixes');
   await testCodeReviewBatch5P3PerfAndWorklet();
   console.log('[PASS] testCodeReviewBatch5P3PerfAndWorklet');
-  console.log('ALL TESTS PASSED (121/121)');
+  await testRemotePcOfficialSettingsParity();
+  console.log('[PASS] testRemotePcOfficialSettingsParity');
+  console.log('ALL TESTS PASSED (122/122)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -19359,6 +19361,9 @@ async function testRemotePcOption2ServiceIpcAndApi() {
       }
       return { statusCode: 200, json: { code: 0, data: { tempPassword: svcCipherRef.encrypt('555666') } } };
     }
+    if (urlStr.includes('/remote-desk/v1/device/safety/setting')) {
+      return { statusCode: 200, json: { code: 0, data: true } };
+    }
     return { statusCode: 404, json: { code: -1, msg: 'not found' } };
   };
 
@@ -21317,6 +21322,237 @@ async function testCodeReviewBatch5P3PerfAndWorklet() {
     await app.dispose({ stopServiceManager: false });
     await app.dispose({ stopServiceManager: false }); // idempotent second call
   }
+}
+
+async function testRemotePcOfficialSettingsParity() {
+  const { EventEmitter } = require('events');
+  const rootDir = path.join(__dirname, '..');
+  const {
+    validateCustomRemotePassword,
+    VivoRemotePcService,
+    VivoRemotePcDetector,
+  } = require('../src/remote-pc');
+
+  // 1. No powershell substring anywhere in src/remote-pc.js
+  const remotePcSrc = fs.readFileSync(path.join(rootDir, 'src', 'remote-pc.js'), 'utf8');
+  assert.ok(!/powershell/i.test(remotePcSrc), 'src/remote-pc.js must not contain powershell');
+
+  // 2. Password validator rules matching official vivoControl
+  assert.strictEqual(validateCustomRemotePassword('').ok, false);
+  assert.strictEqual(validateCustomRemotePassword('Abc123').ok, false); // < 8
+  assert.strictEqual(validateCustomRemotePassword('Abcd123456789012').ok, false); // > 15
+  assert.strictEqual(validateCustomRemotePassword('12345678').ok, false); // digits only
+  assert.strictEqual(validateCustomRemotePassword('abcdefgh').ok, false); // letters only
+  assert.strictEqual(validateCustomRemotePassword('Abcd123!').ok, false); // symbol
+  assert.strictEqual(validateCustomRemotePassword('Abcd1234').ok, true);
+
+  // 3. Full VivoRemotePcService cloud safety APIs, IPC preventSleep & auto-refresh on stopControl
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-rc-settings-'));
+  const fakeDepends = path.join(tmpDir, 'depends');
+  fs.mkdirSync(path.join(fakeDepends, 'x64'), { recursive: true });
+  fs.writeFileSync(path.join(fakeDepends, 'vivo_remote_service.exe'), 'fake-exe');
+  fs.writeFileSync(path.join(fakeDepends, 'x64', 'vivo_rtc.dll'), 'fake-rtc');
+  fs.writeFileSync(path.join(fakeDepends, 'eXosip.dll'), 'fake-sip');
+
+  const apiCalls = [];
+  let refreshPwdCalls = 0;
+  let svcRef = null;
+  const mockHttp = async (urlStr, opts = {}) => {
+    apiCalls.push({ urlStr, method: opts.method || 'GET', body: opts.body });
+    if (urlStr.includes('/remote-desk/v1/device/maodun/regist')) {
+      return {
+        statusCode: 200,
+        json: {
+          code: 0,
+          data: {
+            deviceNo: '112233445',
+            deviceToken: 'tok-init',
+            priDeviceToken: 'pri-init',
+            tempPassword: svcRef._cipher.encrypt('Aa1234'),
+          },
+        },
+      };
+    }
+    if (urlStr.includes('/remote-desk/v1/device/maodun/config')) {
+      return { statusCode: 200, json: { code: 0, data: { verificationType: 1, updateFrequency: 1, password: null } } };
+    }
+    if (urlStr.includes('/remote-desk/v1/device/maodun/refreshTempPassword')) {
+      refreshPwdCalls += 1;
+      return { statusCode: 200, json: { code: 0, data: { tempPassword: svcRef._cipher.encrypt(`New${refreshPwdCalls}23`) } } };
+    }
+    if (
+      urlStr.includes('/remote-desk/v1/device/maodun/passwordV2') ||
+      urlStr.includes('/remote-desk/v1/device/safety/setting') ||
+      urlStr.includes('/remote-desk/v1/device/tempPassword/frequency')
+    ) {
+      return { statusCode: 200, json: { code: 0, data: true } };
+    }
+    return { statusCode: 404, json: { code: -1, msg: 'not found' } };
+  };
+
+  class MockPipe extends EventEmitter {
+    constructor() {
+      super();
+      this.sent = [];
+    }
+    async start() { return '\\\\.\\pipe\\mock-rc-settings'; }
+    sendToService(id, value) {
+      this.sent.push({ id, value });
+      if (id === 'destroyApp') setTimeout(() => this.emit('service-message', { id: 'destroyAppAck' }), 10);
+      return true;
+    }
+    async stop() {}
+  }
+
+  let activePipe = null;
+  const svc = new VivoRemotePcService({
+    detector: new VivoRemotePcDetector({ platform: 'win32', existsSync: () => false, queryRegistryFn: async () => [] }),
+    dataDir: tmpDir,
+    env: { VIVO_REMOTE_PC_DEPENDS_DIR: fakeDepends },
+    httpRequestFn: mockHttp,
+    pipeServerFactory: () => { activePipe = new MockPipe(); return activePipe; },
+    spawnFn: () => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.killed = false;
+      child.exitCode = null;
+      child.kill = () => { child.killed = true; child.exitCode = 0; child.emit('exit', 0, null); };
+      setTimeout(() => {
+        activePipe.emit('service-connect');
+        activePipe.emit('service-message', { id: 'checkServiceAck', value: 'ok' });
+        activePipe.emit('service-message', { id: 'deviceReadyState', value: { type: 'updateState', value: 'success' } });
+      }, 15);
+      return child;
+    },
+  });
+  svcRef = svc;
+
+  try {
+    await svc.start();
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Reject verificationType=2 without custom password
+    let rejected = false;
+    try {
+      await svc.updateConfigAsync({ verificationType: 2 });
+    } catch (err) {
+      rejected = err.statusCode === 400;
+    }
+    assert.strictEqual(rejected, true, 'should reject safety-only mode without custom password');
+
+    // Full settings update hits all 3 official cloud endpoints + IPC changePowerBatterySetting
+    const st = await svc.updateConfigAsync({
+      customPassword: 'Abcd1234',
+      verificationType: 3,
+      updateFrequency: 3,
+      autoStart: true,
+      preventSleep: true,
+      autoLockScreen: true,
+    });
+    assert.strictEqual(st.autoStart, true);
+    assert.strictEqual(st.preventSleep, true);
+    assert.strictEqual(st.verificationType, 3);
+    assert.strictEqual(st.updateFrequency, 3);
+    assert.strictEqual(st.autoLockScreen, true);
+    assert.strictEqual(st.hasCustomPassword, true);
+    assert.strictEqual(svc.isAutoStartEnabled(), true);
+
+    const pwdCall = apiCalls.find((c) => c.urlStr.includes('/remote-desk/v1/device/maodun/passwordV2'));
+    assert.ok(pwdCall && pwdCall.method === 'PUT' && pwdCall.body && pwdCall.body.cipherText && pwdCall.body.password);
+    assert.strictEqual(svc._cipher.decrypt(pwdCall.body.password), 'Abcd1234');
+    const safeCall = apiCalls.find((c) => c.urlStr.includes('/remote-desk/v1/device/safety/setting'));
+    assert.ok(safeCall && safeCall.method === 'PUT' && safeCall.body.safetyType === 3);
+    const freqCall = apiCalls.find((c) => c.urlStr.includes('/remote-desk/v1/device/tempPassword/frequency'));
+    assert.ok(freqCall && freqCall.method === 'PUT' && freqCall.body.frequency === 3);
+    assert.ok(activePipe.sent.some((m) => m.id === 'changePowerBatterySetting' && m.value === true));
+
+    // checkServiceAck checks power battery setting; false ack sets warning; failed result rolls back
+    activePipe.sent.length = 0;
+    activePipe.emit('service-message', { id: 'checkServiceAck', value: 'ok' });
+    assert.ok(activePipe.sent.some((m) => m.id === 'checkPowerBatterySetting'));
+    activePipe.emit('service-message', { id: 'checkPowerBatterySettingAck', value: false });
+    assert.strictEqual((await svc.getStatus()).powerBatteryModifiedWarning, true);
+    activePipe.emit('service-message', { id: 'checkPowerBatterySettingAck', value: true });
+    assert.strictEqual((await svc.getStatus()).powerBatteryModifiedWarning, false);
+
+    activePipe.emit('service-message', { id: 'setAllPowerBatterySettingsResult', value: { type: 'setting', result: 0 } });
+    assert.strictEqual((await svc.getStatus()).preventSleep, false);
+
+    // stopControl refreshes temp password when updateFrequency===3 and verificationType!==2
+    const beforeRef = refreshPwdCalls;
+    activePipe.emit('service-message', { id: 'deviceReadyState', value: { type: 'stopControl', value: 'success' } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.strictEqual(refreshPwdCalls, beforeRef + 1);
+
+    // verificationType===2 (safety password only) must NOT auto-refresh temp password on stopControl
+    await svc.updateConfigAsync({ verificationType: 2 });
+    const beforeRef2 = refreshPwdCalls;
+    activePipe.emit('service-message', { id: 'deviceReadyState', value: { type: 'stopControl', value: 'success' } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.strictEqual(refreshPwdCalls, beforeRef2);
+    await svc.stop();
+
+    // 4. REST route POST /api/remote-pc/config returns 400 for invalid password and 200 for valid settings
+    const app = createAppServer({ callbackPort: 0, remotePcServiceOptions: { dataDir: path.join(tmpDir, 'srv') } });
+    const port = await listenWithRetry(app.server, 0);
+    const postJson = (p, body) =>
+      new Promise((resolve, reject) => {
+        const data = JSON.stringify(body || {});
+        const req = http.request(
+          { hostname: '127.0.0.1', port, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } },
+          (res) => {
+            let raw = '';
+            res.on('data', (c) => (raw += c));
+            res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(raw) }));
+          }
+        );
+        req.on('error', reject);
+        req.end(data);
+      });
+    try {
+      const bad = await postJson('/api/remote-pc/config', { customPassword: '123' });
+      assert.strictEqual(bad.statusCode, 400);
+      const ok = await postJson('/api/remote-pc/config', {
+        autoStart: true,
+        preventSleep: true,
+        updateFrequency: 2,
+        autoLockScreen: true,
+      });
+      assert.strictEqual(ok.statusCode, 200);
+      assert.strictEqual(ok.data.autoStart, true);
+      assert.strictEqual(ok.data.preventSleep, true);
+      assert.strictEqual(ok.data.updateFrequency, 2);
+      assert.strictEqual(ok.data.autoLockScreen, true);
+    } finally {
+      app.adbManager.disconnectAllWireless = async () => ({ ok: true, disconnected: [], failed: [] });
+      await app.dispose({ stopServiceManager: false });
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. UI & Electron auto-start checks
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  for (const needle of [
+    'id="rcAutoStartToggle"',
+    'id="rcPreventSleepToggle"',
+    'name="rcVerifyType"',
+    'name="rcUpdateFreq"',
+    'id="rcAutoLockToggle"',
+    '开机自动启动远控PC',
+    '插入电源时，电脑将不会休眠，以便可随时控制电脑',
+    '仅使用临时密码',
+    '仅使用安全密码',
+    '临时密码和安全密码都可以使用',
+    '每日（每日凌晨自动更新）',
+    '每次远控后',
+    '自动锁定屏幕',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `public/index.html missing Remote PC setting: ${needle}`);
+  }
+  const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes('runtime.remotePcService.isAutoStartEnabled()'));
 }
 
 run().catch((err) => {

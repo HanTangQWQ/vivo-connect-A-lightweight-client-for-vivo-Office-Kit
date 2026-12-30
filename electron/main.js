@@ -2865,6 +2865,11 @@ app.whenReady().then(async () => {
   });
 
   createMainWindow(port, { showImmediately: false });
+  if (runtime && runtime.remotePcService && typeof runtime.remotePcService.isAutoStartEnabled === 'function' && runtime.remotePcService.isAutoStartEnabled()) {
+    runtime.remotePcService.start().catch((err) => {
+      console.warn('[main] remotePcService auto-start skipped:', (err && err.message) || err);
+    });
+  }
 }).catch(async (err) => {
   console.error('[main] startup error:', err);
   try {

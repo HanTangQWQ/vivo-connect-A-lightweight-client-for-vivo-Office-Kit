@@ -74,6 +74,20 @@ function formatDeviceNo(raw) {
   return digits.replace(/(.{3})(?=.)/g, '$1 ').trim();
 }
 
+function validateCustomRemotePassword(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return { ok: false, error: '安全密码不能为空' };
+  }
+  if (trimmed.length < 8 || trimmed.length > 15) {
+    return { ok: false, error: '安全密码长度需为 8-15 位' };
+  }
+  if (!/^(?![0-9]+$)(?![a-zA-Z]+$)[0-9a-zA-Z]{8,15}$/.test(trimmed)) {
+    return { ok: false, error: '安全密码需同时包含字母和数字，且仅支持字母和数字' };
+  }
+  return { ok: true, value: trimmed };
+}
+
 function defaultRemotePcDataDir() {
   const base = process.env.APPDATA || os.homedir();
   return path.join(base, 'vivo-connect');
@@ -913,6 +927,13 @@ class VivoRemotePcService extends EventEmitter {
     this._dependsCache = null;
     this._lifecycleSeq = 0;
     this._startPromise = null;
+    this._powerBatteryModifiedWarning = false;
+    this._pendingPowerBatterySync = false;
+    this._midnightRefreshTimer = null;
+  }
+
+  isAutoStartEnabled() {
+    return Boolean(this._config && this._config.autoRunState);
   }
 
   _defaultConfig() {
@@ -933,7 +954,7 @@ class VivoRemotePcService extends EventEmitter {
         deviceId: null,
         deviceType: 1,
         password: null,
-        updateFrequency: 3,
+        updateFrequency: 1,
         verificationType: 1,
       },
       userInfo: {
@@ -1230,6 +1251,126 @@ class VivoRemotePcService extends EventEmitter {
     return this.getStatus();
   }
 
+  async _callSafetyCloudApi(pathname, method = 'PUT', params = {}, _retried = false) {
+    const payload = { ...(params || {}) };
+    if (pathname.includes('/maodun/')) {
+      payload.cipherText = this._cipher.encrypt('ok');
+    }
+    const upperMethod = String(method || 'PUT').toUpperCase();
+    let url = `${this.apiBaseUrl}${pathname}`;
+    let body = null;
+    if (upperMethod === 'GET') {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(payload)) {
+        if (v !== undefined && v !== null) qs.set(k, String(v));
+      }
+      const qStr = qs.toString();
+      if (qStr) url = `${url}?${qStr}`;
+    } else {
+      body = payload;
+    }
+    const resp = await this.httpRequestFn(url, {
+      method: upperMethod,
+      headers: this._buildCloudHeaders(),
+      body,
+    });
+    const parsed = resp && resp.json ? resp.json : null;
+    if (parsed && Number(parsed.code) === 1002 && !_retried) {
+      this.onLog('info', '远控 PC deviceToken 已过期，正在自动重新注册设备...');
+      await this.registerDevice({ force: true });
+      return this._callSafetyCloudApi(pathname, upperMethod, params, true);
+    }
+    if (!parsed || Number(parsed.code) !== 0) {
+      const msg = (parsed && (parsed.msg || parsed.message)) || `远控安全配置请求失败 (HTTP ${resp ? resp.statusCode : 0})`;
+      const err = new Error(msg);
+      err.code = parsed ? parsed.code : -1;
+      throw err;
+    }
+    return parsed.data;
+  }
+
+  async syncSafetyConfigFromCloud() {
+    const info = this._config.deviceInfo || {};
+    if (!info.deviceNo || !info.deviceToken) return null;
+    const data = await this._callSafetyCloudApi('/remote-desk/v1/device/maodun/config', 'GET', {
+      deviceNo: info.deviceNo,
+    });
+    if (!data || typeof data !== 'object') return null;
+    let changed = false;
+    const safety = this._config.appSafetyConfig || (this._config.appSafetyConfig = {});
+    const vt = Number(data.verificationType);
+    if ((vt === 1 || vt === 2 || vt === 3) && safety.verificationType !== vt) {
+      safety.verificationType = vt;
+      changed = true;
+    }
+    const uf = Number(data.updateFrequency);
+    if ((uf === 1 || uf === 2 || uf === 3) && safety.updateFrequency !== uf) {
+      safety.updateFrequency = uf;
+      changed = true;
+    }
+    if (typeof data.password === 'string') {
+      const rawPwd = data.password.trim();
+      if (!rawPwd) {
+        if (safety.password !== null) {
+          safety.password = null;
+          changed = true;
+        }
+      } else {
+        const plain = rawPwd.length === 32
+          ? aesDecryptRemoteInfo(rawPwd)
+          : this._decryptRemoteTempPassword(rawPwd);
+        if (plain) {
+          const enc = aesEncryptRemoteInfo(plain);
+          if (safety.password !== enc) {
+            safety.password = enc;
+            changed = true;
+          }
+        }
+      }
+    }
+    if ((safety.verificationType === 2 || safety.verificationType === 3) && !safety.password) {
+      safety.verificationType = 1;
+      changed = true;
+    }
+    if (changed) {
+      this._saveConfig();
+      this._emitChange();
+    }
+    return data;
+  }
+
+  _clearMidnightRefreshTimer() {
+    if (this._midnightRefreshTimer) {
+      clearTimeout(this._midnightRefreshTimer);
+      this._midnightRefreshTimer = null;
+    }
+  }
+
+  _syncMidnightRefreshTimer() {
+    this._clearMidnightRefreshTimer();
+    const safety = this._config.appSafetyConfig || {};
+    if (!this._running || Number(safety.verificationType || 1) === 2 || Number(safety.updateFrequency || 1) !== 2) {
+      return;
+    }
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5, 0);
+    const delayMs = Math.max(5000, next.getTime() - now.getTime());
+    this._midnightRefreshTimer = setTimeout(() => {
+      this._midnightRefreshTimer = null;
+      const curSafety = this._config.appSafetyConfig || {};
+      if (!this._running || Number(curSafety.verificationType || 1) === 2 || Number(curSafety.updateFrequency || 1) !== 2) {
+        return;
+      }
+      this.onLog('info', '到达每日凌晨，按「每日自动更新」策略刷新远控临时密码...');
+      this.refreshTempPassword()
+        .catch((err) => this.onLog('warn', `每日自动刷新临时密码失败: ${(err && err.message) || err}`))
+        .finally(() => this._syncMidnightRefreshTimer());
+    }, delayMs);
+    if (typeof this._midnightRefreshTimer.unref === 'function') {
+      this._midnightRefreshTimer.unref();
+    }
+  }
+
   _buildStatusSnapshot(dep) {
     const info = this._config.deviceInfo || {};
     const safety = this._config.appSafetyConfig || {};
@@ -1253,6 +1394,10 @@ class VivoRemotePcService extends EventEmitter {
       tempPassword: this._getPlainTempPassword(),
       hasCustomPassword: Boolean(safety.password),
       verificationType: Number(safety.verificationType || 1),
+      updateFrequency: Number(safety.updateFrequency || 1),
+      autoStart: Boolean(this._config.autoRunState),
+      preventSleep: Boolean(this._config.powerBatterySetting),
+      powerBatteryModifiedWarning: Boolean(this._powerBatteryModifiedWarning),
       audioEnabled: this._config.audioEnabled !== false,
       autoLockScreen: Boolean(this._config.autoLockScreenStatus),
       receiveFilesPath: String(this._config.receiveFilesPath || ''),
@@ -1309,7 +1454,36 @@ class VivoRemotePcService extends EventEmitter {
     if (id === 'checkServiceAck') {
       this._ipcReady = true;
       this.onLog('info', '远控 PC 后台服务握手确认 (checkServiceAck)');
+      if (this._pipeServer) {
+        if (this._pendingPowerBatterySync) {
+          this._pendingPowerBatterySync = false;
+          this._pipeServer.sendToService('changePowerBatterySetting', Boolean(this._config.powerBatterySetting));
+        } else if (this._config.powerBatterySetting) {
+          this._pipeServer.sendToService('checkPowerBatterySetting');
+        }
+      }
       this._emitChange();
+      return;
+    }
+    if (id === 'checkPowerBatterySettingAck') {
+      if (this._config.powerBatterySetting && value === false) {
+        this._powerBatteryModifiedWarning = true;
+        this.onLog('warn', '检测到系统电源休眠策略可能已被外部修改，防休眠可能未生效');
+        this._emitChange();
+      } else if (value === true && this._powerBatteryModifiedWarning) {
+        this._powerBatteryModifiedWarning = false;
+        this._emitChange();
+      }
+      return;
+    }
+    if (id === 'setAllPowerBatterySettingsResult') {
+      if (value && value.type === 'setting' && Number(value.result) === 0) {
+        this._config.powerBatterySetting = !this._config.powerBatterySetting;
+        this._saveConfig();
+        this._lastError = '设置防止休眠失败，请检查系统电源策略或权限';
+        this.onLog('warn', this._lastError);
+        this._emitChange();
+      }
       return;
     }
     if (id === 'rtcStatsChange') {
@@ -1368,6 +1542,18 @@ class VivoRemotePcService extends EventEmitter {
       this._controlledBy = null;
       this._readyState = stateVal === 'success' ? 'ready' : 'connecting';
       this.onLog('info', '远控 PC 会话已结束');
+      const safety = this._config.appSafetyConfig || {};
+      if (
+        Number(safety.verificationType || 1) !== 2 &&
+        Number(safety.updateFrequency || 1) === 3 &&
+        this._config.deviceInfo &&
+        this._config.deviceInfo.deviceNo
+      ) {
+        this.onLog('info', '远控已结束，按「每次远控后」策略自动刷新临时密码...');
+        this.refreshTempPassword().catch((err) => {
+          this.onLog('warn', `自动刷新临时密码失败: ${(err && err.message) || err}`);
+        });
+      }
     } else if (stateVal === 'success') {
       this._readyState = 'ready';
       this._lastError = '';
@@ -1385,6 +1571,7 @@ class VivoRemotePcService extends EventEmitter {
   }
 
   async _cleanupRuntimeState() {
+    this._clearMidnightRefreshTimer();
     this._running = false;
     this._starting = false;
     this._ipcConnected = false;
@@ -1433,6 +1620,11 @@ class VivoRemotePcService extends EventEmitter {
         if (acct) this.syncAccount(acct);
 
         await this.registerDevice({ force: false });
+        if (isCancelled()) {
+          await this._cleanupRuntimeState();
+          return this.getStatus();
+        }
+        await this.syncSafetyConfigFromCloud().catch(() => {});
         if (isCancelled()) {
           await this._cleanupRuntimeState();
           return this.getStatus();
@@ -1489,6 +1681,7 @@ class VivoRemotePcService extends EventEmitter {
         this._child = child;
         this._running = true;
         this._starting = false;
+        this._syncMidnightRefreshTimer();
         this.onLog('info', `已启动无头远控服务: ${dep.serviceExePath}`);
 
         if (child && child.stdout && typeof child.stdout.on === 'function') {
@@ -1568,9 +1761,25 @@ class VivoRemotePcService extends EventEmitter {
     audioEnabled,
     autoLockScreen,
     verificationType,
+    updateFrequency,
     customPassword,
     receiveFilesPath,
+    autoStart,
+    preventSleep,
   } = {}) {
+    if (typeof autoStart === 'boolean') {
+      this._config.autoRunState = autoStart;
+    }
+    if (typeof preventSleep === 'boolean') {
+      this._config.powerBatterySetting = preventSleep;
+      this._powerBatteryModifiedWarning = false;
+      if (this._pipeServer && this._ipcConnected) {
+        this._pipeServer.sendToService('changePowerBatterySetting', preventSleep);
+        this._pendingPowerBatterySync = false;
+      } else {
+        this._pendingPowerBatterySync = true;
+      }
+    }
     if (typeof audioEnabled === 'boolean') {
       this._config.audioEnabled = audioEnabled;
       if (this._pipeServer && this._ipcConnected && this._readyState === 'controlled') {
@@ -1590,6 +1799,12 @@ class VivoRemotePcService extends EventEmitter {
         this._config.appSafetyConfig.verificationType = vt;
       }
     }
+    if (updateFrequency !== undefined) {
+      const uf = Number(updateFrequency);
+      if (uf === 1 || uf === 2 || uf === 3) {
+        this._config.appSafetyConfig.updateFrequency = uf;
+      }
+    }
     if (typeof customPassword === 'string') {
       const trimmed = customPassword.trim();
       this._config.appSafetyConfig.password = trimmed ? aesEncryptRemoteInfo(trimmed) : null;
@@ -1601,9 +1816,87 @@ class VivoRemotePcService extends EventEmitter {
         this._pipeServer.sendToService('recivifilePath', this._config.receiveFilesPath);
       }
     }
+    this._syncMidnightRefreshTimer();
     this._saveConfig();
     this._emitChange();
     return this._buildStatusSnapshot(this._dependsCache || {});
+  }
+
+  async updateConfigAsync(patch = {}) {
+    const effectivePatch = { ...(patch || {}) };
+    const safety = this._config.appSafetyConfig || {};
+    let trimmedCustomPwd = null;
+    if (typeof effectivePatch.customPassword === 'string') {
+      trimmedCustomPwd = effectivePatch.customPassword.trim();
+      if (trimmedCustomPwd) {
+        const checked = validateCustomRemotePassword(trimmedCustomPwd);
+        if (!checked.ok) {
+          const err = new Error(checked.error);
+          err.statusCode = 400;
+          throw err;
+        }
+        effectivePatch.customPassword = checked.value;
+      } else {
+        effectivePatch.customPassword = '';
+      }
+    }
+
+    const willHaveCustomPwd = trimmedCustomPwd !== null
+      ? Boolean(trimmedCustomPwd)
+      : Boolean(safety.password);
+    const hasVtPatch = effectivePatch.verificationType !== undefined;
+    const requestedVt = hasVtPatch ? Number(effectivePatch.verificationType) : Number(safety.verificationType || 1);
+    if (hasVtPatch && requestedVt !== 1 && requestedVt !== 2 && requestedVt !== 3) {
+      const err = new Error('无效的安全验证方式');
+      err.statusCode = 400;
+      throw err;
+    }
+    if ((requestedVt === 2 || requestedVt === 3) && !willHaveCustomPwd) {
+      if (trimmedCustomPwd === '' && !hasVtPatch) {
+        effectivePatch.verificationType = 1;
+      } else {
+        const err = new Error('请先设置 8-15 位包含字母和数字的安全密码');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
+    const hasUfPatch = effectivePatch.updateFrequency !== undefined;
+    const requestedUf = hasUfPatch ? Number(effectivePatch.updateFrequency) : Number(safety.updateFrequency || 1);
+    if (hasUfPatch && requestedUf !== 1 && requestedUf !== 2 && requestedUf !== 3) {
+      const err = new Error('无效的临时密码更新方式');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const info = this._config.deviceInfo || {};
+    const isRegistered = Boolean(info.deviceNo && info.deviceToken);
+    if (isRegistered) {
+      const deviceNo = info.deviceNo;
+      if (trimmedCustomPwd) {
+        await this._callSafetyCloudApi('/remote-desk/v1/device/maodun/passwordV2', 'PUT', {
+          deviceNo,
+          password: this._cipher.encrypt(trimmedCustomPwd),
+        });
+      }
+      const effectiveVt = effectivePatch.verificationType !== undefined
+        ? Number(effectivePatch.verificationType)
+        : Number(safety.verificationType || 1);
+      if (effectiveVt !== Number(safety.verificationType || 1) || (hasVtPatch && (effectiveVt === 1 || effectiveVt === 2 || effectiveVt === 3))) {
+        await this._callSafetyCloudApi('/remote-desk/v1/device/safety/setting', 'PUT', {
+          deviceNo,
+          safetyType: effectiveVt,
+        });
+      }
+      if (hasUfPatch) {
+        await this._callSafetyCloudApi('/remote-desk/v1/device/tempPassword/frequency', 'PUT', {
+          deviceNo,
+          frequency: requestedUf,
+        });
+      }
+    }
+
+    return this.updateConfig(effectivePatch);
   }
 
   async stop() {
@@ -1664,6 +1957,7 @@ module.exports = {
   RemotePcMaodunCipher,
   aesEncryptRemoteInfo,
   aesDecryptRemoteInfo,
+  validateCustomRemotePassword,
   formatDeviceNo,
   NodeIpcPipeServer,
   VivoRemotePcDetector,

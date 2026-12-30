@@ -6210,6 +6210,88 @@
       color: var(--md-on-surface-variant);
       line-height: 1.75;
     }
+    .rc-setting-group {
+      padding: 10px 0;
+      border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 28%, transparent);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rc-setting-group:last-child { border-bottom: none; padding-bottom: 0; }
+    .rc-setting-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .rc-radio-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rc-radio-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      cursor: pointer;
+      font-size: 13px;
+      color: var(--md-on-surface);
+      background: color-mix(in srgb, var(--md-surface-low) 55%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 28%, transparent);
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .rc-radio-item:hover {
+      background: color-mix(in srgb, var(--md-primary) 8%, var(--md-surface-low));
+    }
+    .rc-radio-item:has(input:checked) {
+      border-color: color-mix(in srgb, var(--md-primary) 55%, transparent);
+      background: color-mix(in srgb, var(--md-primary) 11%, transparent);
+    }
+    .rc-radio-item input[type="radio"] {
+      accent-color: var(--md-primary);
+      margin: 0;
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+    .rc-radio-list.disabled {
+      opacity: 0.5;
+      pointer-events: none;
+    }
+    .rc-setting-tip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--md-on-surface-variant);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
+      cursor: help;
+    }
+    .rc-warn-inline {
+      font-size: 11.5px;
+      color: var(--md-warn, #f7c948);
+      background: color-mix(in srgb, var(--md-warn, #f7c948) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-warn, #f7c948) 38%, transparent);
+      border-radius: 10px;
+      padding: 6px 10px;
+      line-height: 1.5;
+    }
+    .rc-custom-pwd-box {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--md-surface-low) 72%, transparent);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 30%, transparent);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 2px;
+    }
     :root[data-reduce-motion="1"] .mi-stage-meteor,
     :root[data-reduce-motion="1"] .mi-panel,
     :root[data-reduce-motion="1"] .mi-cover-wrap,
@@ -8587,19 +8669,97 @@
 
             <div class="rc-setting-row">
               <div class="rc-setting-meta">
-                <div class="rc-setting-title">远程传输电脑声音</div>
-                <div class="rc-setting-sub">控制端可实时收听本机系统音频输出</div>
+                <div class="rc-setting-title">开机自动启动远控PC</div>
+                <div class="rc-setting-sub">随 vivo 轻连启动自动开启远控服务；若同时开启软件开机自启即可开机自动就绪</div>
               </div>
               <label class="switch">
-                <input id="rcAudioToggle" type="checkbox" checked onchange="saveRemotePcSetting({ audioEnabled: this.checked })" />
+                <input id="rcAutoStartToggle" type="checkbox" onchange="saveRemotePcSetting({ autoStart: this.checked })" />
                 <span class="track"></span>
               </label>
             </div>
 
+            <div class="rc-setting-group">
+              <div class="rc-setting-row" style="border-bottom:none; padding:0;">
+                <div class="rc-setting-meta">
+                  <div class="rc-setting-head">
+                    <span class="rc-setting-title">防止休眠</span>
+                    <span class="rc-setting-tip" title="通过官方远控服务调整电源策略：仅在插入电源时阻止电脑休眠，避免远控断开">?</span>
+                  </div>
+                  <div class="rc-setting-sub">插入电源时，电脑将不会休眠，以便可随时控制电脑</div>
+                </div>
+                <label class="switch">
+                  <input id="rcPreventSleepToggle" type="checkbox" onchange="saveRemotePcSetting({ preventSleep: this.checked })" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div id="rcPowerBatteryWarn" class="rc-warn-inline" style="display:none;">
+                检测到系统电源休眠策略可能已被外部修改，防止休眠可能未生效，请重新切换开关或检查系统电源设置。
+              </div>
+            </div>
+
+            <div class="rc-setting-group">
+              <div class="rc-setting-meta">
+                <div class="rc-setting-head">
+                  <span class="rc-setting-title">安全验证 · 远控密码验证</span>
+                  <span class="rc-setting-tip" title="决定手机端发起远程控制时允许使用哪种密码进行验证">?</span>
+                </div>
+                <div class="rc-setting-sub">选择控制端连接本机时允许的密码验证方式</div>
+              </div>
+              <div class="rc-radio-list" id="rcVerifyTypeGroup">
+                <label class="rc-radio-item">
+                  <input type="radio" name="rcVerifyType" value="1" onchange="onRemotePcVerifyTypeChange(1)" />
+                  <span>仅使用临时密码</span>
+                </label>
+                <label class="rc-radio-item">
+                  <input type="radio" name="rcVerifyType" value="2" onchange="onRemotePcVerifyTypeChange(2)" />
+                  <span>仅使用安全密码</span>
+                </label>
+                <label class="rc-radio-item">
+                  <input type="radio" name="rcVerifyType" value="3" onchange="onRemotePcVerifyTypeChange(3)" />
+                  <span>临时密码和安全密码都可以使用</span>
+                </label>
+              </div>
+              <div class="rc-custom-pwd-box" id="rcCustomPwdBox">
+                <div class="rc-setting-meta">
+                  <div class="rc-setting-title" style="font-size:12.5px;">自定义安全密码</div>
+                  <div class="rc-setting-sub" id="rcCustomPwdStatus">未设置（8-15 位，同时包含字母和数字）</div>
+                </div>
+                <div class="row" style="gap:8px; flex-wrap:wrap;">
+                  <input id="rcCustomPwdInput" type="password" placeholder="输入安全密码（8-15 位字母+数字）" maxlength="15" style="flex:1; min-width:160px;" />
+                  <input id="rcCustomPwdConfirmInput" type="password" placeholder="再次输入确认密码" maxlength="15" style="flex:1; min-width:160px;" />
+                </div>
+                <div class="row" style="gap:8px; justify-content:flex-end;">
+                  <button id="rcClearCustomPwdBtn" type="button" class="sm" style="display:none;" onclick="clearRemotePcCustomPassword()">清除安全密码</button>
+                  <button type="button" class="sm primary" onclick="saveRemotePcCustomPassword()">保存安全密码</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="rc-setting-group">
+              <div class="rc-setting-meta">
+                <div class="rc-setting-title">密码更新 · 临时密码更新方式</div>
+                <div class="rc-setting-sub" id="rcUpdateFreqHint">控制本机临时连接密码的自动刷新时机</div>
+              </div>
+              <div class="rc-radio-list" id="rcUpdateFreqGroup">
+                <label class="rc-radio-item">
+                  <input type="radio" name="rcUpdateFreq" value="1" onchange="saveRemotePcSetting({ updateFrequency: 1 })" />
+                  <span>手动</span>
+                </label>
+                <label class="rc-radio-item">
+                  <input type="radio" name="rcUpdateFreq" value="2" onchange="saveRemotePcSetting({ updateFrequency: 2 })" />
+                  <span>每日（每日凌晨自动更新）</span>
+                </label>
+                <label class="rc-radio-item">
+                  <input type="radio" name="rcUpdateFreq" value="3" onchange="saveRemotePcSetting({ updateFrequency: 3 })" />
+                  <span>每次远控后</span>
+                </label>
+              </div>
+            </div>
+
             <div class="rc-setting-row">
               <div class="rc-setting-meta">
-                <div class="rc-setting-title">远控结束后自动锁屏</div>
-                <div class="rc-setting-sub">手机断开连接后自动锁定 Windows 桌面以保护隐私</div>
+                <div class="rc-setting-title">自动锁定屏幕</div>
+                <div class="rc-setting-sub">隐私设置：结束远程控制和远程访问文件后自动锁屏</div>
               </div>
               <label class="switch">
                 <input id="rcAutoLockToggle" type="checkbox" onchange="saveRemotePcSetting({ autoLockScreen: this.checked })" />
@@ -8609,25 +8769,13 @@
 
             <div class="rc-setting-row">
               <div class="rc-setting-meta">
-                <div class="rc-setting-title">连接验证方式</div>
-                <div class="rc-setting-sub">决定手机端需要哪种密码才能发起控制</div>
+                <div class="rc-setting-title">远程传输电脑声音</div>
+                <div class="rc-setting-sub">控制端可实时收听本机系统音频输出</div>
               </div>
-              <select id="rcVerifyTypeSelect" style="max-width:175px;" onchange="saveRemotePcSetting({ verificationType: Number(this.value) })">
-                <option value="1">仅临时密码</option>
-                <option value="3">临时或安全密码</option>
-                <option value="2">仅自定义安全密码</option>
-              </select>
-            </div>
-
-            <div class="rc-setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
-              <div class="rc-setting-meta">
-                <div class="rc-setting-title">自定义安全密码</div>
-                <div class="rc-setting-sub" id="rcCustomPwdStatus">未设置（推荐无人值守时配置）</div>
-              </div>
-              <div class="row" style="gap:8px;">
-                <input id="rcCustomPwdInput" type="password" placeholder="输入新的安全密码（6-20位）" style="flex:1; min-width:0;" />
-                <button type="button" class="sm primary" onclick="saveRemotePcCustomPassword()">保存安全密码</button>
-              </div>
+              <label class="switch">
+                <input id="rcAudioToggle" type="checkbox" checked onchange="saveRemotePcSetting({ audioEnabled: this.checked })" />
+                <span class="track"></span>
+              </label>
             </div>
           </div>
         </div>
@@ -12336,6 +12484,7 @@
     }
 
     let _rcPwdVisible = false;
+    let _rcPendingVerifyType = null;
     function applyRemotePcStatus(info) {
       if (info && typeof info === 'object') {
         state.remotePc = {
@@ -12471,19 +12620,49 @@
       const pwdHint = document.getElementById('rcPwdModeHint');
       if (pwdHint) {
         const vt = Number(rc.verificationType || 1);
-        pwdHint.textContent = vt === 2 ? '当前仅允许安全密码' : (vt === 3 ? '临时或安全密码' : '仅临时密码');
+        pwdHint.textContent = vt === 2 ? '仅使用安全密码' : (vt === 3 ? '临时或安全密码' : '仅使用临时密码');
+      }
+
+      const autoStartChk = document.getElementById('rcAutoStartToggle');
+      if (autoStartChk) autoStartChk.checked = Boolean(rc.autoStart);
+      const preventSleepChk = document.getElementById('rcPreventSleepToggle');
+      if (preventSleepChk) preventSleepChk.checked = Boolean(rc.preventSleep);
+      const powerWarnEl = document.getElementById('rcPowerBatteryWarn');
+      if (powerWarnEl) powerWarnEl.style.display = rc.powerBatteryModifiedWarning ? '' : 'none';
+
+      const effectiveVt = _rcPendingVerifyType || Number(rc.verificationType || 1);
+      document.querySelectorAll('input[name="rcVerifyType"]').forEach((el) => {
+        el.checked = Number(el.value) === effectiveVt;
+      });
+      const ufVal = Number(rc.updateFrequency || 1);
+      document.querySelectorAll('input[name="rcUpdateFreq"]').forEach((el) => {
+        el.checked = Number(el.value) === ufVal;
+      });
+      const ufGroup = document.getElementById('rcUpdateFreqGroup');
+      const ufHint = document.getElementById('rcUpdateFreqHint');
+      if (ufGroup) ufGroup.classList.toggle('disabled', effectiveVt === 2);
+      if (ufHint) {
+        ufHint.textContent = effectiveVt === 2
+          ? '当前仅使用安全密码，临时密码更新策略暂不生效'
+          : '控制本机临时连接密码的自动刷新时机';
       }
 
       const audioChk = document.getElementById('rcAudioToggle');
       if (audioChk) audioChk.checked = rc.audioEnabled !== false;
       const lockChk = document.getElementById('rcAutoLockToggle');
       if (lockChk) lockChk.checked = Boolean(rc.autoLockScreen);
-      const vtSel = document.getElementById('rcVerifyTypeSelect');
-      if (vtSel) vtSel.value = String(rc.verificationType || 1);
       const customPwdStatus = document.getElementById('rcCustomPwdStatus');
       if (customPwdStatus) {
-        customPwdStatus.textContent = rc.hasCustomPassword ? '已设置自定义安全密码（重新输入可覆盖，留空保存可清除）' : '未设置（推荐无人值守时配置）';
+        if (_rcPendingVerifyType === 2 || _rcPendingVerifyType === 3) {
+          customPwdStatus.textContent = '请先设置 8-15 位包含字母和数字的安全密码以启用所选验证方式';
+        } else {
+          customPwdStatus.textContent = rc.hasCustomPassword
+            ? '已设置自定义安全密码（重新输入可覆盖，点击清除可恢复仅临时密码）'
+            : '未设置（8-15 位，同时包含字母和数字）';
+        }
       }
+      const clearPwdBtn = document.getElementById('rcClearCustomPwdBtn');
+      if (clearPwdBtn) clearPwdBtn.style.display = rc.hasCustomPassword ? '' : 'none';
       const acctChip = document.getElementById('rcAccountChip');
       if (acctChip) {
         acctChip.textContent = rc.accountBound ? '已同步 vivo 账号' : '游客模式 · 设备码直连';
@@ -12576,31 +12755,84 @@
       }
     }
 
+    function onRemotePcVerifyTypeChange(val) {
+      const vt = Number(val);
+      if ((vt === 2 || vt === 3) && !(state.remotePc && state.remotePc.hasCustomPassword)) {
+        _rcPendingVerifyType = vt;
+        renderRemotePcPage();
+        const inp = document.getElementById('rcCustomPwdInput');
+        if (inp) inp.focus();
+        showToast('请先设置安全密码', '安全密码需为 8-15 位，同时包含字母和数字', null, 'warn');
+        return;
+      }
+      _rcPendingVerifyType = null;
+      saveRemotePcSetting({ verificationType: vt });
+    }
+
     async function saveRemotePcSetting(patch) {
       try {
         const res = await api('/api/remote-pc/config', 'POST', patch || {});
         if (res && res.ok) applyRemotePcStatus(res);
       } catch (err) {
         showErrorToast('保存远控设置失败', err);
+        renderRemotePcPage();
       }
     }
 
     async function saveRemotePcCustomPassword() {
       const inp = document.getElementById('rcCustomPwdInput');
+      const confirmInp = document.getElementById('rcCustomPwdConfirmInput');
       const val = inp ? String(inp.value || '').trim() : '';
-      if (val && val.length < 6) {
-        showToast('安全密码至少 6 位', '', null, 'warn');
+      const confirmVal = confirmInp ? String(confirmInp.value || '').trim() : '';
+      if (!val) {
+        showToast('请输入安全密码', '长度 8-15 位，需同时包含字母和数字', null, 'warn');
         return;
       }
+      if (val.length < 8 || val.length > 15 || !/^(?![0-9]+$)(?![a-zA-Z]+$)[0-9a-zA-Z]{8,15}$/.test(val)) {
+        showToast('安全密码格式不符合要求', '长度 8-15 位，需同时包含字母和数字，且仅支持字母和数字', null, 'warn');
+        return;
+      }
+      if (confirmVal && confirmVal !== val) {
+        showToast('两次输入的安全密码不一致', '', null, 'warn');
+        return;
+      }
+      if (confirmInp && !confirmVal) {
+        showToast('请再次输入安全密码进行确认', '', null, 'warn');
+        confirmInp.focus();
+        return;
+      }
+      const payload = { customPassword: val };
+      if (_rcPendingVerifyType === 2 || _rcPendingVerifyType === 3) {
+        payload.verificationType = _rcPendingVerifyType;
+      }
       try {
-        const res = await api('/api/remote-pc/config', 'POST', { customPassword: val });
+        const res = await api('/api/remote-pc/config', 'POST', payload);
         if (res && res.ok) {
           if (inp) inp.value = '';
+          if (confirmInp) confirmInp.value = '';
+          _rcPendingVerifyType = null;
           applyRemotePcStatus(res);
-          showToast(val ? '安全密码已更新' : '已清除安全密码', '', null, 'success');
+          showToast('安全密码已保存', '', null, 'success');
         }
       } catch (err) {
         showErrorToast('保存安全密码失败', err);
+      }
+    }
+
+    async function clearRemotePcCustomPassword() {
+      try {
+        const res = await api('/api/remote-pc/config', 'POST', { customPassword: '' });
+        if (res && res.ok) {
+          _rcPendingVerifyType = null;
+          const inp = document.getElementById('rcCustomPwdInput');
+          const confirmInp = document.getElementById('rcCustomPwdConfirmInput');
+          if (inp) inp.value = '';
+          if (confirmInp) confirmInp.value = '';
+          applyRemotePcStatus(res);
+          showToast('已清除安全密码，已切换为仅使用临时密码', '', null, 'info');
+        }
+      } catch (err) {
+        showErrorToast('清除安全密码失败', err);
       }
     }
 

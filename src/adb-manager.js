@@ -373,23 +373,26 @@ function parseMdnsResponsePacket(buf) {
     off = nr.nextOff;
     if (off + 10 > buf.length) break;
     const type = buf.readUInt16BE(off);
+    const ttl = buf.readUInt32BE(off + 4);
     const rdlen = buf.readUInt16BE(off + 8);
     off += 10;
     if (off + rdlen > buf.length) break;
     if (type === 12) {
-      records.push({ type: 'PTR', name: nr.name, ptr: _readDnsName(buf, off).name });
-    } else if (type === 33 && rdlen >= 6) {
+      records.push({ type: 'PTR', name: nr.name, ptr: _readDnsName(buf, off).name, ttl });
+    } else if (type === 33 && rdlen > 6) {
       records.push({
         type: 'SRV',
         name: nr.name,
         port: buf.readUInt16BE(off + 4),
         target: _readDnsName(buf, off + 6).name,
+        ttl,
       });
     } else if (type === 1 && rdlen === 4) {
       records.push({
         type: 'A',
         name: nr.name,
         ip: `${buf[off]}.${buf[off + 1]}.${buf[off + 2]}.${buf[off + 3]}`,
+        ttl,
       });
     }
     off += rdlen;
@@ -406,6 +409,8 @@ function extractMdnsConnectServices(records, fallbackIp = '') {
 
   for (const r of list) {
     if (!r || typeof r !== 'object') continue;
+    // Treat strict TTL===0 as goodbye/expired; keep undefined or positive TTL as live
+    if (r.ttl === 0) continue;
     if (r.type === 'A' && r.name && r.ip) {
       aByHost.set(norm(r.name), String(r.ip).trim());
     } else if (r.type === 'SRV' && r.name && r.port) {
@@ -608,6 +613,12 @@ class MdnsAdbWatcher extends EventEmitter {
     for (const [k, v] of this._known.entries()) {
       if (!v || now - (Number(v.lastSeenAt) || 0) > this.cacheTtlMs) {
         this._known.delete(k);
+        this._lastEmitAt.delete(k);
+      }
+    }
+    for (const [k, em] of this._lastEmitAt.entries()) {
+      if (!this._known.has(k) || !em || now - (Number(em.ts) || 0) > this.cacheTtlMs) {
+        this._lastEmitAt.delete(k);
       }
     }
     while (this._known.size > 64) {
@@ -634,8 +645,44 @@ class MdnsAdbWatcher extends EventEmitter {
       const sender = String((rinfo && rinfo.address) || '').trim();
       const recs = parseMdnsResponsePacket(msg);
       if (!recs.length) return [];
+      const norm = (s) => String(s || '').trim().replace(/\.$/, '').toLowerCase();
+      const goodbyePtrNames = new Set();
+      const goodbyeSrvNames = new Set();
+      const goodbyeHosts = new Set();
+      const liveRecs = [];
+      for (const r of recs) {
+        if (r && r.ttl === 0) {
+          if (r.type === 'PTR' && r.ptr) goodbyePtrNames.add(norm(r.ptr));
+          else if (r.type === 'SRV' && r.name) goodbyeSrvNames.add(norm(r.name));
+          else if (r.type === 'A' && r.ip) goodbyeHosts.add(String(r.ip).trim());
+        } else {
+          liveRecs.push(r);
+        }
+      }
+      if (goodbyePtrNames.size > 0 || goodbyeSrvNames.size > 0 || goodbyeHosts.size > 0) {
+        for (const [serial, entry] of Array.from(this._known.entries())) {
+          const shortNorm = norm(entry && entry.name);
+          const fullNorm = shortNorm ? `${shortNorm}._adb-tls-connect._tcp.local` : '';
+          const matchPtr = fullNorm && (goodbyePtrNames.has(fullNorm) || goodbyePtrNames.has(shortNorm));
+          const matchSrv = fullNorm && (goodbyeSrvNames.has(fullNorm) || goodbyeSrvNames.has(shortNorm));
+          const matchHost = entry && entry.ip && goodbyeHosts.has(String(entry.ip).trim());
+          if (matchPtr || matchSrv || matchHost) {
+            this._known.delete(serial);
+            this._lastEmitAt.delete(serial);
+            this.emit('service-lost', { serial, name: entry.name, ip: entry.ip, port: entry.port });
+          }
+        }
+      }
+      if (!liveRecs.length) return [];
       const prev = sender ? this._recordsBySender.get(sender) : null;
-      const merged = ((prev && now - prev.ts <= 5000 ? prev.records : []).concat(recs)).slice(-64);
+      const baseRecs = (prev && now - prev.ts <= 5000 ? prev.records : []).filter((r) => {
+        if (!r) return false;
+        if (r.type === 'PTR' && r.ptr && goodbyePtrNames.has(norm(r.ptr))) return false;
+        if (r.type === 'SRV' && r.name && goodbyeSrvNames.has(norm(r.name))) return false;
+        if (r.type === 'A' && r.ip && goodbyeHosts.has(String(r.ip).trim())) return false;
+        return true;
+      });
+      const merged = baseRecs.concat(liveRecs).slice(-64);
       if (sender) {
         this._recordsBySender.set(sender, { ts: now, records: merged });
       }
@@ -687,19 +734,26 @@ class MdnsAdbWatcher extends EventEmitter {
     const targets = ifaces.length > 0 ? ifaces : [''];
     let startedAny = false;
 
-    for (const addr of targets) {
+    const openOnIface = (addr, usePort5353) => {
+      if (this._stopped) return false;
       let sock = null;
       try {
         sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
       } catch (err) {
         this.onLog('warn', `mDNS 被动监听创建失败 (${addr || '0.0.0.0'}): ${err.message}`);
-        continue;
+        return false;
       }
       const entry = { addr, sock, bound: false };
       this._sockets.push(entry);
-      startedAny = true;
 
       sock.on('error', (err) => {
+        const code = err && err.code;
+        if (!entry.bound && usePort5353 && (code === 'EADDRINUSE' || code === 'EACCES')) {
+          this._sockets = this._sockets.filter((item) => item !== entry);
+          try { sock.close(); } catch (_) {}
+          openOnIface(addr, false);
+          return;
+        }
         this.onLog('warn', `mDNS 被动监听异常 (${addr || '0.0.0.0'}): ${err.message}`);
         if (!entry.bound) {
           this._sockets = this._sockets.filter((item) => item !== entry);
@@ -709,14 +763,19 @@ class MdnsAdbWatcher extends EventEmitter {
       sock.on('message', (msg, rinfo) => this._handleMessage(msg, rinfo));
 
       try {
-        const bindOpts = addr ? { port: 5353, address: addr } : { port: 5353 };
+        const isWin = process.platform === 'win32';
+        const bindOpts = isWin && addr
+          ? { port: usePort5353 ? 5353 : 0, address: addr }
+          : { port: usePort5353 ? 5353 : 0 };
         sock.bind(bindOpts, () => {
           if (this._stopped || entry.sock !== sock) return;
           entry.bound = true;
-          try {
-            if (addr) sock.addMembership('224.0.0.251', addr);
-            else sock.addMembership('224.0.0.251');
-          } catch (_) {}
+          if (usePort5353) {
+            try {
+              if (addr) sock.addMembership('224.0.0.251', addr);
+              else sock.addMembership('224.0.0.251');
+            } catch (_) {}
+          }
           if (addr) {
             try { sock.setMulticastInterface(addr); } catch (_) {}
           }
@@ -724,11 +783,20 @@ class MdnsAdbWatcher extends EventEmitter {
           this._sendQueryOnEntry(entry);
         });
         try { sock.unref(); } catch (_) {}
+        return true;
       } catch (err) {
-        this.onLog('warn', `mDNS 被动监听绑定失败 (${addr || '0.0.0.0'}): ${err.message}`);
         this._sockets = this._sockets.filter((item) => item !== entry);
         try { sock.close(); } catch (_) {}
+        if (usePort5353) {
+          return openOnIface(addr, false);
+        }
+        this.onLog('warn', `mDNS 被动监听绑定失败 (${addr || '0.0.0.0'}): ${err.message}`);
+        return false;
       }
+    };
+
+    for (const addr of targets) {
+      if (openOnIface(addr, true)) startedAny = true;
     }
     return startedAny && this._sockets.length > 0;
   }

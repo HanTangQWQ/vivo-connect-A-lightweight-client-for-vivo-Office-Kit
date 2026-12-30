@@ -21,6 +21,7 @@ class VivoEsServiceManager {
     this.serviceInstalled = false;
     this.serviceBinPathMissing = false;
     this.serviceBinPath = '';
+    this._ensurePromise = null;
   }
 
   static resolveBundledExePath() {
@@ -242,7 +243,20 @@ class VivoEsServiceManager {
    * @param {import('./vivoes-bridge').VivoEsBridge} bridge
    * @param {{ appDataDir?: string, account?: object|null, onLog?: Function, tryWindowsService?: boolean, allowElevation?: boolean, setAutoStart?: boolean }} [opts]
    */
-  async ensureRunning(
+  async ensureRunning(bridge, opts = {}) {
+    if (this._ensurePromise) {
+      return this._ensurePromise;
+    }
+    const p = this._ensureRunningInternal(bridge, opts);
+    this._ensurePromise = p;
+    try {
+      return await p;
+    } finally {
+      if (this._ensurePromise === p) this._ensurePromise = null;
+    }
+  }
+
+  async _ensureRunningInternal(
     bridge,
     { appDataDir = '', account = null, onLog = () => {}, tryWindowsService = true, allowElevation = false, setAutoStart = true } = {}
   ) {
@@ -403,6 +417,11 @@ class VivoEsServiceManager {
               errors.push('内置 vivoesService 启动后立即退出');
             }
           } else {
+            if (this.child && !this.child.killed) {
+              try { this.child.kill(); } catch (_) {}
+            }
+            this.child = null;
+            this.mode = 'none';
             errors.push('等待内置 vivoesService 就绪超时 (4500ms)');
           }
         }
@@ -494,13 +513,15 @@ class VivoEsServiceManager {
    * Stop only if we spawned the bundled process; never terminate an external system service.
    */
   stop() {
-    if (this.mode === 'bundled' && this.child && !this.child.killed) {
+    if (this.child && !this.child.killed) {
       try {
         this.child.kill();
       } catch (_) {
         // ignore kill error
       }
-      this.child = null;
+    }
+    this.child = null;
+    if (this.mode === 'bundled') {
       this.mode = 'none';
     }
   }

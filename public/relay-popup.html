@@ -1073,7 +1073,7 @@
                 <span>${esc(call.number)}</span>
                 ${call.location ? `<span>· ${esc(call.location)}</span>` : ''}
                 ${call.sim ? `<span>· 卡${esc(call.sim)}</span>` : ''}
-                <span class="call-status-pill ${isRinging ? 'ringing' : ''}">${esc(call.statusText)}${duration}</span>
+                <span class="call-status-pill ${isRinging ? 'ringing' : ''}">${esc(call.statusText)}<span class="call-dur" data-call-dur="${esc(call.slot)}">${duration}</span></span>
               </div>
               ${audioSess ? `<div class="call-sub">${esc(audioSess.statusText)}</div>` : ''}
             </div>
@@ -1195,8 +1195,15 @@
       if (state.calls.size > 0) {
         if (!state.tickTimer) {
           state.tickTimer = setInterval(() => {
-            const hasActive = Array.from(state.calls.values()).some((c) => c.callState === CALL_STATE.ACTIVE);
-            if (hasActive) render();
+            for (const call of state.calls.values()) {
+              if (call.callState !== CALL_STATE.ACTIVE || !call.connectedAt) continue;
+              const durEl = stackEl && stackEl.querySelector
+                ? stackEl.querySelector(`.call-dur[data-call-dur="${(typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(call.slot) : String(call.slot).replace(/"/g, '\\"')}"]`)
+                : null;
+              if (durEl) {
+                durEl.textContent = ` · ${fmtDuration(Date.now() - call.connectedAt)}`;
+              }
+            }
           }, 1000);
         }
       } else if (state.tickTimer) {
@@ -1231,7 +1238,8 @@
       } catch (_) {}
     });
     es.addEventListener('relay-status', (ev) => {
-      const st = JSON.parse(ev.data || '{}');
+      let st = {};
+      try { st = JSON.parse((ev && ev.data) || '{}'); } catch (_) { return; }
       state.calls.clear();
       if (st && st.activeCalls) {
         for (const [slot, call] of Object.entries(st.activeCalls)) {
@@ -1241,10 +1249,18 @@
           }
         }
       }
+      for (const [slot, sess] of Array.from(state.audioSessions.entries())) {
+        const activeCall = state.calls.get(slot);
+        if (!activeCall || activeCall.callState !== CALL_STATE.ACTIVE) {
+          try { if (sess && typeof sess.stop === 'function') sess.stop(); } catch (_) {}
+          state.audioSessions.delete(slot);
+        }
+      }
       render();
     });
     es.addEventListener('relay-call', (ev) => {
-      const call = JSON.parse(ev.data || '{}');
+      let call = null;
+      try { call = JSON.parse((ev && ev.data) || '{}'); } catch (_) { return; }
       if (!call || !call.slot) return;
       ensureAudioForCall(call);
       if (call.ended || call.callState === CALL_STATE.DISCONNECTED) {
@@ -1256,16 +1272,30 @@
       render();
     });
     es.addEventListener('relay-verify-code', (ev) => {
-      const item = JSON.parse(ev.data || '{}');
+      let item = null;
+      try { item = JSON.parse((ev && ev.data) || '{}'); } catch (_) { return; }
       if (item && item.smsCode) upsertTransientCard(item, 12000);
     });
     es.addEventListener('relay-notification', (ev) => {
-      const item = JSON.parse(ev.data || '{}');
+      let item = null;
+      try { item = JSON.parse((ev && ev.data) || '{}'); } catch (_) { return; }
       if (item && item.id) upsertTransientCard(item, 8000);
     });
     es.addEventListener('relay-picture', (ev) => {
-      const item = JSON.parse(ev.data || '{}');
+      let item = null;
+      try { item = JSON.parse((ev && ev.data) || '{}'); } catch (_) { return; }
       if (item && item.id) upsertTransientCard(item, 15000);
+    });
+    window.addEventListener('beforeunload', () => {
+      if (state.tickTimer) {
+        clearInterval(state.tickTimer);
+        state.tickTimer = null;
+      }
+      for (const [, sess] of state.audioSessions.entries()) {
+        try { if (sess && typeof sess.stop === 'function') sess.stop(); } catch (_) {}
+      }
+      state.audioSessions.clear();
+      try { es.close(); } catch (_) {}
     });
   </script>
 </body>

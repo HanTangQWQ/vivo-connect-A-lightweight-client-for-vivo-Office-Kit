@@ -167,10 +167,18 @@ class VivoConnector extends EventEmitter {
   constructor() {
     super();
     this.pcDeviceId = resolveOfficialPcDeviceId();
+    this._connectSeq = 0;
     this.resetState();
   }
 
   resetState() {
+    if (this._pendingWs) {
+      const pws = this._pendingWs;
+      this._pendingWs = null;
+      try {
+        pws.close(1000, 'reset');
+      } catch (_) {}
+    }
     this.status = 'disconnected'; // disconnected | connecting | connected | error
     this.mode = '';
     this.serial = '';
@@ -194,12 +202,12 @@ class VivoConnector extends EventEmitter {
     this.capabilities = null;
     this.steps = this._createInitialSteps();
     this.ws = null;
+    this._pendingWs = null;
     this._heartbeatTimer = null;
     this._adbManager = null;
     this._vivoesBridge = null;
     this._deviceId = '';
     this._pingedIp = '';
-    this._connectSeq = 0;
   }
 
   _createInitialSteps() {
@@ -822,7 +830,19 @@ class VivoConnector extends EventEmitter {
         });
 
         let settled = false;
+        this._pendingWs = ws;
+        const clearPending = () => {
+          if (this._pendingWs === ws) this._pendingWs = null;
+        };
+
         ws.once('open', ({ protocol }) => {
+          clearPending();
+          if (seq !== this._connectSeq) {
+            settled = true;
+            try { ws.close(1000, 'stale connect'); } catch (_) {}
+            reject(new Error('连接已取消'));
+            return;
+          }
           settled = true;
           this.ws = ws;
           this.wsScheme = wsScheme;
@@ -832,9 +852,18 @@ class VivoConnector extends EventEmitter {
         });
 
         ws.once('error', (err) => {
+          clearPending();
           if (!settled) {
             settled = true;
             reject(err);
+          }
+        });
+
+        ws.once('close', ({ code, reason } = {}) => {
+          clearPending();
+          if (!settled) {
+            settled = true;
+            reject(new Error(`WebSocket 连接关闭 (${code || 1006}${reason ? `: ${reason}` : ''})`));
           }
         });
       });
@@ -982,6 +1011,15 @@ class VivoConnector extends EventEmitter {
     const prevAdb = this._adbManager;
     const prevEs = this._vivoesBridge;
 
+    if (this._pendingWs) {
+      const pendingWs = this._pendingWs;
+      this._pendingWs = null;
+      try {
+        pendingWs.close(1000, 'user disconnect');
+      } catch (_) {
+        // ignore close errors
+      }
+    }
     if (this.ws) {
       try {
         this.ws.close(1000, 'user disconnect');

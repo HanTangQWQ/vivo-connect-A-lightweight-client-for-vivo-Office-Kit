@@ -1491,8 +1491,16 @@ class CloudConnectManager extends EventEmitter {
         }
       });
       res.writeHead(statusCode, respHeaders);
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          try { if (upstreamReqRef) upstreamReqRef.destroy(); } catch (_) {}
+          try { if (upstreamRes && !upstreamRes.destroyed) upstreamRes.destroy(); } catch (_) {}
+        }
+      });
       upstreamRes.pipe(res);
     };
+
+    let upstreamReqRef = null;
 
     const fail = (err) => {
       if (!res.headersSent) {
@@ -1523,6 +1531,7 @@ class CloudConnectManager extends EventEmitter {
           });
       }
       const upstreamReq = lib.request(reqOpts, doPipe);
+      upstreamReqRef = upstreamReq;
       upstreamReq.on('timeout', () => upstreamReq.destroy(new Error('云端文件读取超时')));
       upstreamReq.on('error', fail);
       upstreamReq.end();

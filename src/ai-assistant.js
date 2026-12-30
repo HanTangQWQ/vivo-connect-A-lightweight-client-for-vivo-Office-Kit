@@ -2088,19 +2088,30 @@ class AiAssistantService {
       try { onEvent(type, data); } catch (_) {}
     };
 
-    const finalizeAborted = (partialText = '', partialReasoning = '', stepStartMsgLen = sess.messages.length) => {
+    const finalizeAborted = (partialText = '', partialReasoning = '', stepStartMsgLen = sess.messages.length, { alreadyDisplayedText = false, abortedActions = [] } = {}) => {
+      if (Array.isArray(abortedActions) && abortedActions.length > 0) {
+        for (const act of abortedActions) {
+          if (act && act.status === 'pending') {
+            act.status = 'rejected';
+            act.error = '生成已中断';
+          }
+        }
+        sess.activeTurnActionIds = [];
+      }
       sess.messages.length = Math.min(sess.messages.length, stepStartMsgLen);
       const cleanPartial = String(partialText || '');
       if (cleanPartial.trim()) {
         sess.messages.push({ role: 'assistant', content: cleanPartial });
-        sess.displayItems.push({
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          content: `${cleanPartial}\n\n*（已中断生成）*`,
-          ...(partialReasoning ? { reasoning: partialReasoning } : {}),
-          aborted: true,
-          time: Date.now(),
-        });
+        if (!alreadyDisplayedText) {
+          sess.displayItems.push({
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            content: `${cleanPartial}\n\n*（已中断生成）*`,
+            ...(partialReasoning ? { reasoning: partialReasoning } : {}),
+            aborted: true,
+            time: Date.now(),
+          });
+        }
       } else {
         sess.displayItems.push({
           id: crypto.randomUUID(),
@@ -2119,7 +2130,7 @@ class AiAssistantService {
         reply: cleanPartial,
         aborted: true,
         readLogs,
-        pendingActions: newPendingActions.map((a) => this._serializeAction(a)),
+        pendingActions: newPendingActions.filter((a) => a.status === 'pending').map((a) => this._serializeAction(a)),
         displayItems: sess.displayItems,
       };
     };
@@ -2133,7 +2144,7 @@ class AiAssistantService {
 
       const llmMessages = [
         { role: 'system', content: this._buildSystemPrompt() },
-        ...sess.messages.slice(-MAX_SESSION_MESSAGES),
+        ...this._sanitizeMessagesForHistory(sess.messages, { dropPendingTail: false }),
       ];
       let stepText = '';
       let stepReasoning = '';
@@ -2194,7 +2205,9 @@ class AiAssistantService {
         };
       }
 
+      let alreadyDisplayedText = false;
       if (assistantMsg.content) {
+        alreadyDisplayedText = true;
         sess.displayItems.push({
           id: crypto.randomUUID(),
           role: 'assistant',
@@ -2207,7 +2220,10 @@ class AiAssistantService {
       const queuedActions = [];
       for (const tc of toolCalls) {
         if (signal && signal.aborted) {
-          return finalizeAborted(stepText || assistantMsg.content || '', finalReasoning, stepStartMsgLen);
+          return finalizeAborted(stepText || assistantMsg.content || '', finalReasoning, stepStartMsgLen, {
+            alreadyDisplayedText,
+            abortedActions: queuedActions,
+          });
         }
         const tcId = String(tc.id || crypto.randomUUID());
         const fnName = tc.function && tc.function.name ? String(tc.function.name) : '';
@@ -2249,7 +2265,10 @@ class AiAssistantService {
             content: JSON.stringify(toolResult),
           });
           if (signal && signal.aborted) {
-            return finalizeAborted('', '', stepStartMsgLen);
+            return finalizeAborted('', '', stepStartMsgLen, {
+              alreadyDisplayedText,
+              abortedActions: queuedActions,
+            });
           }
           continue;
         }
@@ -2318,6 +2337,7 @@ class AiAssistantService {
     }
 
     const limitMsg = '已达到本轮工具调用步数上限，请进一步明确你的指令。';
+    sess.messages.push({ role: 'assistant', content: limitMsg });
     sess.displayItems.push({ id: crypto.randomUUID(), role: 'assistant', content: limitMsg, time: Date.now() });
     sess.updatedAt = Date.now();
     this._saveSessions();
@@ -2345,6 +2365,28 @@ class AiAssistantService {
       throw new Error('当前还有待确认的操作，请先点击「确认执行」或「拒绝取消」后再发送新消息');
     }
 
+    if (Array.isArray(sess.activeTurnActionIds) && sess.activeTurnActionIds.length > 0) {
+      const answeredIds = new Set(
+        sess.messages.filter((m) => m && m.role === 'tool' && m.tool_call_id).map((m) => String(m.tool_call_id))
+      );
+      for (const id of sess.activeTurnActionIds) {
+        const a = this.pendingActions.get(id);
+        if (a && a.toolCallId && !answeredIds.has(String(a.toolCallId))) {
+          sess.messages.push({
+            role: 'tool',
+            tool_call_id: a.toolCallId,
+            content: JSON.stringify({
+              ok: false,
+              expired: a.status === 'expired',
+              error: a.error || '待确认操作已过期，未执行',
+            }),
+          });
+          answeredIds.add(String(a.toolCallId));
+        }
+      }
+      sess.activeTurnActionIds = [];
+    }
+
     if (sess.title === DEFAULT_SESSION_TITLE && sess.messages.length === 0) {
       sess.title = this._deriveSessionTitle(text);
     }
@@ -2356,9 +2398,10 @@ class AiAssistantService {
   }
 
   async chat({ sessionId = 'default', message = '' } = {}) {
-    const sess = this._prepareChatTurn(sessionId, message);
-    const run = this._registerRun(sess.id);
+    const sid = String(sessionId || '').trim() || 'default';
+    const run = this._registerRun(sid);
     try {
+      const sess = this._prepareChatTurn(sid, message);
       return await this._runToolLoop(sess, { stream: false, signal: run.signal });
     } finally {
       run.cleanup();
@@ -2366,9 +2409,10 @@ class AiAssistantService {
   }
 
   async chatStream({ sessionId = 'default', message = '', onEvent = null, signal = null } = {}) {
-    const sess = this._prepareChatTurn(sessionId, message);
-    const run = this._registerRun(sess.id, signal);
+    const sid = String(sessionId || '').trim() || 'default';
+    const run = this._registerRun(sid, signal);
     try {
+      const sess = this._prepareChatTurn(sid, message);
       return await this._runToolLoop(sess, { stream: true, signal: run.signal, onEvent });
     } finally {
       run.cleanup();

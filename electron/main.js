@@ -2843,83 +2843,138 @@ app.whenReady().then(async () => {
   });
 
   createMainWindow(port, { showImmediately: false });
-}).catch((err) => {
+}).catch(async (err) => {
   console.error('[main] startup error:', err);
+  try {
+    const cb = runtime && runtime.callbackServer;
+    if (cb) await cb.stop().catch(() => {});
+  } catch (_) {}
+  try {
+    if (runtime && runtime.server) runtime.server.close();
+  } catch (_) {}
+  try {
+    await vivoesAuthServer.stop().catch(() => {});
+  } catch (_) {}
+  try {
+    serviceManager.stop();
+  } catch (_) {}
+  try {
+    dialog.showErrorBox('vivo 轻连启动失败', (err && err.message) ? String(err.message) : String(err));
+  } catch (_) {}
+  app.exit(1);
 });
 
 app.on('before-quit', async (event) => {
   if (isQuitting) return;
   event.preventDefault();
   isQuitting = true;
-  if (mainWindow && !mainWindow.isDestroyed()) persistMainWindowSize(mainWindow);
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) persistMainWindowSize(mainWindow);
+  } catch (_) {}
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+  } catch (_) {}
+  const quitWatchdog = setTimeout(() => {
+    app.exit(0);
+  }, 6000);
+  if (typeof quitWatchdog.unref === 'function') quitWatchdog.unref();
+
+  const safeStep = async (fn, timeoutMs = 2000) => {
+    let t = null;
+    try {
+      await Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((r) => {
+          t = setTimeout(r, timeoutMs);
+          if (typeof t.unref === 'function') t.unref();
+        }),
+      ]);
+    } catch (_) {
+      // isolate cleanup errors per step
+    } finally {
+      if (t) clearTimeout(t);
+    }
+  };
+
   try {
     if (runtime) {
-      closeMirrorWindow('all');
-      for (const nw of noteWindows.values()) {
-        if (nw && !nw.isDestroyed()) nw.destroy();
-      }
-      noteWindows.clear();
-      if (aiAssistantWindow && !aiAssistantWindow.isDestroyed()) {
-        aiAssistantWindow.destroy();
-        aiAssistantWindow = null;
-      }
-      if (cameraPreviewWindow && !cameraPreviewWindow.isDestroyed()) {
-        cameraPreviewWindow.destroy();
-        cameraPreviewWindow = null;
-      }
-      if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
-        relayPopupWindow.destroy();
-        relayPopupWindow = null;
-      }
-      stopStylusOverlayWindow();
-      if (appTray && !appTray.isDestroyed()) {
-        appTray.destroy();
-        appTray = null;
-      }
-      try {
+      await safeStep(() => closeMirrorWindow('all'), 800);
+      await safeStep(() => {
+        for (const nw of noteWindows.values()) {
+          if (nw && !nw.isDestroyed()) nw.destroy();
+        }
+        noteWindows.clear();
+      }, 500);
+      await safeStep(() => {
+        if (aiAssistantWindow && !aiAssistantWindow.isDestroyed()) {
+          aiAssistantWindow.destroy();
+          aiAssistantWindow = null;
+        }
+        if (cameraPreviewWindow && !cameraPreviewWindow.isDestroyed()) {
+          cameraPreviewWindow.destroy();
+          cameraPreviewWindow = null;
+        }
+        if (relayPopupWindow && !relayPopupWindow.isDestroyed()) {
+          relayPopupWindow.destroy();
+          relayPopupWindow = null;
+        }
+        stopStylusOverlayWindow();
+        if (appTray && !appTray.isDestroyed()) {
+          appTray.destroy();
+          appTray = null;
+        }
+      }, 500);
+      await safeStep(() => {
+        if (runtime.dragOutRoot) {
+          fs.rmSync(runtime.dragOutRoot, { recursive: true, force: true });
+        }
+      }, 800);
+      await safeStep(() => {
         fs.rmSync(path.join(os.tmpdir(), 'vivo-connect-dragout'), { recursive: true, force: true });
-      } catch (_) {}
-      if (runtime.pcMode) runtime.pcMode.stop('all', 'app-quit');
-      if (runtime.vivoTws) runtime.vivoTws.stop();
-      if (runtime.vivoStylus) runtime.vivoStylus.stop();
-      if (runtime.cameraShare) runtime.cameraShare.stop('app-quit');
-      if (runtime.keyMouse) await runtime.keyMouse.stopProcess();
-      if (runtime.taskRelay) runtime.taskRelay.stop();
-      if (runtime.clipboardSync) runtime.clipboardSync.stop();
-      if (runtime.webMirror) runtime.webMirror.stop('all');
-      if (runtime.webExtScreen) runtime.webExtScreen.stop('all');
-      if (runtime.extTouchInput) runtime.extTouchInput.stop();
-      closeExtCaptureWindow();
-      if (runtime.adbTaskRelay) runtime.adbTaskRelay.stopAll();
-      if (runtime.adbClipboard) runtime.adbClipboard.stopAll();
-      if (runtime.adbMusicVisualizer) runtime.adbMusicVisualizer.stop();
-      if (runtime.adbMusic) runtime.adbMusic.stop();
-      runtime.screenMirror.stop('all');
-      runtime.extScreen.stop('all');
-      runtime.qrConnect.cancel();
-      if (runtime.registry) {
-        await Promise.all(runtime.registry.values().map((c) => c.disconnect(true)));
-      } else if (runtime.connectors) {
-        await Promise.all(Object.values(runtime.connectors).map((c) => c.disconnect(true)));
-      } else {
-        await runtime.connector.disconnect(true);
-      }
+      }, 800);
+      await safeStep(() => { if (runtime.pcMode) runtime.pcMode.stop('all', 'app-quit'); }, 800);
+      await safeStep(() => { if (runtime.vivoTws) runtime.vivoTws.stop(); }, 800);
+      await safeStep(() => { if (runtime.vivoStylus) runtime.vivoStylus.stop(); }, 800);
+      await safeStep(() => { if (runtime.cameraShare) runtime.cameraShare.stop('app-quit'); }, 800);
+      if (runtime.keyMouse) await safeStep(() => runtime.keyMouse.stopProcess(), 1200);
+      await safeStep(() => { if (runtime.taskRelay) runtime.taskRelay.stop(); }, 800);
+      await safeStep(() => { if (runtime.clipboardSync) runtime.clipboardSync.stop(); }, 800);
+      await safeStep(() => { if (runtime.webMirror) runtime.webMirror.stop('all'); }, 800);
+      await safeStep(() => { if (runtime.webExtScreen) runtime.webExtScreen.stop('all'); }, 800);
+      await safeStep(() => { if (runtime.extTouchInput) runtime.extTouchInput.stop(); }, 800);
+      await safeStep(() => closeExtCaptureWindow(), 500);
+      await safeStep(() => { if (runtime.adbTaskRelay) runtime.adbTaskRelay.stopAll(); }, 800);
+      await safeStep(() => { if (runtime.adbClipboard) runtime.adbClipboard.stopAll(); }, 800);
+      await safeStep(() => { if (runtime.adbMusicVisualizer) runtime.adbMusicVisualizer.stop(); }, 800);
+      await safeStep(() => { if (runtime.adbMusic) runtime.adbMusic.stop(); }, 800);
+      await safeStep(() => runtime.screenMirror.stop('all'), 800);
+      await safeStep(() => runtime.extScreen.stop('all'), 800);
+      await safeStep(() => runtime.qrConnect.cancel(), 500);
+      await safeStep(() => {
+        if (runtime.registry) {
+          return Promise.allSettled(runtime.registry.values().map((c) => c.disconnect(true)));
+        } else if (runtime.connectors) {
+          return Promise.allSettled(Object.values(runtime.connectors).map((c) => c.disconnect(true)));
+        }
+        return runtime.connector.disconnect(true);
+      }, 2000);
       if (typeof runtime.disconnectWirelessAdbOnExit === 'function') {
-        await runtime.disconnectWirelessAdbOnExit({ timeoutMs: 3000 }).catch(() => {});
+        await safeStep(() => runtime.disconnectWirelessAdbOnExit({ timeoutMs: 3000 }), 3500);
       }
-      if (runtime.remotePcService) await runtime.remotePcService.stop().catch(() => {});
+      if (runtime.remotePcService) await safeStep(() => runtime.remotePcService.stop().catch(() => {}), 2000);
       if (runtime.remotePcDetector) await runtime.remotePcDetector.close().catch(() => {});
-      await runtime.callbackServer.stop();
+      await safeStep(() => runtime.callbackServer.stop(), 1500);
       if (typeof runtime.server.closeAllConnections === 'function') {
-        runtime.server.closeAllConnections();
+        try { runtime.server.closeAllConnections(); } catch (_) {}
       }
-      await new Promise((r) => runtime.server.close(r));
+      await safeStep(() => new Promise((r) => runtime.server.close(r)), 1500);
     }
   } catch (_) {
     // ignore cleanup errors on quit
   } finally {
-    await vivoesAuthServer.stop().catch(() => {});
-    serviceManager.stop();
+    await safeStep(() => vivoesAuthServer.stop().catch(() => {}), 1000);
+    try { serviceManager.stop(); } catch (_) {}
+    clearTimeout(quitWatchdog);
     app.quit();
   }
 });

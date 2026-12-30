@@ -494,6 +494,7 @@ class ScrcpyAudioParser {
       this._gotCodec = true;
       if (this.codecId === 0 || this.codecId === 1) {
         this._disabled = true;
+        this._buf = Buffer.alloc(0);
         this.onDisabled(this.codecId);
         return;
       }
@@ -508,6 +509,8 @@ class ScrcpyAudioParser {
       }
       const packetSize = this._buf.readUInt32BE(8);
       if (packetSize > 16 * 1024 * 1024) {
+        this._disabled = true;
+        this._buf = Buffer.alloc(0);
         this.onError(new Error(`scrcpy 音频包长度异常: ${packetSize}`));
         return;
       }
@@ -755,14 +758,17 @@ class ScrcpyMirrorSession {
       this._prevDisplayIds = new Set(parseScrcpyVirtualDisplayIdsAll(dispOut));
     }
     await this.adbManager.runAdb(['-s', this.serial, 'push', this.serverPath, SCRCPY_DEVICE_JAR_PATH], 15000);
+    if (!this.running) throw new Error('scrcpy 会话已取消');
 
     const scidNum = crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff;
     this._scid = scidNum.toString(16).padStart(8, '0');
     this._localPort = await getFreeLocalPort();
+    if (!this.running) throw new Error('scrcpy 会话已取消');
     await this.adbManager.runAdb(
       ['-s', this.serial, 'forward', `tcp:${this._localPort}`, `localabstract:scrcpy_${this._scid}`],
       5000
     );
+    if (!this.running) throw new Error('scrcpy 会话已取消');
 
     let forwardAudioToPc = this.audioOutput === 'pc';
     this._audioDisabledDuringStart = false;
@@ -811,6 +817,8 @@ class ScrcpyMirrorSession {
 
     this.onLog('info', `启动 scrcpy v${SCRCPY_VERSION} 内核 (${this.slot}): ${this.serial} [max=${this.adbMaxSize}, ${this.fps}FPS]`);
     const stderrChunks = [];
+    let stderrBytes = 0;
+    const MAX_STDERR_BYTES = 8192;
     const proc = spawn(this.adbManager.adbPath, serverArgs, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -835,7 +843,16 @@ class ScrcpyMirrorSession {
     };
     if (proc.stdout) proc.stdout.on('data', inspectDiag);
     proc.stderr.on('data', (c) => {
-      stderrChunks.push(c);
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(String(c));
+      stderrChunks.push(buf);
+      stderrBytes += buf.length;
+      while (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length > 1) {
+        stderrBytes -= stderrChunks.shift().length;
+      }
+      if (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length === 1) {
+        stderrChunks[0] = stderrChunks[0].subarray(stderrChunks[0].length - MAX_STDERR_BYTES);
+        stderrBytes = stderrChunks[0].length;
+      }
       inspectDiag(c);
     });
     proc.on('close', (code) => {
@@ -865,6 +882,10 @@ class ScrcpyMirrorSession {
       const stderrTail = Buffer.concat(stderrChunks).toString('utf8').trim().slice(-400);
       throw new Error(stderrTail ? `${err.message} (${stderrTail})` : err.message);
     });
+    if (!this.running) {
+      try { videoSocket.destroy(); } catch (_) {}
+      throw new Error('scrcpy 会话已取消');
+    }
     if (typeof videoSocket.setNoDelay === 'function') videoSocket.setNoDelay(true);
     this._videoSocket = videoSocket;
     let audioSocket = null;
@@ -873,6 +894,10 @@ class ScrcpyMirrorSession {
         const stderrTail = Buffer.concat(stderrChunks).toString('utf8').trim().slice(-400);
         throw new Error(stderrTail ? `${err.message} (${stderrTail})` : err.message);
       });
+      if (!this.running) {
+        try { audioSocket.destroy(); } catch (_) {}
+        throw new Error('scrcpy 会话已取消');
+      }
       if (typeof audioSocket.setNoDelay === 'function') audioSocket.setNoDelay(true);
       this._audioSocket = audioSocket;
       const audioParser = new ScrcpyAudioParser({
@@ -887,6 +912,8 @@ class ScrcpyMirrorSession {
         },
         onError: (err) => {
           this.onLog('warn', `ADB 音频解析异常 (${this.slot}): ${err.message}`);
+          if (this._audioSocket === audioSocket) this._audioSocket = null;
+          try { audioSocket.destroy(); } catch (_) {}
         },
       });
       this._audioParser = audioParser;
@@ -903,6 +930,10 @@ class ScrcpyMirrorSession {
       });
     }
     const controlSocket = await this._connectControlSocket(this._localPort);
+    if (!this.running) {
+      try { controlSocket.destroy(); } catch (_) {}
+      throw new Error('scrcpy 会话已取消');
+    }
     if (typeof controlSocket.setNoDelay === 'function') controlSocket.setNoDelay(true);
     this._controlSocket = controlSocket;
     controlSocket.on('data', () => {});
@@ -1338,6 +1369,9 @@ class ScrcpyMirrorSession {
       }
     } finally {
       this._reconfiguring = false;
+      if (!this.running) {
+        this._teardownTransport();
+      }
     }
   }
 

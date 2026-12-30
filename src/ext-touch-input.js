@@ -50,6 +50,7 @@ class ExtTouchInputBridge {
     this._lineBuf = '';
     this._winRectCache = new Map(); // hwnd -> { rect, ts }
     this._pendingRects = new Map(); // hwnd -> Array<{ resolve, timer }>
+    this._touchQueue = Promise.resolve();
   }
 
   _ensureChild() {
@@ -62,12 +63,13 @@ class ExtTouchInputBridge {
     try {
       const child = this._spawn(this.helperPath, ['mouse-bridge'], {
         windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'ignore'],
       });
       this._child = child;
       this._lineBuf = '';
       if (child.stdout) {
         child.stdout.on('data', (chunk) => {
+          if (this._child !== child) return;
           this._lineBuf += chunk.toString('utf8');
           let idx;
           while ((idx = this._lineBuf.indexOf('\n')) !== -1) {
@@ -96,6 +98,7 @@ class ExtTouchInputBridge {
         });
       }
       child.on('error', (err) => {
+        if (this._child !== child) return;
         this._onLog('warn', `ADB 扩展屏触控桥接异常: ${err.message}`);
       });
       child.on('exit', () => {
@@ -167,7 +170,16 @@ class ExtTouchInputBridge {
     return sanitizeBounds(session.targetBounds);
   }
 
-  async handleTouchEvent(_slot, session, evt) {
+  handleTouchEvent(slot, session, evt) {
+    const run = this._touchQueue.then(
+      () => this._processTouchEvent(slot, session, evt),
+      () => this._processTouchEvent(slot, session, evt)
+    );
+    this._touchQueue = run.catch(() => false);
+    return run;
+  }
+
+  async _processTouchEvent(_slot, session, evt) {
     if (!session || !session.allowTouch || !evt || typeof evt !== 'object') return false;
     const action = String(evt.action || '').trim().toLowerCase();
     if (!action) return false;

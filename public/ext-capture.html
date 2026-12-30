@@ -8,11 +8,13 @@
   <script>
     'use strict';
 
-    const captures = new Map(); // slot -> { stream, ws, encoder, timer, stopped }
+    const captures = new Map(); // slot -> { stream, ws, encoder, timer, stopped, seq }
+    const captureSeq = new Map(); // slot -> monotonic generation
 
     function stopCapture(slot) {
-      const targets = slot && slot !== 'all' ? [String(slot)] : Array.from(captures.keys());
+      const targets = slot && slot !== 'all' ? [String(slot)] : Array.from(new Set([...captures.keys(), ...captureSeq.keys()]));
       for (const s of targets) {
+        captureSeq.set(s, (captureSeq.get(s) || 0) + 1);
         const cap = captures.get(s);
         if (!cap) continue;
         cap.stopped = true;
@@ -33,6 +35,8 @@
     async function startCapture({ slot, sourceId, sourceName, width = 1920, height = 1080, fps = 60, bitrate = 8000000 }) {
       const cleanSlot = String(slot || 'pad').trim();
       stopCapture(cleanSlot);
+      const mySeq = (captureSeq.get(cleanSlot) || 0) + 1;
+      captureSeq.set(cleanSlot, mySeq);
 
       const maxW = Math.max(320, Math.min(3840, Number(width) || 1920));
       const maxH = Math.max(240, Math.min(2160, Number(height) || 1080));
@@ -51,21 +55,34 @@
           },
         },
       });
+      if (captureSeq.get(cleanSlot) !== mySeq) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        return;
+      }
 
       const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${wsProto}//${location.host}/api/extscreen/ingest?slot=${encodeURIComponent(cleanSlot)}`);
       ws.binaryType = 'arraybuffer';
-      const cap = { stream, ws, encoder: null, timer: null, stopped: false };
+      const cap = { stream, ws, encoder: null, timer: null, stopped: false, seq: mySeq };
       captures.set(cleanSlot, cap);
 
       await new Promise((resolve, reject) => {
         ws.onopen = resolve;
         ws.onerror = () => reject(new Error('扩展屏后台推流通道连接失败'));
+      }).catch((err) => {
+        if (captures.get(cleanSlot) === cap) stopCapture(cleanSlot);
+        throw err;
       });
-      if (cap.stopped) {
-        stopCapture(cleanSlot);
+      if (cap.stopped || captureSeq.get(cleanSlot) !== mySeq) {
+        if (captures.get(cleanSlot) === cap) stopCapture(cleanSlot);
         return;
       }
+      ws.onclose = () => {
+        if (captures.get(cleanSlot) === cap) stopCapture(cleanSlot);
+      };
+      ws.onerror = () => {
+        if (captures.get(cleanSlot) === cap) stopCapture(cleanSlot);
+      };
 
       ws.send(JSON.stringify({ type: 'meta', sourceName: String(sourceName || '桌面扩展屏'), width: maxW, height: maxH, fps: targetFps }));
 
@@ -138,11 +155,12 @@
           cvs.toBlob((blob) => {
             if (!blob || cap.stopped || ws.readyState !== 1) return;
             blob.arrayBuffer().then((ab) => {
+              if (cap.stopped || ws.readyState !== 1) return;
               const out = new Uint8Array(1 + ab.byteLength);
               out[0] = 3;
               out.set(new Uint8Array(ab), 1);
               ws.send(out);
-            });
+            }).catch(() => {});
           }, 'image/jpeg', 0.8);
         }, Math.round(1000 / Math.min(30, targetFps)));
       }

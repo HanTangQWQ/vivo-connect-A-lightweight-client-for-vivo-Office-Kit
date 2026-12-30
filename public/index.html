@@ -15867,57 +15867,86 @@
 
     function initSse() {
       const es = new EventSource('/api/events');
-      es.addEventListener('connections', (ev) => renderConnections(JSON.parse(ev.data)));
+      window._mainEventSource = es;
+      if (!window._mainSseUnloadBound) {
+        window._mainSseUnloadBound = true;
+        window.addEventListener('beforeunload', () => {
+          try { if (window._mainEventSource) window._mainEventSource.close(); } catch (_) {}
+          try { if (typeof stopWebExtCapture === 'function') stopWebExtCapture('all'); } catch (_) {}
+        });
+      }
+      const parseSseJson = (ev) => {
+        try {
+          return JSON.parse((ev && ev.data) || '{}');
+        } catch (_) {
+          return null;
+        }
+      };
+      es.addEventListener('connections', (ev) => { const d = parseSseJson(ev); if (d !== null) renderConnections(d); });
       es.addEventListener('adb-devices', (ev) => {
-        renderUsbDevices(JSON.parse(ev.data) || []);
+        const d = parseSseJson(ev);
+        if (d === null) return;
+        renderUsbDevices(d || []);
         updateAdbTransportControls();
       });
       es.addEventListener('adb-mdns', (ev) => {
-        state.adbMdns = JSON.parse(ev.data || '[]') || [];
+        const d = parseSseJson(ev);
+        if (d === null) return;
+        state.adbMdns = d || [];
         syncWirelessAdbMdnsUi();
       });
       es.addEventListener('wireless-adb-hint', (ev) => {
         if (document.body.classList.contains('note-standalone') || (state.appPrefs && state.appPrefs.demoMode)) return;
-        const d = JSON.parse(ev.data || '{}') || {};
-        if (!d.message) return;
+        const d = parseSseJson(ev);
+        if (!d || !d.message) return;
         showToast(d.message, '连接中心', () => navTo('connect'), undefined, 9000);
       });
-      es.addEventListener('state', (ev) => renderConnection(JSON.parse(ev.data)));
+      es.addEventListener('state', (ev) => { const d = parseSseJson(ev); if (d !== null) renderConnection(d); });
       es.addEventListener('step', () => {
         if (state.connection) renderConnection(state.connection);
       });
       es.addEventListener('log', (ev) => {
-        const entry = JSON.parse(ev.data);
+        const entry = parseSseJson(ev);
+        if (entry === null) return;
         appendLog(entry);
         if (entry && entry.level === 'error' && entry.tag !== 'API' && entry.message) {
           showErrorToast(entry.tag || '功能出错', entry.message);
         }
       });
       es.addEventListener('init-logs', (ev) => {
+        const list = parseSseJson(ev);
+        if (!Array.isArray(list)) return;
         clearLogs();
-        for (const item of JSON.parse(ev.data)) appendLog(item);
+        for (const item of list) appendLog(item);
       });
       es.addEventListener('lan-device', (ev) => {
-        const dev = JSON.parse(ev.data);
+        const dev = parseSseJson(ev);
+        if (!dev) return;
         const idx = state.lanDevices.findIndex((d) => d.ip === dev.ip && d.deviceId === dev.deviceId);
         if (idx >= 0) state.lanDevices[idx] = dev;
         else state.lanDevices.push(dev);
         renderLanDevices(state.lanDevices);
       });
       es.addEventListener('es-devices', (ev) => {
-        renderEsDevices(JSON.parse(ev.data));
+        const d = parseSseJson(ev);
+        if (d !== null) renderEsDevices(d);
       });
       es.addEventListener('saved-devices', (ev) => {
-        renderSavedDevices(JSON.parse(ev.data || '[]'));
+        const d = parseSseJson(ev);
+        if (d !== null) renderSavedDevices(Array.isArray(d) ? d : []);
       });
       es.addEventListener('account', (ev) => {
-        renderAccount(JSON.parse(ev.data));
+        const d = parseSseJson(ev);
+        if (d !== null) renderAccount(d);
       });
       es.addEventListener('qr-status', (ev) => {
-        renderQrStatus(JSON.parse(ev.data));
+        const d = parseSseJson(ev);
+        if (d !== null) renderQrStatus(d);
       });
       es.addEventListener('features', (ev) => {
-        state.features = JSON.parse(ev.data);
+        const d = parseSseJson(ev);
+        if (d === null) return;
+        state.features = d;
         renderFeatureButtons();
         renderCameraPage();
         if (typeof syncCameraPreviewFormat === 'function' && state.features && state.features.cameraShare) {
@@ -15927,7 +15956,8 @@
         if (typeof renderCloudCard === 'function') renderCloudCard();
       });
       es.addEventListener('camera-status', (ev) => {
-        const cam = JSON.parse(ev.data || '{}');
+        const cam = parseSseJson(ev);
+        if (cam === null) return;
         if (!state.features) state.features = {};
         state.features.cameraShare = cam;
         if (cam && !cam.running && !cam.starting && (state.camera && state.camera.previewStream || _camPreviewReopening)) {
@@ -15938,7 +15968,8 @@
         renderCameraPage();
       });
       es.addEventListener('pcmode-status', (ev) => {
-        const pm = JSON.parse(ev.data || '{}');
+        const pm = parseSseJson(ev);
+        if (pm === null) return;
         if (!state.features) state.features = {};
         state.features.pcMode = pm;
         renderFeatureButtons();
@@ -15946,19 +15977,22 @@
         syncPcModeSettingsUi();
       });
       es.addEventListener('tws-status', (ev) => {
-        const tws = JSON.parse(ev.data || '{}');
+        const tws = parseSseJson(ev);
+        if (tws === null) return;
         if (!state.features) state.features = {};
         state.features.tws = tws;
         renderEarbudsPage();
       });
       es.addEventListener('stylus-status', (ev) => {
-        const st = JSON.parse(ev.data || '{}');
+        const st = parseSseJson(ev);
+        if (st === null) return;
         if (!state.features) state.features = {};
         state.features.stylus = st;
         renderNavStylusList();
       });
       es.addEventListener('stylus-gesture', (ev) => {
-        const g = JSON.parse(ev.data || '{}');
+        const g = parseSseJson(ev);
+        if (g === null) return;
         if (!state.features) state.features = {};
         if (!state.features.stylus) state.features.stylus = {};
         state.features.stylus.lastGesture = g;
@@ -15968,13 +16002,12 @@
         if (typeof renderStylusLearnSection === 'function') renderStylusLearnSection(getBleStylusState());
       });
       es.addEventListener('remote-pc', (ev) => {
-        try {
-          const info = JSON.parse(ev.data || '{}');
-          applyRemotePcStatus(info);
-        } catch (_) {}
+        const info = parseSseJson(ev);
+        if (info !== null) applyRemotePcStatus(info);
       });
       es.addEventListener('vdfs-status', (ev) => {
-        const vdfs = JSON.parse(ev.data || '{}');
+        const vdfs = parseSseJson(ev);
+        if (vdfs === null) return;
         if (!state.features) state.features = {};
         state.features.vdfs = vdfs;
         state.vdfs = vdfs;
@@ -15982,14 +16015,16 @@
         if (typeof renderCloudCard === 'function') renderCloudCard();
       });
       es.addEventListener('drive-status', (ev) => {
-        const drive = JSON.parse(ev.data || '{}');
+        const drive = parseSseJson(ev);
+        if (drive === null) return;
         if (!state.features) state.features = {};
         state.features.drive = drive;
         state.drive = drive;
         renderHero();
       });
       es.addEventListener('cloud-status', (ev) => {
-        const cloud = JSON.parse(ev.data || '{}');
+        const cloud = parseSseJson(ev);
+        if (cloud === null) return;
         if (!state.features) state.features = {};
         state.features.cloud = cloud;
         state.cloud = cloud;
@@ -16000,7 +16035,8 @@
       let _lastCloudTransferToastKey = '';
       let _lastCloudTransferToastAt = 0;
       es.addEventListener('cloud-transfer-complete', (ev) => {
-        const info = JSON.parse(ev.data || '{}');
+        const info = parseSseJson(ev);
+        if (!info) return;
         if (!state.features) state.features = {};
         if (!state.cloud) state.cloud = {};
         if (!state.features.cloud) state.features.cloud = state.cloud;
@@ -16039,29 +16075,32 @@
         }
       });
       es.addEventListener('note-action-status', (ev) => {
-        const evt = JSON.parse(ev.data || '{}');
+        const evt = parseSseJson(ev);
         const st = document.getElementById('noteContStatus');
         if (st && evt && evt.message) {
           st.textContent = evt.message;
         }
       });
       es.addEventListener('keymouse-status', (ev) => {
-        const km = JSON.parse(ev.data || '{}');
+        const km = parseSseJson(ev);
+        if (km === null) return;
         if (!state.features) state.features = {};
         state.features.keyMouse = km;
         renderFeatureButtons();
         renderHero();
       });
       es.addEventListener('transfer-progress', (ev) => {
-        upsertTransferTask(JSON.parse(ev.data));
+        const d = parseSseJson(ev);
+        if (d !== null) upsertTransferTask(d);
       });
       es.addEventListener('transfer-list', (ev) => {
-        state.transfers = JSON.parse(ev.data) || [];
+        const d = parseSseJson(ev);
+        if (d === null) return;
+        state.transfers = Array.isArray(d) ? d : [];
         renderTransferDock();
       });
       es.addEventListener('large-incoming-transfer', async (ev) => {
-        let payload = null;
-        try { payload = JSON.parse(ev.data); } catch (_) {}
+        const payload = parseSseJson(ev);
         if (!payload || !payload.transferId) return;
         const ok = await confirmLargeFileTransfer({
           direction: 'receive',
@@ -16079,11 +16118,13 @@
         }
       });
       es.addEventListener('note-relay', (ev) => {
-        renderNoteRelayBanner(JSON.parse(ev.data));
+        const d = parseSseJson(ev);
+        if (d !== null) renderNoteRelayBanner(d);
       });
       es.addEventListener('note-sync-complete', (ev) => {
         if (isDemoMode()) return;
-        const d = JSON.parse(ev.data);
+        const d = parseSseJson(ev);
+        if (!d) return;
         appendLog({ time: new Date().toISOString(), level: 'info', tag: 'NOTES', message: `收到设备笔记变更通知 (${d.slot || ''})` });
         if (currentPage === 'notes' || state.notes.loaded) {
           syncNotes(true).catch(() => {});
@@ -16102,26 +16143,27 @@
         }
       });
       es.addEventListener('calendar-reminder', (ev) => {
-        try {
-          const alert = JSON.parse(ev.data || '{}');
-          if (alert && alert.title) {
-            showToast(`${alert.title}${alert.body ? ` · ${alert.body}` : ''}`, '查看日历', () => navTo('calendar'), 'info', 8000);
-          }
-        } catch (_) {}
+        const alert = parseSseJson(ev);
+        if (alert && alert.title) {
+          showToast(`${alert.title}${alert.body ? ` · ${alert.body}` : ''}`, '查看日历', () => navTo('calendar'), 'info', 8000);
+        }
       });
       es.addEventListener('app-prefs', (ev) => {
-        try { applyAppPrefs(JSON.parse(ev.data || '{}')); } catch (_) {}
+        const p = parseSseJson(ev);
+        if (p !== null) applyAppPrefs(p);
       });
       es.addEventListener('relay-status', (ev) => {
-        const st = JSON.parse(ev.data || '{}');
-        applyRelayStatus(st);
+        const st = parseSseJson(ev);
+        if (st !== null) applyRelayStatus(st);
       });
       es.addEventListener('relay-config', (ev) => {
-        state.relay.config = JSON.parse(ev.data || '{}');
+        const cfg = parseSseJson(ev);
+        if (cfg === null) return;
+        state.relay.config = cfg;
         renderRelayPage();
       });
       es.addEventListener('relay-call', (ev) => {
-        const call = JSON.parse(ev.data || '{}');
+        const call = parseSseJson(ev);
         if (call && call.slot) {
           if (call.ended) delete state.relay.activeCalls[call.slot];
           else state.relay.activeCalls[call.slot] = call;
@@ -16130,19 +16172,19 @@
         renderBrowserRelayDock();
       });
       es.addEventListener('relay-verify-code', (ev) => {
-        const item = JSON.parse(ev.data || '{}');
+        const item = parseSseJson(ev);
         if (item && item.smsCode && !window.vivoWin) pushBrowserRelayCard(item, 12000);
       });
       es.addEventListener('relay-notification', (ev) => {
-        const item = JSON.parse(ev.data || '{}');
+        const item = parseSseJson(ev);
         if (item && item.id && !window.vivoWin) pushBrowserRelayCard(item, 8000);
       });
       es.addEventListener('relay-picture', (ev) => {
-        const item = JSON.parse(ev.data || '{}');
+        const item = parseSseJson(ev);
         if (item && item.id && !window.vivoWin) pushBrowserRelayCard(item, 15000);
       });
       es.addEventListener('relay-picture-updated', (ev) => {
-        const item = JSON.parse(ev.data || '{}');
+        const item = parseSseJson(ev);
         if (item && item.id) {
           const idx = state.relay.history.findIndex((h) => h.id === item.id);
           if (idx >= 0) {
@@ -16152,7 +16194,7 @@
         }
       });
       es.addEventListener('relay-history', (ev) => {
-        const entry = JSON.parse(ev.data || '{}');
+        const entry = parseSseJson(ev);
         if (entry && entry.id) {
           const idx = state.relay.history.findIndex((h) => h.id === entry.id);
           if (idx >= 0) state.relay.history[idx] = entry;
@@ -16162,7 +16204,7 @@
         }
       });
       es.addEventListener('relay-history-updated', (ev) => {
-        const entry = JSON.parse(ev.data || '{}');
+        const entry = parseSseJson(ev);
         if (entry && entry.id) {
           const idx = state.relay.history.findIndex((h) => h.id === entry.id);
           if (idx >= 0) state.relay.history[idx] = entry;
@@ -16171,14 +16213,11 @@
         }
       });
       es.addEventListener('adb-music', (ev) => {
-        try {
-          const st = JSON.parse(ev.data || '{}');
-          if (typeof applyMusicState === 'function') applyMusicState(st);
-        } catch (_) {}
+        const st = parseSseJson(ev);
+        if (st !== null && typeof applyMusicState === 'function') applyMusicState(st);
       });
       es.addEventListener('fm-changed', (ev) => {
-        let info = {};
-        try { info = JSON.parse(ev.data || '{}'); } catch (_) {}
+        const info = parseSseJson(ev) || {};
         const activeSlot = (state.connections && state.connections.activeSlot) || 'phone';
         if (info.slot && info.slot !== activeSlot) return;
         if (currentPage === 'files') {
@@ -17305,12 +17344,17 @@
       }
     }
 
+    const _webExtCaptureSeq = new Map();
+
     function stopWebExtCapture(slot) {
       if (window.vivoExt && typeof window.vivoExt.stopBackgroundCapture === 'function') {
         window.vivoExt.stopBackgroundCapture(slot || 'all').catch(() => {});
       }
-      const target = slot && slot !== 'all' ? [slot] : Array.from(_webExtCaptures.keys());
+      const target = slot && slot !== 'all'
+        ? [slot]
+        : Array.from(new Set([..._webExtCaptures.keys(), ..._webExtCaptureSeq.keys()]));
       for (const s of target) {
+        _webExtCaptureSeq.set(s, (_webExtCaptureSeq.get(s) || 0) + 1);
         const cap = _webExtCaptures.get(s);
         if (!cap) continue;
         cap.stopped = true;
@@ -17324,6 +17368,8 @@
 
     async function startWebExtCapture(slot, { sourceId, sourceName, width, height, fps }) {
       stopWebExtCapture(slot);
+      const mySeq = (_webExtCaptureSeq.get(slot) || 0) + 1;
+      _webExtCaptureSeq.set(slot, mySeq);
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error('当前环境不支持桌面视频捕获');
       }
@@ -17339,24 +17385,40 @@
           },
         },
       });
+      if (_webExtCaptureSeq.get(slot) !== mySeq) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        return;
+      }
       const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${wsProto}//${location.host}/api/extscreen/ingest?slot=${encodeURIComponent(slot)}`);
       ws.binaryType = 'arraybuffer';
-      const cap = { stream, ws, encoder: null, timer: null, stopped: false };
+      const cap = { stream, ws, encoder: null, timer: null, stopped: false, seq: mySeq };
       _webExtCaptures.set(slot, cap);
 
       await new Promise((resolve, reject) => {
         ws.onopen = resolve;
         ws.onerror = () => reject(new Error('扩展屏推流通道连接失败'));
+      }).catch((err) => {
+        if (_webExtCaptures.get(slot) === cap) stopWebExtCapture(slot);
+        throw err;
       });
-      if (cap.stopped) return;
+      if (cap.stopped || _webExtCaptureSeq.get(slot) !== mySeq) {
+        if (_webExtCaptures.get(slot) === cap) stopWebExtCapture(slot);
+        return;
+      }
+      ws.onclose = () => {
+        if (_webExtCaptures.get(slot) === cap) stopWebExtCapture(slot);
+      };
+      ws.onerror = () => {
+        if (_webExtCaptures.get(slot) === cap) stopWebExtCapture(slot);
+      };
 
       ws.send(JSON.stringify({ type: 'meta', sourceName, width, height, fps }));
 
       const track = stream.getVideoTracks()[0];
       const settings = track.getSettings ? track.getSettings() : {};
-      const encW = Math.max(320, Math.min(width, Number(settings.width) || width));
-      const encH = Math.max(240, Math.min(height, Number(settings.height) || height));
+      const encW = Math.max(320, Math.min(width, Number(settings.width) || width)) & ~1;
+      const encH = Math.max(240, Math.min(height, Number(settings.height) || height)) & ~1;
 
       if (typeof VideoEncoder !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined') {
         const codec = 'avc1.42002a';
@@ -17413,11 +17475,12 @@
           cvs.toBlob((blob) => {
             if (!blob || cap.stopped || ws.readyState !== 1) return;
             blob.arrayBuffer().then((ab) => {
+              if (cap.stopped || ws.readyState !== 1) return;
               const out = new Uint8Array(1 + ab.byteLength);
               out[0] = 3;
               out.set(new Uint8Array(ab), 1);
               ws.send(out);
-            });
+            }).catch(() => {});
           }, 'image/jpeg', 0.78);
         }, Math.round(1000 / Math.min(30, fps)));
       }
@@ -17962,6 +18025,7 @@
         return { ok: false, disconnected: true };
       }
       const seq = ++state.fm.loadSeq;
+      state.fm._searchSeq = (state.fm._searchSeq || 0) + 1;
       state.fm.loading = true;
       const refBtn = document.getElementById('btnFmRefresh');
       if (!silent && refBtn) {
@@ -18054,13 +18118,17 @@
         return loadFmFiles({ silent: false });
       }
       const slot = (state.connections && state.connections.activeSlot) || 'phone';
+      const searchSeq = (state.fm._searchSeq || 0) + 1;
+      state.fm._searchSeq = searchSeq;
       try {
         const res = await api(`/api/fm/search?slot=${encodeURIComponent(slot)}&key=${encodeURIComponent(key)}`);
+        if (state.fm._searchSeq !== searchSeq) return;
         state.fm.lastSignature = '';
         renderFmItems(res.items || [], { silent: false });
         const hint = document.getElementById('fmLastRefreshHint');
         if (hint) hint.textContent = `搜索结果 (${(res.items || []).length})`;
       } catch (err) {
+        if (state.fm._searchSeq !== searchSeq) return;
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'FM', message: err.message });
         showErrorToast('搜索文件失败', err);
       }
@@ -21847,12 +21915,15 @@
         return;
       }
 
+      const albumSeq = (state.album._loadSeq || 0) + 1;
+      state.album._loadSeq = albumSeq;
       state.album.loading = true;
       updateAlbumActionButtons();
       if (!silent && !state.album.items.length) renderAlbumViewMode();
       try {
         if (isCloudAlbumSlot(slot)) {
           const res = await api('/api/album/cloud/list', 'GET');
+          if (state.album._loadSeq !== albumSeq) return;
           state.album.cloudMeta = { loggedIn: res.loggedIn !== false, storage: res.storage || null };
           state.album.items = Array.isArray(res.items) ? res.items : [];
           state.album.loadedSlot = slot;
@@ -21876,6 +21947,7 @@
             }))
           )
         );
+        if (state.album._loadSeq !== albumSeq) return;
         const dedup = new Map();
         for (const r of results) {
           const isVid = r.type === 'REQUEST_POSTS_VIDEOLIST';
@@ -21900,14 +21972,17 @@
         }
         renderAlbumViewMode();
       } catch (err) {
+        if (state.album._loadSeq !== albumSeq) return;
         if (!silent) showToast(`读取${isCloudAlbumSlot(slot) ? '云' : '设备'}相册失败: ${err.message}`);
         const foldersGrid = document.getElementById('albumFoldersGrid');
         if (foldersGrid && state.album.mode !== 'detail') {
           foldersGrid.innerHTML = `<div class="empty" style="grid-column:1/-1; padding:32px;">读取失败：${escapeHtml(err.message)}</div>`;
         }
       } finally {
-        state.album.loading = false;
-        updateAlbumActionButtons();
+        if (state.album._loadSeq === albumSeq) {
+          state.album.loading = false;
+          updateAlbumActionButtons();
+        }
       }
     }
 
@@ -25321,6 +25396,8 @@
         return;
       }
       state.notes.selectedGuid = guid;
+      const detailSeq = (state.notes._detailSeq || 0) + 1;
+      state.notes._detailSeq = detailSeq;
       clearNoteFindHighlights();
       renderNotesList();
       if (isDemoMode()) {
@@ -25346,6 +25423,7 @@
       }
       try {
         const res = await api(`/api/notes/detail?guid=${encodeURIComponent(guid)}`);
+        if (state.notes._detailSeq !== detailSeq) return;
         const n = res.note || {};
         state.notes.currentNote = n;
         document.getElementById('noteTitleInput').value = n.title || '';
@@ -25357,6 +25435,7 @@
           state.notes.savedSnapshot = null;
           updateNoteDirtyIndicator();
           await renderHandwritingNote(n);
+          if (state.notes._detailSeq !== detailSeq) return;
           return;
         }
         showRichNoteEditor();
@@ -25376,6 +25455,7 @@
         }
         captureNoteSavedSnapshot();
       } catch (err) {
+        if (state.notes._detailSeq !== detailSeq) return;
         showToast(`读取笔记详情失败: ${err.message}`);
       }
     }
@@ -25385,6 +25465,7 @@
         guardNoteUnsaved('新建笔记', () => createNewNote({ force: true }));
         return;
       }
+      state.notes._detailSeq = (state.notes._detailSeq || 0) + 1;
       state.notes.selectedGuid = '';
       state.notes.currentNote = null;
       state.notes.hdwData = null;
@@ -34079,13 +34160,28 @@
     }
 
     function syncMusicTicker() {
+      if (!musicIslandUi._visBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        musicIslandUi._visBound = true;
+        document.addEventListener('visibilitychange', () => syncMusicTicker());
+      }
       const m = state.music;
-      const needTick = Boolean(m && m.hasTrack && m.isPlaying);
-      if (needTick && !musicIslandUi.ticker) {
-        musicIslandUi.ticker = setInterval(updateMusicProgressUi, 50);
-      } else if (!needTick && musicIslandUi.ticker) {
+      const isHidden = typeof document !== 'undefined' && Boolean(document.hidden);
+      const wantTick = Boolean(m && m.hasTrack && m.isPlaying && !isHidden);
+      const desiredMs = musicIslandUi.open ? 50 : 1000;
+      if (wantTick && musicIslandUi.ticker && musicIslandUi.tickerMs !== desiredMs) {
         clearInterval(musicIslandUi.ticker);
         musicIslandUi.ticker = null;
+        musicIslandUi.tickerMs = 0;
+      }
+      if (wantTick && !musicIslandUi.ticker) {
+        musicIslandUi.tickerMs = desiredMs;
+        musicIslandUi.ticker = desiredMs === 50
+          ? setInterval(updateMusicProgressUi, 50)
+          : setInterval(updateMusicProgressUi, 1000);
+      } else if (!wantTick && musicIslandUi.ticker) {
+        clearInterval(musicIslandUi.ticker);
+        musicIslandUi.ticker = null;
+        musicIslandUi.tickerMs = 0;
       }
       syncMusicVisualizer();
     }
@@ -34259,7 +34355,7 @@
       syncMusicStageLayout();
       syncMusicStageLyrics(openPosMs, { force: true });
       updateMusicProgressUi();
-      syncMusicVisualizer();
+      syncMusicTicker();
     }
 
     function closeMusicIsland() {
@@ -34277,6 +34373,7 @@
         pill.setAttribute('aria-expanded', 'false');
       }
       syncMusicStageLyrics(0);
+      syncMusicTicker();
     }
 
     function toggleMusicIsland(ev) {

@@ -2889,6 +2889,11 @@ function createAppServer({
   function broadcastSse(event, data) {
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const res of sseClients) {
+      if (!res || res.destroyed || res.writableEnded || res.writableLength > 4 * 1024 * 1024) {
+        sseClients.delete(res);
+        try { if (res && !res.destroyed) res.destroy(); } catch (_) {}
+        continue;
+      }
       try {
         res.write(msg);
       } catch (_) {
@@ -2896,6 +2901,22 @@ function createAppServer({
       }
     }
   }
+
+  const sseHeartbeatTimer = setInterval(() => {
+    for (const res of sseClients) {
+      if (!res || res.destroyed || res.writableEnded || res.writableLength > 4 * 1024 * 1024) {
+        sseClients.delete(res);
+        try { if (res && !res.destroyed) res.destroy(); } catch (_) {}
+        continue;
+      }
+      try {
+        res.write(': keepalive\n\n');
+      } catch (_) {
+        sseClients.delete(res);
+      }
+    }
+  }, 30000);
+  if (typeof sseHeartbeatTimer.unref === 'function') sseHeartbeatTimer.unref();
 
   function getCombinedMirrorStatus() {
     const w = webMirror.getStatus();
@@ -3992,9 +4013,12 @@ function createAppServer({
         }
         res.write(`event: adb-music\ndata: ${JSON.stringify(adbMusic.getState())}\n\n`);
         res.write(`event: init-logs\ndata: ${JSON.stringify(logs)}\n\n`);
-        req.on('close', () => {
+        const removeSseClient = () => {
           sseClients.delete(res);
-        });
+        };
+        req.on('close', removeSseClient);
+        res.on('close', removeSseClient);
+        res.on('error', removeSseClient);
         return;
       }
 
@@ -7678,6 +7702,11 @@ function createAppServer({
             upstream.on('error', () => {
               if (!res.writableEnded) res.end();
             });
+            res.on('close', () => {
+              if (upstream && !upstream.destroyed && typeof upstream.destroy === 'function') {
+                upstream.destroy();
+              }
+            });
             upstream.pipe(res);
           } else {
             res.end();
@@ -8761,6 +8790,11 @@ function createAppServer({
   startAdbPolling();
   evaluateBatteryAndTray();
   server.on('close', () => {
+    clearInterval(sseHeartbeatTimer);
+    for (const res of sseClients) {
+      try { if (res && !res.writableEnded) res.end(); } catch (_) {}
+    }
+    sseClients.clear();
     clearInterval(calReminderTimer);
     clearTimeout(calBgInitTimer);
     clearInterval(calBgSyncTimer);

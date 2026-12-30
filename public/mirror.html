@@ -2966,11 +2966,31 @@
         }
       };
 
-      ws.onclose = () => {
+      function cleanupMediaResources() {
         if (watchdogTimer) {
           clearInterval(watchdogTimer);
           watchdogTimer = null;
         }
+        if (paintRafId) {
+          try { cancelAnimationFrame(paintRafId); } catch (_) {}
+          paintRafId = 0;
+        }
+        if (pendingFrame) {
+          try { pendingFrame.close(); } catch (_) {}
+          pendingFrame = null;
+        }
+        if (decoder && decoder.state !== 'closed') {
+          try { decoder.close(); } catch (_) {}
+        }
+        decoder = null;
+        if (audioCtx) {
+          try { audioCtx.close(); } catch (_) {}
+          audioCtx = null;
+        }
+      }
+
+      ws.onclose = () => {
+        cleanupMediaResources();
         if (isSubWindow) {
           if (window.vivoMirrorWin && typeof window.vivoMirrorWin.close === 'function') {
             window.vivoMirrorWin.close();
@@ -2984,6 +3004,13 @@
         overlayMsg.style.display = 'flex';
         overlayMsg.innerHTML = '<div>投屏连接已断开</div>';
       };
+
+      window.addEventListener('beforeunload', () => {
+        cleanupMediaResources();
+        if (ws && ws.readyState < 2) {
+          try { ws.close(); } catch (_) {}
+        }
+      }, { once: true });
     }
 
     syncScreenPrivacyUi();

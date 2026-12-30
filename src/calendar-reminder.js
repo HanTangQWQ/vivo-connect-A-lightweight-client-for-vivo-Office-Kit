@@ -117,11 +117,12 @@ function parseRrule(ruleStr) {
   return { freq, interval, count, untilMs, byDay, byMonthDay };
 }
 
-function expandUpcomingOccurrences(ev, windowStartMs, windowEndMs) {
+function expandUpcomingOccurrences(ev, windowStartMs, windowEndMs, opts = {}) {
   const out = [];
   if (!ev) return out;
   const baseStart = Number(ev.dtStart) || 0;
   if (!baseStart) return out;
+  const tz = resolveEffectiveTimeZone((opts && opts.timeZone) || ev.timezone || 'Asia/Shanghai');
   const durMs = ev.duration
     ? parseIsoDurationMs(ev.duration, ev.allDay)
     : (Number(ev.dtEnd) > baseStart ? Number(ev.dtEnd) - baseStart : (ev.allDay ? 86400000 - 1 : 3600000));
@@ -138,10 +139,15 @@ function expandUpcomingOccurrences(ev, windowStartMs, windowEndMs) {
   const limitEnd = rule.untilMs ? Math.min(windowEndMs, rule.untilMs) : windowEndMs;
   if (baseStart > limitEnd) return out;
 
-  const baseDate = new Date(baseStart);
-  const h = baseDate.getHours();
-  const m = baseDate.getMinutes();
-  const sec = baseDate.getSeconds();
+  const baseParts = getDatePartsInTimeZone(baseStart, tz);
+  const h = baseParts.hour;
+  const m = baseParts.minute;
+  const sec = baseParts.second;
+  const baseDow = new Date(Date.UTC(baseParts.year, baseParts.month - 1, baseParts.day)).getUTCDay();
+  const makeLocalTs = (y, mon1, d) => {
+    const u = new Date(Date.UTC(y, mon1 - 1, d));
+    return zonedLocalToUtcMs(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate(), h, m, sec, tz);
+  };
   let emitted = 0;
   const maxSteps = 500;
 
@@ -163,8 +169,7 @@ function expandUpcomingOccurrences(ev, windowStartMs, windowEndMs) {
     let iter = 0;
     while (iter < maxSteps) {
       iter += 1;
-      const cand = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + step * rule.interval, h, m, sec);
-      const t = cand.getTime();
+      const t = makeLocalTs(baseParts.year, baseParts.month, baseParts.day + step * rule.interval);
       if (t > limitEnd) break;
       emitted += 1;
       if (rule.count && emitted > rule.count) break;
@@ -172,23 +177,25 @@ function expandUpcomingOccurrences(ev, windowStartMs, windowEndMs) {
       step += 1;
     }
   } else if (rule.freq === 'WEEKLY') {
-    const daySet = new Set(rule.byDay.length ? rule.byDay : [DOW_CODES[baseDate.getDay()]]);
+    const daySet = new Set(rule.byDay.length ? rule.byDay : [DOW_CODES[baseDow]]);
     let weekIdx = 0;
-    if (baseStart < windowStartMs) {
+    if (baseStart < windowStartMs && !rule.count) {
       const weekMs = rule.interval * 7 * 86400000;
       weekIdx = Math.max(0, Math.floor((windowStartMs - baseStart - durMs) / weekMs));
     }
-    const baseWeekSun = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() - baseDate.getDay(), h, m, sec);
     let iter = 0;
     while (iter < maxSteps) {
       iter += 1;
-      const wStart = new Date(baseWeekSun.getFullYear(), baseWeekSun.getMonth(), baseWeekSun.getDate() + weekIdx * rule.interval * 7, h, m, sec);
-      if (wStart.getTime() > limitEnd) break;
+      const weekStartDay = baseParts.day - baseDow + weekIdx * rule.interval * 7;
+      const wStartTs = makeLocalTs(baseParts.year, baseParts.month, weekStartDay);
+      if (wStartTs > limitEnd) break;
       for (let dOff = 0; dOff < 7; dOff += 1) {
-        const cand = new Date(wStart.getFullYear(), wStart.getMonth(), wStart.getDate() + dOff, h, m, sec);
-        const t = cand.getTime();
-        if (t < baseStart || t > limitEnd) continue;
-        if (!daySet.has(DOW_CODES[cand.getDay()])) continue;
+        const u = new Date(Date.UTC(baseParts.year, baseParts.month - 1, weekStartDay + dOff));
+        const dow = u.getUTCDay();
+        if (!daySet.has(DOW_CODES[dow])) continue;
+        const t = zonedLocalToUtcMs(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate(), h, m, sec, tz);
+        if (t < baseStart) continue;
+        if (t > limitEnd) return out;
         emitted += 1;
         if (rule.count && emitted > rule.count) return out;
         pushIfInWindow(t);
@@ -196,23 +203,24 @@ function expandUpcomingOccurrences(ev, windowStartMs, windowEndMs) {
       weekIdx += 1;
     }
   } else if (rule.freq === 'MONTHLY') {
-    const targetDay = rule.byMonthDay.length ? rule.byMonthDay[0] : baseDate.getDate();
-    const startYm = baseDate.getFullYear() * 12 + baseDate.getMonth();
-    const wStartDate = new Date(windowStartMs);
-    const rangeYm = wStartDate.getFullYear() * 12 + wStartDate.getMonth();
+    const targetDay = rule.byMonthDay.length ? rule.byMonthDay[0] : baseParts.day;
+    const startYm = baseParts.year * 12 + (baseParts.month - 1);
+    const wStartParts = getDatePartsInTimeZone(windowStartMs, tz);
+    const rangeYm = wStartParts.year * 12 + (wStartParts.month - 1);
     let mStep = 0;
-    if (rangeYm > startYm) {
+    if (rangeYm > startYm && !rule.count) {
       mStep = Math.max(0, Math.floor((rangeYm - startYm) / rule.interval) - 1);
       emitted = mStep;
     }
     let iter = 0;
     while (iter < maxSteps) {
       iter += 1;
-      const targetMonthIdx = baseDate.getMonth() + mStep * rule.interval;
-      const daysInTarget = new Date(baseDate.getFullYear(), targetMonthIdx + 1, 0).getDate();
+      const targetMonthIdx = (baseParts.month - 1) + mStep * rule.interval;
+      const ty = baseParts.year + Math.floor(targetMonthIdx / 12);
+      const tm0 = ((targetMonthIdx % 12) + 12) % 12;
+      const daysInTarget = new Date(Date.UTC(ty, tm0 + 1, 0)).getUTCDate();
       const dNum = targetDay > 0 ? Math.min(targetDay, daysInTarget) : Math.max(1, daysInTarget + targetDay + 1);
-      const cand = new Date(baseDate.getFullYear(), targetMonthIdx, dNum, h, m, sec);
-      const t = cand.getTime();
+      const t = zonedLocalToUtcMs(ty, tm0 + 1, dNum, h, m, sec, tz);
       if (t > limitEnd) break;
       if (t >= baseStart) {
         emitted += 1;
@@ -222,18 +230,17 @@ function expandUpcomingOccurrences(ev, windowStartMs, windowEndMs) {
       mStep += 1;
     }
   } else if (rule.freq === 'YEARLY') {
-    const startY = baseDate.getFullYear();
-    const wStartY = new Date(windowStartMs).getFullYear();
+    const startY = baseParts.year;
+    const wStartY = getDatePartsInTimeZone(windowStartMs, tz).year;
     let yStep = 0;
-    if (wStartY > startY) {
+    if (wStartY > startY && !rule.count) {
       yStep = Math.max(0, Math.floor((wStartY - startY) / rule.interval) - 1);
       emitted = yStep;
     }
     let iter = 0;
     while (iter < maxSteps) {
       iter += 1;
-      const cand = new Date(startY + yStep * rule.interval, baseDate.getMonth(), baseDate.getDate(), h, m, sec);
-      const t = cand.getTime();
+      const t = zonedLocalToUtcMs(startY + yStep * rule.interval, baseParts.month, baseParts.day, h, m, sec, tz);
       if (t > limitEnd) break;
       if (t >= baseStart) {
         emitted += 1;
@@ -283,7 +290,7 @@ class CalendarReminderScheduler {
     const alerts = [];
     for (const ev of events) {
       if (!ev || typeof ev !== 'object') continue;
-      const occurrences = expandUpcomingOccurrences(ev, windowStartMs, windowEndMs);
+      const occurrences = expandUpcomingOccurrences(ev, windowStartMs, windowEndMs, { timeZone: tz });
       if (!occurrences.length) continue;
 
       const hasExplicitAlarms = Boolean(ev.hasAlarm && Array.isArray(ev.reminderList) && ev.reminderList.length > 0);

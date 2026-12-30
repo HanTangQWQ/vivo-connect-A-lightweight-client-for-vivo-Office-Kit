@@ -9006,7 +9006,9 @@ async function run() {
   console.log('[PASS] testCodeReviewBatch1Fixes');
   await testCodeReviewBatch2SecurityFixes();
   console.log('[PASS] testCodeReviewBatch2SecurityFixes');
-  console.log('ALL TESTS PASSED (118/118)');
+  await testCodeReviewBatch3StabilityAndLeaks();
+  console.log('[PASS] testCodeReviewBatch3StabilityAndLeaks');
+  console.log('ALL TESTS PASSED (119/119)');
 }
 
 async function testMirrorResizeMoveTopbarCanvasConflictGuards() {
@@ -13440,6 +13442,7 @@ async function testUdpMdnsFallbackAndTrayCloseBehaviorConsistency() {
   const ptrHdr = Buffer.alloc(10);
   ptrHdr.writeUInt16BE(12, 0); // PTR
   ptrHdr.writeUInt16BE(1, 2); // IN
+  ptrHdr.writeUInt32BE(120, 4); // TTL = 120s
   ptrHdr.writeUInt16BE(ptrRdata.length, 8);
   const ptrRdataStart = ptrNameOff + ptrOwner.length + ptrHdr.length;
 
@@ -13452,6 +13455,7 @@ async function testUdpMdnsFallbackAndTrayCloseBehaviorConsistency() {
   const srvHdr = Buffer.alloc(10);
   srvHdr.writeUInt16BE(33, 0); // SRV
   srvHdr.writeUInt16BE(1, 2);
+  srvHdr.writeUInt32BE(120, 4); // TTL = 120s
   srvHdr.writeUInt16BE(srvRdata.length, 8);
   const srvTargetOff = ptrRdataStart + ptrRdata.length + srvOwner.length + srvHdr.length + srvRdataPrefix.length;
 
@@ -13461,6 +13465,7 @@ async function testUdpMdnsFallbackAndTrayCloseBehaviorConsistency() {
   const aHdr = Buffer.alloc(10);
   aHdr.writeUInt16BE(1, 0); // A
   aHdr.writeUInt16BE(1, 2);
+  aHdr.writeUInt32BE(120, 4); // TTL = 120s
   aHdr.writeUInt16BE(4, 8);
 
   const pkt = Buffer.concat([hdr, ptrOwner, ptrHdr, ptrRdata, srvOwner, srvHdr, srvRdata, aOwner, aHdr, aRdata]);
@@ -20653,6 +20658,309 @@ async function testCodeReviewBatch2SecurityFixes() {
     assert.ok(!relayHtml.includes("onclick=\"copyCode("));
     const aiHtml = fs.readFileSync(path.join(rootDir, 'public', 'ai-assistant.html'), 'utf8');
     assert.ok(!aiHtml.includes("onclick=\"decideAction("));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testCodeReviewBatch3StabilityAndLeaks() {
+  const rootDir = path.join(__dirname, '..');
+  const { EventEmitter } = require('events');
+  const { Readable } = require('stream');
+  const net = require('net');
+  const { VivoConnector } = require('../src/vivo-connector');
+  const { SimpleWebSocket } = require('../src/ws-client');
+  const { WebMirrorManager, parseWsClientFrames, buildWsServerFrame } = require('../src/web-mirror');
+  const { WebExtScreenManager } = require('../src/web-ext-screen');
+  const { ScrcpyAudioParser } = require('../src/scrcpy-mirror');
+  const { ExtTouchInputBridge } = require('../src/ext-touch-input');
+  const { VivoRemotePcService } = require('../src/remote-pc');
+  const { parseMdnsResponsePacket, extractMdnsConnectServices } = require('../src/adb-manager');
+  const { extractTarResponseStream } = require('../src/file-manager');
+  const { TaskRelayManager } = require('../src/task-relay');
+  const { expandUpcomingOccurrences, zonedLocalToUtcMs } = require('../src/calendar-reminder');
+  const { VivoCalendarManager } = require('../src/vivo-calendar');
+  const { AiAssistantService } = require('../src/ai-assistant');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-batch3-'));
+  try {
+    // 1. VivoConnector: resetState() must NOT reset _connectSeq
+    const conn = new VivoConnector();
+    conn._connectSeq = 5;
+    conn.resetState();
+    assert.strictEqual(conn._connectSeq, 5, 'resetState() must preserve monotonic _connectSeq');
+
+    // 2. SimpleWebSocket: pre-handshake close() destroys socket without WS close frame;
+    //    piggybacked frame in 101 packet delivered via microtask after open listener
+    await new Promise((resolve, reject) => {
+      const srv = net.createServer((sock) => {
+        sock.once('data', (reqBuf) => {
+          const m = /Sec-WebSocket-Key:\s*(\S+)/i.exec(reqBuf.toString('utf8'));
+          if (!m) return sock.destroy();
+          const accept = crypto.createHash('sha1').update(`${m[1]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+          const httpResp = Buffer.from(
+            `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+            'utf8'
+          );
+          const firstFrame = buildWsServerFrame(0x1, Buffer.from('piggyback-ok', 'utf8'));
+          sock.write(Buffer.concat([httpResp, firstFrame]));
+        });
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        const port = srv.address().port;
+        const ws = new SimpleWebSocket(`ws://127.0.0.1:${port}/`);
+        let gotMsg = '';
+        ws.once('open', () => {
+          // Attach message listener inside open (simulates async caller)
+          ws.on('message', (msg) => {
+            gotMsg = String(msg);
+            ws.close();
+            srv.close(() => {
+              if (gotMsg === 'piggyback-ok') resolve();
+              else reject(new Error(`Unexpected piggyback msg: ${gotMsg}`));
+            });
+          });
+        });
+        ws.once('error', (err) => srv.close(() => reject(err)));
+      });
+    });
+
+    await new Promise((resolve, reject) => {
+      let received = Buffer.alloc(0);
+      const srv = net.createServer((sock) => {
+        sock.on('data', (d) => { received = Buffer.concat([received, d]); });
+        sock.on('close', () => {
+          srv.close(() => {
+            // Must NOT contain a masked RFC 6455 close frame (0x88 0x82 ...)
+            const hasCloseFrame = received.includes(Buffer.from([0x88, 0x82]));
+            if (hasCloseFrame) reject(new Error('Pre-handshake close() sent WS close frame over HTTP'));
+            else resolve();
+          });
+        });
+      });
+      srv.listen(0, '127.0.0.1', () => {
+        const port = srv.address().port;
+        const ws = new SimpleWebSocket(`ws://127.0.0.1:${port}/`);
+        setTimeout(() => ws.close(1000, 'cancel'), 20);
+      });
+    });
+
+    // 3. parseWsClientFrames rejects oversized payload with 1009 (0x03, 0xf1)
+    {
+      const state = { buf: Buffer.alloc(0) };
+      const oversizedHdr = Buffer.alloc(10);
+      oversizedHdr[0] = 0x82;
+      oversizedHdr[1] = 0xff; // masked + 64-bit length
+      oversizedHdr.writeBigUInt64BE(BigInt(9 * 1024 * 1024), 2);
+      const frames = [];
+      parseWsClientFrames(state, oversizedHdr, (op, payload) => frames.push({ op, payload }));
+      assert.strictEqual(frames.length, 1);
+      assert.strictEqual(frames[0].op, 0x8);
+      assert.strictEqual(frames[0].payload.readUInt16BE(0), 1009);
+    }
+
+    // 4. WebMirrorManager & WebExtScreenManager backpressure & pendingViewers cleanup
+    {
+      const wm = new WebMirrorManager();
+      const slowSock = { destroyed: false, writable: true, writableLength: 3 * 1024 * 1024, wrote: 0, write() { this.wrote++; }, destroy() { this.destroyed = true; }, end() { this.destroyed = true; } };
+      const stalledSock = { destroyed: false, writable: true, writableLength: 17 * 1024 * 1024, wrote: 0, write() { this.wrote++; }, destroy() { this.destroyed = true; }, end() { this.destroyed = true; } };
+      const fakeSess = { viewers: new Set([slowSock, stalledSock]) };
+      wm._broadcastBinary(fakeSess, Buffer.from([0, 1, 2, 3])); // delta frame
+      assert.strictEqual(slowSock.wrote, 0, 'Delta frame must be dropped when writableLength > 2MB');
+      assert.strictEqual(stalledSock.destroyed, true, 'Stalled viewer > 16MB must be destroyed');
+      assert.strictEqual(fakeSess.viewers.has(stalledSock), false);
+      wm._broadcastBinary(fakeSess, Buffer.from([2, 1, 2, 3])); // audio frame
+      assert.strictEqual(slowSock.wrote, 0, 'Audio frame must be dropped when writableLength > 512KB');
+      const pendSock = { destroyed: false, ended: false, end() { this.ended = true; this.destroyed = true; } };
+      wm.pendingViewers.set('phone', new Set([pendSock]));
+      wm.stop('phone');
+      assert.strictEqual(pendSock.ended, true, 'WebMirrorManager.stop must close pendingViewers');
+
+      const wext = new WebExtScreenManager();
+      const extSlow = { destroyed: false, writable: true, writableLength: 3 * 1024 * 1024, wrote: 0, write() { this.wrote++; }, destroy() { this.destroyed = true; } };
+      const extSess = { viewers: new Set([extSlow]) };
+      wext._broadcastBinary(extSess, Buffer.from([0, 9, 9]));
+      assert.strictEqual(extSlow.wrote, 0, 'WebExtScreenManager must drop delta > 2MB');
+      const extPend = { destroyed: false, ended: false, end() { this.ended = true; this.destroyed = true; } };
+      wext.pendingViewers.set('pad', new Set([extPend]));
+      wext.stop('pad');
+      assert.strictEqual(extPend.ended, true, 'WebExtScreenManager.stop must close pendingViewers');
+    }
+
+    // 5. ScrcpyAudioParser disables & clears buffer on oversized packet
+    {
+      let errSeen = null;
+      const parser = new ScrcpyAudioParser({ onError: (e) => { errSeen = e; } });
+      const hdr = Buffer.alloc(16);
+      hdr.writeUInt32BE(0x6f707573, 0); // codecId
+      hdr.writeBigUInt64BE(0n, 4); // ptsAndFlags
+      hdr.writeUInt32BE(20 * 1024 * 1024, 12); // oversized packetSize
+      parser.push(hdr);
+      assert.ok(errSeen, 'Oversized audio packet must trigger onError');
+      assert.strictEqual(parser._disabled, true);
+      assert.strictEqual(parser._buf.length, 0);
+    }
+
+    // 6. ExtTouchInputBridge serializes down before up even when down awaits rect query
+    {
+      const writes = [];
+      const bridge = new ExtTouchInputBridge({ helperPath: 'nonexistent.exe' });
+      bridge._ensureChild = () => true;
+      bridge._child = { stdin: { writable: true, write: (line) => writes.push(line.trim()) } };
+      bridge._queryWinRect = async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        return { x: 0, y: 0, width: 1000, height: 1000 };
+      };
+      bridge._winRectCache.set(42, { rect: { x: 0, y: 0, width: 1000, height: 1000 }, ts: Date.now() });
+      const sess = { allowTouch: true, windowHwnd: 42, targetBounds: { x: 0, y: 0, width: 1000, height: 1000 } };
+      await Promise.all([
+        bridge.handleTouchEvent('pad', sess, { action: 'down', x: 0.5, y: 0.5 }),
+        bridge.handleTouchEvent('pad', sess, { action: 'up', x: 0.5, y: 0.5 }),
+      ]);
+      assert.ok(writes[0].startsWith('DOWN '), `Expected DOWN first, got: ${JSON.stringify(writes)}`);
+      assert.ok(writes[1].startsWith('UP '), `Expected UP second, got: ${JSON.stringify(writes)}`);
+    }
+
+    // 7. VivoRemotePcService: stop() mid-start cancels spawn; old child exit does not kill new pipe
+    {
+      let spawnedCount = 0;
+      const svc = new VivoRemotePcService({
+        dataDir: tmpDir,
+        spawnFn: () => {
+          spawnedCount += 1;
+          const c = new EventEmitter();
+          c.kill = () => {};
+          c.killed = false;
+          c.exitCode = null;
+          return c;
+        },
+      });
+      svc.detectDepends = async () => {
+        await new Promise((r) => setTimeout(r, 40));
+        return { dependsAvailable: true, dependsDir: tmpDir, serviceExePath: path.join(tmpDir, 'svc.exe') };
+      };
+      svc.registerDevice = async () => ({ deviceNo: '123' });
+      const startP = svc.start();
+      await new Promise((r) => setTimeout(r, 10));
+      await svc.stop();
+      await startP;
+      assert.strictEqual(spawnedCount, 0, 'stop() during start() must prevent spawning child');
+    }
+
+    // 8. mDNS parser TTL & SRV rdlen > 6; extractMdnsConnectServices filters strict ttl===0
+    {
+      const encName = (name) => {
+        const parts = [];
+        for (const lbl of name.split('.')) {
+          const b = Buffer.from(lbl, 'utf8');
+          parts.push(Buffer.from([b.length]), b);
+        }
+        parts.push(Buffer.from([0]));
+        return Buffer.concat(parts);
+      };
+      const hdr = Buffer.alloc(12);
+      hdr.writeUInt16BE(2, 6); // anCount = 2
+      const ptrName = encName('_adb-tls-connect._tcp.local');
+      const ptrTarget = encName('dev1._adb-tls-connect._tcp.local');
+      const ptrRr = Buffer.concat([ptrName, Buffer.from([0, 12, 0, 1, 0, 0, 0, 0]), (() => { const l = Buffer.alloc(2); l.writeUInt16BE(ptrTarget.length); return l; })(), ptrTarget]);
+      const srvRr = Buffer.concat([ptrTarget, Buffer.from([0, 33, 0, 1, 0, 0, 0, 120, 0, 6, 0, 0, 0, 0, 0x99, 0x99])]); // rdlen === 6 (invalid)
+      const recs = parseMdnsResponsePacket(Buffer.concat([hdr, ptrRr, srvRr]));
+      assert.strictEqual(recs.length, 1, 'SRV with rdlen===6 must be skipped');
+      assert.strictEqual(recs[0].ttl, 0, 'PTR TTL must be parsed as 0');
+
+      const filtered = extractMdnsConnectServices([
+        { type: 'PTR', name: '_adb-tls-connect._tcp.local', ptr: 'a._adb-tls-connect._tcp.local', ttl: 0 },
+        { type: 'SRV', name: 'a._adb-tls-connect._tcp.local', port: 5555, target: 'a.local', ttl: 0 },
+        { type: 'A', name: 'a.local', ip: '192.168.1.10', ttl: 0 },
+        { type: 'PTR', name: '_adb-tls-connect._tcp.local', ptr: 'b._adb-tls-connect._tcp.local' }, // undefined TTL stays live
+        { type: 'SRV', name: 'b._adb-tls-connect._tcp.local', port: 5556, target: 'b.local' },
+        { type: 'A', name: 'b.local', ip: '192.168.1.11' },
+      ]);
+      assert.strictEqual(filtered.length, 1);
+      assert.strictEqual(filtered[0].ip, '192.168.1.11');
+    }
+
+    // 9. TAR parser rejects negative/invalid octal size
+    {
+      const badHdr = Buffer.alloc(512);
+      Buffer.from('evil.txt').copy(badHdr, 0);
+      Buffer.from('ustar\x0000').copy(badHdr, 257);
+      Buffer.from('-1').copy(badHdr, 124);
+      let cksum = 0;
+      badHdr.fill(0x20, 148, 156);
+      for (let i = 0; i < 512; i++) cksum += badHdr[i];
+      Buffer.from(cksum.toString(8).padStart(6, '0') + '\0 ').copy(badHdr, 148);
+      await assert.rejects(
+        () => extractTarResponseStream(Readable.from([badHdr]), { saveDir: tmpDir }),
+        /TAR/
+      );
+    }
+
+    // 10. TaskRelayManager audio bridge: stale wss close does not tear down fallback ws
+    {
+      const trSrc = fs.readFileSync(path.join(rootDir, 'src', 'task-relay.js'), 'utf8');
+      assert.ok(trSrc.includes('if (bridge.outputWs !== ws || bridge.closed) return;'));
+      assert.ok(trSrc.includes('MAX_AUDIO_WS_BYTES'));
+    }
+
+    // 11. Calendar WEEKLY;COUNT=2 + Asia/Shanghai all-day ICS export
+    {
+      const startMs = zonedLocalToUtcMs(2026, 5, 4, 10, 0, 0, 'Asia/Shanghai'); // Mon
+      const ev = { dtStart: startMs, dtEnd: startMs + 3600000, rule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=2', timezone: 'Asia/Shanghai' };
+      const occ = expandUpcomingOccurrences(ev, startMs, startMs + 60 * 86400000, { timeZone: 'Asia/Shanghai' });
+      assert.strictEqual(occ.length, 2, `WEEKLY;COUNT=2 must emit exactly 2 occurrences, got ${occ.length}`);
+      const occAfter = expandUpcomingOccurrences(ev, startMs + 30 * 86400000, startMs + 60 * 86400000, { timeZone: 'Asia/Shanghai' });
+      assert.strictEqual(occAfter.length, 0, 'WEEKLY;COUNT=2 must NOT fire after count exhausted');
+
+      const calMgr = new VivoCalendarManager({ gatewayOrigin: 'https://psuite.vivo.com.cn' });
+      const shMidnight = zonedLocalToUtcMs(2026, 5, 10, 0, 0, 0, 'Asia/Shanghai'); // 2026-05-09T16:00:00Z
+      calMgr.events = [{
+        guid: 'ev-ics-1',
+        title: '测试全天',
+        dtStart: shMidnight,
+        dtEnd: shMidnight + 86400000 - 1,
+        allDay: true,
+        timezone: 'Asia/Shanghai',
+        rule: 'FREQ=DAILY',
+        hasAlarm: true,
+        reminderList: [{ minutes: 15 }],
+      }];
+      const ics = calMgr.exportIcs();
+      assert.ok(ics.includes('DTSTART;VALUE=DATE:20260510'), `ICS all-day date must use event TZ, got: ${ics}`);
+      assert.ok(ics.includes('DTEND;VALUE=DATE:20260511'), `ICS all-day DTEND must be exclusive +1 day, got: ${ics}`);
+      assert.ok(ics.includes('RRULE:FREQ=DAILY'));
+      assert.ok(ics.includes('TRIGGER:-PT15M'));
+    }
+
+    // 12. AI Assistant: expired pending action answered before new turn; concurrent chat throws 409 without mutating history
+    {
+      const ai = new AiAssistantService({
+        configPath: path.join(tmpDir, 'ai-b3.json'),
+        appPrefs: { get: () => ({ demoMode: false }) },
+      });
+      const sess = ai._getOrCreateSession('s-exp');
+      sess.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'tc-exp', type: 'function', function: { name: 'create_note', arguments: '{}' } }] });
+      ai.pendingActions.set('act-exp', {
+        actionId: 'act-exp',
+        sessionId: 's-exp',
+        toolCallId: 'tc-exp',
+        toolName: 'create_note',
+        status: 'pending',
+        expiresAt: Date.now() - 1000,
+      });
+      sess.activeTurnActionIds = ['act-exp'];
+      ai._prepareChatTurn('s-exp', '继续新话题');
+      assert.ok(sess.messages.some((m) => m.role === 'tool' && m.tool_call_id === 'tc-exp'), 'Expired action must be answered with tool message');
+      assert.strictEqual(sess.activeTurnActionIds.length, 0);
+
+      // Concurrent run must throw 409 without appending user message
+      const run = ai._registerRun('s-busy');
+      const busySess = ai._getOrCreateSession('s-busy');
+      const beforeLen = busySess.messages.length;
+      await assert.rejects(() => ai.chat({ sessionId: 's-busy', message: 'should-not-append' }), (err) => err && err.statusCode === 409);
+      assert.strictEqual(busySess.messages.length, beforeLen, '409 busy error must not mutate session history');
+      run.cleanup();
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -888,11 +888,43 @@ namespace VivoStylusHelper
             var subscribedChars = new HashSet<Guid>();
             var extraSubscribedChars = new HashSet<Guid>();
             var subLock = new object();
+            var valueChangedHandlers = new List<Tuple<GattCharacteristic, TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs>>>();
+            TypedEventHandler<BluetoothLEDevice, object> devStatusHandler = null;
+            Task fgTask = null;
             bool learnMode = false;
+            bool imuEnabled = false;
+            bool fgWatchEnabled = false;
+            string lastFgKey = "";
             GattCharacteristic batteryChar = null;
             GattCharacteristic ctrlChar = null;
             var stopEvent = new ManualResetEventSlim(false);
             string disconnectReason = "local";
+
+            Action<GattCharacteristic, TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs>> trackHandler = (ch, h) =>
+            {
+                lock (subLock)
+                {
+                    valueChangedHandlers.Add(Tuple.Create(ch, h));
+                }
+            };
+            Action<GattCharacteristic, TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs>> untrackHandler = (ch, h) =>
+            {
+                try { ch.ValueChanged -= h; } catch { }
+                lock (subLock)
+                {
+                    valueChangedHandlers.RemoveAll(t => object.ReferenceEquals(t.Item1, ch) && object.ReferenceEquals(t.Item2, h));
+                }
+            };
+            Func<bool> getLearnMode = () => { lock (subLock) { return learnMode; } };
+            Action<bool> setLearnMode = (v) => { lock (subLock) { learnMode = v; } };
+            Func<bool> getImuEnabled = () => { lock (subLock) { return imuEnabled; } };
+            Action<bool> setImuEnabled = (v) => { lock (subLock) { imuEnabled = v; } };
+            Func<bool> getFgWatchEnabled = () => { lock (subLock) { return fgWatchEnabled; } };
+            Action<bool> setFgWatchEnabled = (v) => { lock (subLock) { fgWatchEnabled = v; } };
+            Func<string> getLastFgKey = () => { lock (subLock) { return lastFgKey; } };
+            Action<string> setLastFgKey = (v) => { lock (subLock) { lastFgKey = v; } };
+            Action<string> setDisconnectReason = (v) => { lock (subLock) { disconnectReason = v; } };
+            Func<string> getDisconnectReason = () => { lock (subLock) { return disconnectReason; } };
 
             Func<Guid, Task<bool>> subscribeExtraCharAsync = async (targetGuid) =>
             {
@@ -913,25 +945,32 @@ namespace VivoStylusHelper
                 else
                     return false;
 
+                TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> handler = (s, e) =>
+                {
+                    var b = ReadBuffer(e.CharacteristicValue);
+                    EmitRawNotify(svcGuid, targetGuid, b);
+                };
                 try
                 {
-                    ch.ValueChanged += (s, e) =>
-                    {
-                        var b = ReadBuffer(e.CharacteristicValue);
-                        EmitRawNotify(svcGuid, targetGuid, b);
-                    };
+                    ch.ValueChanged += handler;
                     var st = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(cccd));
-                    if (st != GattCommunicationStatus.Success) return false;
+                    if (st != GattCommunicationStatus.Success)
+                    {
+                        try { ch.ValueChanged -= handler; } catch { }
+                        return false;
+                    }
                     lock (subLock)
                     {
                         subscribedChars.Add(targetGuid);
                         extraSubscribedChars.Add(targetGuid);
                         heldChars.Add(ch);
+                        valueChangedHandlers.Add(Tuple.Create(ch, handler));
                     }
                     return true;
                 }
                 catch
                 {
+                    try { ch.ValueChanged -= handler; } catch { }
                     return false;
                 }
             };
@@ -945,14 +984,15 @@ namespace VivoStylusHelper
                     return 2;
                 }
 
-                dev.ConnectionStatusChanged += (sender, args) =>
+                devStatusHandler = (sender, args) =>
                 {
                     if (sender.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
                     {
-                        disconnectReason = "connection-lost";
+                        setDisconnectReason("connection-lost");
                         stopEvent.Set();
                     }
                 };
+                dev.ConnectionStatusChanged += devStatusHandler;
 
                 var svcRes = await AwaitOp(dev.GetGattServicesAsync(BluetoothCacheMode.Uncached));
                 if (svcRes.Status != GattCommunicationStatus.Success || svcRes.Services.Count == 0)
@@ -972,9 +1012,6 @@ namespace VivoStylusHelper
                 bool hasPressureChar = false;
                 GattCharacteristic imuChar = null;
                 bool imuSubscribed = false;
-                bool imuEnabled = false;
-                bool fgWatchEnabled = false;
-                string lastFgKey = "";
 
                 var telemetryRe = new Regex(@"c:(\d+),v:(\d+),t:(-?\d+)", RegexOptions.CultureInvariant);
 
@@ -1056,7 +1093,7 @@ namespace VivoStylusHelper
                             catch { }
                             if (ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                             {
-                                ch.ValueChanged += (s, e) =>
+                                TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> batHandler = (s, e) =>
                                 {
                                     var b = ReadBuffer(e.CharacteristicValue);
                                     if (b.Length >= 1)
@@ -1064,12 +1101,24 @@ namespace VivoStylusHelper
                                         Emit("{\"event\":\"battery\",\"level\":" + b[0].ToString(CultureInfo.InvariantCulture) + "}");
                                     }
                                 };
+                                ch.ValueChanged += batHandler;
+                                trackHandler(ch, batHandler);
                                 try
                                 {
-                                    await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
-                                    heldChars.Add(ch);
+                                    var bst = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
+                                    if (bst == GattCommunicationStatus.Success)
+                                    {
+                                        lock (subLock) { heldChars.Add(ch); }
+                                    }
+                                    else
+                                    {
+                                        untrackHandler(ch, batHandler);
+                                    }
                                 }
-                                catch { }
+                                catch
+                                {
+                                    untrackHandler(ch, batHandler);
+                                }
                             }
                             continue;
                         }
@@ -1081,10 +1130,10 @@ namespace VivoStylusHelper
                                 ctrlChar = ch;
                                 if (ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                                 {
-                                    ch.ValueChanged += (s, e) =>
+                                    TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> ctrlHandler = (s, e) =>
                                     {
                                         var b = ReadBuffer(e.CharacteristicValue);
-                                        if (learnMode) EmitRawNotify(su, cu, b);
+                                        if (getLearnMode()) EmitRawNotify(su, cu, b);
                                         if (b.Length == 4 && b[0] == 0x55 && b[1] == 0x04 && b[2] == 0x01)
                                         {
                                             int st = b[3];
@@ -1096,56 +1145,83 @@ namespace VivoStylusHelper
                                             Emit("{\"event\":\"firmware\",\"firmwareVersion\":" + JsonStr(fw) + "}");
                                         }
                                     };
+                                    ch.ValueChanged += ctrlHandler;
+                                    trackHandler(ch, ctrlHandler);
                                     try
                                     {
-                                        await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
-                                        lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        var cst = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
+                                        if (cst == GattCommunicationStatus.Success)
+                                        {
+                                            lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        }
+                                        else
+                                        {
+                                            untrackHandler(ch, ctrlHandler);
+                                        }
                                     }
-                                    catch { }
+                                    catch { untrackHandler(ch, ctrlHandler); }
                                 }
                             }
                             else if (cu == CHAR_VIVO_CHARGE)
                             {
                                 if (ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                                 {
-                                    ch.ValueChanged += (s, e) =>
+                                    TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> chgHandler = (s, e) =>
                                     {
                                         var b = ReadBuffer(e.CharacteristicValue);
-                                        if (learnMode) EmitRawNotify(su, cu, b);
+                                        if (getLearnMode()) EmitRawNotify(su, cu, b);
                                         if (b.Length >= 1)
                                         {
                                             int st = b[0];
                                             Emit("{\"event\":\"charge\",\"state\":" + st.ToString(CultureInfo.InvariantCulture) + ",\"charging\":" + (st != 0 ? "true" : "false") + "}");
                                         }
                                     };
+                                    ch.ValueChanged += chgHandler;
+                                    trackHandler(ch, chgHandler);
                                     try
                                     {
-                                        await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
-                                        lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        var chst = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
+                                        if (chst == GattCommunicationStatus.Success)
+                                        {
+                                            lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        }
+                                        else
+                                        {
+                                            untrackHandler(ch, chgHandler);
+                                        }
                                     }
-                                    catch { }
+                                    catch { untrackHandler(ch, chgHandler); }
                                 }
                             }
                             else if (cu == CHAR_VIVO_BUTTON)
                             {
                                 if (ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                                 {
-                                    ch.ValueChanged += (s, e) =>
+                                    TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> btnHandler = (s, e) =>
                                     {
                                         var b = ReadBuffer(e.CharacteristicValue);
-                                        if (learnMode) EmitRawNotify(su, cu, b);
+                                        if (getLearnMode()) EmitRawNotify(su, cu, b);
                                         if (b.Length >= 1)
                                         {
                                             int code = b[0];
                                             Emit("{\"event\":\"button\",\"code\":" + code.ToString(CultureInfo.InvariantCulture) + ",\"hex\":" + JsonStr(code.ToString("X2", CultureInfo.InvariantCulture)) + "}");
                                         }
                                     };
+                                    ch.ValueChanged += btnHandler;
+                                    trackHandler(ch, btnHandler);
                                     try
                                     {
-                                        await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
-                                        lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        var bst = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
+                                        if (bst == GattCommunicationStatus.Success)
+                                        {
+                                            lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        }
+                                        else
+                                        {
+                                            untrackHandler(ch, btnHandler);
+                                        }
                                     }
-                                    catch { }
+                                    catch { untrackHandler(ch, btnHandler); }
                                 }
                             }
                             else if (cu == CHAR_VIVO_PRESSURE)
@@ -1153,44 +1229,62 @@ namespace VivoStylusHelper
                                 hasPressureChar = true;
                                 if (ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                                 {
-                                    ch.ValueChanged += (s, e) =>
+                                    TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> prsHandler = (s, e) =>
                                     {
                                         var b = ReadBuffer(e.CharacteristicValue);
-                                        if (learnMode) EmitRawNotify(su, cu, b);
+                                        if (getLearnMode()) EmitRawNotify(su, cu, b);
                                         if (b.Length >= 1)
                                         {
                                             int code = b[0];
                                             Emit("{\"event\":\"pressure\",\"code\":" + code.ToString(CultureInfo.InvariantCulture) + ",\"hex\":" + JsonStr(code.ToString("X2", CultureInfo.InvariantCulture)) + "}");
                                         }
                                     };
+                                    ch.ValueChanged += prsHandler;
+                                    trackHandler(ch, prsHandler);
                                     try
                                     {
-                                        await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
-                                        lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        var pst = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
+                                        if (pst == GattCommunicationStatus.Success)
+                                        {
+                                            lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        }
+                                        else
+                                        {
+                                            untrackHandler(ch, prsHandler);
+                                        }
                                     }
-                                    catch { }
+                                    catch { untrackHandler(ch, prsHandler); }
                                 }
                             }
                             else if (cu == CHAR_VIVO_SHAKE)
                             {
                                 if (ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                                 {
-                                    ch.ValueChanged += (s, e) =>
+                                    TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> shkHandler = (s, e) =>
                                     {
                                         var b = ReadBuffer(e.CharacteristicValue);
-                                        if (learnMode) EmitRawNotify(su, cu, b);
+                                        if (getLearnMode()) EmitRawNotify(su, cu, b);
                                         if (b.Length >= 1)
                                         {
                                             int code = b[0];
                                             Emit("{\"event\":\"shake\",\"code\":" + code.ToString(CultureInfo.InvariantCulture) + ",\"moving\":" + (code == 0x21 ? "true" : "false") + "}");
                                         }
                                     };
+                                    ch.ValueChanged += shkHandler;
+                                    trackHandler(ch, shkHandler);
                                     try
                                     {
-                                        await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
-                                        lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        var sst = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
+                                        if (sst == GattCommunicationStatus.Success)
+                                        {
+                                            lock (subLock) { subscribedChars.Add(cu); heldChars.Add(ch); }
+                                        }
+                                        else
+                                        {
+                                            untrackHandler(ch, shkHandler);
+                                        }
                                     }
-                                    catch { }
+                                    catch { untrackHandler(ch, shkHandler); }
                                 }
                             }
                             continue;
@@ -1200,7 +1294,7 @@ namespace VivoStylusHelper
                         {
                             if (ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                             {
-                                ch.ValueChanged += (s, e) =>
+                                TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> uartHandler = (s, e) =>
                                 {
                                     var b = ReadBuffer(e.CharacteristicValue);
                                     if (b.Length == 0) return;
@@ -1211,12 +1305,21 @@ namespace VivoStylusHelper
                                         Emit("{\"event\":\"telemetry\",\"battery\":" + m.Groups[1].Value + ",\"voltageMv\":" + m.Groups[2].Value + ",\"tempC\":" + m.Groups[3].Value + "}");
                                     }
                                 };
+                                ch.ValueChanged += uartHandler;
+                                trackHandler(ch, uartHandler);
                                 try
                                 {
-                                    await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
-                                    heldChars.Add(ch);
+                                    var ust = await AwaitOp(ch.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify));
+                                    if (ust == GattCommunicationStatus.Success)
+                                    {
+                                        lock (subLock) { heldChars.Add(ch); }
+                                    }
+                                    else
+                                    {
+                                        untrackHandler(ch, uartHandler);
+                                    }
                                 }
-                                catch { }
+                                catch { untrackHandler(ch, uartHandler); }
                             }
                         }
                     }
@@ -1240,18 +1343,18 @@ namespace VivoStylusHelper
                 Emit(sb.ToString());
 
                 // Background foreground-app watcher (only emits when FG_WATCH ON)
-                var fgTask = Task.Run(() =>
+                fgTask = Task.Run(() =>
                 {
                     while (!stopEvent.IsSet)
                     {
-                        if (fgWatchEnabled)
+                        if (getFgWatchEnabled())
                         {
                             string pn, tt;
                             GetForegroundAppInfo(out pn, out tt);
                             string key = (pn ?? "").ToLowerInvariant();
-                            if (!string.IsNullOrEmpty(key) && key != lastFgKey)
+                            if (!string.IsNullOrEmpty(key) && key != getLastFgKey())
                             {
-                                lastFgKey = key;
+                                setLastFgKey(key);
                                 Emit("{\"event\":\"fg-app\",\"process\":" + JsonStr(pn) + ",\"title\":" + JsonStr(tt) + "}");
                             }
                         }
@@ -1277,7 +1380,7 @@ namespace VivoStylusHelper
                             if (cmd.Length == 0) continue;
                             if (cmd.Equals("CLOSE", StringComparison.OrdinalIgnoreCase))
                             {
-                                disconnectReason = "local";
+                                setDisconnectReason("local");
                                 stopEvent.Set();
                                 break;
                             }
@@ -1288,7 +1391,7 @@ namespace VivoStylusHelper
                             }
                             if (cmd.Equals("LEARN ON", StringComparison.OrdinalIgnoreCase))
                             {
-                                learnMode = true;
+                                setLearnMode(true);
                                 var candidateGuids = new List<Guid>();
                                 lock (subLock)
                                 {
@@ -1322,26 +1425,26 @@ namespace VivoStylusHelper
                             }
                             if (cmd.Equals("LEARN OFF", StringComparison.OrdinalIgnoreCase))
                             {
-                                learnMode = false;
+                                setLearnMode(false);
                                 Emit("{\"event\":\"learn-state\",\"active\":false}");
                                 continue;
                             }
                             if (cmd.Equals("FG_WATCH ON", StringComparison.OrdinalIgnoreCase))
                             {
-                                fgWatchEnabled = true;
-                                lastFgKey = "";
+                                setFgWatchEnabled(true);
+                                setLastFgKey("");
                                 string pn, tt;
                                 GetForegroundAppInfo(out pn, out tt);
                                 if (!string.IsNullOrEmpty(pn))
                                 {
-                                    lastFgKey = pn.ToLowerInvariant();
+                                    setLastFgKey(pn.ToLowerInvariant());
                                     Emit("{\"event\":\"fg-app\",\"process\":" + JsonStr(pn) + ",\"title\":" + JsonStr(tt) + "}");
                                 }
                                 continue;
                             }
                             if (cmd.Equals("FG_WATCH OFF", StringComparison.OrdinalIgnoreCase))
                             {
-                                fgWatchEnabled = false;
+                                setFgWatchEnabled(false);
                                 continue;
                             }
                             if (cmd.Equals("IMU ON", StringComparison.OrdinalIgnoreCase))
@@ -1351,35 +1454,41 @@ namespace VivoStylusHelper
                                 {
                                     if (!imuSubscribed && imuChar.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Notify))
                                     {
+                                        TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs> imuHandler = (s, e) =>
+                                        {
+                                            if (!getImuEnabled()) return;
+                                            var b = ReadBuffer(e.CharacteristicValue);
+                                            if (b.Length == 3 && b[0] == 0x01)
+                                            {
+                                                int dx = (sbyte)b[1];
+                                                int dy = (sbyte)b[2];
+                                                Emit("{\"event\":\"imu\",\"dx\":" + dx.ToString(CultureInfo.InvariantCulture) + ",\"dy\":" + dy.ToString(CultureInfo.InvariantCulture) + "}");
+                                            }
+                                            else if (b.Length == 2 && b[0] == 0x00)
+                                            {
+                                                Emit("{\"event\":\"imu-state\",\"state\":" + b[1].ToString(CultureInfo.InvariantCulture) + "}");
+                                            }
+                                        };
+                                        imuChar.ValueChanged += imuHandler;
+                                        trackHandler(imuChar, imuHandler);
                                         try
                                         {
-                                            imuChar.ValueChanged += (s, e) =>
-                                            {
-                                                if (!imuEnabled) return;
-                                                var b = ReadBuffer(e.CharacteristicValue);
-                                                if (b.Length == 3 && b[0] == 0x01)
-                                                {
-                                                    int dx = (sbyte)b[1];
-                                                    int dy = (sbyte)b[2];
-                                                    Emit("{\"event\":\"imu\",\"dx\":" + dx.ToString(CultureInfo.InvariantCulture) + ",\"dy\":" + dy.ToString(CultureInfo.InvariantCulture) + "}");
-                                                }
-                                                else if (b.Length == 2 && b[0] == 0x00)
-                                                {
-                                                    Emit("{\"event\":\"imu-state\",\"state\":" + b[1].ToString(CultureInfo.InvariantCulture) + "}");
-                                                }
-                                            };
                                             var ist = AwaitOp(imuChar.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify)).GetAwaiter().GetResult();
                                             if (ist == GattCommunicationStatus.Success)
                                             {
                                                 imuSubscribed = true;
-                                                heldChars.Add(imuChar);
+                                                lock (subLock) { heldChars.Add(imuChar); }
+                                            }
+                                            else
+                                            {
+                                                untrackHandler(imuChar, imuHandler);
                                             }
                                         }
-                                        catch { }
+                                        catch { untrackHandler(imuChar, imuHandler); }
                                     }
                                     if (imuSubscribed)
                                     {
-                                        imuEnabled = true;
+                                        setImuEnabled(true);
                                         ok = true;
                                     }
                                 }
@@ -1388,7 +1497,7 @@ namespace VivoStylusHelper
                             }
                             if (cmd.Equals("IMU OFF", StringComparison.OrdinalIgnoreCase))
                             {
-                                imuEnabled = false;
+                                setImuEnabled(false);
                                 Emit("{\"event\":\"hw-ok\",\"cmd\":\"imu\",\"value\":0}");
                                 continue;
                             }
@@ -1488,19 +1597,19 @@ namespace VivoStylusHelper
                         }
                         if (!stopEvent.IsSet)
                         {
-                            disconnectReason = "stdin-eof";
+                            setDisconnectReason("stdin-eof");
                             stopEvent.Set();
                         }
                     }
                     catch
                     {
-                        disconnectReason = "stdin-error";
+                        setDisconnectReason("stdin-error");
                         stopEvent.Set();
                     }
                 });
 
                 stopEvent.Wait();
-                Emit("{\"event\":\"disconnected\",\"reason\":" + JsonStr(disconnectReason) + "}");
+                Emit("{\"event\":\"disconnected\",\"reason\":" + JsonStr(getDisconnectReason()) + "}");
                 return 0;
             }
             catch (Exception ex)
@@ -1510,7 +1619,26 @@ namespace VivoStylusHelper
             }
             finally
             {
-                heldChars.Clear();
+                try { stopEvent.Set(); } catch { }
+                if (fgTask != null)
+                {
+                    try { fgTask.Wait(700); } catch { }
+                }
+                if (dev != null && devStatusHandler != null)
+                {
+                    try { dev.ConnectionStatusChanged -= devStatusHandler; } catch { }
+                }
+                List<Tuple<GattCharacteristic, TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs>>> handlersCopy;
+                lock (subLock)
+                {
+                    handlersCopy = new List<Tuple<GattCharacteristic, TypedEventHandler<GattCharacteristic, GattValueChangedEventArgs>>>(valueChangedHandlers);
+                    valueChangedHandlers.Clear();
+                    heldChars.Clear();
+                }
+                foreach (var pair in handlersCopy)
+                {
+                    try { pair.Item1.ValueChanged -= pair.Item2; } catch { }
+                }
                 foreach (var svc in services)
                 {
                     try { svc.Dispose(); } catch { }
@@ -1520,6 +1648,7 @@ namespace VivoStylusHelper
                 {
                     try { dev.Dispose(); } catch { }
                 }
+                try { stopEvent.Dispose(); } catch { }
             }
         }
 

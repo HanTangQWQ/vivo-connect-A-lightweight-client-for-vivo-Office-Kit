@@ -115,12 +115,26 @@ function buildWsServerFrame(opcode, payloadBuf) {
  * @param {Buffer} chunk
  * @param {(opcode: number, payload: Buffer) => void} onFrame
  */
-function parseWsClientFrames(state, chunk, onFrame) {
+function parseWsClientFrames(state, chunk, onFrame, { maxPayloadBytes = 8 * 1024 * 1024 } = {}) {
   if (chunk && chunk.length > 0) {
     state.buf = state.buf && state.buf.length > 0 ? Buffer.concat([state.buf, chunk]) : Buffer.from(chunk);
   }
   if (!state.frags) state.frags = [];
   if (state.fragOpcode === undefined) state.fragOpcode = 0;
+  if (state.fragBytes === undefined) state.fragBytes = 0;
+
+  const failTooLarge = () => {
+    state.buf = Buffer.alloc(0);
+    state.frags = [];
+    state.fragOpcode = 0;
+    state.fragBytes = 0;
+    onFrame(0x8, Buffer.from([0x03, 0xf1]));
+  };
+
+  if (state.buf && state.buf.length > maxPayloadBytes + 14) {
+    failTooLarge();
+    return;
+  }
 
   while (state.buf && state.buf.length >= 2) {
     const b0 = state.buf[0];
@@ -138,8 +152,17 @@ function parseWsClientFrames(state, chunk, onFrame) {
     } else if (payloadLen === 127) {
       if (state.buf.length < 10) return;
       const bigLen = state.buf.readBigUInt64BE(2);
+      if (bigLen > BigInt(maxPayloadBytes)) {
+        failTooLarge();
+        return;
+      }
       payloadLen = Number(bigLen);
       offset = 10;
+    }
+
+    if (payloadLen > maxPayloadBytes) {
+      failTooLarge();
+      return;
     }
 
     const maskLen = masked ? 4 : 0;
@@ -172,14 +195,21 @@ function parseWsClientFrames(state, chunk, onFrame) {
       } else {
         state.fragOpcode = opcode;
         state.frags = [payload];
+        state.fragBytes = payload.length;
       }
     } else if (opcode === 0x0 && state.frags.length > 0) {
+      state.fragBytes += payload.length;
+      if (state.fragBytes > maxPayloadBytes) {
+        failTooLarge();
+        return;
+      }
       state.frags.push(payload);
       if (fin) {
         const full = Buffer.concat(state.frags);
         const origOp = state.fragOpcode;
         state.frags = [];
         state.fragOpcode = 0;
+        state.fragBytes = 0;
         onFrame(origOp, full);
       }
     }
@@ -194,6 +224,7 @@ class WebMirrorManager {
   constructor() {
     this.sessions = new Map();
     this.pendingViewers = new Map();
+    this._startingSlots = new Map();
     this._onStateChange = null;
     this._subSeq = 0;
     this._appsCache = new Map(); // serial -> { fetchedAt, apps }
@@ -251,7 +282,16 @@ class WebMirrorManager {
       }, timeoutMs);
 
       connector.on('ws-message', onMsg);
-      connector.sendWsMessage('req_authrity');
+      try {
+        connector.sendWsMessage('req_authrity');
+      } catch (err) {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          connector.removeListener('ws-message', onMsg);
+          reject(err);
+        }
+      }
     });
   }
 
@@ -272,10 +312,17 @@ class WebMirrorManager {
 
   _broadcastBinary(session, buf) {
     const frame = buildWsServerFrame(0x2, buf);
-    const isDelta = Buffer.isBuffer(buf) && buf.length > 0 && buf[0] === 0;
+    const pktType = Buffer.isBuffer(buf) && buf.length > 0 ? buf[0] : -1;
+    const isDelta = pktType === 0;
+    const isAudio = pktType === 2;
     for (const sock of session.viewers) {
       if (!sock.destroyed && sock.writable) {
-        if (isDelta && sock.writableLength > 2 * 1024 * 1024) {
+        if (sock.writableLength > 16 * 1024 * 1024) {
+          try { sock.destroy(); } catch (_) {}
+          session.viewers.delete(sock);
+          continue;
+        }
+        if ((isDelta && sock.writableLength > 2 * 1024 * 1024) || (isAudio && sock.writableLength > 512 * 1024)) {
           continue;
         }
         try {
@@ -552,7 +599,9 @@ class WebMirrorManager {
       onExit: (reason) => {
         if (!session.running) return;
         session.running = false;
-        this.sessions.delete(effectiveSlot);
+        if (this.sessions.get(effectiveSlot) === session) {
+          this.sessions.delete(effectiveSlot);
+        }
         for (const sock of session.viewers) {
           try {
             if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
@@ -568,21 +617,35 @@ class WebMirrorManager {
 
     const scrcpyPath = resolveScrcpyServerPath();
     let startedSession = null;
-    if (scrcpyPath) {
-      try {
-        const scrcpySess = new ScrcpyMirrorSession({ ...commonOpts, serverPath: scrcpyPath });
-        await scrcpySess.start();
-        startedSession = scrcpySess;
-        session.adbEngine = 'scrcpy';
-      } catch (scrcpyErr) {
-        onLog('warn', `scrcpy 内核启动失败 (${scrcpyErr.message})，自动降级为 screenrecord 模式...`);
+    try {
+      if (scrcpyPath) {
+        try {
+          const scrcpySess = new ScrcpyMirrorSession({ ...commonOpts, serverPath: scrcpyPath });
+          await scrcpySess.start();
+          startedSession = scrcpySess;
+          session.adbEngine = 'scrcpy';
+        } catch (scrcpyErr) {
+          onLog('warn', `scrcpy 内核启动失败 (${scrcpyErr.message})，自动降级为 screenrecord 模式...`);
+        }
       }
-    }
-    if (!startedSession) {
-      const adbFallback = new AdbMirrorSession(commonOpts);
-      await adbFallback.start();
-      startedSession = adbFallback;
-      session.adbEngine = 'screenrecord';
+      if (!startedSession) {
+        const adbFallback = new AdbMirrorSession(commonOpts);
+        await adbFallback.start();
+        startedSession = adbFallback;
+        session.adbEngine = 'screenrecord';
+      }
+    } catch (err) {
+      session.running = false;
+      if (this.sessions.get(effectiveSlot) === session) {
+        this.sessions.delete(effectiveSlot);
+      }
+      for (const sock of session.viewers) {
+        try {
+          if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+        } catch (_) {}
+      }
+      session.viewers.clear();
+      throw err;
     }
     session.adbSession = startedSession;
     session.screenOff = Boolean(startedSession.screenOff);
@@ -591,7 +654,27 @@ class WebMirrorManager {
     return this.getStatus();
   }
 
-  async start(
+  async start(connector, opts = {}) {
+    const effectiveSlot = this._resolveSlot(connector, opts.slot);
+    if (this._startingSlots.has(effectiveSlot)) {
+      return this._startingSlots.get(effectiveSlot);
+    }
+    const existing = this.sessions.get(effectiveSlot);
+    if (existing && existing.running) {
+      return this.getStatus();
+    }
+    const p = this._startInternal(connector, { ...opts, slot: effectiveSlot });
+    this._startingSlots.set(effectiveSlot, p);
+    try {
+      return await p;
+    } finally {
+      if (this._startingSlots.get(effectiveSlot) === p) {
+        this._startingSlots.delete(effectiveSlot);
+      }
+    }
+  }
+
+  async _startInternal(
     connector,
     {
       slot = '',
@@ -748,10 +831,6 @@ class WebMirrorManager {
       });
       controlWs = ctrlConn.ws;
       onLog('info', `CLIENT_CONTROL 通道已连接 (${effectiveSlot}): ${ctrlConn.url} (protocol=${controlWs.protocol || 'v1.hc.vivo.com.cn'})`);
-      controlWs.on('message', (ctrlMsg) => {
-        if (!session.running || typeof ctrlMsg !== 'string') return;
-        this._handleDeviceControlTextMessage(session, ctrlMsg);
-      });
     } catch (ctrlErr) {
       onLog('warn', `控制信道 /mirror/control 建立失败 (${ctrlErr.message})，仅视频流模式运行`);
     }
@@ -862,7 +941,9 @@ class WebMirrorManager {
     const cleanup = (reasonText = '') => {
       if (!session.running) return;
       session.running = false;
-      this.sessions.delete(effectiveSlot);
+      if (this.sessions.get(effectiveSlot) === session) {
+        this.sessions.delete(effectiveSlot);
+      }
       if (controlWs && controlWs.readyState < 2) {
         try {
           controlWs.close(1000, 'mirror stopped');
@@ -887,7 +968,9 @@ class WebMirrorManager {
 
     if (controlWs) {
       controlWs.on('message', (cMsg) => {
-        if (typeof cMsg === 'string' && session.viewers.size > 0) {
+        if (!session.running || typeof cMsg !== 'string') return;
+        this._handleDeviceControlTextMessage(session, cMsg);
+        if (session.viewers.size > 0) {
           this._broadcastJson(session, { type: 'control_ack', data: cMsg });
         }
       });
@@ -2060,7 +2143,9 @@ class WebMirrorManager {
         onExit: (reason) => {
           if (!subSession.running) return;
           subSession.running = false;
-          this.sessions.delete(subSlot);
+          if (this.sessions.get(subSlot) === subSession) {
+            this.sessions.delete(subSlot);
+          }
           this._broadcastJson(subSession, { type: 'subwindow_closed', slot: subSlot, reason });
           for (const sock of subSession.viewers) {
             try {
@@ -2075,7 +2160,21 @@ class WebMirrorManager {
           stateFn(this.getStatus());
         },
       });
-      await scrcpySess.start();
+      try {
+        await scrcpySess.start();
+      } catch (err) {
+        subSession.running = false;
+        if (this.sessions.get(subSlot) === subSession) {
+          this.sessions.delete(subSlot);
+        }
+        for (const sock of subSession.viewers) {
+          try {
+            if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+          } catch (_) {}
+        }
+        subSession.viewers.clear();
+        throw err;
+      }
       subSession.adbSession = scrcpySess;
       stateFn(this.getStatus());
       return { ok: true, slot: subSlot, parentSlot: cleanParent, source: 'adb', packageName: targetPkg, appName: targetName, winId };
@@ -2201,7 +2300,9 @@ class WebMirrorManager {
     const cleanupSub = (reasonText = '') => {
       if (!subSession.running) return;
       subSession.running = false;
-      this.sessions.delete(subSlot);
+      if (this.sessions.get(subSlot) === subSession) {
+        this.sessions.delete(subSlot);
+      }
       this._broadcastJson(subSession, { type: 'subwindow_closed', slot: subSlot, reason: reasonText });
       for (const sock of subSession.viewers) {
         try {
@@ -2292,6 +2393,20 @@ class WebMirrorManager {
       }
       sess.viewers.clear();
       this.sessions.delete(s);
+    }
+    const pendingTargets = slot && slot !== 'all'
+      ? Array.from(this.pendingViewers.keys()).filter((k) => targetSet.has(k) || k === slot || k.startsWith(`${slot}_app_`))
+      : Array.from(this.pendingViewers.keys());
+    for (const pk of pendingTargets) {
+      const pending = this.pendingViewers.get(pk);
+      if (!pending) continue;
+      for (const sock of pending) {
+        try {
+          if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+        } catch (_) {}
+      }
+      pending.clear();
+      this.pendingViewers.delete(pk);
     }
     if (typeof this._onStateChange === 'function') {
       this._onStateChange(this.getStatus());

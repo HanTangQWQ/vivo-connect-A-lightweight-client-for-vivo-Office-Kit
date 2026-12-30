@@ -714,7 +714,7 @@ class VivoTwsManager extends EventEmitter {
     cmds.forEach((cmdBuf, idx) => {
       const t = setTimeout(() => {
         if (!this._connected) return;
-        this._sendRaw(cmdBuf);
+        try { this._sendRaw(cmdBuf); } catch (_) {}
       }, idx * 140);
       if (typeof t.unref === 'function') t.unref();
       this._initTimers.push(t);
@@ -725,7 +725,9 @@ class VivoTwsManager extends EventEmitter {
       const tFallback = setTimeout(() => {
         if (!this._connected || this._oppoSpatialSeen) return;
         this._oppoSpatialV2 = false;
-        this._sendRaw(oppoProto.oppoCmdSwitchGet([oppoProto.OPPO_SWITCH_SPATIAL_V1, oppoProto.OPPO_SWITCH_HEAD_TRACK]));
+        try {
+          this._sendRaw(oppoProto.oppoCmdSwitchGet([oppoProto.OPPO_SWITCH_SPATIAL_V1, oppoProto.OPPO_SWITCH_HEAD_TRACK]));
+        } catch (_) {}
       }, fallbackDelay);
       if (typeof tFallback.unref === 'function') tFallback.unref();
       this._auxTimers.push(tFallback);
@@ -733,18 +735,25 @@ class VivoTwsManager extends EventEmitter {
 
     this._pollTimer = setInterval(() => {
       if (!this._connected) return;
-      if (this._brand === 'oppo') {
-        this._sendRaw(oppoProto.oppoCmdBattery());
-        this._sendRaw(oppoProto.oppoCmdNoiseGet());
-        this._sendRaw(oppoProto.oppoCmdSpatialGet());
-      } else if (this._brand === 'huawei') {
-        this._sendRaw(huaweiProto.hwCmdBattery());
-        if (this._features.has('noise')) this._sendRaw(huaweiProto.hwCmdAncGet());
-        if (this._features.has('dual')) this._sendRaw(huaweiProto.hwCmdDualEnumerate());
-      } else {
-        this._sendRaw(vivoProto.encodeQueryBattery());
-        if (this.wantsDual()) this._sendRaw(vivoProto.encodeQueryMultiConnect(this._profile));
-      }
+      try {
+        if (this._brand === 'oppo') {
+          this._sendRaw(oppoProto.oppoCmdBattery());
+          this._sendRaw(oppoProto.oppoCmdNoiseGet());
+          this._sendRaw(oppoProto.oppoCmdSpatialGet());
+        } else if (this._brand === 'huawei') {
+          this._sendRaw(huaweiProto.hwCmdBattery());
+          if (this._features.has('noise')) this._sendRaw(huaweiProto.hwCmdAncGet());
+          if (this._features.has('dual')) {
+            if (this._hwPendingDual && typeof this._hwPendingDual.clear === 'function') {
+              this._hwPendingDual.clear();
+            }
+            this._sendRaw(huaweiProto.hwCmdDualEnumerate());
+          }
+        } else {
+          this._sendRaw(vivoProto.encodeQueryBattery());
+          if (this.wantsDual()) this._sendRaw(vivoProto.encodeQueryMultiConnect(this._profile));
+        }
+      } catch (_) {}
     }, 30000);
     if (typeof this._pollTimer.unref === 'function') this._pollTimer.unref();
   }

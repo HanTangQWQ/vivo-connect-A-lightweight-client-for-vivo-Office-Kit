@@ -35,8 +35,18 @@ class WebExtScreenManager {
 
   _broadcastBinary(session, buf) {
     const frame = buildWsServerFrame(0x2, buf);
+    const pktType = Buffer.isBuffer(buf) && buf.length > 0 ? buf[0] : -1;
+    const isKey = pktType === 1;
     for (const sock of session.viewers) {
       if (!sock.destroyed && sock.writable) {
+        if (sock.writableLength > 16 * 1024 * 1024) {
+          try { sock.destroy(); } catch (_) {}
+          session.viewers.delete(sock);
+          continue;
+        }
+        if (!isKey && sock.writableLength > 2 * 1024 * 1024) {
+          continue;
+        }
         try {
           sock.write(frame);
         } catch (_) {
@@ -229,7 +239,7 @@ class WebExtScreenManager {
 
     const parseState = { buf: head && head.length ? Buffer.from(head) : Buffer.alloc(0) };
     socket.on('data', (chunk) => {
-      if (!session.running) return;
+      if (!session.running || session.ingestSocket !== socket) return;
       parseWsClientFrames(parseState, chunk, (opcode, payload) => {
         if (opcode === 0x8) {
           try { socket.end(buildWsServerFrame(0x8, payload.subarray(0, 2))); } catch (_) {}
@@ -379,6 +389,18 @@ class WebExtScreenManager {
           .catch(() => {});
       }
       this.onLog('info', `已关闭 WebCodecs 扩展屏 (${key})`);
+    }
+    const pendingTargets = slot && slot !== 'all' ? [String(slot)] : Array.from(this.pendingViewers.keys());
+    for (const key of pendingTargets) {
+      const pending = this.pendingViewers.get(key);
+      if (!pending) continue;
+      for (const sock of pending) {
+        try {
+          if (!sock.destroyed) sock.end(buildWsServerFrame(0x8, Buffer.alloc(0)));
+        } catch (_) {}
+      }
+      pending.clear();
+      this.pendingViewers.delete(key);
     }
     if (changed) this._emitState();
     return this.getStatus();

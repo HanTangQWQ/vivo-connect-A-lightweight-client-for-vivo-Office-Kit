@@ -379,6 +379,8 @@ class AdbMirrorSession {
     this._currentProcFrames = 0;
     const startedAt = Date.now();
     const stderrChunks = [];
+    let stderrBytes = 0;
+    const MAX_STDERR_BYTES = 8192;
 
     const args = ['-s', this.serial, 'exec-out', 'screenrecord', '--output-format=h264', '--bit-rate', String(this.adbBitRate)];
     let sizeLog = `${this.width}x${this.height}`;
@@ -402,7 +404,16 @@ class AdbMirrorSession {
     });
 
     proc.stderr.on('data', (chunk) => {
-      stderrChunks.push(chunk);
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      stderrChunks.push(buf);
+      stderrBytes += buf.length;
+      while (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length > 1) {
+        stderrBytes -= stderrChunks.shift().length;
+      }
+      if (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length === 1) {
+        stderrChunks[0] = stderrChunks[0].subarray(stderrChunks[0].length - MAX_STDERR_BYTES);
+        stderrBytes = stderrChunks[0].length;
+      }
     });
 
     proc.on('error', (err) => {

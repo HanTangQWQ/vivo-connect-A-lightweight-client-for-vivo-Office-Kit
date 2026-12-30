@@ -134,13 +134,51 @@ function calendarSortRank(cal) {
   return CALENDAR_ORDER.length;
 }
 
-function formatIcsDate(ms, allDay = false) {
-  const d = new Date(Number(ms) || Date.now());
+function formatIcsDate(ms, allDay = false, timeZone = 'Asia/Shanghai') {
   const pad = (n) => String(n).padStart(2, '0');
   if (allDay) {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: timeZone || 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      const parts = fmt.formatToParts(new Date(Number(ms) || Date.now()));
+      const out = {};
+      for (const p of parts) {
+        if (p.type !== 'literal') out[p.type] = Number(p.value);
+      }
+      if (out.year && out.month && out.day) {
+        return `${out.year}${pad(out.month)}${pad(out.day)}`;
+      }
+    } catch (_) {}
+    const d = new Date(Number(ms) || Date.now());
     return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`;
   }
+  const d = new Date(Number(ms) || Date.now());
   return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+}
+
+function addIcsDateDays(yyyymmdd, days = 1) {
+  const m = String(yyyymmdd || '').match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!m) return yyyymmdd;
+  const u = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Number(days || 0)));
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${u.getUTCFullYear()}${pad(u.getUTCMonth() + 1)}${pad(u.getUTCDate())}`;
+}
+
+function parseIcsDurationMs(durStr, allDay = false) {
+  if (!durStr) return allDay ? 86400000 - 1 : 3600000;
+  const m = String(durStr).match(/^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
+  if (!m) return allDay ? 86400000 - 1 : 3600000;
+  const w = Number(m[1] || 0);
+  const d = Number(m[2] || 0);
+  const h = Number(m[3] || 0);
+  const min = Number(m[4] || 0);
+  const s = Number(m[5] || 0);
+  const total = (((w * 7 + d) * 86400) + (h * 3600) + (min * 60) + s) * 1000;
+  return total > 0 ? total : (allDay ? 86400000 - 1 : 3600000);
 }
 
 function escapeIcsText(str) {
@@ -339,14 +377,23 @@ class VivoCalendarManager {
       const rawColor = String((targetCal && targetCal.color) || mod.color || '-8476161');
       const colorIndex = targetCal && targetCal.colorIndex !== undefined ? targetCal.colorIndex : (mod.colorIndex !== undefined ? Number(mod.colorIndex) : undefined);
 
+      const parsedDtStart = Number(mod.dtStart) || Date.now();
+      const parsedAllDay = Boolean(mod.allDay);
+      const rawDtEnd = Number(mod.dtEnd) || 0;
+      const parsedDtEnd = rawDtEnd > parsedDtStart
+        ? rawDtEnd
+        : (mod.rule
+          ? parsedDtStart + parseIcsDurationMs(mod.duration, parsedAllDay)
+          : (rawDtEnd || parsedDtStart));
+
       events.push({
         ...common,
         title: mod.title || '(无标题日程)',
         description: mod.description || '',
         location: mod.location || '',
-        dtStart: Number(mod.dtStart) || Date.now(),
-        dtEnd: Number(mod.dtEnd) || Number(mod.dtStart) || Date.now(),
-        allDay: Boolean(mod.allDay),
+        dtStart: parsedDtStart,
+        dtEnd: parsedDtEnd,
+        allDay: parsedAllDay,
         calendarId: resolvedCalId,
         displayName,
         friendlyName: (targetCal && targetCal.friendlyName) || formatCalendarDisplayName(accountName, displayName),
@@ -511,7 +558,11 @@ class VivoCalendarManager {
           : (existingMod.timezone || 'Asia/Shanghai'),
         allDay,
         rule: ruleStr,
-        duration: ruleStr ? existingMod.duration || buildDurationString(dtStart, dtEnd, allDay) : '',
+        duration: ruleStr
+          ? ((input.dtEnd !== undefined || input.dtStart !== undefined || input.allDay !== undefined || !existingMod.duration)
+            ? buildDurationString(dtStart, dtEnd, allDay)
+            : existingMod.duration)
+          : '',
         originalDtStart: isUpdate && existingMod.originalDtStart ? existingMod.originalDtStart : dtStart,
         dtStart,
         originalDtEnd: isUpdate && existingMod.originalDtEnd ? existingMod.originalDtEnd : dtEnd,
@@ -640,16 +691,38 @@ class VivoCalendarManager {
     for (const ev of this.events) {
       lines.push('BEGIN:VEVENT');
       lines.push(`UID:${ev.guid || ev.localId || md5Hex(ev.title + ev.dtStart)}@vivo-connect`);
+      const evTz = ev.timezone || 'Asia/Shanghai';
       if (ev.allDay) {
-        lines.push(`DTSTART;VALUE=DATE:${formatIcsDate(ev.dtStart, true)}`);
-        lines.push(`DTEND;VALUE=DATE:${formatIcsDate(ev.dtEnd || ev.dtStart + 86400000, true)}`);
+        const startDateStr = formatIcsDate(ev.dtStart, true, evTz);
+        const rawEndMs = Number(ev.dtEnd) > Number(ev.dtStart) ? Number(ev.dtEnd) : Number(ev.dtStart);
+        let endDateStr = formatIcsDate(rawEndMs, true, evTz);
+        // RFC 5545 all-day DTEND is exclusive; advance by 1 day if inclusive same/end day
+        endDateStr = endDateStr <= startDateStr ? addIcsDateDays(startDateStr, 1) : addIcsDateDays(endDateStr, 1);
+        lines.push(`DTSTART;VALUE=DATE:${startDateStr}`);
+        lines.push(`DTEND;VALUE=DATE:${endDateStr}`);
       } else {
         lines.push(`DTSTART:${formatIcsDate(ev.dtStart, false)}`);
         lines.push(`DTEND:${formatIcsDate(ev.dtEnd || ev.dtStart + 3600000, false)}`);
       }
+      if (ev.rule) {
+        const rruleVal = String(ev.rule).replace(/^RRULE:/i, '').trim();
+        if (rruleVal) lines.push(`RRULE:${rruleVal}`);
+      }
       lines.push(`SUMMARY:${escapeIcsText(ev.title)}`);
       if (ev.description) lines.push(`DESCRIPTION:${escapeIcsText(ev.description)}`);
       if (ev.location) lines.push(`LOCATION:${escapeIcsText(ev.location)}`);
+      if (ev.hasAlarm && Array.isArray(ev.reminderList)) {
+        for (const r of ev.reminderList) {
+          const mins = Number(r && r.minutes);
+          if (Number.isInteger(mins) && mins >= 0 && mins <= 10080) {
+            lines.push('BEGIN:VALARM');
+            lines.push('ACTION:DISPLAY');
+            lines.push(`DESCRIPTION:${escapeIcsText(ev.title || '日程提醒')}`);
+            lines.push(`TRIGGER:-PT${mins}M`);
+            lines.push('END:VALARM');
+          }
+        }
+      }
       lines.push('END:VEVENT');
     }
     lines.push('END:VCALENDAR');

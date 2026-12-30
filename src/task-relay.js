@@ -1194,7 +1194,7 @@ class TaskRelayManager extends EventEmitter {
     openUpstream('/telephone_handoff/output', scheme, true, (ws) => {
       bridge.outputWs = ws;
       ws.on('message', (data) => {
-        if (bridge.closed || clientSocket.destroyed) return;
+        if (bridge.outputWs !== ws || bridge.closed || clientSocket.destroyed) return;
         if (!Buffer.isBuffer(data)) return;
         const adts = extractAdtsPayload(data);
         if (adts && adts.length >= 7) {
@@ -1206,7 +1206,8 @@ class TaskRelayManager extends EventEmitter {
         }
       });
       ws.once('close', () => {
-        if (!bridge.closed) this._teardownAudioBridge(slot, bridge);
+        if (bridge.outputWs !== ws || bridge.closed) return;
+        this._teardownAudioBridge(slot, bridge);
       });
     });
 
@@ -1215,9 +1216,14 @@ class TaskRelayManager extends EventEmitter {
       bridge.inputWs = ws;
     });
 
+    const MAX_AUDIO_WS_BYTES = 1024 * 1024;
     let rxBuf = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
     clientSocket.on('data', (chunk) => {
       if (bridge.closed) return;
+      if (rxBuf.length + chunk.length > MAX_AUDIO_WS_BYTES) {
+        this._teardownAudioBridge(slot, bridge);
+        return;
+      }
       rxBuf = Buffer.concat([rxBuf, chunk]);
       while (rxBuf.length >= 2) {
         const b0 = rxBuf[0];
@@ -1232,8 +1238,17 @@ class TaskRelayManager extends EventEmitter {
           offset = 4;
         } else if (payloadLen === 127) {
           if (rxBuf.length < 10) return;
-          payloadLen = Number(rxBuf.readBigUInt64BE(2));
+          const bigLen = rxBuf.readBigUInt64BE(2);
+          if (bigLen > BigInt(MAX_AUDIO_WS_BYTES)) {
+            this._teardownAudioBridge(slot, bridge);
+            return;
+          }
+          payloadLen = Number(bigLen);
           offset = 10;
+        }
+        if (payloadLen > MAX_AUDIO_WS_BYTES) {
+          this._teardownAudioBridge(slot, bridge);
+          return;
         }
         const maskLen = masked ? 4 : 0;
         if (rxBuf.length < offset + maskLen + payloadLen) return;

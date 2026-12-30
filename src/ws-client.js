@@ -70,6 +70,8 @@ class SimpleWebSocket extends EventEmitter {
     this._fragmentOpcode = 0;
     this._closeEmitted = false;
     this._failed = false;
+    this._closed = false;
+    this._handshakeTimer = null;
     this._connect();
   }
 
@@ -109,6 +111,7 @@ class SimpleWebSocket extends EventEmitter {
         this._fail(err);
       }
     }, timeoutMs);
+    this._handshakeTimer = handshakeTimer;
 
     const buildUpgradeRequest = () => {
       const lines = [
@@ -153,6 +156,7 @@ class SimpleWebSocket extends EventEmitter {
           if (headerEnd === -1) return;
 
           clearTimeout(handshakeTimer);
+          this._handshakeTimer = null;
           const rawHeaders = this._buffer.subarray(0, headerEnd).toString('utf8');
           this._buffer = this._buffer.subarray(headerEnd + 4);
 
@@ -182,7 +186,11 @@ class SimpleWebSocket extends EventEmitter {
           this.emit('open', { protocol: this.protocol, headers });
 
           if (this._buffer.length > 0) {
-            this._drainFrames();
+            queueMicrotask(() => {
+              if (!this._closed && !this._failed && this.readyState === 1 && this._buffer.length > 0) {
+                this._drainFrames();
+              }
+            });
           }
         } else {
           this._drainFrames();
@@ -477,6 +485,21 @@ class SimpleWebSocket extends EventEmitter {
    */
   close(code = 1000, reason = '') {
     if (this.readyState >= 2) return;
+    this._closed = true;
+    if (this._handshakeTimer) {
+      clearTimeout(this._handshakeTimer);
+      this._handshakeTimer = null;
+    }
+    if (!this._handshakeDone) {
+      this.readyState = 3;
+      if (this.socket && !this.socket.destroyed) {
+        try {
+          this.socket.destroy();
+        } catch (_) {}
+      }
+      this._emitClose(code, reason);
+      return;
+    }
     this.readyState = 2;
     const reasonBuf = Buffer.from(reason || '', 'utf8');
     const payload = Buffer.allocUnsafe(2 + reasonBuf.length);

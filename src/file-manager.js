@@ -318,8 +318,26 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
     new Promise((res, rej) => {
       if (!writeStream) return res();
       if (writeStream.write(chunk)) return res();
-      writeStream.once('drain', res);
-      writeStream.once('error', rej);
+      const onDrain = () => {
+        cleanup();
+        res();
+      };
+      const onErr = (err) => {
+        cleanup();
+        rej(err);
+      };
+      const onClose = () => {
+        cleanup();
+        rej(new Error('写入流已提前关闭'));
+      };
+      const cleanup = () => {
+        writeStream.removeListener('drain', onDrain);
+        writeStream.removeListener('error', onErr);
+        writeStream.removeListener('close', onClose);
+      };
+      writeStream.once('drain', onDrain);
+      writeStream.once('error', onErr);
+      writeStream.once('close', onClose);
     });
 
   try {
@@ -369,14 +387,23 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
             sizeVal = Number(v);
           } else {
             const sizeOct = hdr.toString('ascii', 124, 136).replace(/\0.*$/, '').trim();
-            sizeVal = parseInt(sizeOct || '0', 8) || 0;
+            if (sizeOct && !/^[0-7\s]+$/.test(sizeOct)) {
+              throw new Error(`TAR 文件头大小字段非法: ${sizeOct}`);
+            }
+            sizeVal = sizeOct ? parseInt(sizeOct, 8) : 0;
           }
           if (pendingPaxSize !== null) {
             sizeVal = pendingPaxSize;
             pendingPaxSize = null;
           }
+          if (!Number.isSafeInteger(sizeVal) || sizeVal < 0) {
+            throw new Error(`TAR 文件大小超出有效范围: ${sizeVal}`);
+          }
 
           if (typeFlag === 'L' || typeFlag === 'x' || typeFlag === 'g') {
+            if (sizeVal > 64 * 1024) {
+              throw new Error(`TAR 元数据块过大: ${sizeVal}`);
+            }
             metaType = typeFlag;
             metaChunks = [];
             remaining = sizeVal;
@@ -387,6 +414,21 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
           if (typeFlag === '5') {
             // Directory entry: ignore file write, skip any padding
             pendingLongName = '';
+            if (sizeVal > 0) {
+              remaining = sizeVal;
+              padRemaining = (512 - (sizeVal % 512)) % 512;
+              mode = 'tar_skip';
+            }
+            continue;
+          }
+          if (typeFlag !== '0' && typeFlag !== '7' && typeFlag !== '\0') {
+            // Non-regular entry (symlink/hardlink/fifo/pax/etc.): skip data bytes without writing
+            pendingLongName = '';
+            if (sizeVal > 0 || padRemaining > 0) {
+              remaining = sizeVal;
+              padRemaining = (512 - (sizeVal % 512)) % 512;
+              mode = 'tar_skip';
+            }
             continue;
           }
 
@@ -438,6 +480,16 @@ async function extractTarResponseStream(upstreamRes, { saveDir, fallbackFileName
           }
           if (remaining === 0) {
             await closeCurrentStream(true);
+            mode = padRemaining > 0 ? 'tar_pad' : 'tar_header';
+          }
+          continue;
+        }
+
+        if (mode === 'tar_skip') {
+          const skip = Math.min(remaining, buf.length);
+          buf = buf.subarray(skip);
+          remaining -= skip;
+          if (remaining === 0) {
             mode = padRemaining > 0 ? 'tar_pad' : 'tar_header';
           }
           continue;

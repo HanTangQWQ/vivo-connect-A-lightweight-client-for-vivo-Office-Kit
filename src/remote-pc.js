@@ -911,6 +911,8 @@ class VivoRemotePcService extends EventEmitter {
     this._lastError = '';
     this._destroyAckResolver = null;
     this._dependsCache = null;
+    this._lifecycleSeq = 0;
+    this._startPromise = null;
   }
 
   _defaultConfig() {
@@ -1402,117 +1404,150 @@ class VivoRemotePcService extends EventEmitter {
     if (this._running) {
       return this.getStatus();
     }
-    if (this._starting) {
+    if (this._startPromise) {
+      await this._startPromise.catch(() => {});
       return this.getStatus();
     }
-    this._starting = true;
-    this._lastError = '';
-    this._readyState = 'connecting';
-    this._emitChange();
+    const seq = ++this._lifecycleSeq;
+    const runStart = async () => {
+      this._starting = true;
+      this._lastError = '';
+      this._readyState = 'connecting';
+      this._emitChange();
 
-    try {
-      const dep = await this.detectDepends({ force: true });
-      if (!dep.dependsAvailable || !dep.serviceExePath) {
-        const err = new Error('未检测到远控核心组件 (vivoControl\\depends)，请先安装官方 vivo 办公套件或补齐组件');
-        err.statusCode = 404;
-        throw err;
-      }
+      let pipe = null;
+      const isCancelled = () => seq !== this._lifecycleSeq || this._stopping;
+      try {
+        const dep = await this.detectDepends({ force: true });
+        if (isCancelled()) {
+          await this._cleanupRuntimeState();
+          return this.getStatus();
+        }
+        if (!dep.dependsAvailable || !dep.serviceExePath) {
+          const err = new Error('未检测到远控核心组件 (vivoControl\\depends)，请先安装官方 vivo 办公套件或补齐组件');
+          err.statusCode = 404;
+          throw err;
+        }
 
-      const acct = this.getAccount();
-      if (acct) this.syncAccount(acct);
+        const acct = this.getAccount();
+        if (acct) this.syncAccount(acct);
 
-      await this.registerDevice({ force: false });
-      this._writeInitJson(dep.dependsDir);
-      this._saveConfig();
-      fs.mkdirSync(path.join(this.dataBasePath, 'log', 'vivocontrol'), { recursive: true });
+        await this.registerDevice({ force: false });
+        if (isCancelled()) {
+          await this._cleanupRuntimeState();
+          return this.getStatus();
+        }
+        this._writeInitJson(dep.dependsDir);
+        this._saveConfig();
+        fs.mkdirSync(path.join(this.dataBasePath, 'log', 'vivocontrol'), { recursive: true });
 
-      const pipe = this.pipeServerFactory({ serverId: 'vivoRemoteIpcServer', platform: this.platform });
-      this._pipeServer = pipe;
-      pipe.on('service-connect', () => this._handleIpcConnect());
-      pipe.on('service-message', (data) => this._handleIpcMessage(data));
-      pipe.on('service-disconnect', () => {
-        this._ipcConnected = false;
-        this._ipcReady = false;
-        if (this._running && !this._stopping) {
-          this._readyState = 'connecting';
+        pipe = this.pipeServerFactory({ serverId: 'vivoRemoteIpcServer', platform: this.platform });
+        this._pipeServer = pipe;
+        pipe.on('service-connect', () => this._handleIpcConnect());
+        pipe.on('service-message', (data) => this._handleIpcMessage(data));
+        pipe.on('service-disconnect', () => {
+          this._ipcConnected = false;
+          this._ipcReady = false;
+          if (this._running && !this._stopping) {
+            this._readyState = 'connecting';
+            this._emitChange();
+          }
+        });
+        pipe.on('error', (err) => {
+          this.onLog('warn', `远控 PC 管道异常: ${(err && err.message) || err}`);
+        });
+
+        try {
+          await pipe.start();
+        } catch (err) {
+          if (err && err.code === 'EADDRINUSE') {
+            throw new Error('检测到官方 vivo 远控 PC 正在运行并占用了通道，请先退出官方远控 PC 后重试');
+          }
+          throw err;
+        }
+
+        if (isCancelled()) {
+          await pipe.stop().catch(() => {});
+          if (this._pipeServer === pipe) this._pipeServer = null;
+          await this._cleanupRuntimeState();
+          return this.getStatus();
+        }
+
+        const argStr = `${dep.dependsDir}|${this.dataBasePath}|domestic`;
+        let child;
+        try {
+          child = this.spawnFn(dep.serviceExePath, [argStr], {
+            cwd: dep.dependsDir,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          await this._cleanupRuntimeState();
+          throw err;
+        }
+
+        this._child = child;
+        this._running = true;
+        this._starting = false;
+        this.onLog('info', `已启动无头远控服务: ${dep.serviceExePath}`);
+
+        if (child && child.stdout && typeof child.stdout.on === 'function') {
+          child.stdout.on('data', () => {});
+        }
+        if (child && child.stderr && typeof child.stderr.on === 'function') {
+          child.stderr.on('data', (chunk) => {
+            const line = String(chunk || '').trim();
+            if (line) this.onLog('warn', `[svc] ${line.slice(0, 240)}`);
+          });
+        }
+
+        const onChildStop = async (reason) => {
+          if (this._child !== child) return;
+          const wasStopping = this._stopping;
+          await this._cleanupRuntimeState();
+          if (!wasStopping && reason) {
+            this._lastError = reason;
+          }
+          if (this._destroyAckResolver) {
+            const resolve = this._destroyAckResolver;
+            this._destroyAckResolver = null;
+            resolve(false);
+          }
           this._emitChange();
+        };
+
+        if (child && typeof child.on === 'function') {
+          child.on('error', (err) => {
+            onChildStop(`远控服务启动失败: ${(err && err.message) || err}`);
+          });
+          child.on('exit', (code, signal) => {
+            this.onLog('info', `远控 PC 服务已退出 (code=${code}, signal=${signal || 'none'})`);
+            const msg = !this._stopping && code && code !== 0 ? `远控服务异常退出 (code=${code})` : '';
+            onChildStop(msg);
+          });
         }
-      });
-      pipe.on('error', (err) => {
-        this.onLog('warn', `远控 PC 管道异常: ${(err && err.message) || err}`);
-      });
 
-      try {
-        await pipe.start();
-      } catch (err) {
-        if (err && err.code === 'EADDRINUSE') {
-          throw new Error('检测到官方 vivo 远控 PC 正在运行并占用了通道，请先退出官方远控 PC 后重试');
-        }
-        throw err;
-      }
-
-      const argStr = `${dep.dependsDir}|${this.dataBasePath}|domestic`;
-      let child;
-      try {
-        child = this.spawnFn(dep.serviceExePath, [argStr], {
-          cwd: dep.dependsDir,
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-      } catch (err) {
-        await this._cleanupRuntimeState();
-        throw err;
-      }
-
-      this._child = child;
-      this._running = true;
-      this._starting = false;
-      this.onLog('info', `已启动无头远控服务: ${dep.serviceExePath}`);
-
-      if (child && child.stdout && typeof child.stdout.on === 'function') {
-        child.stdout.on('data', () => {});
-      }
-      if (child && child.stderr && typeof child.stderr.on === 'function') {
-        child.stderr.on('data', (chunk) => {
-          const line = String(chunk || '').trim();
-          if (line) this.onLog('warn', `[svc] ${line.slice(0, 240)}`);
-        });
-      }
-
-      const onChildStop = async (reason) => {
-        if (this._child !== child && this._child !== null) return;
-        const wasStopping = this._stopping;
-        await this._cleanupRuntimeState();
-        if (!wasStopping && reason) {
-          this._lastError = reason;
-        }
-        if (this._destroyAckResolver) {
-          const resolve = this._destroyAckResolver;
-          this._destroyAckResolver = null;
-          resolve(false);
-        }
         this._emitChange();
-      };
-
-      if (child && typeof child.on === 'function') {
-        child.on('error', (err) => {
-          onChildStop(`远控服务启动失败: ${(err && err.message) || err}`);
-        });
-        child.on('exit', (code, signal) => {
-          this.onLog('info', `远控 PC 服务已退出 (code=${code}, signal=${signal || 'none'})`);
-          const msg = !this._stopping && code && code !== 0 ? `远控服务异常退出 (code=${code})` : '';
-          onChildStop(msg);
-        });
+        return this.getStatus();
+      } catch (err) {
+        if (pipe && this._pipeServer === pipe) {
+          await pipe.stop().catch(() => {});
+          this._pipeServer = null;
+        }
+        await this._cleanupRuntimeState();
+        this._lastError = (err && err.message) || String(err);
+        this._readyState = 'error';
+        this._emitChange();
+        throw err;
       }
+    };
 
-      this._emitChange();
-      return this.getStatus();
-    } catch (err) {
-      await this._cleanupRuntimeState();
-      this._lastError = (err && err.message) || String(err);
-      this._readyState = 'error';
-      this._emitChange();
-      throw err;
+    const p = runStart();
+    this._startPromise = p;
+    try {
+      return await p;
+    } finally {
+      if (this._startPromise === p) this._startPromise = null;
     }
   }
 
@@ -1572,6 +1607,7 @@ class VivoRemotePcService extends EventEmitter {
   }
 
   async stop() {
+    this._lifecycleSeq += 1;
     if (this._stopping) return this.getStatus();
     this._stopping = true;
     const child = this._child;
@@ -1583,10 +1619,15 @@ class VivoRemotePcService extends EventEmitter {
           this._destroyAckResolver = resolve;
         });
         pipe.sendToService('destroyApp');
+        let ackTimer = null;
         await Promise.race([
           ackPromise,
-          new Promise((r) => setTimeout(() => r(false), this.gracefulStopTimeoutMs)),
+          new Promise((r) => {
+            ackTimer = setTimeout(() => r(false), this.gracefulStopTimeoutMs);
+            if (typeof ackTimer.unref === 'function') ackTimer.unref();
+          }),
         ]);
+        if (ackTimer) clearTimeout(ackTimer);
         this._destroyAckResolver = null;
       }
       if (child && !child.killed && child.exitCode === null) {
@@ -1599,6 +1640,7 @@ class VivoRemotePcService extends EventEmitter {
             resolve();
           };
           const timer = setTimeout(finish, 600);
+          if (typeof timer.unref === 'function') timer.unref();
           if (typeof child.once === 'function') child.once('exit', finish);
           try {
             child.kill();

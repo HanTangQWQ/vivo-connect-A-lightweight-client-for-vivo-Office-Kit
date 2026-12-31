@@ -184,6 +184,20 @@ async function packageOfflineFromLocalElectron() {
     for (const dirName of ['electron', 'public', 'src']) {
       copyDirSync(path.join(PROJECT_ROOT, dirName), path.join(stageDir, dirName));
     }
+    const requiredStagedArtifacts = [
+      'src/server-http-utils.js',
+      'src/buffer-queue.js',
+      'src/routes/ai-and-app-routes.js',
+      'public/css/app.css',
+      'public/js/01-core-state-and-settings.js',
+      'public/js/06-search-and-music-island.js',
+    ];
+    for (const rel of requiredStagedArtifacts) {
+      const target = path.join(stageDir, rel);
+      if (!fs.existsSync(target)) {
+        throw new Error(`Missing required split runtime artifact in ASAR stage: ${rel}`);
+      }
+    }
     copyProdDependencies(stageDir);
 
     const appAsarPath = path.join(outDir, 'resources', 'app.asar');
@@ -219,9 +233,10 @@ async function build() {
       asar: true,
       overwrite: true,
       ignore: [
-        /^\/(dist|test|scripts|vendor|data|release|docs|screenshots|\.git|\.codegraph|\.claude|\.cursor|\.gemini)(\/|$)/,
+        /^\/(dist|test|scripts|vendor|data|release|docs|screenshots|remote-pc|\.git|\.codegraph|\.claude|\.cursor|\.gemini|\.agents)(\/|$)/,
         /^\/\.env(\.|$)/,
-        /\.(log|bak)$/i,
+        /^\/(vivo-connect-logs-|code-review-report)/i,
+        /\.(log|bak|iss)$/i,
       ],
     });
     if (!appPaths || appPaths.length === 0) {

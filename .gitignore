@@ -17,6 +17,7 @@ resources/
 *.7z
 *.sha256
 *.pdb
+*.iss
 
 # 日志、缓存与临时文件
 *.log
@@ -27,6 +28,7 @@ temp/
 .cache/
 coverage/
 .nyc_output/
+vivo-connect-logs-*.txt
 
 # 账号凭据与本地敏感配置
 .env
@@ -51,6 +53,7 @@ keymouse-positions.json
 camera-config.json
 pcmode-config.json
 storage-location.json
+remote-pc/
 wallpaper*
 *.db
 *.db-wal
@@ -61,7 +64,9 @@ wallpaper*
 # 官方参考目录与本地工具缓存
 pcsuite/
 vendor/vdfs/
+vendor/bt/
 !vendor/adb/scrcpy-server.jar
+code-review-report*.md
 .codegraph/
 .claude/
 .cursor/

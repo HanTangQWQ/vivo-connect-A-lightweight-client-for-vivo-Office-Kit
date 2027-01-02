@@ -207,7 +207,9 @@ class CacheManager {
     const ageDays = Math.max(0, Number(maxAgeDays) || 0);
     const sizeLimitBytes = Math.max(0, (Number(maxSizeMb) || 0) * 1024 * 1024);
     const isFullClear = ageDays === 0 && sizeLimitBytes === 0;
-    const cutoffMs = ageDays > 0 ? Date.now() - ageDays * 86400 * 1000 : 0;
+    const nowMs = Date.now();
+    const cutoffMs = ageDays > 0 ? nowMs - ageDays * 86400 * 1000 : 0;
+    const autoCleanRecentGuardMs = !isFullClear ? 5 * 60 * 1000 : 0;
 
     let freedBytes = 0;
     let deletedFiles = 0;
@@ -220,6 +222,9 @@ class CacheManager {
         deletedFiles += 1;
         return true;
       } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          return false;
+        }
         if (err && IGNORABLE_FS_CODES.has(err.code)) {
           skippedFiles += 1;
           return false;
@@ -235,6 +240,12 @@ class CacheManager {
     for (const cat of diskCats) {
       const files = this._collectCategoryFiles(cat);
       for (const f of files) {
+        const baseName = path.basename(f.path || '');
+        const isActiveAdbPush = baseName.startsWith('vivo-adb-push-') && (nowMs - f.mtimeMs < 2 * 60 * 1000);
+        if (isActiveAdbPush) {
+          skippedFiles += 1;
+          continue;
+        }
         if (isFullClear || (cutoffMs > 0 && f.mtimeMs < cutoffMs)) {
           tryDelete(f);
         } else {
@@ -249,6 +260,7 @@ class CacheManager {
         remaining.sort((a, b) => a.mtimeMs - b.mtimeMs);
         for (const f of remaining) {
           if (totalRemaining <= sizeLimitBytes) break;
+          if (nowMs - f.mtimeMs < autoCleanRecentGuardMs) continue;
           if (tryDelete(f)) {
             totalRemaining -= f.size || 0;
           }

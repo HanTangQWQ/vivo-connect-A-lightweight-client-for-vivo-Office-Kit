@@ -325,6 +325,7 @@
       state.localIps = Array.isArray(ips) ? ips.slice() : [];
       const formatted = state.localIps.map((ip) => ip.startsWith('198.18.') ? `${ip} (代理TUN)` : ip);
       document.getElementById('localIpHint').textContent = `本机 IP: ${formatted.join(', ') || '未检测到'}`;
+      if (typeof renderClipboardSection === 'function') renderClipboardSection();
     }
 
     function canUseSuperClipboardNet(conn) {
@@ -351,7 +352,9 @@
       }
       const sameSubnet = lanLocals.some((loc) => {
         const lp = loc.split('.');
-        return lp[0] === targetParts[0] && lp[1] === targetParts[1] && lp[2] === targetParts[2];
+        if (lp[0] !== targetParts[0] || lp[1] !== targetParts[1]) return false;
+        if (lp[0] === '192' && lp[1] === '168') return lp[2] === targetParts[2];
+        return true;
       });
       if (sameSubnet) {
         return { ok: true, reason: '' };
@@ -2654,14 +2657,18 @@
         'pc->device': '电脑 → 设备',
         'device->pc': '设备 → 电脑',
         relay: '跨端转发',
+        super: '超级剪贴板',
       };
       const html = hist.map((entry, idx) => {
         const dirLabel = dirMap[entry.direction] || entry.direction || '';
+        const slotLabel = Array.isArray(entry.slots) && entry.slots.length
+          ? entry.slots.map((s) => slotName(s)).join('、')
+          : slotName(entry.slot);
         const timeStr = entry.time ? new Date(entry.time).toLocaleTimeString('zh-CN', { hour12: false }) : '';
         if (entry.kind === 'image' && entry.imageId) {
           const dim = entry.width && entry.height ? `${entry.width}×${entry.height}` : '';
           const sizeText = entry.sizeKb ? `${entry.sizeKb} KB` : '';
-          const subParts = [dirLabel, slotName(entry.slot), dim, sizeText, timeStr].filter(Boolean).join(' · ');
+          const subParts = [dirLabel, slotLabel, dim, sizeText, timeStr].filter(Boolean).join(' · ');
           const imgUrl = `/api/clipboard/image/${encodeURIComponent(entry.imageId)}`;
           return `
             <div class="clip-history-item" data-clip-img-id="${escapeHtml(entry.imageId)}">
@@ -2676,7 +2683,7 @@
               </div>
             </div>`;
         }
-        const subParts = [dirLabel, slotName(entry.slot), `${entry.length || 0} 字符`, timeStr].filter(Boolean).join(' · ');
+        const subParts = [dirLabel, slotLabel, `${entry.length || 0} 字符`, timeStr].filter(Boolean).join(' · ');
         return `
           <div class="clip-history-item">
             <div class="clip-history-meta">
@@ -2706,9 +2713,14 @@
     async function copyClipboardHistoryText(idx) {
       const clip = (state.features && state.features.clipboard) || { history: [] };
       const entry = Array.isArray(clip.history) ? clip.history[idx] : null;
-      const text = entry && entry.preview ? String(entry.preview) : '';
+      const text = entry && (entry.text || entry.preview) ? String(entry.text || entry.preview) : '';
       if (!text) return;
       try {
+        try {
+          await api('/api/clipboard/copy-text', 'POST', { text });
+          showToast('已复制到电脑剪贴板', '', null, 'success');
+          return;
+        } catch (_) {}
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           await navigator.clipboard.writeText(text);
           showToast('已复制到电脑剪贴板', '', null, 'success');
@@ -2797,6 +2809,13 @@
             if (subEl && subEl.textContent !== item.sub) subEl.textContent = item.sub;
             const btn = row.querySelector('button.btn-clip-push');
             if (btn && btn.disabled !== !item.ok) btn.disabled = !item.ok;
+            const tipWrap = row.querySelector('.clip-btn-tip-wrap');
+            if (tipWrap && tipWrap.getAttribute('title') !== item.superTitle) tipWrap.setAttribute('title', item.superTitle);
+            const superBtn = row.querySelector('.btn-super-clip');
+            if (superBtn && !tipWrap && superBtn.getAttribute('title') !== item.superTitle) superBtn.setAttribute('title', item.superTitle);
+            const imgLbl = row.querySelector('.clip-img-toggle');
+            const imgTitle = `为${slotName(item.slot)}开启或关闭图片自动同步`;
+            if (imgLbl && imgLbl.getAttribute('title') !== imgTitle) imgLbl.setAttribute('title', imgTitle);
           }
         } else {
           box.__lastRenderedHtml = '';
@@ -3432,13 +3451,50 @@
       });
     }
 
+    async function transcodeImageDataUrlIfNeeded(dataUrl, fileName = '') {
+      const m = String(dataUrl || '').match(/^data:([^;,]+)?/i);
+      const mime = String((m && m[1]) || '').toLowerCase();
+      if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') {
+        return { dataUrl, fileName };
+      }
+      if (typeof Image === 'undefined' || typeof document === 'undefined') {
+        return { dataUrl, fileName };
+      }
+      return new Promise((resolve) => {
+        const img = new Image();
+        const timer = setTimeout(() => resolve({ dataUrl, fileName }), 1500);
+        img.onload = () => {
+          clearTimeout(timer);
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth || img.width || 1;
+            canvas.height = img.naturalHeight || img.height || 1;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { resolve({ dataUrl, fileName }); return; }
+            ctx.drawImage(img, 0, 0);
+            const pngUrl = canvas.toDataURL('image/png');
+            const nextName = fileName ? String(fileName).replace(/\.(webp|gif|bmp)$/i, '.png') : fileName;
+            resolve({ dataUrl: pngUrl, fileName: nextName });
+          } catch (_) {
+            resolve({ dataUrl, fileName });
+          }
+        };
+        img.onerror = () => {
+          clearTimeout(timer);
+          resolve({ dataUrl, fileName });
+        };
+        img.src = dataUrl;
+      });
+    }
+
     async function pushClipboardImageDataUrl(dataUrl, fileName = '', slot = 'both') {
       try {
-        const size = await measureDataUrlImageSize(dataUrl);
+        const prepared = await transcodeImageDataUrlIfNeeded(dataUrl, fileName);
+        const size = await measureDataUrlImageSize(prepared.dataUrl);
         const res = await api('/api/clipboard/push-image', 'POST', {
           slot,
-          dataUrl,
-          fileName,
+          dataUrl: prepared.dataUrl,
+          fileName: prepared.fileName,
           width: size.width,
           height: size.height,
         });
@@ -5100,16 +5156,19 @@
     }
 
     function collectPageAnimBoxes(pageEl) {
-      const selector = '.hero, .drop-zone, .card, .notes-col, .player-bar, .relay-banner.on, .cam-alert.show, #relayActiveCallsBox > *';
+      const selector = '.hero, .drop-zone, .card, .settings-cat-card, .notes-col, .player-bar, .relay-banner.on, .cam-alert.show, #relayActiveCallsBox > *';
       const candidates = Array.from(pageEl.querySelectorAll(selector));
       return candidates.filter((el) => {
         if (!el || !el.classList || !el.style) return false;
         if (el.style.display === 'none') return false;
         if (typeof el.closest === 'function') {
-          const hiddenParent = el.closest('[style*="display:none"], [style*="display: none"]');
+          const hiddenParent = el.closest('[style*="display:none"], [style*="display: none"], .settings-view-hidden');
           if (hiddenParent && pageEl.contains(hiddenParent)) return false;
           const outer = el.parentElement && el.parentElement.closest ? el.parentElement.closest(selector) : null;
           if (outer && pageEl.contains(outer)) return false;
+        }
+        if (el.hasAttribute && (el.hasAttribute('data-settings-cat') || el.hasAttribute('data-extras-cat')) && !el.classList.contains('cat-active')) {
+          return false;
         }
         return true;
       });

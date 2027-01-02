@@ -1066,9 +1066,18 @@ async function handleConnectionAndRelayRoutes(req, res, urlObj, pathname, ctx) {
         clickRes = taskRelay.clickNotification(id);
       } catch (_) {}
     }
+    let fallbackErr = null;
     try {
+      const boundSer = typeof resolveSlotAdbSerial === 'function'
+        ? resolveSlotAdbSerial(targetSlot, targetConn)
+        : '';
+      const prefs = appPrefs && typeof appPrefs.get === 'function' ? appPrefs.get() : {};
+      const preferAdb = targetConn.mode === 'adb' || (Boolean(boundSer) && prefs.defaultMirrorEngine === 'adb');
       await webMirror.start(targetConn, {
         slot: targetSlot,
+        preferAdb,
+        adbSerial: boundSer || targetConn.serial || '',
+        adbManager,
         onLog,
         onStateChange: broadcastFeatures,
       });
@@ -1082,7 +1091,19 @@ async function handleConnectionAndRelayRoutes(req, res, urlObj, pathname, ctx) {
         });
       }
       broadcastFeatures();
-    } catch (_) {}
+    } catch (err) {
+      fallbackErr = err;
+    }
+    if (fallbackErr) {
+      sendJson(res, 500, {
+        ...clickRes,
+        ok: false,
+        mode: 'mirror-fallback',
+        error: fallbackErr.message || '打开投屏失败',
+        fallbackReason: subErr ? subErr.message : (!targetPkg ? 'missing-package' : ''),
+      });
+      return;
+    }
     sendJson(res, 200, {
       ...clickRes,
       ok: true,

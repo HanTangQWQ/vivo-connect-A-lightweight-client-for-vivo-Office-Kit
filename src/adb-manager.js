@@ -782,7 +782,7 @@ class MdnsAdbWatcher extends EventEmitter {
       }
     }
     while (this._recordsBySender.size > 64) {
-      const oldestSender = this._recordsBySender.keys().value;
+      const oldestSender = this._recordsBySender.keys().next().value;
       if (oldestSender === undefined) break;
       this._recordsBySender.delete(oldestSender);
     }
@@ -1093,6 +1093,7 @@ function probeTcpPort(ip, port, { localAddress = '', timeoutMs = 350 } = {}) {
       done = true;
       if (sock) {
         sock.removeAllListeners();
+        sock.on('error', () => {});
         try { sock.destroy(); } catch (_) {}
       }
       resolve({ ...result, elapsedMs: Date.now() - startedAt });
@@ -1140,6 +1141,7 @@ function verifyAdbProtocolBanner(ip, port, { localAddress = '', timeoutMs = 500 
       done = true;
       if (sock) {
         sock.removeAllListeners();
+        sock.on('error', () => {});
         try { sock.destroy(); } catch (_) {}
       }
       resolve(result);
@@ -1293,7 +1295,6 @@ async function discoverWirelessAdbPortsByTcpScan(ip, {
   let scannedCount = 0;
   let truncated = false;
   let stopped = false;
-  const verifyTasks = [];
 
   const worker = async () => {
     while (!stopped && cursor < queue.length) {
@@ -1316,24 +1317,21 @@ async function discoverWirelessAdbPortsByTcpScan(ip, {
         if (found.length >= effMaxResults) stopped = true;
         continue;
       }
-      const task = verifyAdbProtocolBanner(cleanIp, portNum, {
-        localAddress: effectiveLocal,
-        timeoutMs: Math.max(350, effTimeoutMs),
-      }).then((banner) => {
+      try {
+        const banner = await verifyAdbProtocolBanner(cleanIp, portNum, {
+          localAddress: effectiveLocal,
+          timeoutMs: Math.max(350, effTimeoutMs),
+        });
         if (banner && banner.isAdb && found.length < effMaxResults) {
           found.push({ ip: cleanIp, port: portNum, serial: `${cleanIp}:${portNum}`, protocol: banner.protocol });
           if (found.length >= effMaxResults) stopped = true;
         }
-      }).catch(() => {});
-      verifyTasks.push(task);
+      } catch (_) {}
     }
   };
 
   const workerCount = Math.max(1, Math.min(effConcurrency, queue.length || 1));
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  if (verifyTasks.length > 0) {
-    await Promise.allSettled(verifyTasks);
-  }
   return {
     ports: found,
     firewallMode: fw.mode,
@@ -1630,15 +1628,16 @@ class AdbManager extends EventEmitter {
   async restartServer({ forceKillOnHang = true, ignoreCooldown = false } = {}) {
     if (this._restartInFlight) return this._restartInFlight;
     const now = Date.now();
-    if (!ignoreCooldown && this._lastServerRestartAt && now - this._lastServerRestartAt < 8000) {
+    const cooldownMs = this._lastServerRestartFailed ? 15000 : 8000;
+    if (!ignoreCooldown && this._lastServerRestartAt && now - this._lastServerRestartAt < cooldownMs) {
       return { ok: false, skipped: true, reason: 'cooldown' };
     }
-    this._lastServerRestartAt = now;
+    let succeeded = false;
     const task = (async () => {
       try {
         await this.runAdb(['kill-server'], 3000, 2 * 1024 * 1024, null, { _skipDaemonTrack: true });
       } catch (killErr) {
-        if (forceKillOnHang && process.platform === 'win32' && isAdbTimeoutError(killErr)) {
+        if (forceKillOnHang && process.platform === 'win32' && (isAdbTimeoutError(killErr) || isAdbDaemonError(killErr))) {
           await new Promise((resolve) => {
             execFile('taskkill', ['/F', '/IM', 'adb.exe'], { timeout: 3000, windowsHide: true }, () => resolve());
           });
@@ -1648,6 +1647,7 @@ class AdbManager extends EventEmitter {
         await this.runAdb(['start-server'], 8000, 2 * 1024 * 1024, null, { _skipDaemonTrack: true });
         this._consecutiveDaemonTimeouts = 0;
         this._deviceMetaCache.clear();
+        succeeded = true;
         this.emit('daemon-restarted', { at: Date.now() });
         return { ok: true };
       } catch (startErr) {
@@ -1658,6 +1658,8 @@ class AdbManager extends EventEmitter {
     try {
       return await task;
     } finally {
+      this._lastServerRestartFailed = !succeeded;
+      this._lastServerRestartAt = Date.now();
       this._restartInFlight = null;
     }
   }
@@ -1723,7 +1725,10 @@ class AdbManager extends EventEmitter {
    */
   runAdb(args, timeoutMs = 10000, maxBuffer = 2 * 1024 * 1024, extraEnv = null, opts = null) {
     const skipTrack = Boolean(opts && opts._skipDaemonTrack);
-    const cmdName = Array.isArray(args) ? String(args[0] || '').trim().toLowerCase() : '';
+    const rawCmd = Array.isArray(args)
+      ? (args[0] === '-s' && args.length >= 3 ? args[2] : args[0])
+      : '';
+    const cmdName = String(rawCmd || '').trim().toLowerCase();
     const isDaemonCmd = DAEMON_CONTROL_COMMANDS.has(cmdName);
     return new Promise((resolve, reject) => {
       const execOpts = { timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer };
@@ -1885,10 +1890,12 @@ class AdbManager extends EventEmitter {
         this._cleaningOffline.add(d.serial);
         const task = Promise.resolve()
           .then(() => this.runAdb(['disconnect', d.serial], 3000))
+          .then(() => {
+            this.emit('offline-wireless-cleaned', d.serial);
+          })
           .catch(() => {})
           .finally(() => {
             this._cleaningOffline.delete(d.serial);
-            this.emit('offline-wireless-cleaned', d.serial);
           });
         cleanTasks.push(task);
       }
@@ -2539,7 +2546,10 @@ class AdbManager extends EventEmitter {
       ({ stdout, stderr } = await this.runAdb(['pair', target, cleanCode], 15000));
     } catch (err) {
       if (isAdbDaemonError(err) && !(await this._isLocalDaemonResponsive())) {
-        await this.restartServer({ forceKillOnHang: true });
+        const restarted = await this.restartServer({ forceKillOnHang: true });
+        if (!restarted || !restarted.ok) {
+          throw new Error(`ADB 后台服务重启失败或冷却中，请稍后重试配对 (${target})`);
+        }
         try {
           ({ stdout, stderr } = await this.runAdb(['pair', target, cleanCode], 15000));
         } catch (_) {
@@ -2576,7 +2586,10 @@ class AdbManager extends EventEmitter {
       // Remote unreachable IP times out adb connect even when the local daemon is healthy;
       // only restart adb.exe when a fast local `adb devices` probe also hangs/fails.
       if (isAdbDaemonError(err) && !(await this._isLocalDaemonResponsive())) {
-        await this.restartServer({ forceKillOnHang: true });
+        const restarted = await this.restartServer({ forceKillOnHang: true });
+        if (!restarted || !restarted.ok) {
+          throw new Error(`ADB 后台服务重启失败或冷却中，请稍后重试连接 (${target})`);
+        }
         try {
           ({ stdout, stderr } = await this.runAdb(['connect', target], 10000));
         } catch (_) {

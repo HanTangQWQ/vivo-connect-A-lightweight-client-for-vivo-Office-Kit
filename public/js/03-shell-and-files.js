@@ -36,10 +36,16 @@
             mainEl.classList.toggle('cloud-svc-active', page === 'cloud-service');
             if (typeof mainEl.scrollTop === 'number') mainEl.scrollTop = 0;
           }
+          if (typeof syncMainScrollEdges === 'function') syncMainScrollEdges();
           if (typeof onCommit === 'function') onCommit();
           animatePageCards(page, { preAttach: wasHidden });
         } finally {
           if (nextEl && nextEl.style) nextEl.style.visibility = prevVis;
+        }
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => {
+            if (typeof syncMainScrollEdges === 'function') syncMainScrollEdges();
+          });
         }
         if (page === 'cloud-service' && typeof scheduleCloudWebviewFit === 'function') {
           scheduleCloudWebviewFit();
@@ -51,6 +57,7 @@
         if (mainEl && mainEl.classList) {
           mainEl.classList.toggle('cloud-svc-active', page === 'cloud-service');
         }
+        if (typeof syncMainScrollEdges === 'function') syncMainScrollEdges();
         if (typeof onCommit === 'function') onCommit();
         if (page === 'cloud-service' && typeof scheduleCloudWebviewFit === 'function') {
           scheduleCloudWebviewFit();

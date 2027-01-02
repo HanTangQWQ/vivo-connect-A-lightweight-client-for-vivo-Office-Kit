@@ -4,6 +4,7 @@ const crypto = require('crypto');
 
 const MAX_CLIPBOARD_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_CLIPBOARD_IMAGE_HISTORY = 10;
+const MAX_CLIPBOARD_HISTORY_TEXT_CHARS = 16384;
 
 const MIME_TO_EXT = {
   'image/png': 'png',
@@ -14,13 +15,42 @@ const MIME_TO_EXT = {
   'image/bmp': 'bmp',
 };
 
+function detectImageMimeFromBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return '';
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+    && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) {
+    return 'image/png';
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return 'image/webp';
+  }
+  if (buf.length >= 6) {
+    const hdr = buf.subarray(0, 6).toString('ascii');
+    if (hdr === 'GIF87a' || hdr === 'GIF89a') return 'image/gif';
+  }
+  if (buf[0] === 0x42 && buf[1] === 0x4d) {
+    return 'image/bmp';
+  }
+  return '';
+}
+
+function normalizeAllowedImageMime(mimeType = '') {
+  const clean = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'image/jpg') return 'image/jpeg';
+  return Object.prototype.hasOwnProperty.call(MIME_TO_EXT, clean) ? clean : '';
+}
+
 function computeImageHash(buf) {
   if (!Buffer.isBuffer(buf) || buf.length === 0) return '';
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
 function buildClipboardImageFileName(mimeType = 'image/png', now = new Date()) {
-  const cleanMime = String(mimeType || 'image/png').split(';')[0].trim().toLowerCase();
+  const cleanMime = normalizeAllowedImageMime(mimeType) || 'image/png';
   const ext = MIME_TO_EXT[cleanMime] || 'png';
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
@@ -30,11 +60,17 @@ function buildClipboardImageFileName(mimeType = 'image/png', now = new Date()) {
 
 function sanitizeImageFileName(fileName, mimeType = 'image/png') {
   const raw = String(fileName || '').replace(/[\\/]/g, '_').replace(/[^\w.\-\u4e00-\u9fa5]/g, '_').trim();
-  const cleanMime = String(mimeType || 'image/png').split(';')[0].trim().toLowerCase();
+  const cleanMime = normalizeAllowedImageMime(mimeType) || 'image/png';
   const fallbackExt = MIME_TO_EXT[cleanMime] || 'png';
   if (!raw) return buildClipboardImageFileName(cleanMime);
-  if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(raw)) return raw.slice(0, 96);
-  return `${raw.slice(0, 88)}.${fallbackExt}`;
+  const extMatch = raw.match(/\.(png|jpe?g|webp|gif|bmp)$/i);
+  if (extMatch) {
+    const ext = extMatch[0];
+    const maxStem = Math.max(1, 96 - ext.length);
+    const stem = raw.slice(0, raw.length - ext.length).slice(0, maxStem);
+    return `${stem}${ext}`;
+  }
+  return `${raw.slice(0, Math.max(1, 95 - fallbackExt.length))}.${fallbackExt}`;
 }
 
 /**
@@ -134,6 +170,8 @@ class ClipboardSyncManager {
     this.history = [];
     this._lastPcText = '';
     this._lastPcImageHash = '';
+    this._recentFileHashes = new Map();
+    this._recentPushedFileNames = new Map();
     this._pushingImage = false;
     this._imageStore = new Map();
     this._pollTimer = null;
@@ -156,9 +194,9 @@ class ClipboardSyncManager {
     }
   }
 
-  _safeReadImage(lastHash = '') {
+  _safeReadImage(lastHash = '', opts = undefined) {
     try {
-      const res = this.readImage(lastHash);
+      const res = this.readImage(lastHash, opts);
       if (!res || typeof res !== 'object') return null;
       if (res.unchanged) {
         return {
@@ -168,8 +206,11 @@ class ClipboardSyncManager {
           height: Number(res.height) || 0,
         };
       }
+      if (opts && opts.hashOnly) {
+        return res.hash ? { hash: String(res.hash), width: Number(res.width) || 0, height: Number(res.height) || 0 } : null;
+      }
       if (!Buffer.isBuffer(res.buffer) || res.buffer.length === 0) return null;
-      const mimeType = String(res.mimeType || 'image/png').split(';')[0].trim().toLowerCase() || 'image/png';
+      const mimeType = detectImageMimeFromBuffer(res.buffer) || normalizeAllowedImageMime(res.mimeType) || 'image/png';
       const hash = String(res.hash || computeImageHash(res.buffer));
       return {
         unchanged: false,
@@ -186,8 +227,40 @@ class ClipboardSyncManager {
   }
 
   _safeReadImageHash() {
-    const img = this._safeReadImage('');
+    const img = this._safeReadImage('', { hashOnly: true });
     return img && img.hash ? img.hash : '';
+  }
+
+  _rememberFileHash(hash) {
+    if (!hash) return;
+    this._recentFileHashes.set(String(hash), Date.now());
+    while (this._recentFileHashes.size > 16) {
+      const oldest = this._recentFileHashes.keys().next().value;
+      if (!oldest) break;
+      this._recentFileHashes.delete(oldest);
+    }
+  }
+
+  _rememberPushedFileName(name) {
+    if (!name) return;
+    this._recentPushedFileNames.set(String(name).toLowerCase(), Date.now());
+    while (this._recentPushedFileNames.size > 24) {
+      const oldest = this._recentPushedFileNames.keys().next().value;
+      if (!oldest) break;
+      this._recentPushedFileNames.delete(oldest);
+    }
+  }
+
+  _hasRecentFileHash(hash, maxAgeMs = 30000) {
+    if (!hash) return false;
+    const ts = this._recentFileHashes.get(String(hash));
+    return Boolean(ts && Date.now() - ts < maxAgeMs);
+  }
+
+  _hasRecentPushedFileName(fileName, maxAgeMs = 60000) {
+    if (!fileName) return false;
+    const ts = this._recentPushedFileNames.get(String(fileName).toLowerCase());
+    return Boolean(ts && Date.now() - ts < maxAgeMs);
   }
 
   _safeWriteImage(buffer) {
@@ -201,7 +274,7 @@ class ClipboardSyncManager {
 
   _storeImage({ buffer, mimeType = 'image/png', width = 0, height = 0, hash = '', fileName = '', slot = '', direction = '', time = '' }) {
     const id = `cimg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const safeMime = String(mimeType || 'image/png').split(';')[0].trim().toLowerCase() || 'image/png';
+    const safeMime = detectImageMimeFromBuffer(buffer) || normalizeAllowedImageMime(mimeType) || 'image/png';
     const safeName = sanitizeImageFileName(fileName, safeMime);
     const entry = {
       id,
@@ -336,7 +409,7 @@ class ClipboardSyncManager {
    */
   forwardExternalClipboardText(text, excludeSlots = []) {
     const cleanText = String(text || '');
-    if (!cleanText || cleanText === this._lastPcText) return 0;
+    if (!cleanText || normalizeClipboardText(cleanText) === normalizeClipboardText(this._lastPcText)) return 0;
     this._lastPcText = cleanText;
 
     const excludeSet = excludeSlots instanceof Set
@@ -344,19 +417,30 @@ class ClipboardSyncManager {
       : new Set(Array.isArray(excludeSlots) ? excludeSlots.map((s) => String(s || '').trim()) : []);
 
     let sentCount = 0;
+    const relaySyncedSlots = [];
+    const forwardedSlots = [];
     const allSlots = Array.from(new Set([...Object.keys(this.slots), ...Object.keys(this.connectors || {})]));
     for (const s of allSlots) {
-      if (excludeSet.has(s) || this.isRelayConnected(s)) continue;
       const conn = this.connectors[s];
       if (!conn || conn.status !== 'connected') continue;
-      this._ensureSlotState(s);
+      const { st } = this._ensureSlotState(s);
+      if (!st || !st.enabled) continue;
+      if (excludeSet.has(s) || this.isRelayConnected(s)) {
+        relaySyncedSlots.push(s);
+        continue;
+      }
       if (this._sendClipboardToSlot(s, cleanText)) {
-        this._recordSync(s, 'pc->device', cleanText);
+        forwardedSlots.push(s);
         this.onLog('info', `已转发电脑剪贴板到${this._slotLabel(s)} (${cleanText.length} 字符)`);
         sentCount += 1;
       }
     }
-    if (sentCount > 0) {
+    const allSynced = [...relaySyncedSlots, ...forwardedSlots];
+    if (allSynced.length > 0) {
+      this._recordTextSyncBatch(allSynced, 'pc->device', cleanText);
+      if (relaySyncedSlots.length > 0) {
+        this.onLog('info', `超级剪贴板已同步电脑文本 (${cleanText.length} 字符) 至: ${relaySyncedSlots.map((s) => this._slotLabel(s)).join('、')}`);
+      }
       this.onStateChange(this.getStatus());
     }
     return sentCount;
@@ -384,9 +468,7 @@ class ClipboardSyncManager {
     return String(slot || '').toLowerCase().startsWith('pad') ? '平板' : '手机';
   }
 
-  _recordSync(slot, direction, text) {
-    const preview = text.length > 60 ? `${text.slice(0, 60)}...` : text;
-    const now = new Date().toISOString();
+  _bumpSlotSync(slot, direction, preview, now) {
     const { st } = this._ensureSlotState(slot);
     if (st) {
       st.lastSyncAt = now;
@@ -394,32 +476,50 @@ class ClipboardSyncManager {
       st.lastPreview = preview;
       st.syncCount += 1;
     }
+  }
+
+  _recordTextSyncBatch(slots, direction, text) {
+    const slotList = Array.from(new Set((Array.isArray(slots) ? slots : [slots]).map((s) => String(s || '').trim()).filter(Boolean)));
+    if (!slotList.length) return;
+    const preview = text.length > 60 ? `${text.slice(0, 60)}...` : text;
+    const now = new Date().toISOString();
+    for (const s of slotList) {
+      this._bumpSlotSync(s, direction, preview, now);
+    }
+    const storedText = text.length > MAX_CLIPBOARD_HISTORY_TEXT_CHARS
+      ? text.slice(0, MAX_CLIPBOARD_HISTORY_TEXT_CHARS)
+      : text;
     this.history.unshift({
       time: now,
-      slot,
+      slot: slotList[0],
+      ...(slotList.length > 1 ? { slots: slotList } : {}),
       direction,
       kind: 'text',
       length: text.length,
       preview,
+      text: storedText,
     });
     if (this.history.length > 10) this.history.length = 10;
   }
 
-  _recordImageSync(slot, direction, imageEntry, { savedPath = '', source = '' } = {}) {
+  _recordSync(slot, direction, text) {
+    this._recordTextSyncBatch([slot], direction, text);
+  }
+
+  _recordImageSyncBatch(slots, direction, imageEntry, { savedPath = '', source = '' } = {}) {
+    const slotList = Array.from(new Set((Array.isArray(slots) ? slots : [slots]).map((s) => String(s || '').trim()).filter(Boolean)));
+    if (!slotList.length) return;
     const now = imageEntry.time || new Date().toISOString();
     const sizeKb = Math.max(1, Math.round((imageEntry.size || 0) / 1024));
     const dim = imageEntry.width && imageEntry.height ? `${imageEntry.width}×${imageEntry.height}` : '';
     const preview = `[图片] ${imageEntry.fileName}${dim ? ` (${dim})` : ''}`;
-    const { st } = this._ensureSlotState(slot);
-    if (st) {
-      st.lastSyncAt = now;
-      st.lastDirection = direction;
-      st.lastPreview = preview;
-      st.syncCount += 1;
+    for (const s of slotList) {
+      this._bumpSlotSync(s, direction, preview, now);
     }
     this.history.unshift({
       time: now,
-      slot,
+      slot: slotList[0],
+      ...(slotList.length > 1 ? { slots: slotList } : {}),
       direction,
       kind: 'image',
       imageId: imageEntry.id,
@@ -437,6 +537,10 @@ class ClipboardSyncManager {
     if (this.history.length > 10) this.history.length = 10;
   }
 
+  _recordImageSync(slot, direction, imageEntry, opts = {}) {
+    this._recordImageSyncBatch([slot], direction, imageEntry, opts);
+  }
+
   _sendRelayReady(slot) {
     const conn = this.connectors[slot];
     if (!conn || conn.status !== 'connected') return false;
@@ -450,8 +554,8 @@ class ClipboardSyncManager {
     }
   }
 
-  _sendClipboardToSlot(slot, text) {
-    if (this.isRelayConnected(slot)) return false;
+  _sendClipboardToSlot(slot, text, { allowWhenRelayConnected = false } = {}) {
+    if (!allowWhenRelayConnected && this.isRelayConnected(slot)) return false;
     const conn = this.connectors[slot];
     if (!conn || conn.status !== 'connected') return false;
     if (conn.mode === 'adb') {
@@ -473,14 +577,18 @@ class ClipboardSyncManager {
     try {
       const res = await this.pushImageToSlot(slot, conn, imgObj);
       if (!res) return { ok: false };
+      const outName = (typeof res === 'object' && res.fileName) ? res.fileName : imgObj.fileName;
+      if (outName) this._rememberPushedFileName(outName);
+      if (Buffer.isBuffer(imgObj.buffer)) this._rememberFileHash(computeImageHash(imgObj.buffer));
       if (typeof res === 'object') {
         return {
           ok: res.ok !== false,
-          fileName: res.fileName || imgObj.fileName,
+          fileName: outName,
           savedPath: res.savedPath || '',
+          error: res.error || '',
         };
       }
-      return { ok: true, fileName: imgObj.fileName, savedPath: '' };
+      return { ok: true, fileName: outName, savedPath: '' };
     } catch (err) {
       this.onLog('warn', `推送剪贴板图片到${this._slotLabel(slot)}失败: ${err.message || err}`);
       return { ok: false, error: err.message || String(err) };
@@ -507,7 +615,7 @@ class ClipboardSyncManager {
     const conn = this.connectors && this.connectors[target];
     if (next) {
       this._lastPcText = this._safeReadText();
-      if (this.imageSyncEnabled) {
+      if (this.isSlotImageEnabled(target)) {
         const h = this._safeReadImageHash();
         if (h) this._lastPcImageHash = h;
       }
@@ -515,7 +623,7 @@ class ClipboardSyncManager {
         this.adbClipboard.ensureStarted(target, conn.serial).catch((err) => {
           this.onLog('warn', `ADB 剪贴板通道启动失败 (${target}): ${err.message}`);
         });
-      } else {
+      } else if (!this.isRelayConnected(target)) {
         this._sendRelayReady(target);
       }
       this.onLog('info', `已开启${this._slotLabel(target)}剪贴板同步`);
@@ -586,24 +694,33 @@ class ClipboardSyncManager {
       this.onLog('warn', `收到${this._slotLabel(target)}图片过大 (${(buffer.length / 1024 / 1024).toFixed(1)} MB)，已跳过自动写入剪贴板`);
       return false;
     }
-    const hash = computeImageHash(buffer);
-    if (!hash || hash === this._lastPcImageHash) return false;
+    const detectedMime = detectImageMimeFromBuffer(buffer);
+    if (!detectedMime) {
+      this.onLog('warn', `收到${this._slotLabel(target)}非支持图片格式 (${fileName || mimeType})，已跳过`);
+      return false;
+    }
+    const fileHash = computeImageHash(buffer);
+    if (!fileHash || this._hasRecentFileHash(fileHash) || this._hasRecentPushedFileName(fileName) || fileHash === this._lastPcImageHash) {
+      return false;
+    }
 
     const prevHash = this._lastPcImageHash;
-    this._lastPcImageHash = hash;
+    this._lastPcImageHash = fileHash;
+    this._lastPcText = '';
     const wrote = this._safeWriteImage(buffer);
     if (!wrote) {
       this._lastPcImageHash = prevHash;
       this.onLog('warn', `写入电脑剪贴板图片失败 (${Math.max(1, Math.round(buffer.length / 1024))} KB)`);
       return false;
     }
+    this._rememberFileHash(fileHash);
     // Re-read clipboard hash after write because OS may convert PNG/JPEG to DIB bitmap.
     const postHash = this._safeReadImageHash();
     if (postHash) {
       this._lastPcImageHash = postHash;
     }
 
-    const safeMime = String(mimeType || 'image/png').split(';')[0].trim().toLowerCase() || 'image/png';
+    const safeMime = detectedMime;
     const safeName = sanitizeImageFileName(fileName, safeMime);
     const imgEntry = this._storeImage({
       buffer,
@@ -650,32 +767,46 @@ class ClipboardSyncManager {
   }
 
   _pollPcClipboard() {
-    const enabledSlots = Object.keys(this.slots).filter(
-      (s) => this.slots[s] && this.slots[s].enabled && !this.isRelayConnected(s)
+    const allEnabledSlots = Object.keys(this.slots).filter(
+      (s) => this.slots[s] && this.slots[s].enabled
     );
-    if (!enabledSlots.length) return;
+    if (!allEnabledSlots.length) return;
+    const nonRelaySlots = allEnabledSlots.filter(
+      (s) => !this.isRelayConnected(s) && this.connectors[s] && this.connectors[s].status === 'connected'
+    );
+    const relayConnectedSlots = allEnabledSlots.filter(
+      (s) => this.isRelayConnected(s) && this.connectors[s] && this.connectors[s].status === 'connected'
+    );
+    if (!nonRelaySlots.length && !relayConnectedSlots.length) return;
     const current = this._safeReadText();
     if (current) {
       if (normalizeClipboardText(current) === normalizeClipboardText(this._lastPcText)) return;
       this._lastPcText = current;
+      this._lastPcImageHash = '';
 
-      let pushed = false;
-      for (const s of enabledSlots) {
+      const pushedNonRelay = [];
+      for (const s of nonRelaySlots) {
         if (this._sendClipboardToSlot(s, current)) {
-          this._recordSync(s, 'pc->device', current);
+          pushedNonRelay.push(s);
           this.onLog('info', `电脑剪贴板变化 (${current.length} 字符)，已同步至${this._slotLabel(s)}`);
-          pushed = true;
         }
       }
-      if (pushed) {
+      if (pushedNonRelay.length > 0) {
+        this._recordTextSyncBatch([...pushedNonRelay, ...relayConnectedSlots], 'pc->device', current);
+        this.onStateChange(this.getStatus());
+      } else if (relayConnectedSlots.length > 0) {
+        this._recordTextSyncBatch(relayConnectedSlots, 'super', current);
+        this.onLog('info', `超级剪贴板同步文本 (${current.length} 字符): ${relayConnectedSlots.map((s) => this._slotLabel(s)).join('、')}`);
         this.onStateChange(this.getStatus());
       }
       return;
     }
 
     // No plain text in clipboard: check image sync (avoids pushing rich-text bitmaps from Office/browsers).
-    const imageEnabledSlots = enabledSlots.filter((s) => this.isSlotImageEnabled(s));
-    if (!imageEnabledSlots.length || this._pushingImage || typeof this.pushImageToSlot !== 'function') {
+    const imageEnabledNonRelay = nonRelaySlots.filter((s) => this.isSlotImageEnabled(s));
+    const imageEnabledRelay = relayConnectedSlots.filter((s) => this.isSlotImageEnabled(s));
+    const canUploadNonRelay = imageEnabledNonRelay.length > 0 && typeof this.pushImageToSlot === 'function';
+    if ((!canUploadNonRelay && !imageEnabledRelay.length) || this._pushingImage) {
       return;
     }
     const img = this._safeReadImage(this._lastPcImageHash);
@@ -683,26 +814,46 @@ class ClipboardSyncManager {
     if (!Buffer.isBuffer(img.buffer) || img.buffer.length === 0) return;
 
     this._lastPcImageHash = img.hash;
+    this._lastPcText = '';
     if (img.buffer.length > this.maxImageBytes) {
       this.onLog('warn', `电脑剪贴板图片过大 (${(img.buffer.length / 1024 / 1024).toFixed(1)} MB)，已跳过自动同步（上限 ${(this.maxImageBytes / 1024 / 1024).toFixed(0)} MB）`);
       return;
     }
 
-    this._pushingImage = true;
     const safeName = img.fileName || buildClipboardImageFileName(img.mimeType);
+    const kb = Math.max(1, Math.round(img.buffer.length / 1024));
+    if (!canUploadNonRelay) {
+      const entry = this._storeImage({
+        buffer: img.buffer,
+        mimeType: img.mimeType,
+        width: img.width,
+        height: img.height,
+        hash: img.hash,
+        fileName: safeName,
+        slot: imageEnabledRelay[0],
+        direction: 'super',
+      });
+      this._recordImageSyncBatch(imageEnabledRelay, 'super', entry);
+      this.onLog('info', `超级剪贴板同步图片 (${kb} KB): ${imageEnabledRelay.map((s) => this._slotLabel(s)).join('、')}`);
+      this.onStateChange(this.getStatus());
+      return;
+    }
+
+    this._pushingImage = true;
     const imgPayload = { ...img, fileName: safeName };
     Promise.resolve()
       .then(async () => {
         const pushedSlots = [];
         let lastSavedPath = '';
-        for (const s of imageEnabledSlots) {
+        for (const s of imageEnabledNonRelay) {
           const r = await this._pushImageToSingleSlot(s, imgPayload);
           if (r.ok) {
             pushedSlots.push({ slot: s, savedPath: r.savedPath || '', fileName: r.fileName || safeName });
             lastSavedPath = r.savedPath || lastSavedPath;
           }
         }
-        if (pushedSlots.length > 0) {
+        if (pushedSlots.length > 0 || imageEnabledRelay.length > 0) {
+          const allImgSlots = [...pushedSlots.map((x) => x.slot), ...imageEnabledRelay];
           const entry = this._storeImage({
             buffer: img.buffer,
             mimeType: img.mimeType,
@@ -710,16 +861,16 @@ class ClipboardSyncManager {
             height: img.height,
             hash: img.hash,
             fileName: safeName,
-            slot: pushedSlots[0].slot,
+            slot: allImgSlots[0],
             direction: 'pc->device',
           });
-          for (const item of pushedSlots) {
-            this._recordImageSync(item.slot, 'pc->device', entry, { savedPath: item.savedPath || lastSavedPath });
-          }
-          const kb = Math.max(1, Math.round(img.buffer.length / 1024));
-          this.onLog('info', `电脑剪贴板图片变化 (${kb} KB)，已同步至: ${pushedSlots.map((x) => this._slotLabel(x.slot)).join('、')}`);
+          this._recordImageSyncBatch(allImgSlots, 'pc->device', entry, { savedPath: lastSavedPath });
+          this.onLog('info', `电脑剪贴板图片变化 (${kb} KB)，已同步至: ${allImgSlots.map((s) => this._slotLabel(s)).join('、')}`);
           this.onStateChange(this.getStatus());
         }
+      })
+      .catch((err) => {
+        this.onLog('warn', `自动同步剪贴板图片异常: ${(err && err.message) || err}`);
       })
       .finally(() => {
         this._pushingImage = false;
@@ -750,6 +901,7 @@ class ClipboardSyncManager {
     };
 
     const pushedResults = [];
+    let lastError = '';
     for (const s of targets) {
       const conn = this.connectors[s];
       if (!conn || conn.status !== 'connected') continue;
@@ -757,10 +909,12 @@ class ClipboardSyncManager {
       const r = await this._pushImageToSingleSlot(s, payload, { allowWhenRelayConnected: true });
       if (r.ok) {
         pushedResults.push({ slot: s, savedPath: r.savedPath || '', fileName: r.fileName || safeName });
+      } else if (r.error) {
+        lastError = String(r.error);
       }
     }
     if (!pushedResults.length) {
-      throw new Error('目标设备未连接或已由超级剪贴板接管');
+      throw new Error(lastError ? `图片推送失败: ${lastError}` : '目标设备未连接');
     }
 
     const entry = this._storeImage({
@@ -773,10 +927,8 @@ class ClipboardSyncManager {
       slot: pushedResults[0].slot,
       direction: 'pc->device',
     });
-    for (const item of pushedResults) {
-      this._recordImageSync(item.slot, 'pc->device', entry, { savedPath: item.savedPath });
-    }
     const pushedSlots = pushedResults.map((x) => x.slot);
+    this._recordImageSyncBatch(pushedSlots, 'pc->device', entry, { savedPath: pushedResults[0].savedPath || '' });
     this.onLog('info', `已推送剪贴板图片 (${Math.max(1, Math.round(payload.buffer.length / 1024))} KB) 至: ${pushedSlots.join(', ')}`);
     this.onStateChange(this.getStatus());
     return {
@@ -839,15 +991,17 @@ class ClipboardSyncManager {
       const conn = this.connectors[s];
       if (!conn || conn.status !== 'connected') continue;
       this._ensureSlotState(s);
-      this._sendRelayReady(s);
-      if (this._sendClipboardToSlot(s, text)) {
-        this._recordSync(s, 'pc->device', text);
+      if (!this.isRelayConnected(s)) {
+        this._sendRelayReady(s);
+      }
+      if (this._sendClipboardToSlot(s, text, { allowWhenRelayConnected: true })) {
         pushedSlots.push(s);
       }
     }
     if (!pushedSlots.length) {
       throw new Error('目标设备未连接');
     }
+    this._recordTextSyncBatch(pushedSlots, 'pc->device', text);
     this.onLog('info', `已手动推送剪贴板 (${text.length} 字符) 至: ${pushedSlots.join(', ')}`);
     this.onStateChange(this.getStatus());
     return { kind: 'text', pushedSlots, length: text.length };
@@ -902,11 +1056,29 @@ class ClipboardSyncManager {
     };
   }
 
+  copyHistoryTextToPc(text) {
+    const cleanText = String(text || '');
+    if (!cleanText) {
+      throw new Error('文本内容为空');
+    }
+    const prev = this._lastPcText;
+    this._lastPcText = cleanText;
+    const ok = this._safeWriteText(cleanText);
+    if (!ok) {
+      this._lastPcText = prev;
+      throw new Error('写入电脑剪贴板文本失败');
+    }
+    return { ok: true, length: cleanText.length };
+  }
+
   stop() {
     if (this._pollTimer) {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
     }
+    this._imageStore.clear();
+    this._recentFileHashes.clear();
+    this._recentPushedFileNames.clear();
     if (this.adbClipboard) {
       this.adbClipboard.stopAll();
     }
@@ -918,5 +1090,7 @@ module.exports = {
   parseIncomingClipboardPayload,
   computeImageHash,
   buildClipboardImageFileName,
+  detectImageMimeFromBuffer,
+  sanitizeImageFileName,
   MAX_CLIPBOARD_IMAGE_BYTES,
 };

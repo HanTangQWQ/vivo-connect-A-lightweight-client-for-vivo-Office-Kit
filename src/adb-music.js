@@ -1,8 +1,122 @@
 'use strict';
 
 const EventEmitter = require('events');
+const zlib = require('zlib');
 const { execFile } = require('child_process');
-const { PC_LOCAL_SERIAL, resolvePcAppDisplayName, lookupLocalNeteaseTrack, WindowsPcMusicProvider } = require('./pc-music');
+const {
+  PC_LOCAL_SERIAL,
+  resolvePcAppDisplayName,
+  lookupLocalNeteaseTrack,
+  normalizeTrackMatchText,
+  stripTrackBrackets,
+  splitArtistTokens,
+  scoreTrackCandidate,
+  WindowsPcMusicProvider,
+} = require('./pc-music');
+
+const VALID_LYRICS_PROVIDERS = new Set(['auto', 'netease', 'kugou', 'qq', 'lrclib']);
+const KRC_XOR_KEY = Buffer.from([64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105]);
+const KRC_MAX_BYTES = 2 * 1024 * 1024;
+
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&apos;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&amp;/g, '&');
+}
+
+function decryptKrcBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 5 || buf.length > KRC_MAX_BYTES) return '';
+  if (buf.subarray(0, 4).toString('ascii') !== 'krc1') return '';
+  const enc = buf.subarray(4);
+  const dec = Buffer.allocUnsafe(enc.length);
+  for (let i = 0; i < enc.length; i += 1) {
+    dec[i] = enc[i] ^ KRC_XOR_KEY[i & 15];
+  }
+  try {
+    return zlib.inflateSync(dec, { maxOutputLength: KRC_MAX_BYTES }).toString('utf8');
+  } catch (_) {
+    return '';
+  }
+}
+
+function parseKrcLyrics(krcText) {
+  if (!krcText || typeof krcText !== 'string') return [];
+  const rawLines = krcText.replace(/^\uFEFF/, '').split(/\r?\n/);
+
+  let transLines = [];
+  for (const rawLine of rawLines) {
+    const lm = rawLine.trim().match(/^\[language:([A-Za-z0-9+/=]+)\]$/);
+    if (!lm) continue;
+    try {
+      const langJson = JSON.parse(Buffer.from(lm[1], 'base64').toString('utf8'));
+      const contentArr = Array.isArray(langJson && langJson.content) ? langJson.content : [];
+      const transEntry = contentArr.find((c) => c && Number(c.type) === 1 && Array.isArray(c.lyricContent));
+      if (transEntry) {
+        transLines = transEntry.lyricContent.map((row) => (
+          Array.isArray(row) ? row.join('').trim() : String(row || '').trim()
+        ));
+      }
+    } catch (_) {}
+    break;
+  }
+
+  const lines = [];
+  const wordRe = /<(\d+),(\d+),(\d+)>([\s\S]*?)(?=<\d+,\d+,\d+>|$)/g;
+  let vocalIdx = 0;
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+    const m = line.match(/^\[(\d+),(\d+)\](.*)$/);
+    if (!m) continue;
+    const lineTimeMs = Number(m[1]) || 0;
+    const lineDurMs = Number(m[2]) || 0;
+    const body = m[3] || '';
+    const words = [];
+    let fullText = '';
+    wordRe.lastIndex = 0;
+    let wm;
+    while ((wm = wordRe.exec(body)) !== null) {
+      const relTime = Number(wm[1]) || 0;
+      const wDur = Number(wm[2]) || 0;
+      const wText = wm[4] || '';
+      if (!wText) continue;
+      words.push({ timeMs: lineTimeMs + relTime, durationMs: wDur, text: wText });
+      fullText += wText;
+    }
+    if (words.length === 0) {
+      fullText = body.replace(/<\d+,\d+,\d+>/g, '').trim();
+    }
+    const transText = transLines[vocalIdx] || '';
+    vocalIdx += 1;
+    if (!fullText.trim()) continue;
+    let effectiveDurMs = lineDurMs;
+    if (effectiveDurMs <= 0 && words.length > 0) {
+      const last = words[words.length - 1];
+      const derived = (last.timeMs + last.durationMs) - lineTimeMs;
+      if (derived > 0) effectiveDurMs = derived;
+    }
+    lines.push({
+      timeMs: lineTimeMs,
+      durationMs: effectiveDurMs,
+      text: fullText,
+      words: words.length > 0 ? words : undefined,
+      ...(transText ? { translation: transText } : {}),
+    });
+  }
+  lines.sort((a, b) => a.timeMs - b.timeMs);
+  return lines.slice(0, LYRIC_MAX_LINES);
+}
 
 const APP_FUNCTION_PKG = 'com.vivo.musicwidgetmix';
 const MEDIA_CONTROL_PREFIX = 'com.vivo.musicwidgetmix.appfunctions.MediaControlFunctions#';
@@ -732,6 +846,77 @@ function _parsePlainOrLrcLyrics(lrcText = '') {
   return merged;
 }
 
+function parseYrcLyrics(yrcText = '') {
+  const raw = String(yrcText || '').trim();
+  if (!raw) return [];
+  const lines = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line[0] === '{') continue;
+    const m = line.match(/^\[(\d+),(\d+)\](.*)$/);
+    if (!m) continue;
+    const lineTimeMs = Number(m[1]) || 0;
+    const lineDurMs = Number(m[2]) || 0;
+    const body = m[3] || '';
+    const words = [];
+    const wordRe = /\((\d+),(\d+),(\d+)\)([\s\S]*?)(?=\(\d+,\d+,\d+\)|$)/g;
+    let wm;
+    let fullText = '';
+    while ((wm = wordRe.exec(body)) !== null) {
+      const wTime = Number(wm[1]) || 0;
+      const wDur = Number(wm[2]) || 0;
+      const wText = wm[4] || '';
+      if (!wText) continue;
+      words.push({ timeMs: wTime, durationMs: wDur, text: wText });
+      fullText += wText;
+    }
+    const trimmed = fullText.trim();
+    if (!trimmed) continue;
+    let effectiveDurMs = lineDurMs;
+    if (effectiveDurMs <= 0 && words.length > 0) {
+      const lastW = words[words.length - 1];
+      const derived = (lastW.timeMs + lastW.durationMs) - lineTimeMs;
+      if (derived > 0) effectiveDurMs = derived;
+    }
+    lines.push({
+      timeMs: lineTimeMs,
+      durationMs: effectiveDurMs,
+      text: fullText,
+      words: words.length > 0 ? words : undefined,
+    });
+  }
+  lines.sort((a, b) => a.timeMs - b.timeMs);
+  return lines.slice(0, LYRIC_MAX_LINES);
+}
+
+function mergeYrcWithTranslation(yrcText = '', transLrc = '') {
+  const mainLines = parseYrcLyrics(yrcText);
+  if (!mainLines.length) return [];
+  const transLines = parseLrcLyrics(transLrc).filter((l) => !l.untimed && l.text);
+  if (!transLines.length) return mainLines;
+
+  let tIdx = 0;
+  for (const line of mainLines) {
+    while (tIdx < transLines.length && transLines[tIdx].timeMs < line.timeMs - 800) {
+      tIdx += 1;
+    }
+    let best = null;
+    let bestDiff = 801;
+    for (let j = tIdx; j < transLines.length; j += 1) {
+      const diff = Math.abs(transLines[j].timeMs - line.timeMs);
+      if (transLines[j].timeMs > line.timeMs + 800) break;
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = transLines[j];
+      }
+    }
+    if (best && best.text && best.text.trim() !== line.text.trim()) {
+      line.translation = best.text;
+    }
+  }
+  return mainLines;
+}
+
 function mergeLrcWithTranslation(mainLrc = '', transLrc = '') {
   const mainLines = parseLrcLyrics(mainLrc);
   if (!mainLines.length) return [];
@@ -1050,6 +1235,7 @@ function _emptyState({ demoMode = false, serial = '', source = 'none', error = '
     appIconUrl: '',
     lyrics: [],
     hasLyrics: false,
+    hasWordLyrics: false,
     lyricsSource: '',
     source, // 'appfunctions' | 'media_session' | 'demo' | 'none'
     serial,
@@ -1089,6 +1275,7 @@ class AdbMusicMonitor extends EventEmitter {
     getDeviceOptions = null,
     isDemoMode = () => false,
     preferPcMusic = null,
+    getLyricsProvider = null,
     pcMusicProvider = null,
     enablePcMusic = false,
     fetchImpl = null,
@@ -1104,6 +1291,7 @@ class AdbMusicMonitor extends EventEmitter {
     this.getDeviceOptions = typeof getDeviceOptions === 'function' ? getDeviceOptions : null;
     this.isDemoMode = isDemoMode;
     this.preferPcMusic = typeof preferPcMusic === 'function' ? preferPcMusic : null;
+    this.getLyricsProvider = typeof getLyricsProvider === 'function' ? getLyricsProvider : () => 'auto';
     this.fetchImpl = fetchImpl;
     this.execFileImpl = execFileImpl;
     this.pollPlayingMs = Math.max(500, Number(pollPlayingMs) || 2500);
@@ -1129,7 +1317,9 @@ class AdbMusicMonitor extends EventEmitter {
     this._appIconInflight = new Set(); // packageName
     this._enrichCache = new Map(); // trackKey -> { albumName, durationMs, lyrics, lyricsSource, at }
     this._enrichNegCache = new Map(); // trackKey -> failedAtMs
-    this._enrichInflight = new Set(); // trackKey
+    this._lyricsNegCache = new Map(); // trackKey -> failedAtMs
+    this._enrichInflight = new Map(); // trackKey -> generation
+    this._lyricsGeneration = 0;
     this._loopModeByApp = new Map(); // `${serial}|${packageName}` -> 1|2|3
     this._selectedSerial = 'auto'; // 'auto' or specific ADB serial
     this._lastMediaSessionMeta = { trackKey: '', albumName: '', artUri: '', durationMs: 0, fetchedAt: 0 };
@@ -1305,6 +1495,7 @@ class AdbMusicMonitor extends EventEmitter {
       hc: st.hasCover,
       ai: st.appIconUrl || '',
       lc: Array.isArray(st.lyrics) ? st.lyrics.length : 0,
+      hwl: Boolean(st.hasWordLyrics),
       ls: st.lyricsSource || '',
       src: st.source,
       ser: st.serial,
@@ -1357,6 +1548,7 @@ class AdbMusicMonitor extends EventEmitter {
       appIconUrl: `/api/adb/music/app-icon?pkg=${encodeURIComponent(track.packageName)}`,
       lyrics,
       hasLyrics: lyrics.length > 0,
+      hasWordLyrics: false,
       lyricsSource: 'demo',
       source: 'demo',
       serial: 'demo-phone',
@@ -1731,9 +1923,56 @@ class AdbMusicMonitor extends EventEmitter {
     }
   }
 
+  _getLyricsProvider() {
+    try {
+      const raw = String(this.getLyricsProvider() || 'auto').trim().toLowerCase();
+      return VALID_LYRICS_PROVIDERS.has(raw) ? raw : 'auto';
+    } catch (_) {
+      return 'auto';
+    }
+  }
+
+  invalidateLyricsCacheAndRefresh() {
+    this._lyricsGeneration += 1;
+    for (const [k, v] of this._enrichCache.entries()) {
+      if (!v || typeof v !== 'object') continue;
+      this._enrichCache.set(k, {
+        ...v,
+        lyrics: [],
+        lyricsSource: '',
+      });
+    }
+    this._enrichNegCache.clear();
+    this._lyricsNegCache.clear();
+    const st = this._state;
+    if (st && st.hasTrack && !this._effectiveDemoMode() && st.lyricsSource !== 'appfunctions') {
+      const cachedDev = this._lyricsCache.get(st.trackKey) || {};
+      this._setState({
+        ...st,
+        lyrics: [],
+        hasLyrics: false,
+        hasWordLyrics: false,
+        lyricsSource: '',
+        updatedAt: Date.now(),
+      });
+      this._resolveOnlineEnrichment(
+        st.serial,
+        st.trackKey,
+        st.trackName,
+        st.artistName,
+        '',
+        st.durationMs || 0,
+        true,
+        cachedDev.songId || '',
+        cachedDev.sourcePkg || st.packageName || '',
+        st.albumName || ''
+      ).catch(() => {});
+    }
+  }
+
   async _lookupNeteaseSong(trackName, artistName, targetDurationMs = 0, targetAlbumName = '') {
     const cleanTitle = _cleanSearchTitle(trackName);
-    const primaryArtist = String(artistName || '').split(/\s*[\/、,&，]\s*/)[0].trim();
+    const primaryArtist = splitArtistTokens(artistName)[0] || '';
     const queries = [];
     const pushQ = (q) => {
       const trimmed = String(q || '').trim();
@@ -1744,34 +1983,25 @@ class AdbMusicMonitor extends EventEmitter {
     pushQ(`${trackName} ${artistName || ''}`);
     pushQ(cleanTitle);
 
-    const tCleanLow = cleanTitle.toLowerCase();
-    const tRawLow = String(trackName || '').trim().toLowerCase();
-    const aLow = String(artistName || '').trim().toLowerCase();
-    const primaryALow = primaryArtist.toLowerCase();
-    const albLow = String(targetAlbumName || '').trim().toLowerCase();
-
     const pickBest = (rawSongs) => {
       let best = null;
-      let bestScore = -1;
+      let bestScore = -100;
       for (const s of rawSongs) {
         if (!s || !s.id) continue;
-        const sName = String(s.name || '').toLowerCase();
         const artistArr = Array.isArray(s.ar) ? s.ar : (Array.isArray(s.artists) ? s.artists : []);
-        const sArtists = artistArr.map((a) => String((a && a.name) || '').toLowerCase()).join(' ');
+        const sArtists = artistArr.map((a) => String((a && a.name) || '')).filter(Boolean).join(' / ');
         const sAlbumObj = s.al || s.album || {};
-        const sAlbum = String(sAlbumObj.name || '').toLowerCase();
         const sDur = Number(s.dt || s.duration || 0);
-        let score = 0;
-        if (sName === tRawLow || sName === tCleanLow) score += 6;
-        else if (tCleanLow && (sName.includes(tCleanLow) || tCleanLow.includes(sName))) score += 3;
-        if (primaryALow && sArtists.includes(primaryALow)) score += 5;
-        if (aLow && sArtists.includes(aLow)) score += 3;
-        if (albLow && sAlbum && (sAlbum === albLow || sAlbum.includes(albLow) || albLow.includes(sAlbum))) score += 4;
-        if (targetDurationMs > 0 && sDur > 0) {
-          const diff = Math.abs(sDur - targetDurationMs);
-          if (diff <= 5000) score += 4;
-          else if (diff <= 15000) score += 1;
-        }
+        const score = scoreTrackCandidate({
+          targetTitle: trackName,
+          targetArtist: artistName,
+          targetAlbum: targetAlbumName,
+          targetDurationMs,
+          candTitle: s.name || '',
+          candArtist: sArtists,
+          candAlbum: sAlbumObj.name || '',
+          candDurationMs: sDur,
+        });
         if (score > bestScore) {
           bestScore = score;
           best = {
@@ -1782,7 +2012,7 @@ class AdbMusicMonitor extends EventEmitter {
           };
         }
       }
-      return best;
+      return bestScore >= 8 ? best : null;
     };
 
     for (const term of queries) {
@@ -1792,7 +2022,7 @@ class AdbMusicMonitor extends EventEmitter {
         {
           method: 'POST',
           headers: { ...NETEASE_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: `s=${encodeURIComponent(term)}&type=1&limit=5`,
+          body: `s=${encodeURIComponent(term)}&type=1&limit=8`,
         },
         4500
       );
@@ -1808,7 +2038,7 @@ class AdbMusicMonitor extends EventEmitter {
       }
 
       // Fallback: legacy search/get/web (keeps compatibility with mocked tests / alternate mirrors)
-      const url = `https://music.163.com/api/search/get/web?s=${encodeURIComponent(term)}&type=1&limit=5`;
+      const url = `https://music.163.com/api/search/get/web?s=${encodeURIComponent(term)}&type=1&limit=8`;
       const resp = await this._fetchWithTimeout(url, { headers: NETEASE_HEADERS }, 4500);
       if (!resp || !resp.ok) continue;
       let json = null;
@@ -1821,6 +2051,208 @@ class AdbMusicMonitor extends EventEmitter {
     return null;
   }
 
+  async _fetchKugouLyrics(trackName, artistName, targetDurationMs = 0, targetAlbumName = '') {
+    const cleanTitle = _cleanSearchTitle(trackName);
+    const primaryArtist = splitArtistTokens(artistName)[0] || '';
+    const queries = [];
+    const pushQ = (q) => {
+      const t = String(q || '').trim();
+      if (t && !queries.includes(t)) queries.push(t);
+    };
+    if (cleanTitle && primaryArtist) pushQ(`${cleanTitle} ${primaryArtist}`);
+    pushQ(cleanTitle);
+
+    let bestSong = null;
+    for (const term of queries) {
+      const url = `https://mobileservice.kugou.com/api/v3/search/song?format=json&keyword=${encodeURIComponent(term)}&page=1&pagesize=8`;
+      const resp = await this._fetchWithTimeout(url, { headers: { 'User-Agent': NETEASE_HEADERS['User-Agent'] } }, 4500);
+      if (!resp || !resp.ok) continue;
+      let json = null;
+      try { json = await resp.json(); } catch (_) { continue; }
+      const list = Array.isArray(json && json.data && json.data.info) ? json.data.info : [];
+      let bestScore = -100;
+      for (const s of list) {
+        if (!s || !s.hash) continue;
+        const sc = scoreTrackCandidate({
+          targetTitle: trackName,
+          targetArtist: artistName,
+          targetAlbum: targetAlbumName,
+          targetDurationMs,
+          candTitle: s.songname || '',
+          candArtist: s.singername || '',
+          candAlbum: s.album_name || '',
+          candDurationMs: (Number(s.duration) || 0) * 1000,
+        });
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestSong = sc >= 8 ? s : bestSong;
+        }
+      }
+      if (bestSong) break;
+    }
+    if (!bestSong) return null;
+
+    const durMs = Math.max(0, Math.round((Number(bestSong.duration) || 0) * 1000 || Number(targetDurationMs) || 0));
+    const searchUrl = `https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=${encodeURIComponent(`${bestSong.singername || ''}-${bestSong.songname || ''}`)}&duration=${durMs}&hash=${encodeURIComponent(bestSong.hash)}`;
+    const cResp = await this._fetchWithTimeout(searchUrl, { headers: { 'User-Agent': NETEASE_HEADERS['User-Agent'] } }, 4500);
+    if (!cResp || !cResp.ok) return null;
+    let cJson = null;
+    try { cJson = await cResp.json(); } catch (_) { return null; }
+    const candidates = Array.isArray(cJson && cJson.candidates) ? cJson.candidates : [];
+    if (!candidates.length) return null;
+
+    let cand = candidates[0];
+    if (targetDurationMs > 0) {
+      let minDiff = Infinity;
+      for (const c of candidates) {
+        if (!c || !c.id || !c.accesskey) continue;
+        const diff = Math.abs((Number(c.duration) || 0) - targetDurationMs);
+        if (diff < minDiff) {
+          minDiff = diff;
+          cand = c;
+        }
+      }
+    }
+    if (!cand || !cand.id || !cand.accesskey) return null;
+
+    // Prefer KRC (word-by-word + bilingual translation)
+    try {
+      const krcUrl = `https://krcs.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(String(cand.id))}&accesskey=${encodeURIComponent(String(cand.accesskey))}&fmt=krc&charset=utf8`;
+      const dResp = await this._fetchWithTimeout(krcUrl, { headers: { 'User-Agent': NETEASE_HEADERS['User-Agent'] } }, 4500);
+      if (dResp && dResp.ok) {
+        const dJson = await dResp.json();
+        if (dJson && dJson.content) {
+          const decoded = decryptKrcBuffer(Buffer.from(String(dJson.content), 'base64'));
+          const krcLines = parseKrcLyrics(decoded);
+          if (krcLines.length > 0) {
+            return { lyrics: krcLines, lyricsSource: 'kugou_krc' };
+          }
+        }
+      }
+    } catch (_) {}
+
+    // Fallback to plain LRC
+    try {
+      const lrcUrl = `https://krcs.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(String(cand.id))}&accesskey=${encodeURIComponent(String(cand.accesskey))}&fmt=lrc&charset=utf8`;
+      const lResp = await this._fetchWithTimeout(lrcUrl, { headers: { 'User-Agent': NETEASE_HEADERS['User-Agent'] } }, 4500);
+      if (lResp && lResp.ok) {
+        const lJson = await lResp.json();
+        if (lJson && lJson.content) {
+          const lrcText = Buffer.from(String(lJson.content), 'base64').toString('utf8');
+          const lrcLines = parseLrcLyrics(lrcText);
+          if (lrcLines.length > 0) {
+            return { lyrics: lrcLines, lyricsSource: 'kugou' };
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async _fetchQqMusicLyrics(trackName, artistName, targetDurationMs = 0, targetAlbumName = '') {
+    const cleanTitle = _cleanSearchTitle(trackName);
+    const primaryArtist = splitArtistTokens(artistName)[0] || '';
+    const queries = [];
+    const pushQ = (q) => {
+      const t = String(q || '').trim();
+      if (t && !queries.includes(t)) queries.push(t);
+    };
+    if (cleanTitle && primaryArtist) pushQ(`${cleanTitle} ${primaryArtist}`);
+    pushQ(cleanTitle);
+    pushQ(trackName);
+
+    const qqHeaders = {
+      'User-Agent': NETEASE_HEADERS['User-Agent'],
+      Referer: 'https://y.qq.com/',
+    };
+
+    let bestMid = '';
+    for (const term of queries) {
+      const url = `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?is_xml=0&key=${encodeURIComponent(term)}&g_tk=5381&format=json&inCharset=utf8&outCharset=utf-8`;
+      const resp = await this._fetchWithTimeout(url, { headers: qqHeaders }, 4500);
+      if (!resp || !resp.ok) continue;
+      let json = null;
+      try { json = await resp.json(); } catch (_) { continue; }
+      const list = Array.isArray(json && json.data && json.data.song && json.data.song.itemlist)
+        ? json.data.song.itemlist
+        : [];
+      let bestScore = -100;
+      for (const s of list) {
+        if (!s || !s.mid) continue;
+        const sc = scoreTrackCandidate({
+          targetTitle: trackName,
+          targetArtist: artistName,
+          targetAlbum: targetAlbumName,
+          targetDurationMs,
+          candTitle: s.name || '',
+          candArtist: s.singer || '',
+          candAlbum: s.album || '',
+          candDurationMs: 0,
+        });
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestMid = sc >= 8 ? String(s.mid) : bestMid;
+        }
+      }
+      if (bestMid) break;
+    }
+    if (!bestMid) return null;
+
+    const lyrUrl = `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${encodeURIComponent(bestMid)}&format=json&nobase64=1`;
+    const lResp = await this._fetchWithTimeout(lyrUrl, { headers: qqHeaders }, 4500);
+    if (!lResp || !lResp.ok) return null;
+    try {
+      const lJson = await lResp.json();
+      const mainLrc = decodeHtmlEntities((lJson && lJson.lyric) || '').trim();
+      const transLrc = decodeHtmlEntities((lJson && lJson.trans) || '').trim();
+      if (!mainLrc) return null;
+      const merged = mergeLrcWithTranslation(mainLrc, transLrc);
+      if (merged.length > 0) {
+        return { lyrics: merged, lyricsSource: 'qq' };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async _fetchLrclibLyrics(trackName, artistName, targetDurationMs = 0, targetAlbumName = '') {
+    const cleanTitle = _cleanSearchTitle(trackName);
+    const url = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(artistName || '')}`;
+    const resp = await this._fetchWithTimeout(url, { headers: { 'User-Agent': NETEASE_HEADERS['User-Agent'] } }, 4000);
+    if (!resp || !resp.ok) return null;
+    try {
+      const list = await resp.json();
+      if (!Array.isArray(list) || !list.length) return null;
+      let best = null;
+      let bestScore = -100;
+      for (const it of list) {
+        if (!it || (!it.syncedLyrics && !it.plainLyrics)) continue;
+        const baseScore = scoreTrackCandidate({
+          targetTitle: trackName,
+          targetArtist: artistName,
+          targetAlbum: targetAlbumName,
+          targetDurationMs,
+          candTitle: it.trackName || it.name || '',
+          candArtist: it.artistName || '',
+          candAlbum: it.albumName || '',
+          candDurationMs: (Number(it.duration) || 0) * 1000,
+        });
+        if (baseScore < 8) continue;
+        const rankScore = baseScore + (it.syncedLyrics ? 2 : 0);
+        if (rankScore > bestScore) {
+          bestScore = rankScore;
+          best = it;
+        }
+      }
+      if (!best) return null;
+      const rawLrc = best.syncedLyrics || best.plainLyrics || '';
+      const parsed = parseLrcLyrics(rawLrc);
+      if (parsed.length > 0) {
+        return { lyrics: parsed, lyricsSource: 'lrclib' };
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async _resolveOnlineEnrichment(
     serial,
     trackKey,
@@ -1830,24 +2262,30 @@ class AdbMusicMonitor extends EventEmitter {
     knownDurationMs = 0,
     needLyrics = true,
     hintSongId = '',
-    hintSourcePkg = ''
+    hintSourcePkg = '',
+    knownAlbumName = ''
   ) {
     if (!trackKey || this._effectiveDemoMode()) return;
-    if (this._enrichInflight.has(trackKey)) return;
+    const reqGen = this._lyricsGeneration;
+    if (this._enrichInflight.get(trackKey) === reqGen) return;
 
     const cachedCover = this._coverCache.has(trackKey);
     const cachedEnrich = this._enrichCache.get(trackKey) || {};
     const hasCachedLyrics = Array.isArray(cachedEnrich.lyrics) && cachedEnrich.lyrics.length > 0;
-    if (cachedCover && (!needLyrics || hasCachedLyrics) && (knownDurationMs > 0 || cachedEnrich.durationMs > 0)) {
+    const lyricsNegAt = this._lyricsNegCache.get(trackKey);
+    const effectiveNeedLyrics = Boolean(
+      needLyrics && !hasCachedLyrics && !(lyricsNegAt && Date.now() - lyricsNegAt < COVER_NEG_TTL_MS)
+    );
+    if (cachedCover && !effectiveNeedLyrics && (knownDurationMs > 0 || cachedEnrich.durationMs > 0)) {
       return;
     }
     const negAt = this._enrichNegCache.get(trackKey);
     if (negAt && Date.now() - negAt < COVER_NEG_TTL_MS) return;
 
-    this._enrichInflight.add(trackKey);
+    this._enrichInflight.set(trackKey, reqGen);
     try {
       let artUri = String(knownArtUri || '').trim();
-      let albumName = String(cachedEnrich.albumName || '');
+      let albumName = String(knownAlbumName || cachedEnrich.albumName || '');
       let durationMs = Number(knownDurationMs || cachedEnrich.durationMs || 0);
       let lyrics = hasCachedLyrics ? cachedEnrich.lyrics : [];
       let lyricsSource = cachedEnrich.lyricsSource || '';
@@ -1875,6 +2313,12 @@ class AdbMusicMonitor extends EventEmitter {
         }
       }
 
+      const preferredProvider = this._getLyricsProvider();
+      const allowNeteaseLyrics = preferredProvider === 'auto' || preferredProvider === 'netease';
+      const providerOrder = preferredProvider === 'auto'
+        ? ['netease', 'kugou', 'qq', 'lrclib']
+        : [preferredProvider];
+
       // Tier 1.5: Local NetEase PC webdata cache (instant songId + local lyric file when present)
       let effectiveHintSongId = String(hintSongId || '');
       const pkgLow = String(hintSourcePkg || '').toLowerCase();
@@ -1884,11 +2328,20 @@ class AdbMusicMonitor extends EventEmitter {
         if (localHit) {
           if (!albumName && localHit.albumName) albumName = localHit.albumName;
           if (!durationMs && localHit.durationMs > 0) durationMs = localHit.durationMs;
-          if (needLyrics && !lyrics.length && localHit.localLyricHit) {
-            const merged = mergeLrcWithTranslation(localHit.mainLrc, localHit.transLrc);
-            if (merged.length > 0) {
-              lyrics = merged;
-              lyricsSource = 'netease_local';
+          if (allowNeteaseLyrics && effectiveNeedLyrics && !lyrics.length && localHit.localLyricHit) {
+            if (localHit.yrcLrc) {
+              const mergedYrc = mergeYrcWithTranslation(localHit.yrcLrc, localHit.ytransLrc || localHit.transLrc);
+              if (mergedYrc.length > 0) {
+                lyrics = mergedYrc;
+                lyricsSource = 'netease_local_yrc';
+              }
+            }
+            if (!lyrics.length && localHit.mainLrc) {
+              const merged = mergeLrcWithTranslation(localHit.mainLrc, localHit.transLrc);
+              if (merged.length > 0) {
+                lyrics = merged;
+                lyricsSource = 'netease_local';
+              }
             }
           }
           if (localHit.songId) {
@@ -1897,12 +2350,12 @@ class AdbMusicMonitor extends EventEmitter {
         }
       }
 
-      // Tier 2: NetEase public API (cover + album + missing duration + bilingual lyrics)
+      // Tier 2: NetEase public API (cover + album + missing duration + bilingual lyrics when allowed)
       const isNeteaseHint =
         /^\d+$/.test(effectiveHintSongId) &&
         (isPcNeteasePkg || ['com.netease.cloudmusic', 'com.netease.cloudmusic.lite', 'com.hihonor.cloudmusic'].includes(pkgLow));
       const wantNetease =
-        (isNeteaseHint || trackName) && ((!cachedCover && !foundCover) || !durationMs || (needLyrics && !lyrics.length));
+        (isNeteaseHint || trackName) && ((!cachedCover && !foundCover) || !durationMs || (allowNeteaseLyrics && effectiveNeedLyrics && !lyrics.length));
       if (wantNetease) {
         const song = isNeteaseHint
           ? { id: effectiveHintSongId }
@@ -1973,23 +2426,55 @@ class AdbMusicMonitor extends EventEmitter {
             }
           }
 
-          if (needLyrics && !lyrics.length) {
-            const lyrResp = await this._fetchWithTimeout(
-              `https://music.163.com/api/song/lyric?id=${encodeURIComponent(String(song.id))}&lv=1&tv=1`,
-              { headers: NETEASE_HEADERS },
-              4500
-            );
-            if (lyrResp && lyrResp.ok) {
-              try {
-                const lyrJson = await lyrResp.json();
-                const mainLrc = (lyrJson && lyrJson.lrc && lyrJson.lrc.lyric) || '';
-                const transLrc = (lyrJson && lyrJson.tlyric && lyrJson.tlyric.lyric) || '';
+          if (allowNeteaseLyrics && effectiveNeedLyrics && !lyrics.length) {
+            const parseNeteaseLyricPayload = (lyrJson) => {
+              if (!lyrJson || typeof lyrJson !== 'object') return false;
+              const yrcLrc = (lyrJson.yrc && lyrJson.yrc.lyric) || '';
+              const yTransLrc = String((lyrJson.ytlrc && lyrJson.ytlrc.lyric) || '').trim();
+              const mainLrc = (lyrJson.lrc && lyrJson.lrc.lyric) || '';
+              const transLrc = String((lyrJson.tlyric && lyrJson.tlyric.lyric) || '').trim();
+              if (yrcLrc) {
+                const effTrans = (yTransLrc && parseLrcLyrics(yTransLrc).length > 0) ? yTransLrc : transLrc;
+                const mergedYrc = mergeYrcWithTranslation(yrcLrc, effTrans);
+                if (mergedYrc.length > 0) {
+                  lyrics = mergedYrc;
+                  lyricsSource = 'netease_yrc';
+                  return true;
+                }
+              }
+              if (mainLrc) {
                 const merged = mergeLrcWithTranslation(mainLrc, transLrc);
                 if (merged.length > 0) {
                   lyrics = merged;
                   lyricsSource = 'netease';
+                  return true;
                 }
+              }
+              return false;
+            };
+
+            const if3Resp = await this._fetchWithTimeout(
+              `https://interface3.music.163.com/api/song/lyric?id=${encodeURIComponent(String(song.id))}&lv=1&tv=1&yv=1&rv=1`,
+              { headers: NETEASE_HEADERS },
+              4500
+            );
+            if (if3Resp && if3Resp.ok) {
+              try {
+                parseNeteaseLyricPayload(await if3Resp.json());
               } catch (_) {}
+            }
+
+            if (!lyrics.length) {
+              const lyrResp = await this._fetchWithTimeout(
+                `https://music.163.com/api/song/lyric?id=${encodeURIComponent(String(song.id))}&lv=1&tv=1`,
+                { headers: NETEASE_HEADERS },
+                4500
+              );
+              if (lyrResp && lyrResp.ok) {
+                try {
+                  parseNeteaseLyricPayload(await lyrResp.json());
+                } catch (_) {}
+              }
             }
           }
         }
@@ -2036,47 +2521,61 @@ class AdbMusicMonitor extends EventEmitter {
         }
       }
 
-      // Tier 4: LRCLIB lyrics fallback
-      if (needLyrics && !lyrics.length && trackName) {
-        const cleanTitle = _cleanSearchTitle(trackName);
-        const url = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(artistName || '')}`;
-        const resp = await this._fetchWithTimeout(url, { headers: { 'User-Agent': NETEASE_HEADERS['User-Agent'] } }, 4000);
-        if (resp && resp.ok) {
-          try {
-            const list = await resp.json();
-            if (Array.isArray(list) && list.length) {
-              const hit = list.find((it) => it && (it.syncedLyrics || it.plainLyrics)) || list[0];
-              const rawLrc = (hit && (hit.syncedLyrics || hit.plainLyrics)) || '';
-              const parsed = parseLrcLyrics(rawLrc);
-              if (parsed.length > 0) {
-                lyrics = parsed;
-                lyricsSource = 'lrclib';
-              }
-            }
-          } catch (_) {}
+      // Tier 4: Additional selectable lyrics providers (kugou / qq / lrclib)
+      if (effectiveNeedLyrics && !lyrics.length && trackName) {
+        for (const prov of providerOrder) {
+          if (prov === 'netease') continue;
+          let hit = null;
+          if (prov === 'kugou') {
+            hit = await this._fetchKugouLyrics(trackName, artistName, durationMs, albumName);
+          } else if (prov === 'qq') {
+            hit = await this._fetchQqMusicLyrics(trackName, artistName, durationMs, albumName);
+          } else if (prov === 'lrclib') {
+            hit = await this._fetchLrclibLyrics(trackName, artistName, durationMs, albumName);
+          }
+          if (hit && Array.isArray(hit.lyrics) && hit.lyrics.length > 0) {
+            lyrics = hit.lyrics;
+            lyricsSource = hit.lyricsSource || prov;
+            break;
+          }
         }
       }
 
+      const isFreshLyricsGen = reqGen === this._lyricsGeneration;
       if (foundCover) {
         this._putCoverCache(trackKey, foundCover.buffer, foundCover.contentType);
       }
 
-      const hasAnyEnrich = Boolean(foundCover || albumName || durationMs > 0 || lyrics.length > 0);
+      if (isFreshLyricsGen && effectiveNeedLyrics) {
+        if (lyrics.length > 0) this._lyricsNegCache.delete(trackKey);
+        else this._lyricsNegCache.set(trackKey, Date.now());
+      }
+
+      const effectiveLyrics = isFreshLyricsGen && lyrics.length > 0 ? lyrics : undefined;
+      const effectiveLyricsSource = isFreshLyricsGen && lyrics.length > 0 ? (lyricsSource || undefined) : undefined;
+      const hasAnyEnrich = Boolean(foundCover || albumName || durationMs > 0 || effectiveLyrics);
       if (hasAnyEnrich) {
         this._enrichNegCache.delete(trackKey);
-        this._putEnrichCache(trackKey, {
+        const cachePatch = {
           albumName: albumName || undefined,
           durationMs: durationMs > 0 ? durationMs : undefined,
-          lyrics: lyrics.length > 0 ? lyrics : undefined,
-          lyricsSource: lyricsSource || undefined,
-        });
-      } else {
+        };
+        if (effectiveLyrics) {
+          cachePatch.lyrics = effectiveLyrics;
+          cachePatch.lyricsSource = effectiveLyricsSource;
+        }
+        this._putEnrichCache(trackKey, cachePatch);
+      } else if (isFreshLyricsGen) {
         this._enrichNegCache.set(trackKey, Date.now());
       }
 
       if (this._state.trackKey === trackKey && hasAnyEnrich) {
-        const nextLyrics = this._state.lyrics.length > 0 ? this._state.lyrics : lyrics;
-        const nextLyricsSource = this._state.lyrics.length > 0 ? this._state.lyricsSource : lyricsSource;
+        const nextLyrics = this._state.lyrics.length > 0
+          ? this._state.lyrics
+          : (effectiveLyrics || []);
+        const nextLyricsSource = this._state.lyrics.length > 0
+          ? this._state.lyricsSource
+          : (effectiveLyricsSource || '');
         const nextCoverReady = this._coverCache.has(trackKey);
         this._setState({
           ...this._state,
@@ -2086,6 +2585,7 @@ class AdbMusicMonitor extends EventEmitter {
           hasCover: nextCoverReady || this._state.hasCover,
           lyrics: nextLyrics,
           hasLyrics: nextLyrics.length > 0,
+          hasWordLyrics: nextLyrics.some((l) => Array.isArray(l && l.words) && l.words.length > 0),
           lyricsSource: nextLyricsSource,
           capabilities: {
             ...this._state.capabilities,
@@ -2095,7 +2595,9 @@ class AdbMusicMonitor extends EventEmitter {
         });
       }
     } finally {
-      this._enrichInflight.delete(trackKey);
+      if (this._enrichInflight.get(trackKey) === reqGen) {
+        this._enrichInflight.delete(trackKey);
+      }
     }
   }
 
@@ -2367,6 +2869,7 @@ class AdbMusicMonitor extends EventEmitter {
         appIconUrl: cachedAppIcon ? `/api/adb/music/app-icon?pkg=${encodeURIComponent(parsed.packageName)}` : '',
         lyrics,
         hasLyrics: lyrics.length > 0,
+        hasWordLyrics: lyrics.some((l) => Array.isArray(l && l.words) && l.words.length > 0),
         lyricsSource,
         source,
         serial,
@@ -2396,9 +2899,17 @@ class AdbMusicMonitor extends EventEmitter {
       };
 
       const emitted = this._setState(nextState);
-      const needLyrics = deviceLyrics.length === 0 && !(Array.isArray(enrich.lyrics) && enrich.lyrics.length > 0);
+      if (force) {
+        this._enrichNegCache.delete(trackKey);
+        this._lyricsNegCache.delete(trackKey);
+      }
+      const lyricsNegAt = this._lyricsNegCache.get(trackKey);
+      const lyricsNegFresh = Boolean(lyricsNegAt && Date.now() - lyricsNegAt < COVER_NEG_TTL_MS);
+      const needLyrics =
+        deviceLyrics.length === 0
+        && !(Array.isArray(enrich.lyrics) && enrich.lyrics.length > 0)
+        && (force || !lyricsNegFresh);
       if (force || !cachedCover || needLyrics || durationMs <= 0) {
-        if (force) this._enrichNegCache.delete(trackKey);
         this._resolveOnlineEnrichment(
           serial,
           trackKey,
@@ -2408,7 +2919,8 @@ class AdbMusicMonitor extends EventEmitter {
           durationMs,
           needLyrics,
           hintSongId,
-          hintSourcePkg || parsed.packageName
+          hintSourcePkg || parsed.packageName,
+          albumName
         ).catch(() => {});
       }
       if (!isPc && parsed.packageName && !cachedAppIcon) {
@@ -2429,6 +2941,7 @@ class AdbMusicMonitor extends EventEmitter {
     }
     if (this._state.trackKey) {
       this._enrichNegCache.delete(this._state.trackKey);
+      this._lyricsNegCache.delete(this._state.trackKey);
     }
     return this.pollOnce({ force: true });
   }
@@ -2645,6 +3158,12 @@ module.exports = {
   parsePlaybackStateData,
   parseDeviceLyricsPayload,
   parseLrcLyrics,
+  parseYrcLyrics,
+  decryptKrcBuffer,
+  parseKrcLyrics,
+  normalizeTrackMatchText,
+  scoreTrackCandidate,
+  mergeYrcWithTranslation,
   mergeLrcWithTranslation,
   parseDumpsysMediaSession,
   pickBestApkIconEntry,

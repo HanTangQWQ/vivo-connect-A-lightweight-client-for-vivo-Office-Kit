@@ -1807,6 +1807,23 @@ class TaskRelayManager extends EventEmitter {
     this._addHistory(publicItem);
     this.onLog('info', `ADB 图片接力 (${record.deviceName}): [${kindLabel}] ${name}`);
     this.emit('picture', publicItem);
+
+    if (
+      !/\/Pictures\/vivo-connect\//i.test(String(remotePath).replace(/\\/g, '/')) &&
+      this.clipboardSync &&
+      typeof this.clipboardSync.shouldAutoSyncIncomingImage === 'function' &&
+      this.clipboardSync.shouldAutoSyncIncomingImage(slot) &&
+      typeof this.clipboardSync.applyIncomingDeviceImage === 'function'
+    ) {
+      this.clipboardSync.applyIncomingDeviceImage(slot, {
+        buffer,
+        mimeType: record.thumbContentType || 'image/jpeg',
+        fileName: name,
+        source: 'adb-picture',
+      }).catch((err) => {
+        this.onLog('warn', `自动同步 ADB 图片到剪贴板失败 (${name}): ${(err && err.message) || err}`);
+      });
+    }
     return publicItem;
   }
 
@@ -1979,8 +1996,11 @@ class TaskRelayManager extends EventEmitter {
     this.onLog('info', `图片接力 (${record.deviceName}): [${kindLabel}] ${fileName}`);
     this.emit('picture', publicItem);
 
+    const normPicPath = String((data && data.path) || '').replace(/\\/g, '/');
+    const isFromPcUploadDir = /\/Pictures\/vivo-connect\//i.test(normPicPath);
     if (
       !data.isTest &&
+      !isFromPcUploadDir &&
       this.clipboardSync &&
       typeof this.clipboardSync.shouldAutoSyncIncomingImage === 'function' &&
       this.clipboardSync.shouldAutoSyncIncomingImage(slot)
@@ -2053,9 +2073,11 @@ class TaskRelayManager extends EventEmitter {
       `/download/down_files?path=${encodeURIComponent(rec.path)}`,
       20000
     );
+    const rawCt = String(res.contentType || '').split(';')[0].trim().toLowerCase();
+    const safeCt = /^image\/(png|jpeg|jpg|webp|gif|bmp)$/.test(rawCt) ? (rawCt === 'image/jpg' ? 'image/jpeg' : rawCt) : 'image/jpeg';
     return {
       buffer: res.buffer,
-      contentType: res.contentType.includes('image') ? res.contentType : 'image/jpeg',
+      contentType: safeCt,
       fileName: rec.fileName,
       rec,
     };

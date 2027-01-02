@@ -528,6 +528,9 @@ async function handleAiAndAppRoutes(req, res, urlObj, pathname, ctx) {
       evaluateBatteryAndTray();
       if (adbMusic) adbMusic.setDemoMode(Boolean(next.demoMode));
     }
+    if (next.musicLyricsProvider !== prev.musicLyricsProvider && adbMusic && typeof adbMusic.invalidateLyricsCacheAndRefresh === 'function') {
+      adbMusic.invalidateLyricsCacheAndRefresh();
+    }
     if (adbMusicVisualizer) adbMusicVisualizer.syncState();
     if (next.autoWirelessAdb && !prev.autoWirelessAdb) {
       if ((Number(next.wirelessAdbNotFoundHintCount) || 0) > 0) {
@@ -1024,6 +1027,45 @@ async function handleAiAndAppRoutes(req, res, urlObj, pathname, ctx) {
       disconnectedWireless,
       connections: getConnectionsPayload(),
     });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/app/restart-dependencies') {
+    const steps = [];
+    if (typeof onRestartDependencies === 'function') {
+      try {
+        await onRestartDependencies();
+        steps.push('已重启本地服务与鉴权桥接');
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: (err && err.message) || '重启依赖服务失败', steps });
+        return true;
+      }
+    } else {
+      try {
+        if (ctx.activeServiceManager && typeof ctx.activeServiceManager.stop === 'function') {
+          ctx.activeServiceManager.stop();
+        }
+        if (vivoesAuthServer && typeof vivoesAuthServer.stop === 'function') {
+          await vivoesAuthServer.stop().catch(() => {});
+          if (typeof vivoesAuthServer.start === 'function') await vivoesAuthServer.start();
+        }
+        if (callbackServer && typeof callbackServer.stop === 'function') {
+          await callbackServer.stop().catch(() => {});
+          if (typeof callbackServer.start === 'function') await callbackServer.start();
+        }
+        steps.push('已重启内置依赖服务');
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: (err && err.message) || '重启内置依赖服务失败', steps });
+        return true;
+      }
+    }
+    pushLog({
+      time: new Date().toISOString(),
+      level: 'info',
+      tag: 'ES',
+      message: `已执行依赖服务重启/同步（${steps.join('；')}）`,
+    });
+    sendJson(res, 200, { ok: true, steps });
     return true;
   }
 

@@ -2624,7 +2624,7 @@ app.whenReady().then(async () => {
         clipboard.writeText(String(text || ''));
         return true;
       },
-      readImage: (lastHash = '') => {
+      readImage: (lastHash = '', opts = undefined) => {
         try {
           const formats = typeof clipboard.availableFormats === 'function'
             ? clipboard.availableFormats()
@@ -2643,6 +2643,9 @@ app.whenReady().then(async () => {
             .update(`${width}x${height}:`)
             .update(Buffer.isBuffer(bitmap) ? bitmap : img.toPNG())
             .digest('hex');
+          if (opts && opts.hashOnly) {
+            return { hash, width, height };
+          }
           if (lastHash && hash === lastHash) {
             return { unchanged: true, hash, width, height };
           }

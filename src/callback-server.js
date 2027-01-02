@@ -361,7 +361,10 @@ class PcsuiteCallbackServer extends EventEmitter {
     } catch (_) {
       return false;
     }
-    const toList = parsed && parsed.to;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return false;
+    }
+    const toList = parsed.to;
     if (Array.isArray(toList) && toList.length > 0) {
       const delivered = new Set();
       for (const target of toList) {

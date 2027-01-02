@@ -390,6 +390,8 @@ class KeyMouseManager extends EventEmitter {
     for (const [slot, st] of Object.entries(this.slots)) {
       st.active = false;
       st.opening = false;
+      st.superClipboardActive = false;
+      st.shadowReady = false;
       st.relayConnected = false;
       st.bizAppConnected = false;
       st.pendingDialog = null;
@@ -465,7 +467,7 @@ class KeyMouseManager extends EventEmitter {
         ? this.clipboardSync.getStatus()
         : null;
       const clipSlots = (clipStatus && clipStatus.slots) || {};
-      const clipEnabled = Object.values(clipSlots).some((s) => Boolean(s && s.enabled));
+      const clipEnabled = Boolean(clipSlots[targetSlot] && clipSlots[targetSlot].enabled);
       const initData = this._ensureInitData();
       data = {
         clipboardSwitchEnable: Boolean(clipEnabled),
@@ -556,22 +558,27 @@ class KeyMouseManager extends EventEmitter {
       if (slot) {
         const st = this._ensureSlotState(slot);
         st.relayConnected = isConnected;
-        if (!isConnected && !st.active) {
-          st.shadowReady = false;
-        }
-        const conn = this.connectors && this.connectors[slot];
-        if (conn && conn.status === 'connected') {
-          try {
-            conn.sendWsMessage(`RELAY_CONNECT_STATUS:${isConnected ? '1' : '0'}`);
-          } catch (_) {
-            // ignore
+        if (!isConnected) {
+          st.superClipboardActive = false;
+          if (!st.active) {
+            st.shadowReady = false;
           }
         }
         if (this.clipboardSync && typeof this.clipboardSync.setRelayConnected === 'function') {
           this.clipboardSync.setRelayConnected(slot, isConnected);
         }
-        if (isConnected && st.active) {
-          this._broadcastPositionsToRelay();
+        if (isConnected) {
+          const conn = this.connectors && this.connectors[slot];
+          if (conn && conn.status === 'connected') {
+            try {
+              conn.sendWsMessage('RELAY_CONNECT_STATUS:1');
+            } catch (_) {
+              // ignore
+            }
+          }
+          if (st.active) {
+            this._broadcastPositionsToRelay();
+          }
         }
         this._log('info', `${slot} 键鼠底层数据通道: ${isConnected ? '已连接 (8904)' : '已断开'}`);
       }
@@ -582,9 +589,11 @@ class KeyMouseManager extends EventEmitter {
     if (name === 'on_clipboard_event') {
       if (!parsed || typeof parsed !== 'object') return;
       if (parsed.type === 'text' && parsed.value) {
-        const relaySlots = Object.entries(this.slots)
-          .filter(([, st]) => Boolean(st && st.relayConnected))
-          .map(([s]) => s);
+        const relaySlots = Object.keys(this.slots).filter((s) => (
+          this.clipboardSync && typeof this.clipboardSync.isRelayConnected === 'function'
+            ? this.clipboardSync.isRelayConnected(s)
+            : Boolean(this.slots[s] && this.slots[s].relayConnected)
+        ));
         if (this.clipboardSync && typeof this.clipboardSync.forwardExternalClipboardText === 'function') {
           this.clipboardSync.forwardExternalClipboardText(String(parsed.value), relaySlots);
         }
@@ -748,9 +757,10 @@ class KeyMouseManager extends EventEmitter {
     const clipStatus = this.clipboardSync && typeof this.clipboardSync.getStatus === 'function'
       ? this.clipboardSync.getStatus()
       : null;
-    const clipEnabled = Boolean(
-      clipStatus && clipStatus.slots && Object.values(clipStatus.slots).some((s) => Boolean(s && s.enabled))
-    );
+    const clipSlots = (clipStatus && clipStatus.slots) || {};
+    const clipEnabled = slot
+      ? Boolean(clipSlots[slot] && clipSlots[slot].enabled)
+      : Object.values(clipSlots).some((s) => Boolean(s && s.enabled));
 
     const payload = {
       type: 'startup',
@@ -1346,21 +1356,44 @@ class KeyMouseManager extends EventEmitter {
     }
 
     const st = this._ensureSlotState(targetSlot);
+    if (!this._superClipOpSeq) this._superClipOpSeq = {};
+    const opSeq = (this._superClipOpSeq[targetSlot] || 0) + 1;
+    this._superClipOpSeq[targetSlot] = opSeq;
+    const isStale = () => this._superClipOpSeq[targetSlot] !== opSeq;
     if (next) {
+      if (st.superClipboardSupported === false) {
+        throw new Error('该设备不支持官方超级剪贴板 (8904)，将使用通用图文通道');
+      }
       if ((!this.exePath || !fs.existsSync(this.exePath)) && !(this._wsPeer && this._wsPeer.open)) {
         throw new Error('未检测到 vivorelay.exe 组件，将使用通用图文剪贴板通道');
       }
       await this.ensureProcessStarted({ ipcPort });
+      if (isStale()) return { ok: false, stale: true, active: Boolean(st.superClipboardActive), relayConnected: Boolean(st.relayConnected), status: this.getStatus() };
       if (this.vdfsManager && typeof this.vdfsManager.ensureProcessesReady === 'function') {
         await this.vdfsManager.ensureProcessesReady({ timeoutMs: 5000 }).catch((err) => {
           this._log('info', `超级剪贴板按需拉起 VDFS 失败，继续仅使用基础剪贴板: ${err.message || err}`);
         });
+        if (isStale()) return { ok: false, stale: true, active: Boolean(st.superClipboardActive), relayConnected: Boolean(st.relayConnected), status: this.getStatus() };
       }
       if (!st.shadowReady || forceHandshake) {
         st.shadowReady = false;
         const shadowPromise = this._waitShadowReady(targetSlot, 12000);
         this.sendShadowStartup(targetSlot, conn);
         await shadowPromise;
+        if (isStale()) return { ok: false, stale: true, active: Boolean(st.superClipboardActive), relayConnected: Boolean(st.relayConnected), status: this.getStatus() };
+      }
+      const curConn = this.connectors && this.connectors[targetSlot];
+      if (!curConn || curConn.status !== 'connected') {
+        throw new Error('设备已断开，已取消开启超级剪贴板');
+      }
+      if (st.superClipboardSupported === false) {
+        throw new Error('该设备不支持官方超级剪贴板 (8904)，已回退通用图文通道');
+      }
+      const clipStCheck = this.clipboardSync && typeof this.clipboardSync.getStatus === 'function'
+        ? this.clipboardSync.getStatus()
+        : null;
+      if (clipStCheck && clipStCheck.slots && clipStCheck.slots[targetSlot] && clipStCheck.slots[targetSlot].enabled === false) {
+        throw new Error('剪贴板同步已关闭，已取消开启超级剪贴板');
       }
       const mobileId = st.appMobileDeviceId;
       if (!mobileId) {
@@ -1374,7 +1407,7 @@ class KeyMouseManager extends EventEmitter {
           this.clipboardSync.setRelayConnected(targetSlot, true);
         }
         try {
-          conn.sendWsMessage('RELAY_CONNECT_STATUS:1');
+          curConn.sendWsMessage('RELAY_CONNECT_STATUS:1');
         } catch (_) {}
       }
       this._log('info', `${targetSlot} 已请求开启官方超级剪贴板 (8904)`);

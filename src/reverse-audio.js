@@ -10,8 +10,12 @@ const QRCode = require('qrcode');
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_LISTENER_BACKPRESSURE_BYTES = 256 * 1024;
+const MAX_LISTENER_STALL_MS = 5000;
+const MAX_LISTENER_CONSECUTIVE_DROPS = 200;
 const MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024;
-const VALID_SAMPLE_RATES = new Set([24000, 44100, 48000]);
+const MAX_CLIENT_CONTROL_PAYLOAD_BYTES = 16 * 1024;
+const MAX_LISTENERS = 8;
+const VALID_SAMPLE_RATES = new Set([16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000]);
 const VALID_CHANNELS = new Set([1, 2]);
 const VALID_SOURCES = new Set(['wasapi-system', 'wasapi-process', 'loopback', 'mic', 'tone']);
 
@@ -65,7 +69,7 @@ function buildWsPongFrame(payload) {
   return buildWsFrame(0x0a, payload || Buffer.alloc(0));
 }
 
-function parseWsFrames(buffer) {
+function parseWsFrames(buffer, { maxPayloadBytes = MAX_WS_PAYLOAD_BYTES } = {}) {
   const frames = [];
   let offset = 0;
   while (offset + 2 <= buffer.length) {
@@ -84,14 +88,14 @@ function parseWsFrames(buffer) {
     } else if (payloadLen === 127) {
       if (cursor + 8 > buffer.length) break;
       const bigLen = buffer.readBigUInt64BE(cursor);
-      if (bigLen > BigInt(MAX_WS_PAYLOAD_BYTES)) {
+      if (bigLen > BigInt(maxPayloadBytes)) {
         return { frames, rest: Buffer.alloc(0), error: 'WebSocket frame too large' };
       }
       payloadLen = Number(bigLen);
       cursor += 8;
     }
 
-    if (payloadLen > MAX_WS_PAYLOAD_BYTES) {
+    if (payloadLen > maxPayloadBytes) {
       return { frames, rest: Buffer.alloc(0), error: 'WebSocket frame too large' };
     }
 
@@ -119,13 +123,22 @@ function parseWsFrames(buffer) {
   };
 }
 
+function _scheduleSocketDestroy(socket, delayMs = 150) {
+  const t = setTimeout(() => {
+    try {
+      if (socket && !socket.destroyed) socket.destroy();
+    } catch (_) {}
+  }, delayMs);
+  if (typeof t.unref === 'function') t.unref();
+}
+
 function acceptWsUpgrade(req, socket) {
   const key = String((req && req.headers && req.headers['sec-websocket-key']) || '').trim();
   if (!key) {
     try {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     } catch (_) {}
-    try { socket.destroy(); } catch (_) {}
+    _scheduleSocketDestroy(socket);
     return false;
   }
   const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
@@ -145,7 +158,7 @@ function rejectWsUpgrade(socket, status = 403, text = 'Forbidden') {
   try {
     socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   } catch (_) {}
-  try { socket.destroy(); } catch (_) {}
+  _scheduleSocketDestroy(socket);
 }
 
 function pickPreferredLanIp(localIps) {
@@ -185,6 +198,7 @@ class ReverseAudioManager extends EventEmitter {
     this._captureError = '';
     this._captureProc = null;
     this.mainPort = 0;
+    this.audioPort = 0;
     this.lanPort = 0;
     this.lanIp = '';
     this.lanUrl = '';
@@ -192,6 +206,9 @@ class ReverseAudioManager extends EventEmitter {
     this.qrDataUrl = '';
 
     this.adbReversedSerials = new Set();
+    this._adbReversedPorts = new Map();
+    this._adbManager = null;
+    this._opSeq = 0;
     this._ingestSocket = null;
     this._listeners = new Set();
     this._lanServer = null;
@@ -243,13 +260,18 @@ class ReverseAudioManager extends EventEmitter {
 
   static resolveHelperPath({ allowBuild = true } = {}) {
     if (process.platform !== 'win32') return '';
-    const candidates = [
-      process.resourcesPath ? path.join(process.resourcesPath, 'audio', 'vivo-audio-loopback-helper.exe') : '',
-      path.resolve(__dirname, '..', 'vendor', 'audio', 'vivo-audio-loopback-helper.exe'),
-    ].filter(Boolean);
-    for (const c of candidates) {
-      if (fs.existsSync(c)) return c;
+    const packagedCandidate = process.resourcesPath ? path.join(process.resourcesPath, 'audio', 'vivo-audio-loopback-helper.exe') : '';
+    if (packagedCandidate && fs.existsSync(packagedCandidate)) return packagedCandidate;
+    const devCandidate = path.resolve(__dirname, '..', 'vendor', 'audio', 'vivo-audio-loopback-helper.exe');
+    const sourcePath = path.resolve(__dirname, '..', 'scripts', 'audio-helper', 'VivoAudioLoopbackHelper.cs');
+    const existsDev = fs.existsSync(devCandidate);
+    let staleDev = false;
+    if (existsDev && allowBuild && fs.existsSync(sourcePath)) {
+      try {
+        staleDev = fs.statSync(sourcePath).mtimeMs > fs.statSync(devCandidate).mtimeMs;
+      } catch (_) {}
     }
+    if (existsDev && !staleDev) return devCandidate;
     if (allowBuild) {
       try {
         const { compileAudioHelper } = require('../scripts/build-audio-helper');
@@ -257,7 +279,32 @@ class ReverseAudioManager extends EventEmitter {
         if (built && fs.existsSync(built)) return built;
       } catch (_) {}
     }
-    return '';
+    return existsDev ? devCandidate : '';
+  }
+
+  async _getHelperPathAsync() {
+    if (this._customHelperPath) return this._customHelperPath;
+    if (process.platform !== 'win32') return '';
+    const packagedCandidate = process.resourcesPath ? path.join(process.resourcesPath, 'audio', 'vivo-audio-loopback-helper.exe') : '';
+    if (packagedCandidate && fs.existsSync(packagedCandidate)) return packagedCandidate;
+    const devCandidate = path.resolve(__dirname, '..', 'vendor', 'audio', 'vivo-audio-loopback-helper.exe');
+    const sourcePath = path.resolve(__dirname, '..', 'scripts', 'audio-helper', 'VivoAudioLoopbackHelper.cs');
+    const existsDev = fs.existsSync(devCandidate);
+    let staleDev = false;
+    if (existsDev && fs.existsSync(sourcePath)) {
+      try {
+        staleDev = fs.statSync(sourcePath).mtimeMs > fs.statSync(devCandidate).mtimeMs;
+      } catch (_) {}
+    }
+    if (existsDev && !staleDev) return devCandidate;
+    try {
+      const { compileAudioHelperAsync } = require('../scripts/build-audio-helper');
+      if (typeof compileAudioHelperAsync === 'function') {
+        const built = await compileAudioHelperAsync({ quiet: true });
+        if (built && fs.existsSync(built)) return built;
+      }
+    } catch (_) {}
+    return existsDev ? devCandidate : '';
   }
 
   _getHelperPath() {
@@ -265,16 +312,16 @@ class ReverseAudioManager extends EventEmitter {
     return ReverseAudioManager.resolveHelperPath({ allowBuild: true });
   }
 
-  listAudioSessions() {
-    const helper = this._getHelperPath();
+  async listAudioSessions() {
+    const helper = await this._getHelperPathAsync();
     if (!helper || (!this._customHelperPath && !fs.existsSync(helper))) {
-      return Promise.resolve({
+      return {
         ok: false,
         processLoopbackSupported: false,
         osBuild: 0,
         sessions: [],
         error: '当前平台或安装包缺少原生音频采集组件 (vivo-audio-loopback-helper.exe)',
-      });
+      };
     }
     return new Promise((resolve) => {
       execFile(
@@ -314,26 +361,46 @@ class ReverseAudioManager extends EventEmitter {
     const proc = this._captureProc;
     this._captureProc = null;
     this.nativeCapture = false;
-    if (!proc) return;
-    try {
-      if (proc.stdin && !proc.stdin.destroyed) {
-        proc.stdin.write('stop\n');
-        proc.stdin.end();
-      }
-    } catch (_) {}
-    const killTimer = setTimeout(() => {
+    if (!proc) return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(killTimer);
+        clearTimeout(maxWaitTimer);
+        resolve();
+      };
+      const killTimer = setTimeout(() => {
+        try {
+          if (!proc.killed) proc.kill();
+        } catch (_) {}
+      }, 280);
+      if (typeof killTimer.unref === 'function') killTimer.unref();
+      const maxWaitTimer = setTimeout(finish, 480);
+      if (typeof maxWaitTimer.unref === 'function') maxWaitTimer.unref();
       try {
-        if (!proc.killed) proc.kill();
+        proc.once('exit', finish);
+      } catch (_) {
+        finish();
+        return;
+      }
+      if (typeof proc.exitCode === 'number' || typeof proc.signalCode === 'string') {
+        finish();
+        return;
+      }
+      try {
+        if (proc.stdin && !proc.stdin.destroyed) {
+          proc.stdin.write('stop\n');
+          proc.stdin.end();
+        }
       } catch (_) {}
-    }, 300);
-    if (typeof killTimer.unref === 'function') killTimer.unref();
-    try {
-      proc.once('exit', () => clearTimeout(killTimer));
-    } catch (_) {}
+    });
   }
 
-  async _startNativeCapture({ mode, targetPid }) {
-    const helper = this._getHelperPath();
+  async _startNativeCapture({ mode, targetPid, seq = this._opSeq }) {
+    const helper = await this._getHelperPathAsync();
+    if (seq !== this._opSeq) return;
     if (!helper || !fs.existsSync(helper)) {
       throw new Error('未找到原生音频采集组件 (vivo-audio-loopback-helper.exe)');
     }
@@ -352,11 +419,15 @@ class ReverseAudioManager extends EventEmitter {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    if (proc.stdin && typeof proc.stdin.on === 'function') proc.stdin.on('error', () => {});
+    if (proc.stdout && typeof proc.stdout.on === 'function') proc.stdout.on('error', () => {});
+    if (proc.stderr && typeof proc.stderr.on === 'function') proc.stderr.on('error', () => {});
     this._captureProc = proc;
     this._captureError = '';
     this.nativeCapture = false;
 
-    const chunkBytes = Math.max(256, Math.round(this.sampleRate * 0.02)) * this.channels * 2;
+    let chunkBytes = Math.max(256, Math.round(this.sampleRate * 0.02)) * this.channels * 2;
+    let helperReady = false;
     let pcmAcc = Buffer.alloc(0);
     let errBuf = '';
     let settled = false;
@@ -384,7 +455,7 @@ class ReverseAudioManager extends EventEmitter {
 
       if (proc.stdout) {
         proc.stdout.on('data', (chunk) => {
-          if (this._captureProc !== proc || !this.running) return;
+          if (this._captureProc !== proc || !this.running || !helperReady) return;
           pcmAcc = pcmAcc.length ? Buffer.concat([pcmAcc, chunk]) : chunk;
           while (pcmAcc.length >= chunkBytes) {
             const frame = pcmAcc.subarray(0, chunkBytes);
@@ -408,6 +479,9 @@ class ReverseAudioManager extends EventEmitter {
                 if (msg.type === 'ready') {
                   if (VALID_SAMPLE_RATES.has(Number(msg.sampleRate))) this.sampleRate = Number(msg.sampleRate);
                   if (VALID_CHANNELS.has(Number(msg.channels))) this.channels = Number(msg.channels);
+                  chunkBytes = Math.max(256, Math.round(this.sampleRate * 0.02)) * this.channels * 2;
+                  pcmAcc = Buffer.alloc(0);
+                  helperReady = true;
                   this.nativeCapture = true;
                   this._broadcastText(this._configPayloadJson());
                   this._emitChange();
@@ -438,9 +512,17 @@ class ReverseAudioManager extends EventEmitter {
         if (wasCurrent) {
           this._captureProc = null;
           this.nativeCapture = false;
-          this._emitChange();
-        }
-        if (!settled) {
+          if (!settled) {
+            finishErr(this._captureError || `原生采集进程已退出 (code=${code})`);
+          } else if (this.running && seq === this._opSeq) {
+            const errMsg = this._captureError || `原生采集进程意外退出 (code=${code})`;
+            this._captureError = errMsg;
+            this._log('warn', `原生反向音频采集已停止: ${errMsg}`);
+            this.stop({ preserveCaptureError: true }).catch(() => {});
+          } else {
+            this._emitChange();
+          }
+        } else if (!settled) {
           finishErr(this._captureError || `原生采集进程已退出 (code=${code})`);
         }
       });
@@ -449,7 +531,7 @@ class ReverseAudioManager extends EventEmitter {
     try {
       await readyPromise;
     } catch (err) {
-      if (this._captureProc === proc) this._stopNativeCapture();
+      if (this._captureProc === proc) await this._stopNativeCapture();
       throw err;
     }
   }
@@ -479,6 +561,7 @@ class ReverseAudioManager extends EventEmitter {
       captureError: this._captureError,
       nativeHelperAvailable: Boolean(helperPath && fs.existsSync(helperPath)),
       mainPort: this.mainPort,
+      audioPort: this.audioPort,
       lanPort: this.lanPort,
       lanIp: this.lanIp,
       lanUrl: this.lanUrl,
@@ -543,7 +626,7 @@ class ReverseAudioManager extends EventEmitter {
     return this.getStatus();
   }
 
-  async _startLanServer() {
+  async _startLanServer({ host = '0.0.0.0', isLan = true } = {}) {
     await this._stopLanServer();
     const server = http.createServer(async (req, res) => {
       try {
@@ -578,6 +661,7 @@ class ReverseAudioManager extends EventEmitter {
       }
     });
 
+    server.maxConnections = 16;
     server.on('connection', (sock) => {
       this._lanSockets.add(sock);
       sock.on('close', () => this._lanSockets.delete(sock));
@@ -590,7 +674,7 @@ class ReverseAudioManager extends EventEmitter {
           rejectWsUpgrade(socket, 404, 'Not Found');
           return;
         }
-        this.handleListenUpgrade(req, socket, head, { transport: 'lan' });
+        this.handleListenUpgrade(req, socket, head, { transport: isLan ? 'lan' : 'adb' });
       } catch (_) {
         rejectWsUpgrade(socket, 400, 'Bad Request');
       }
@@ -598,7 +682,7 @@ class ReverseAudioManager extends EventEmitter {
 
     await new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(0, '0.0.0.0', () => {
+      server.listen(0, host, () => {
         server.removeListener('error', reject);
         resolve();
       });
@@ -606,13 +690,16 @@ class ReverseAudioManager extends EventEmitter {
 
     this._lanServer = server;
     const addr = server.address();
-    this.lanPort = addr && typeof addr === 'object' ? Number(addr.port) || 0 : 0;
-    return this.lanPort;
+    const port = addr && typeof addr === 'object' ? Number(addr.port) || 0 : 0;
+    this.audioPort = port;
+    this.lanPort = isLan ? port : 0;
+    return port;
   }
 
   async _stopLanServer() {
     const srv = this._lanServer;
     this._lanServer = null;
+    this.audioPort = 0;
     this.lanPort = 0;
     for (const sock of this._lanSockets) {
       try { sock.destroy(); } catch (_) {}
@@ -631,6 +718,20 @@ class ReverseAudioManager extends EventEmitter {
     });
   }
 
+  async _removeAdbReverseTunnels() {
+    const adbMgr = this._adbManager;
+    const entries = Array.from(this._adbReversedPorts.entries());
+    this._adbReversedPorts.clear();
+    this.adbReversedSerials.clear();
+    if (!adbMgr || typeof adbMgr.runAdb !== 'function' || !entries.length) return;
+    for (const [serial, port] of entries) {
+      if (!serial || !port) continue;
+      try {
+        await adbMgr.runAdb(['-s', serial, 'reverse', '--remove', `tcp:${port}`], 2000);
+      } catch (_) {}
+    }
+  }
+
   async start({
     mainPort = 0,
     localIps = [],
@@ -646,7 +747,9 @@ class ReverseAudioManager extends EventEmitter {
     targetProcessName = '',
     enableLan = true,
   } = {}) {
-    await this.stop();
+    const seq = ++this._opSeq;
+    await this._stopInternal({ keepSeq: true });
+    if (seq !== this._opSeq) return this.getStatus();
 
     const srNum = Number(sampleRate);
     const chNum = Number(channels);
@@ -661,13 +764,14 @@ class ReverseAudioManager extends EventEmitter {
       this.clientMuted = Boolean(muted);
     }
     const cleanSource = String(source || '').trim();
-    this.source = VALID_SOURCES.has(cleanSource) ? cleanSource : 'loopback';
+    this.source = VALID_SOURCES.has(cleanSource) ? cleanSource : 'wasapi-system';
     this.targetPid = this.source === 'wasapi-process' ? Math.max(0, Math.floor(Number(targetPid) || 0)) : 0;
     this.targetProcessName = this.source === 'wasapi-process' ? String(targetProcessName || '').trim().slice(0, 120) : '';
     this._captureError = '';
 
     this.token = crypto.randomBytes(16).toString('hex');
     this.mainPort = Number(mainPort) || 0;
+    this._adbManager = adbManager || null;
     this._startedAt = Date.now();
     this._bytesSent = 0;
     this._framesSent = 0;
@@ -679,30 +783,49 @@ class ReverseAudioManager extends EventEmitter {
         await this._startNativeCapture({
           mode: this.source === 'wasapi-process' ? 'process' : 'system',
           targetPid: this.targetPid,
+          seq,
         });
       } catch (err) {
-        this.running = false;
-        this.token = '';
-        this.targetPid = 0;
-        this.targetProcessName = '';
+        if (seq === this._opSeq) {
+          this.running = false;
+          this.token = '';
+          this.targetPid = 0;
+          this.targetProcessName = '';
+        }
         throw err;
+      }
+      if (seq !== this._opSeq) {
+        await this._stopNativeCapture();
+        return this.getStatus();
       }
     }
 
-    if (enableLan) {
-      try {
-        await this._startLanServer();
-      } catch (err) {
-        this._log('warn', `反向音频局域网临时服务启动失败: ${err.message}`);
+    // Always run an isolated audio-only server so adb reverse never exposes mainPort (18380)
+    try {
+      await this._startLanServer({ host: enableLan ? '0.0.0.0' : '127.0.0.1', isLan: Boolean(enableLan) });
+    } catch (err) {
+      this._log('warn', `反向音频${enableLan ? '局域网' : '本地隔离'}服务启动失败: ${err.message}`);
+      if (!enableLan) {
+        if (seq === this._opSeq) {
+          this.running = false;
+          this.token = '';
+          await this._stopNativeCapture();
+        }
+        throw err;
       }
+    }
+    if (seq !== this._opSeq) {
+      await this._stopLanServer();
+      await this._stopNativeCapture();
+      return this.getStatus();
     }
 
     this.lanIp = pickPreferredLanIp(localIps);
     this.lanUrl = this.lanPort && this.lanIp
       ? `http://${this.lanIp}:${this.lanPort}/audio-client.html?token=${encodeURIComponent(this.token)}`
       : '';
-    this.adbUrl = this.mainPort
-      ? `http://127.0.0.1:${this.mainPort}/audio-client.html?token=${encodeURIComponent(this.token)}`
+    this.adbUrl = this.audioPort
+      ? `http://127.0.0.1:${this.audioPort}/audio-client.html?token=${encodeURIComponent(this.token)}`
       : '';
 
     this.qrDataUrl = '';
@@ -710,40 +833,61 @@ class ReverseAudioManager extends EventEmitter {
       try {
         this.qrDataUrl = await QRCode.toDataURL(this.lanUrl, { width: 220, margin: 1 });
       } catch (_) {}
+      if (seq !== this._opSeq) {
+        await this._stopLanServer();
+        await this._stopNativeCapture();
+        return this.getStatus();
+      }
     }
 
-    if (adbManager && this.mainPort && Array.isArray(adbSerials) && adbSerials.length) {
+    if (adbManager && this.audioPort && Array.isArray(adbSerials) && adbSerials.length) {
       // Run sequentially with short timeout so adb_41 is never flooded by concurrent reverse calls
       for (const raw of adbSerials) {
+        if (seq !== this._opSeq) break;
         const serial = String(raw || '').trim();
         if (!serial) continue;
         try {
-          await adbManager.runAdb(['-s', serial, 'reverse', `tcp:${this.mainPort}`, `tcp:${this.mainPort}`], 3500);
+          await adbManager.runAdb(['-s', serial, 'reverse', `tcp:${this.audioPort}`, `tcp:${this.audioPort}`], 3500);
+          if (seq !== this._opSeq) {
+            try { await adbManager.runAdb(['-s', serial, 'reverse', '--remove', `tcp:${this.audioPort}`], 2000); } catch (_) {}
+            break;
+          }
           this.adbReversedSerials.add(serial);
+          this._adbReversedPorts.set(serial, this.audioPort);
         } catch (err) {
           this._log('warn', `反向音频 ADB 端口映射失败 (${serial}): ${err.message}`);
         }
       }
+      if (seq !== this._opSeq) {
+        await this._removeAdbReverseTunnels();
+        await this._stopLanServer();
+        await this._stopNativeCapture();
+        return this.getStatus();
+      }
     }
 
     this._startStatsTimer();
-    this._log('info', `反向音频流已开启 (${this.sampleRate}Hz / ${this.channels}ch / ${this.bufferMs}ms, LAN=${this.lanPort || 'off'})`);
+    this._log('info', `反向音频流已开启 (${this.sampleRate}Hz / ${this.channels}ch / ${this.bufferMs}ms, AUDIO=${this.audioPort || 'off'}, LAN=${this.lanPort || 'off'})`);
     this._emitChange();
     return this.getStatus();
   }
 
   async openOnDevice(serial, { adbManager = null } = {}) {
     const ser = String(serial || '').trim();
-    if (!this.running || !this.adbUrl) {
+    if (!this.running || !this.adbUrl || !this.audioPort) {
       throw new Error('反向音频流未开启');
     }
     if (!ser) throw new Error('未指定 ADB 设备');
-    if (!adbManager) throw new Error('ADB 管理器不可用');
-    await adbManager.runAdb(['-s', ser, 'reverse', `tcp:${this.mainPort}`, `tcp:${this.mainPort}`], 4000);
+    const mgr = adbManager || this._adbManager;
+    if (!mgr) throw new Error('ADB 管理器不可用');
+    this._adbManager = mgr;
+    const revPort = this.audioPort;
+    await mgr.runAdb(['-s', ser, 'reverse', `tcp:${revPort}`, `tcp:${revPort}`], 4000);
     this.adbReversedSerials.add(ser);
+    this._adbReversedPorts.set(ser, revPort);
     // Single-quote URL for Android /system/bin/sh so '?' in query string is never globbed
     const quotedUrl = `'${String(this.adbUrl).replace(/'/g, "'\\''")}'`;
-    await adbManager.runAdb([
+    await mgr.runAdb([
       '-s',
       ser,
       'shell',
@@ -755,7 +899,7 @@ class ReverseAudioManager extends EventEmitter {
       quotedUrl,
     ], 5000);
     this._emitChange();
-    return { ok: true, serial: ser, url: this.adbUrl };
+    return { ok: true, serial: ser, url: this.adbUrl, port: revPort };
   }
 
   handleIngestUpgrade(req, socket, head) {
@@ -853,6 +997,10 @@ class ReverseAudioManager extends EventEmitter {
       rejectWsUpgrade(socket, 403, 'Forbidden');
       return;
     }
+    if (this._listeners.size >= MAX_LISTENERS) {
+      rejectWsUpgrade(socket, 503, 'Service Unavailable');
+      return;
+    }
     if (!acceptWsUpgrade(req, socket)) return;
 
     const entry = {
@@ -860,6 +1008,8 @@ class ReverseAudioManager extends EventEmitter {
       transport: transport === 'lan' ? 'lan' : 'adb',
       remoteAddr: String((socket && socket.remoteAddress) || '').replace(/^::ffff:/, ''),
       connectedAt: Date.now(),
+      stalledSince: 0,
+      consecutiveDrops: 0,
     };
     this._listeners.add(entry);
 
@@ -878,7 +1028,7 @@ class ReverseAudioManager extends EventEmitter {
     };
 
     const processClient = () => {
-      const parsed = parseWsFrames(buf);
+      const parsed = parseWsFrames(buf, { maxPayloadBytes: MAX_CLIENT_CONTROL_PAYLOAD_BYTES });
       if (parsed.error) {
         try { socket.destroy(); } catch (_) {}
         return;
@@ -911,6 +1061,11 @@ class ReverseAudioManager extends EventEmitter {
 
     if (buf.length) processClient();
     socket.on('data', (chunk) => {
+      if (buf.length + chunk.length > MAX_CLIENT_CONTROL_PAYLOAD_BYTES * 2) {
+        try { socket.destroy(); } catch (_) {}
+        cleanup();
+        return;
+      }
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
       processClient();
     });
@@ -937,31 +1092,54 @@ class ReverseAudioManager extends EventEmitter {
     this._windowBytes += pcmBuf.length;
     if (!this._listeners.size) return;
 
+    const now = Date.now();
     const wire = buildWsBinaryFrame(pcmBuf);
+    const deadEntries = [];
     for (const entry of this._listeners) {
       const sock = entry.socket;
-      if (!sock || sock.destroyed) continue;
-      if (sock.writableLength > MAX_LISTENER_BACKPRESSURE_BYTES) {
-        this._droppedFrames += 1;
+      if (!sock || sock.destroyed) {
+        deadEntries.push(entry);
         continue;
       }
+      if (sock.writableLength > MAX_LISTENER_BACKPRESSURE_BYTES) {
+        this._droppedFrames += 1;
+        entry.consecutiveDrops = (entry.consecutiveDrops || 0) + 1;
+        if (!entry.stalledSince) entry.stalledSince = now;
+        if (now - entry.stalledSince > MAX_LISTENER_STALL_MS || entry.consecutiveDrops > MAX_LISTENER_CONSECUTIVE_DROPS) {
+          deadEntries.push(entry);
+        }
+        continue;
+      }
+      entry.stalledSince = 0;
+      entry.consecutiveDrops = 0;
       try {
         sock.write(wire);
       } catch (_) {
         this._droppedFrames += 1;
+        deadEntries.push(entry);
       }
+    }
+    if (deadEntries.length) {
+      for (const d of deadEntries) {
+        this._listeners.delete(d);
+        try { if (d.socket && !d.socket.destroyed) d.socket.destroy(); } catch (_) {}
+      }
+      this._emitChange();
     }
   }
 
-  async stop() {
+  async _stopInternal({ keepSeq = false, preserveCaptureError = false } = {}) {
+    if (!keepSeq) this._opSeq += 1;
     const wasRunning = this.running || Boolean(this._lanServer) || Boolean(this._captureProc);
     this.running = false;
     this.token = '';
     this._stopStatsTimer();
-    this._stopNativeCapture();
+    await this._stopNativeCapture();
     this.targetPid = 0;
     this.targetProcessName = '';
-    this._captureError = '';
+    if (!preserveCaptureError) {
+      this._captureError = '';
+    }
 
     if (this._ingestSocket) {
       try { this._ingestSocket.destroy(); } catch (_) {}
@@ -972,8 +1150,8 @@ class ReverseAudioManager extends EventEmitter {
     }
     this._listeners.clear();
     await this._stopLanServer();
+    await this._removeAdbReverseTunnels();
 
-    this.adbReversedSerials.clear();
     this.lanUrl = '';
     this.adbUrl = '';
     this.qrDataUrl = '';
@@ -984,6 +1162,10 @@ class ReverseAudioManager extends EventEmitter {
       this._emitChange();
     }
     return this.getStatus();
+  }
+
+  async stop(opts = {}) {
+    return this._stopInternal(opts);
   }
 }
 

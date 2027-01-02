@@ -254,7 +254,7 @@ while ($true) {
       $canPause = if ($ctrls) { [bool]$ctrls.IsPauseEnabled } else { $true }
       $canNext = if ($ctrls) { [bool]$ctrls.IsNextEnabled } else { $true }
       $canPrev = if ($ctrls) { [bool]$ctrls.IsPreviousEnabled } else { $true }
-      $canSeek = if ($ctrls) { [bool]$ctrls.IsPlaybackPositionEnabled } else { $false }
+      $canSeek = if ($ctrls -and $ctrls.IsPlaybackPositionEnabled) { $true } elseif ($tl -and $tl.MaxSeekTime -gt $tl.MinSeekTime) { $true } else { $false }
 
       $tKey = ($appId.ToLowerInvariant() + '|' + $title.ToLowerInvariant() + '|' + $artist.ToLowerInvariant())
       $forceThumb = [bool]$req.force
@@ -682,6 +682,7 @@ function _readNeteaseHistoryEntries(historyPath) {
     ) {
       return _neteaseHistoryCache.entries;
     }
+    if (st.size > 10 * 1024 * 1024) return [];
     const raw = fs.readFileSync(historyPath, 'utf8');
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
@@ -691,12 +692,14 @@ function _readNeteaseHistoryEntries(historyPath) {
       const item = arr[i];
       const track = item && item.track && typeof item.track === 'object' ? item.track : item;
       if (!track || !track.id || !track.name) continue;
+      const idStr = String(track.id).trim();
+      if (!/^\d+$/.test(idStr)) continue;
       const artists = Array.isArray(track.artists || track.ar)
         ? (track.artists || track.ar).map((a) => String((a && a.name) || '').trim()).filter(Boolean)
         : [];
       const album = track.album || track.al || {};
       entries.push({
-        id: String(track.id),
+        id: idStr,
         name: String(track.name).trim(),
         artists,
         albumName: String(album.name || '').trim(),
@@ -710,6 +713,129 @@ function _readNeteaseHistoryEntries(historyPath) {
   } catch (_) {
     return [];
   }
+}
+
+function normalizeTrackMatchText(str) {
+  return String(str || '')
+    .replace(/\u3000/g, ' ')
+    .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/[【「《]/g, '(')
+    .replace(/[】」》]/g, ')')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([()\[\]])\s*/g, '$1')
+    .trim()
+    .toLowerCase();
+}
+
+function stripTrackBrackets(normStr) {
+  return String(normStr || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitArtistTokens(str) {
+  const norm = normalizeTrackMatchText(str);
+  if (!norm) return [];
+  const parts = norm.split(/\s*(?:\/|、|,|&|;|feat\.?|ft\.?|×)\s*/i);
+  const out = [];
+  for (const p of parts) {
+    const t = p.trim();
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+function scoreTrackCandidate({
+  targetTitle = '',
+  targetArtist = '',
+  targetAlbum = '',
+  targetDurationMs = 0,
+  candTitle = '',
+  candArtist = '',
+  candAlbum = '',
+  candDurationMs = 0,
+} = {}) {
+  const tNorm = normalizeTrackMatchText(targetTitle);
+  const tCore = stripTrackBrackets(tNorm);
+  const cNorm = normalizeTrackMatchText(candTitle);
+  const cCore = stripTrackBrackets(cNorm);
+  if (!tNorm || !cNorm) return -100;
+
+  let score = 0;
+  // Title score
+  if (cNorm === tNorm) {
+    score += 14;
+  } else if (tCore && cCore && cCore === tCore) {
+    score += 10;
+  } else if (tCore && cCore && (cCore.includes(tCore) || tCore.includes(cCore))) {
+    const ratio = Math.min(tCore.length, cCore.length) / Math.max(tCore.length, cCore.length);
+    if (ratio >= 0.45) {
+      score += 5;
+      if (cCore.length > tCore.length && cCore.startsWith(tCore)) {
+        const tail = cCore.slice(tCore.length).trim();
+        if (tail) score -= 4;
+      }
+    } else {
+      score -= 20;
+    }
+  } else {
+    score -= 20;
+  }
+
+  // Artist score
+  const qArtists = splitArtistTokens(targetArtist);
+  const cArtists = splitArtistTokens(candArtist);
+  if (qArtists.length > 0 && cArtists.length > 0) {
+    const tokenMatches = (qa) => cArtists.some((ca) => (
+      ca === qa || (Math.min(ca.length, qa.length) >= 2 && (ca.includes(qa) || qa.includes(ca)))
+    ));
+    let matched = 0;
+    for (const qa of qArtists) {
+      if (tokenMatches(qa)) matched += 1;
+    }
+    const primaryMatches = tokenMatches(qArtists[0]);
+    if (matched === qArtists.length) score += 10;
+    else if (primaryMatches) score += 7;
+    else if (matched > 0) score += 5;
+    else score -= 10;
+  }
+
+  // Album score
+  const aTarget = normalizeTrackMatchText(targetAlbum);
+  const aCand = normalizeTrackMatchText(candAlbum);
+  if (aTarget && aCand) {
+    if (aCand === aTarget) score += 5;
+    else if (aCand.includes(aTarget) || aTarget.includes(aCand)) score += 3;
+  }
+
+  // Duration score
+  const tDur = Number(targetDurationMs) || 0;
+  const cDur = Number(candDurationMs) || 0;
+  if (tDur > 0 && cDur > 0) {
+    const diff = Math.abs(cDur - tDur);
+    if (diff <= 3000) score += 6;
+    else if (diff <= 8000) score += 3;
+    else if (diff > 45000) score -= 12;
+    else if (diff > 20000) score -= 6;
+  }
+
+  // Version / year mismatch penalties
+  const instRe = /(伴奏|instrumental|\binst\.?\b|karaoke|off\s*vocal)/i;
+  const altVerRe = /(\blive\b|现场|remix|\bdj\b|翻唱|\bcover\b|sped\s*up|slowed|加速|变速|纯音乐)/i;
+  const yearRe = /(?:^|\D)((?:19|20)\d{2})(?:\D|$)/g;
+  if (instRe.test(cNorm) && !instRe.test(tNorm)) score -= 12;
+  if (altVerRe.test(cNorm) && !altVerRe.test(tNorm)) score -= 8;
+  const qYears = new Set(Array.from(tNorm.matchAll(yearRe)).map((m) => m[1]));
+  for (const ym of cNorm.matchAll(yearRe)) {
+    if (!qYears.has(ym[1])) {
+      score -= 8;
+      break;
+    }
+  }
+
+  return score;
 }
 
 /**
@@ -729,28 +855,19 @@ function lookupLocalNeteaseTrack({
   const entries = _readNeteaseHistoryEntries(historyPath);
   if (!entries.length) return null;
 
-  const tLow = title.toLowerCase();
-  const aLow = String(artistName || '').trim().toLowerCase();
-  const primaryArtist = aLow.split(/\s*[\/、,&，]\s*/)[0].trim();
   const targetDur = Number(durationMs) || 0;
-
   let best = null;
-  let bestScore = 0;
+  let bestScore = -100;
   for (const e of entries) {
-    const eTitleLow = e.name.toLowerCase();
-    let score = 0;
-    if (eTitleLow === tLow) score += 10;
-    else if (eTitleLow.includes(tLow) || tLow.includes(eTitleLow)) score += 4;
-    else continue;
-
-    const eArtistsJoined = e.artists.join(' ').toLowerCase();
-    if (primaryArtist && eArtistsJoined.includes(primaryArtist)) score += 6;
-    if (aLow && eArtistsJoined && e.artists.some((ar) => aLow.includes(ar.toLowerCase()))) score += 3;
-    if (targetDur > 0 && e.durationMs > 0) {
-      const diff = Math.abs(e.durationMs - targetDur);
-      if (diff <= 4000) score += 5;
-      else if (diff <= 12000) score += 2;
-    }
+    const score = scoreTrackCandidate({
+      targetTitle: title,
+      targetArtist: artistName,
+      targetDurationMs: targetDur,
+      candTitle: e.name,
+      candArtist: e.artists.join(' / '),
+      candAlbum: e.albumName,
+      candDurationMs: e.durationMs,
+    });
     if (score > bestScore) {
       bestScore = score;
       best = e;
@@ -760,14 +877,20 @@ function lookupLocalNeteaseTrack({
 
   let mainLrc = '';
   let transLrc = '';
-  const lyricPath = path.join(webdataDir, 'lyric', best.id);
-  try {
-    if (fs.existsSync(lyricPath)) {
-      const lyrJson = JSON.parse(fs.readFileSync(lyricPath, 'utf8'));
-      mainLrc = String((lyrJson && lyrJson.lrc && lyrJson.lrc.lyric) || '').trim();
-      transLrc = String((lyrJson && lyrJson.tlyric && lyrJson.tlyric.lyric) || '').trim();
-    }
-  } catch (_) {}
+  let yrcLrc = '';
+  let ytransLrc = '';
+  if (/^\d+$/.test(String(best.id))) {
+    const lyricPath = path.join(webdataDir, 'lyric', String(best.id));
+    try {
+      if (fs.existsSync(lyricPath) && fs.statSync(lyricPath).size <= 2 * 1024 * 1024) {
+        const lyrJson = JSON.parse(fs.readFileSync(lyricPath, 'utf8'));
+        mainLrc = String((lyrJson && lyrJson.lrc && lyrJson.lrc.lyric) || '').trim();
+        transLrc = String((lyrJson && lyrJson.tlyric && lyrJson.tlyric.lyric) || '').trim();
+        yrcLrc = String((lyrJson && lyrJson.yrc && lyrJson.yrc.lyric) || '').trim();
+        ytransLrc = String((lyrJson && lyrJson.ytlrc && lyrJson.ytlrc.lyric) || '').trim();
+      }
+    } catch (_) {}
+  }
 
   return {
     songId: best.id,
@@ -775,7 +898,9 @@ function lookupLocalNeteaseTrack({
     durationMs: best.durationMs,
     mainLrc,
     transLrc,
-    localLyricHit: Boolean(mainLrc),
+    yrcLrc,
+    ytransLrc,
+    localLyricHit: Boolean(yrcLrc || mainLrc),
   };
 }
 
@@ -784,6 +909,10 @@ module.exports = {
   PC_MUSIC_APP_NAMES,
   resolvePcAppDisplayName,
   parsePcMusicResponseLine,
+  normalizeTrackMatchText,
+  stripTrackBrackets,
+  splitArtistTokens,
+  scoreTrackCandidate,
   lookupLocalNeteaseTrack,
   WindowsPcMusicProvider,
 };

@@ -365,7 +365,10 @@ namespace VivoAudioLoopbackHelper
     internal static class Program
     {
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+        private static readonly object _wakeLock = new object();
+        private static readonly Stream _stderrStream = Console.OpenStandardError();
         private static volatile bool _stopRequested = false;
+        private static CancellationTokenSource _stopCts = null;
         private static IntPtr _wakeEvent = IntPtr.Zero;
 
         private static readonly KeyValuePair<string, string>[] FriendlyNames = new KeyValuePair<string, string>[]
@@ -457,9 +460,11 @@ namespace VivoAudioLoopbackHelper
             try
             {
                 byte[] bytes = Utf8NoBom.GetBytes(json + "\n");
-                Stream err = Console.OpenStandardError();
-                err.Write(bytes, 0, bytes.Length);
-                err.Flush();
+                lock (_stderrStream)
+                {
+                    _stderrStream.Write(bytes, 0, bytes.Length);
+                    _stderrStream.Flush();
+                }
             }
             catch { }
         }
@@ -534,9 +539,11 @@ namespace VivoAudioLoopbackHelper
                         string winTitle = "";
                         try
                         {
-                            Process p = Process.GetProcessById((int)pid);
-                            procName = p.ProcessName + ".exe";
-                            winTitle = p.MainWindowTitle ?? "";
+                            using (Process p = Process.GetProcessById((int)pid))
+                            {
+                                procName = p.ProcessName + ".exe";
+                                winTitle = p.MainWindowTitle ?? "";
+                            }
                         }
                         catch { continue; }
 
@@ -611,10 +618,18 @@ namespace VivoAudioLoopbackHelper
                 }
                 catch { }
                 _stopRequested = true;
-                IntPtr ev = _wakeEvent;
-                if (ev != IntPtr.Zero)
+                CancellationTokenSource cts = _stopCts;
+                if (cts != null)
                 {
-                    try { Native.SetEvent(ev); } catch { }
+                    try { cts.Cancel(); } catch { }
+                }
+                lock (_wakeLock)
+                {
+                    IntPtr ev = _wakeEvent;
+                    if (ev != IntPtr.Zero)
+                    {
+                        try { Native.SetEvent(ev); } catch { }
+                    }
                 }
             });
             t.IsBackground = true;
@@ -657,7 +672,17 @@ namespace VivoAudioLoopbackHelper
                 {
                     throw new COMException("ActivateAudioInterfaceAsync 失败 (0x" + hr.ToString("X8") + ")", hr);
                 }
-                if (!handler.Done.Wait(5000))
+                CancellationTokenSource cts = _stopCts;
+                bool signaled;
+                try
+                {
+                    signaled = cts != null ? handler.Done.Wait(5000, cts.Token) : handler.Done.Wait(5000);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw new OperationCanceledException("已取消激活 Process Loopback");
+                }
+                if (!signaled)
                 {
                     throw new TimeoutException("Process Loopback 激活超时");
                 }
@@ -814,9 +839,14 @@ namespace VivoAudioLoopbackHelper
                 return 2;
             }
 
+            _stopRequested = false;
+            _stopCts = new CancellationTokenSource();
             StartStdinWatcher();
             IntPtr hEvent = Native.CreateEvent(IntPtr.Zero, false, false, null);
-            _wakeEvent = hEvent;
+            lock (_wakeLock)
+            {
+                _wakeEvent = hEvent;
+            }
             Native.IAudioClient client = null;
             Native.IAudioCaptureClient cap = null;
 
@@ -869,12 +899,33 @@ namespace VivoAudioLoopbackHelper
                 byte[] outChunk = new byte[chunkBytes];
                 int outPos = 0;
                 float vuPeak = 0f;
-                long lastVuTick = Environment.TickCount;
+                Stopwatch sw = Stopwatch.StartNew();
+                long lastVuMs = sw.ElapsedMilliseconds;
+                long lastPidCheckMs = sw.ElapsedMilliseconds;
 
                 while (!_stopRequested)
                 {
                     Native.WaitForSingleObject(hEvent, 15);
                     if (_stopRequested) break;
+
+                    if (isProcess && (sw.ElapsedMilliseconds - lastPidCheckMs) >= 1000)
+                    {
+                        lastPidCheckMs = sw.ElapsedMilliseconds;
+                        bool alive = false;
+                        try
+                        {
+                            using (Process tp = Process.GetProcessById((int)pid))
+                            {
+                                alive = !tp.HasExited;
+                            }
+                        }
+                        catch { alive = false; }
+                        if (!alive)
+                        {
+                            EmitStderrJson("{\"type\":\"error\",\"error\":\"目标进程已退出，采集已停止\"}");
+                            return 4;
+                        }
+                    }
 
                     uint packetSize = 0;
                     int pHr = cap.GetNextPacketSize(out packetSize);
@@ -885,7 +936,8 @@ namespace VivoAudioLoopbackHelper
                             EmitStderrJson("{\"type\":\"error\",\"error\":\"默认音频输出设备已变化，请重新开启\"}");
                             return 3;
                         }
-                        break;
+                        EmitStderrJson("{\"type\":\"error\",\"error\":\"音频采集读取失败 (0x" + pHr.ToString("X8") + ")\"}");
+                        return 5;
                     }
 
                     while (packetSize > 0 && !_stopRequested)
@@ -922,7 +974,6 @@ namespace VivoAudioLoopbackHelper
                             else if (!isFloat32 && bitsPerSample == 16 && actualChannels == outChannels)
                             {
                                 int totalBytes = (int)numFrames * outChannels * 2;
-                                byte* ptr = (byte*)pData.ToPointer();
                                 short* sPtr = (short*)pData.ToPointer();
                                 int sampleCount = (int)numFrames * outChannels;
                                 for (int s = 0; s < sampleCount; s += 8)
@@ -948,7 +999,11 @@ namespace VivoAudioLoopbackHelper
                             }
                             else
                             {
-                                // Convert Float32 or Int16 with arbitrary channel count to target Int16LE
+                                // Convert Float32, Int16, Int24, or Int32 with arbitrary channel count to target Int16LE
+                                if (!isFloat32 && bitsPerSample != 16 && bitsPerSample != 24 && bitsPerSample != 32)
+                                {
+                                    throw new NotSupportedException("不支持的音频位深: " + bitsPerSample + "-bit PCM");
+                                }
                                 for (uint f = 0; f < numFrames; f++)
                                 {
                                     float l = 0f;
@@ -964,6 +1019,27 @@ namespace VivoAudioLoopbackHelper
                                         short* sPtr = (short*)pData.ToPointer() + (f * actualChannels);
                                         l = sPtr[0] / 32768f;
                                         r = actualChannels > 1 ? (sPtr[1] / 32768f) : l;
+                                    }
+                                    else if (bitsPerSample == 24)
+                                    {
+                                        byte* bPtr = (byte*)pData.ToPointer() + (f * actualChannels * 3);
+                                        int sl24 = (bPtr[0] << 8) | (bPtr[1] << 16) | (bPtr[2] << 24);
+                                        l = sl24 / 2147483648f;
+                                        if (actualChannels > 1)
+                                        {
+                                            int sr24 = (bPtr[3] << 8) | (bPtr[4] << 16) | (bPtr[5] << 24);
+                                            r = sr24 / 2147483648f;
+                                        }
+                                        else
+                                        {
+                                            r = l;
+                                        }
+                                    }
+                                    else if (bitsPerSample == 32)
+                                    {
+                                        int* iPtr = (int*)pData.ToPointer() + (f * actualChannels);
+                                        l = iPtr[0] / 2147483648f;
+                                        r = actualChannels > 1 ? (iPtr[1] / 2147483648f) : l;
                                     }
                                     if (l > 1f) l = 1f; else if (l < -1f) l = -1f;
                                     if (r > 1f) r = 1f; else if (r < -1f) r = -1f;
@@ -1008,14 +1084,18 @@ namespace VivoAudioLoopbackHelper
                     }
 
                     stdout.Flush();
-                    long nowTick = Environment.TickCount;
-                    if (unchecked(nowTick - lastVuTick) >= 80)
+                    long nowMs = sw.ElapsedMilliseconds;
+                    if (nowMs - lastVuMs >= 80)
                     {
-                        lastVuTick = nowTick;
+                        lastVuMs = nowMs;
                         EmitStderrJson("{\"type\":\"vu\",\"peak\":" + vuPeak.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) + "}");
                         vuPeak = 0f;
                     }
                 }
+                return 0;
+            }
+            catch (OperationCanceledException)
+            {
                 return 0;
             }
             catch (IOException)
@@ -1033,10 +1113,19 @@ namespace VivoAudioLoopbackHelper
                 {
                     try { client.Stop(); } catch { }
                 }
-                _wakeEvent = IntPtr.Zero;
+                lock (_wakeLock)
+                {
+                    _wakeEvent = IntPtr.Zero;
+                }
                 if (hEvent != IntPtr.Zero)
                 {
                     try { Native.CloseHandle(hEvent); } catch { }
+                }
+                CancellationTokenSource cts = _stopCts;
+                _stopCts = null;
+                if (cts != null)
+                {
+                    try { cts.Dispose(); } catch { }
                 }
             }
         }

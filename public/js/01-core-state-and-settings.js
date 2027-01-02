@@ -1983,6 +1983,8 @@
       if (!el) return;
       const canUp = el.scrollTop > 4;
       const canDown = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+      el.classList.toggle('has-scroll-top', canUp);
+      el.classList.toggle('has-scroll-bottom', canDown);
       if (upBtn) upBtn.classList.toggle('show', canUp);
       if (downBtn) downBtn.classList.toggle('show', canDown);
     }
@@ -2905,6 +2907,9 @@
         musicStageLyricsEnabled: prefs.musicStageLyricsEnabled !== undefined
           ? Boolean(prefs.musicStageLyricsEnabled)
           : (state.appPrefs ? state.appPrefs.musicStageLyricsEnabled !== false : true),
+        musicWordLyricsEnabled: prefs.musicWordLyricsEnabled !== undefined
+          ? Boolean(prefs.musicWordLyricsEnabled)
+          : (state.appPrefs ? state.appPrefs.musicWordLyricsEnabled !== false : true),
         musicRealtimeVisualizer: prefs.musicRealtimeVisualizer !== undefined
           ? Boolean(prefs.musicRealtimeVisualizer)
           : (state.appPrefs ? state.appPrefs.musicRealtimeVisualizer !== false : true),
@@ -2926,6 +2931,33 @@
         musicStageLyricsWrap: prefs.musicStageLyricsWrap === 'nowrap' || prefs.musicStageLyricsWrap === 'wrap'
           ? prefs.musicStageLyricsWrap
           : ((state.appPrefs && state.appPrefs.musicStageLyricsWrap) || 'wrap'),
+        musicLyricsStyle: prefs.musicLyricsStyle === 'style2' || prefs.musicLyricsStyle === 'style1'
+          ? prefs.musicLyricsStyle
+          : ((state.appPrefs && state.appPrefs.musicLyricsStyle) || 'style1'),
+        musicRnpZoom: prefs.musicRnpZoom !== undefined
+          ? Boolean(prefs.musicRnpZoom)
+          : (state.appPrefs ? state.appPrefs.musicRnpZoom !== false : true),
+        musicRnpRotate: prefs.musicRnpRotate !== undefined
+          ? Boolean(prefs.musicRnpRotate)
+          : (state.appPrefs ? state.appPrefs.musicRnpRotate !== false : true),
+        musicRnpCurvature: Number.isFinite(Number(prefs.musicRnpCurvature))
+          ? Math.max(10, Math.min(80, Math.round(Number(prefs.musicRnpCurvature))))
+          : (state.appPrefs && Number.isFinite(Number(state.appPrefs.musicRnpCurvature)) ? Number(state.appPrefs.musicRnpCurvature) : 30),
+        musicRnpKaraokeAnim: prefs.musicRnpKaraokeAnim === 'off' || prefs.musicRnpKaraokeAnim === 'float' || prefs.musicRnpKaraokeAnim === 'slide'
+          ? prefs.musicRnpKaraokeAnim
+          : ((state.appPrefs && state.appPrefs.musicRnpKaraokeAnim) || 'float'),
+        musicRnpStagger: prefs.musicRnpStagger !== undefined
+          ? Boolean(prefs.musicRnpStagger)
+          : (state.appPrefs ? state.appPrefs.musicRnpStagger !== false : true),
+        musicRnpFontSize: Number.isFinite(Number(prefs.musicRnpFontSize))
+          ? Math.max(16, Math.min(84, Math.round(Number(prefs.musicRnpFontSize))))
+          : (state.appPrefs && Number.isFinite(Number(state.appPrefs.musicRnpFontSize)) ? Number(state.appPrefs.musicRnpFontSize) : 51),
+        musicRnpGap: Number.isFinite(Number(prefs.musicRnpGap))
+          ? Math.max(0, Math.min(360, Math.round(Number(prefs.musicRnpGap))))
+          : (state.appPrefs && Number.isFinite(Number(state.appPrefs.musicRnpGap)) ? Number(state.appPrefs.musicRnpGap) : 208),
+        musicBackdropDim: Number.isFinite(Number(prefs.musicBackdropDim))
+          ? Math.max(0, Math.min(100, Math.round(Number(prefs.musicBackdropDim))))
+          : (state.appPrefs && Number.isFinite(Number(state.appPrefs.musicBackdropDim)) ? Number(state.appPrefs.musicBackdropDim) : 50),
         musicLyricsOffsetMs: Number.isFinite(Number(prefs.musicLyricsOffsetMs))
           ? (Math.round(Math.max(-5000, Math.min(5000, Number(prefs.musicLyricsOffsetMs))) / 100) * 100 || 0)
           : (state.appPrefs && Number.isFinite(Number(state.appPrefs.musicLyricsOffsetMs)) ? Number(state.appPrefs.musicLyricsOffsetMs) : 0),
@@ -3141,14 +3173,14 @@
       const miStageChk = document.getElementById('musicStageLyricsCheck');
       if (miStageChk) miStageChk.checked = state.appPrefs.musicStageLyricsEnabled !== false;
       try { localStorage.setItem('vivo_mi_stage_lyrics', state.appPrefs.musicStageLyricsEnabled !== false ? '1' : '0'); } catch (_) {}
+      const miWordChk = document.getElementById('musicWordLyricsCheck');
+      if (miWordChk) miWordChk.checked = state.appPrefs.musicWordLyricsEnabled !== false;
+      try { localStorage.setItem('vivo_mi_word_lyrics', state.appPrefs.musicWordLyricsEnabled !== false ? '1' : '0'); } catch (_) {}
       const miStageWrapSel = document.getElementById('musicStageLyricsWrapSelect');
       if (miStageWrapSel) miStageWrapSel.value = state.appPrefs.musicStageLyricsWrap || 'wrap';
       try { localStorage.setItem('vivo_mi_stage_lyrics_wrap', state.appPrefs.musicStageLyricsWrap || 'wrap'); } catch (_) {}
       if (typeof window !== 'undefined' && window.__miReady && typeof updateMusicProgressUi === 'function') {
         updateMusicProgressUi();
-      }
-      if (typeof window !== 'undefined' && window.__miReady && typeof syncMusicStageLyrics === 'function') {
-        syncMusicStageLyrics(getInterpolatedMusicPosMs(), { force: true });
       }
       const miVizChk = document.getElementById('musicRealtimeVisualizerCheck');
       if (miVizChk) miVizChk.checked = state.appPrefs.musicRealtimeVisualizer !== false;
@@ -3156,6 +3188,8 @@
       if (typeof applyTitlebarDisplayUi === 'function') applyTitlebarDisplayUi(state.appPrefs);
       if (typeof applyMusicPillStyleUi === 'function') applyMusicPillStyleUi(state.appPrefs);
       if (typeof applyMusicDisplaySizeUi === 'function') applyMusicDisplaySizeUi(state.appPrefs);
+      if (typeof applyMusicLyricsStyleUi === 'function') applyMusicLyricsStyleUi(state.appPrefs);
+      if (typeof applyMusicLyricsProviderUi === 'function') applyMusicLyricsProviderUi(state.appPrefs);
       if (typeof applyMusicLyricsOffsetUi === 'function') applyMusicLyricsOffsetUi(state.appPrefs.musicLyricsOffsetMs);
       if (typeof syncMusicVisualizer === 'function') syncMusicVisualizer();
       if (typeof updateSettingsCategorySummaries === 'function') updateSettingsCategorySummaries();
@@ -3337,6 +3371,7 @@
         if (typeof syncMusicPillMarquee === 'function') syncMusicPillMarquee(true);
         if (typeof syncMusicTitleMarquee === 'function') syncMusicTitleMarquee(true);
         if (typeof syncMusicStageLayout === 'function') syncMusicStageLayout();
+        if (typeof syncMusicRnpLayout === 'function') syncMusicRnpLayout();
       }
     }
 
@@ -3377,12 +3412,236 @@
 
     async function resetMusicDisplaySize() {
       try {
-        const defaults = { musicPillWidth: 240, musicPanelScale: 100, musicStageLyricsScale: 100, musicStageLyricsInset: 0, musicStageLyricsVInset: 0 };
+        const defaults = {
+          musicPillWidth: 240,
+          musicPanelScale: 100,
+          musicStageLyricsScale: 100,
+          musicStageLyricsInset: 0,
+          musicStageLyricsVInset: 0,
+          musicRnpCurvature: 30,
+          musicRnpFontSize: 51,
+          musicRnpGap: 208,
+          musicBackdropDim: 50,
+        };
         const res = await updateAppPrefs(defaults);
-        applyMusicDisplaySizeUi((res && res.prefs) || defaults);
+        const applied = (res && res.prefs) || { ...(state.appPrefs || {}), ...defaults };
+        applyMusicDisplaySizeUi(applied);
+        if (typeof applyMusicLyricsStyleUi === 'function') applyMusicLyricsStyleUi(applied);
         showToast('已恢复音乐显示默认大小');
       } catch (err) {
         showErrorToast('恢复默认大小失败', err);
+      }
+    }
+
+    function applyMusicLyricsStyleUi(prefs = null) {
+      const p = prefs && typeof prefs === 'object' ? prefs : (state.appPrefs || {});
+      const style = p.musicLyricsStyle === 'style2' ? 'style2' : 'style1';
+      const isStyle2 = style === 'style2';
+      const zoom = p.musicRnpZoom !== false;
+      const rotate = p.musicRnpRotate !== false;
+      const stagger = p.musicRnpStagger !== false;
+      const curvature = Math.max(10, Math.min(80, Math.round(Number.isFinite(Number(p.musicRnpCurvature)) ? Number(p.musicRnpCurvature) : 30)));
+      const fontSize = Math.max(16, Math.min(84, Math.round(Number.isFinite(Number(p.musicRnpFontSize)) ? Number(p.musicRnpFontSize) : 51)));
+      const gap = Math.max(0, Math.min(360, Math.round(Number.isFinite(Number(p.musicRnpGap)) ? Number(p.musicRnpGap) : 208)));
+      const backdropDim = Math.max(0, Math.min(100, Math.round(Number.isFinite(Number(p.musicBackdropDim)) ? Number(p.musicBackdropDim) : 50)));
+      const karaokeAnim = (p.musicRnpKaraokeAnim === 'off' || p.musicRnpKaraokeAnim === 'slide' || p.musicRnpKaraokeAnim === 'float')
+        ? p.musicRnpKaraokeAnim
+        : 'float';
+
+      if (typeof document !== 'undefined' && document.documentElement && document.documentElement.style) {
+        document.documentElement.style.setProperty('--mi-dim-k', (backdropDim / 100).toFixed(3));
+      }
+
+      try {
+        localStorage.setItem('vivo_mi_lyrics_style', style);
+        localStorage.setItem('vivo_mi_rnp_zoom', zoom ? '1' : '0');
+        localStorage.setItem('vivo_mi_rnp_rotate', rotate ? '1' : '0');
+        localStorage.setItem('vivo_mi_rnp_curvature', String(curvature));
+        localStorage.setItem('vivo_mi_rnp_karaoke_anim', karaokeAnim);
+        localStorage.setItem('vivo_mi_rnp_stagger', stagger ? '1' : '0');
+        localStorage.setItem('vivo_mi_rnp_font_size', String(fontSize));
+        localStorage.setItem('vivo_mi_rnp_gap', String(gap));
+        localStorage.setItem('vivo_mi_backdrop_dim', String(backdropDim));
+      } catch (_) {}
+
+      const b1 = document.getElementById('musicLyricsStyle1Btn');
+      const b2 = document.getElementById('musicLyricsStyle2Btn');
+      if (b1) b1.classList.toggle('active', !isStyle2);
+      if (b2) b2.classList.toggle('active', isStyle2);
+
+      const g1 = document.getElementById('musicStyle1Options');
+      const g2 = document.getElementById('musicStyle2Options');
+      if (g1) g1.style.display = isStyle2 ? 'none' : '';
+      if (g2) g2.style.display = isStyle2 ? '' : 'none';
+
+      const zoomChk = document.getElementById('musicRnpZoomCheck');
+      if (zoomChk) zoomChk.checked = zoom;
+      const rotChk = document.getElementById('musicRnpRotateCheck');
+      if (rotChk) rotChk.checked = rotate;
+      const stagChk = document.getElementById('musicRnpStaggerCheck');
+      if (stagChk) stagChk.checked = stagger;
+
+      const curvRow = document.getElementById('musicRnpCurvatureRow');
+      if (curvRow) curvRow.classList.toggle('is-disabled', !rotate);
+      const curvRange = document.getElementById('musicRnpCurvatureRange');
+      if (curvRange && String(curvRange.value) !== String(curvature)) curvRange.value = String(curvature);
+      const curvVal = document.getElementById('musicRnpCurvatureVal');
+      if (curvVal) curvVal.textContent = curvature === 30 ? '30 (默认)' : String(curvature);
+
+      const fsRange = document.getElementById('musicRnpFontSizeRange');
+      if (fsRange && String(fsRange.value) !== String(fontSize)) fsRange.value = String(fontSize);
+      const fsVal = document.getElementById('musicRnpFontSizeVal');
+      if (fsVal) fsVal.textContent = fontSize === 51 ? '51 px (默认)' : `${fontSize} px`;
+
+      const gapRange = document.getElementById('musicRnpGapRange');
+      if (gapRange && String(gapRange.value) !== String(gap)) gapRange.value = String(gap);
+      const gapVal = document.getElementById('musicRnpGapVal');
+      if (gapVal) gapVal.textContent = gap === 208 ? '208 px (默认)' : `${gap} px`;
+
+      const dimRange = document.getElementById('musicBackdropDimRange');
+      if (dimRange && String(dimRange.value) !== String(backdropDim)) dimRange.value = String(backdropDim);
+      const dimVal = document.getElementById('musicBackdropDimVal');
+      if (dimVal) dimVal.textContent = backdropDim === 50 ? '50% (默认)' : `${backdropDim}%`;
+
+      const kOff = document.getElementById('musicRnpKaraokeOff');
+      const kFloat = document.getElementById('musicRnpKaraokeFloat');
+      const kSlide = document.getElementById('musicRnpKaraokeSlide');
+      if (kOff) kOff.classList.toggle('active', karaokeAnim === 'off');
+      if (kFloat) kFloat.classList.toggle('active', karaokeAnim === 'float');
+      if (kSlide) kSlide.classList.toggle('active', karaokeAnim === 'slide');
+
+      if (typeof window !== 'undefined' && window.__miReady && typeof syncMusicDisplayModeUi === 'function') {
+        syncMusicDisplayModeUi();
+      }
+    }
+
+    function applyMusicLyricsProviderUi(prefs = null) {
+      const p = prefs && typeof prefs === 'object' ? prefs : (state.appPrefs || {});
+      const raw = String(p.musicLyricsProvider || localStorage.getItem('vivo_mi_lyrics_provider') || 'auto').trim().toLowerCase();
+      const valid = ['auto', 'netease', 'kugou', 'qq', 'lrclib'];
+      const provider = valid.includes(raw) ? raw : 'auto';
+      try {
+        localStorage.setItem('vivo_mi_lyrics_provider', provider);
+      } catch (_) {}
+      const sel = document.getElementById('musicLyricsProviderSelect');
+      if (sel && sel.value !== provider) sel.value = provider;
+      if (typeof updateMusicLyricsSourceHint === 'function') updateMusicLyricsSourceHint();
+    }
+
+    async function setMusicLyricsProvider(provider) {
+      const raw = String(provider || 'auto').trim().toLowerCase();
+      const valid = ['auto', 'netease', 'kugou', 'qq', 'lrclib'];
+      const next = valid.includes(raw) ? raw : 'auto';
+      try {
+        const res = await updateAppPrefs({ musicLyricsProvider: next });
+        applyMusicLyricsProviderUi((res && res.prefs) || { ...(state.appPrefs || {}), musicLyricsProvider: next });
+        const labelMap = {
+          auto: '自动匹配',
+          netease: '网易云音乐',
+          kugou: '酷狗音乐',
+          qq: 'QQ 音乐',
+          lrclib: 'LRCLIB',
+        };
+        showToast(`已切换歌词搜索源为「${labelMap[next] || next}」，正在重新匹配`);
+      } catch (err) {
+        applyMusicLyricsProviderUi(state.appPrefs);
+        showErrorToast('保存歌词搜索源失败', err);
+      }
+    }
+
+    async function setMusicLyricsStyle(style) {
+      const next = style === 'style2' ? 'style2' : 'style1';
+      try {
+        const res = await updateAppPrefs({ musicLyricsStyle: next });
+        applyMusicLyricsStyleUi((res && res.prefs) || { ...(state.appPrefs || {}), musicLyricsStyle: next });
+        showToast(next === 'style2' ? '已切换为展开歌词样式 2（弧形滚动）' : '已切换为展开歌词样式 1');
+      } catch (err) {
+        applyMusicLyricsStyleUi(state.appPrefs);
+        showErrorToast('保存展开歌词样式失败', err);
+      }
+    }
+
+    async function setMusicRnpOption(key, val) {
+      if (!['musicRnpZoom', 'musicRnpRotate', 'musicRnpStagger'].includes(key)) return;
+      const on = Boolean(val);
+      try {
+        const res = await updateAppPrefs({ [key]: on });
+        applyMusicLyricsStyleUi((res && res.prefs) || { ...(state.appPrefs || {}), [key]: on });
+      } catch (err) {
+        applyMusicLyricsStyleUi(state.appPrefs);
+        showErrorToast('保存歌词样式 2 选项失败', err);
+      }
+    }
+
+    async function setMusicRnpKaraokeAnim(mode) {
+      const next = (mode === 'off' || mode === 'slide' || mode === 'float') ? mode : 'float';
+      try {
+        const res = await updateAppPrefs({ musicRnpKaraokeAnim: next });
+        applyMusicLyricsStyleUi((res && res.prefs) || { ...(state.appPrefs || {}), musicRnpKaraokeAnim: next });
+      } catch (err) {
+        applyMusicLyricsStyleUi(state.appPrefs);
+        showErrorToast('保存逐字动画设置失败', err);
+      }
+    }
+
+    function onMusicRnpSliderInput() {
+      const curv = Math.max(10, Math.min(80, Math.round(Number(document.getElementById('musicRnpCurvatureRange')?.value ?? 30))));
+      const fs = Math.max(16, Math.min(84, Math.round(Number(document.getElementById('musicRnpFontSizeRange')?.value ?? 51))));
+      const gap = Math.max(0, Math.min(360, Math.round(Number(document.getElementById('musicRnpGapRange')?.value ?? 208))));
+      const curvVal = document.getElementById('musicRnpCurvatureVal');
+      if (curvVal) curvVal.textContent = curv === 30 ? '30 (默认)' : String(curv);
+      const fsVal = document.getElementById('musicRnpFontSizeVal');
+      if (fsVal) fsVal.textContent = fs === 51 ? '51 px (默认)' : `${fs} px`;
+      const gapVal = document.getElementById('musicRnpGapVal');
+      if (gapVal) gapVal.textContent = gap === 208 ? '208 px (默认)' : `${gap} px`;
+      if (state.appPrefs) {
+        state.appPrefs.musicRnpCurvature = curv;
+        state.appPrefs.musicRnpFontSize = fs;
+        state.appPrefs.musicRnpGap = gap;
+      }
+      try {
+        localStorage.setItem('vivo_mi_rnp_curvature', String(curv));
+        localStorage.setItem('vivo_mi_rnp_font_size', String(fs));
+        localStorage.setItem('vivo_mi_rnp_gap', String(gap));
+      } catch (_) {}
+      if (typeof window !== 'undefined' && window.__miReady) {
+        if (typeof syncMusicRnpLayout === 'function') syncMusicRnpLayout();
+        if (typeof renderMusicRnpLyrics === 'function') {
+          renderMusicRnpLyrics(getInterpolatedMusicPosMs(), { instant: true, force: true });
+        }
+      }
+    }
+
+    async function commitMusicRnpSliders() {
+      const curv = Math.max(10, Math.min(80, Math.round(Number(document.getElementById('musicRnpCurvatureRange')?.value ?? 30))));
+      const fs = Math.max(16, Math.min(84, Math.round(Number(document.getElementById('musicRnpFontSizeRange')?.value ?? 51))));
+      const gap = Math.max(0, Math.min(360, Math.round(Number(document.getElementById('musicRnpGapRange')?.value ?? 208))));
+      try {
+        const res = await updateAppPrefs({ musicRnpCurvature: curv, musicRnpFontSize: fs, musicRnpGap: gap });
+        if (res && res.prefs) applyMusicLyricsStyleUi(res.prefs);
+      } catch (err) {
+        showErrorToast('保存歌词样式 2 参数失败', err);
+      }
+    }
+
+    function onMusicBackdropDimInput() {
+      const dim = Math.max(0, Math.min(100, Math.round(Number(document.getElementById('musicBackdropDimRange')?.value ?? 50))));
+      const dimVal = document.getElementById('musicBackdropDimVal');
+      if (dimVal) dimVal.textContent = dim === 50 ? '50% (默认)' : `${dim}%`;
+      if (typeof document !== 'undefined' && document.documentElement && document.documentElement.style) {
+        document.documentElement.style.setProperty('--mi-dim-k', (dim / 100).toFixed(3));
+      }
+      if (state.appPrefs) state.appPrefs.musicBackdropDim = dim;
+      try { localStorage.setItem('vivo_mi_backdrop_dim', String(dim)); } catch (_) {}
+    }
+
+    async function commitMusicBackdropDim() {
+      const dim = Math.max(0, Math.min(100, Math.round(Number(document.getElementById('musicBackdropDimRange')?.value ?? 50))));
+      try {
+        const res = await updateAppPrefs({ musicBackdropDim: dim });
+        if (res && res.prefs) applyMusicLyricsStyleUi(res.prefs);
+      } catch (err) {
+        showErrorToast('保存背景渐晕强度失败', err);
       }
     }
 
@@ -3542,6 +3801,24 @@
       } catch (err) {
         if (chk) chk.checked = state.appPrefs ? state.appPrefs.musicStageLyricsEnabled !== false : true;
         showErrorToast('保存展开底部交替歌词设置失败', err);
+      }
+    }
+
+    async function setMusicWordLyricsEnabled(enabled) {
+      const on = Boolean(enabled);
+      const chk = document.getElementById('musicWordLyricsCheck');
+      try {
+        await updateAppPrefs({ musicWordLyricsEnabled: on });
+        if (typeof window !== 'undefined' && window.__miReady) {
+          const posMs = typeof getInterpolatedMusicPosMs === 'function' ? getInterpolatedMusicPosMs() : 0;
+          if (typeof renderMusicLyrics === 'function') renderMusicLyrics(posMs, { instant: true });
+          if (typeof syncMusicStageLyrics === 'function') syncMusicStageLyrics(posMs, { force: true });
+          if (typeof syncKaraokeRaf === 'function') syncKaraokeRaf();
+        }
+        showToast(on ? '已开启逐字歌词显示' : '已关闭逐字歌词显示');
+      } catch (err) {
+        if (chk) chk.checked = state.appPrefs ? state.appPrefs.musicWordLyricsEnabled !== false : true;
+        showErrorToast('保存逐字歌词显示设置失败', err);
       }
     }
 
@@ -4072,10 +4349,15 @@
     let activeSettingsCategory = '';
 
     function _playSettingsViewAnim(el, cls) {
-      if (!el || (typeof isMotionReduced === 'function' && isMotionReduced())) return;
+      if (!el) return;
       el.classList.remove('settings-anim-forward', 'settings-anim-back');
+      if (typeof isMotionReduced === 'function' && isMotionReduced()) return;
       void el.offsetWidth;
       el.classList.add(cls);
+      const onEnd = () => {
+        el.classList.remove('settings-anim-forward', 'settings-anim-back');
+      };
+      el.addEventListener('animationend', onEnd, { once: true });
     }
 
     function openSettingsCategory(catId, { animate = true } = {}) {
@@ -4086,7 +4368,10 @@
       const titleEl = document.getElementById('settingsDetailTitle');
       const subEl = document.getElementById('settingsDetailSub');
       activeSettingsCategory = catId;
-      if (homeView) homeView.classList.add('settings-view-hidden');
+      if (homeView) {
+        homeView.classList.remove('settings-anim-forward', 'settings-anim-back');
+        homeView.classList.add('settings-view-hidden');
+      }
       if (detailView) detailView.classList.remove('settings-view-hidden');
       document.querySelectorAll('#settingsDetailView .settings-stack > .card[data-settings-cat]').forEach((card) => {
         card.classList.toggle('cat-active', card.getAttribute('data-settings-cat') === catId);
@@ -4097,6 +4382,7 @@
         loadCacheStatus().catch(() => {});
       }
       if (animate) _playSettingsViewAnim(detailView, 'settings-anim-forward');
+      else if (detailView) detailView.classList.remove('settings-anim-forward', 'settings-anim-back');
       const mainEl = document.querySelector('main.main');
       if (mainEl && typeof mainEl.scrollTop === 'number') mainEl.scrollTop = 0;
     }
@@ -4106,9 +4392,13 @@
       const detailView = document.getElementById('settingsDetailView');
       const wasInCat = Boolean(activeSettingsCategory);
       activeSettingsCategory = '';
-      if (detailView) detailView.classList.add('settings-view-hidden');
+      if (detailView) {
+        detailView.classList.remove('settings-anim-forward', 'settings-anim-back');
+        detailView.classList.add('settings-view-hidden');
+      }
       if (homeView) homeView.classList.remove('settings-view-hidden');
       if (animate && wasInCat) _playSettingsViewAnim(homeView, 'settings-anim-back');
+      else if (homeView) homeView.classList.remove('settings-anim-forward', 'settings-anim-back');
       updateSettingsCategorySummaries();
     }
 
@@ -4186,7 +4476,7 @@
       if (typeof loadCacheStatus === 'function') loadCacheStatus().catch(() => {});
       loadAppInfo().catch(() => {});
       if (catId && SETTINGS_CATEGORIES[catId]) {
-        openSettingsCategory(catId, { animate: true });
+        openSettingsCategory(catId, { animate: currentPage === 'settings' });
       } else {
         closeSettingsCategory({ animate: currentPage === 'settings' && Boolean(activeSettingsCategory) });
       }

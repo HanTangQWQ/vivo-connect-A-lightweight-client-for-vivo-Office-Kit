@@ -310,13 +310,13 @@
         }
 
         function pushInt16(arrayBuf) {
-          const int16 = new Int16Array(arrayBuf);
+          const int16 = new Int16Array(arrayBuf, 0, arrayBuf.byteLength >> 1);
           const ch = inChannels;
           const frames = Math.floor(int16.length / ch);
           if (frames <= 0) return 0;
 
           let peak = 0;
-          const maxHold = Math.floor(inSampleRate * ((tgtMs + 260) / 1000));
+          const maxHold = Math.min(cap - 2048, Math.floor(inSampleRate * ((tgtMs + 260) / 1000)));
           const availAfter = availableFrames() + frames;
           if (availAfter > maxHold) {
             const targetFrames = Math.floor(inSampleRate * (tgtMs / 1000));
@@ -346,15 +346,17 @@
           const baseStep = inSampleRate / ctxSampleRate;
           const fadeStep = 1 / Math.max(16, Math.round(ctxSampleRate * 0.005));
 
+          const primeThreshold = Math.max(128, Math.floor(targetFrames * 0.75), Math.floor(len * 1.5));
+
           for (let i = 0; i < len; i += 1) {
             const avail = availableFrames();
             if (!primed) {
-              if (avail >= Math.max(128, Math.floor(targetFrames * 0.75))) {
+              if (avail >= primeThreshold) {
                 primed = true;
               } else {
                 fadeGain = Math.max(0, fadeGain - fadeStep);
                 outL[i] = lastL * fadeGain;
-                outR[i] = outR ? lastR * fadeGain : 0;
+                if (outR) outR[i] = lastR * fadeGain;
                 continue;
               }
             }
@@ -432,12 +434,12 @@
                 this.lastL = 0;
                 this.lastR = 0;
               } else if (d.type === 'pcm' && d.buffer) {
-                const int16 = new Int16Array(d.buffer);
+                const int16 = new Int16Array(d.buffer, 0, d.buffer.byteLength >> 1);
                 const ch = this.inChannels;
                 const frames = Math.floor(int16.length / ch);
                 if (frames <= 0) return;
                 const availAfter = Math.max(0, this.writePos - this.readPos) + frames;
-                const maxHold = Math.floor(this.inSampleRate * ((this.tgtMs + 260) / 1000));
+                const maxHold = Math.min(this.cap - 2048, Math.floor(this.inSampleRate * ((this.tgtMs + 260) / 1000)));
                 if (availAfter > maxHold) {
                   const targetFrames = Math.floor(this.inSampleRate * (this.tgtMs / 1000));
                   this.readPos += Math.max(0, availAfter - targetFrames);
@@ -657,7 +659,7 @@
         // Plain HTTP LAN fallback: single continuous ring-buffer ScriptProcessorNode
         fallbackPlayer = createRingBufferPlayer(audioCtx.sampleRate || 48000);
         fallbackPlayer.setConfig(streamSampleRate, channels, targetBufferMs);
-        const proc = audioCtx.createScriptProcessor(2048, 0, 2);
+        const proc = audioCtx.createScriptProcessor(512, 0, 2);
         proc.onaudioprocess = (ev) => {
           const outL = ev.outputBuffer.getChannelData(0);
           const outR = ev.outputBuffer.numberOfChannels > 1 ? ev.outputBuffer.getChannelData(1) : null;
@@ -668,7 +670,7 @@
       }
 
       function computeQuickPeak(arrayBuf) {
-        const int16 = new Int16Array(arrayBuf);
+        const int16 = new Int16Array(arrayBuf, 0, arrayBuf.byteLength >> 1);
         const step = Math.max(1, Math.floor(int16.length / 96));
         let peak = 0;
         for (let i = 0; i < int16.length; i += step) {
@@ -704,14 +706,22 @@
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const url = `${proto}//${location.host}/api/reverse-audio/listen?token=${encodeURIComponent(token)}`;
         setStatus('连接中…', 'warn');
-        ws = new WebSocket(url);
-        ws.binaryType = 'arraybuffer';
-        ws.onopen = () => {
+        const sock = new WebSocket(url);
+        ws = sock;
+        sock.binaryType = 'arraybuffer';
+        sock.onopen = () => {
+          if (ws !== sock) return;
+          if (outputNode && outputNode.port) {
+            try { outputNode.port.postMessage({ type: 'reset' }); } catch (_) {}
+          } else if (fallbackPlayer) {
+            fallbackPlayer.reset();
+          }
           setStatus('已连接', 'ok');
           hintText.textContent = '正在实时接收电脑音频（环形缓冲 + 连续重采样）。音量与缓冲策略会与电脑端实时同步。';
           updateMediaSession(true);
         };
-        ws.onmessage = (ev) => {
+        sock.onmessage = (ev) => {
+          if (ws !== sock) return;
           if (typeof ev.data === 'string') {
             try {
               const cfg = JSON.parse(ev.data);
@@ -738,7 +748,8 @@
             handlePcmChunk(ev.data);
           }
         };
-        ws.onclose = (ev) => {
+        sock.onclose = (ev) => {
+          if (ws !== sock) return;
           ws = null;
           vuFill.style.width = '0%';
           if (manualStop) {
@@ -755,7 +766,8 @@
             if (!manualStop) connectWs();
           }, 1500);
         };
-        ws.onerror = () => {
+        sock.onerror = () => {
+          if (ws !== sock) return;
           setStatus('连接异常', 'err');
         };
       }
@@ -763,7 +775,14 @@
       async function startPlayback() {
         manualStop = false;
         playing = true;
-        await ensureAudioGraph();
+        try {
+          await ensureAudioGraph();
+        } catch (err) {
+          stopPlayback();
+          setStatus('音频初始化失败', 'err');
+          hintText.textContent = (err && err.message) || '无法创建音频输出上下文，请重试。';
+          return;
+        }
         requestWakeLock();
         toggleBtn.textContent = '停止播放';
         toggleBtn.classList.add('stop');
@@ -824,6 +843,8 @@
 
       volSlider.addEventListener('pointerdown', () => { volDragging = true; });
       window.addEventListener('pointerup', () => { volDragging = false; });
+      window.addEventListener('pointercancel', () => { volDragging = false; });
+      window.addEventListener('blur', () => { volDragging = false; });
       volSlider.addEventListener('input', () => {
         volDragging = true;
         volumePct = Math.max(0, Math.min(150, Math.round(Number(volSlider.value) || 0)));

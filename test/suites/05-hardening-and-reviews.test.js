@@ -7228,6 +7228,86 @@ async function testClipboardImageSyncAndSuperClipboard() {
       if (wsVdfs) wsVdfs.close();
       await fwdCb.stop();
     }
+
+    // 8. Super clipboard (8904 relayConnected) text sync counting, history recording, manual push & full-text copy
+    const padWsSent = [];
+    const phoneWsSent = [];
+    const origPhoneSend = phoneConn.sendWsMessage;
+    phoneConn.sendWsMessage = (m) => { phoneWsSent.push(m); return true; };
+    const padConn = app.registry.get('pad');
+    padConn.status = 'connected';
+    padConn.mode = 'lan';
+    padConn.ip = '127.0.0.1';
+    padConn.port = mock10380Port;
+    padConn.scheme = 'http';
+    padConn.sendWsMessage = (m) => { padWsSent.push(m); return true; };
+    try {
+      app.clipboardSync.setSlotEnabled('phone', true);
+      app.clipboardSync.setSlotEnabled('pad', true);
+      app.clipboardSync.setRelayConnected('phone', true);
+      app.clipboardSync.setRelayConnected('pad', true);
+
+      const phoneCount0 = app.clipboardSync.getStatus().slots.phone.syncCount;
+      const padCount0 = app.clipboardSync.getStatus().slots.pad.syncCount;
+      const hist0 = app.clipboardSync.getStatus().history.length;
+
+      const longText = 'hello-relay-text\r\nline2-' + 'X'.repeat(80);
+      const fwdSent = app.clipboardSync.forwardExternalClipboardText(longText, ['phone', 'pad']);
+      assert.strictEqual(fwdSent, 0, 'Must NOT forward over 10380 when both slots are relayConnected');
+      assert.strictEqual(phoneWsSent.filter((m) => m.startsWith('CLIPBOARD_TEXT:')).length, 0);
+      assert.strictEqual(padWsSent.filter((m) => m.startsWith('CLIPBOARD_TEXT:')).length, 0);
+      const stAfterFwd = app.clipboardSync.getStatus();
+      assert.strictEqual(stAfterFwd.slots.phone.syncCount, phoneCount0 + 1, 'Phone syncCount must increment for 8904 PC text');
+      assert.strictEqual(stAfterFwd.slots.pad.syncCount, padCount0 + 1, 'Pad syncCount must increment for 8904 PC text');
+      assert.strictEqual(stAfterFwd.history[0].kind, 'text');
+      assert.strictEqual(stAfterFwd.history[0].direction, 'pc->device');
+      assert.deepStrictEqual(stAfterFwd.history[0].slots, ['phone', 'pad']);
+      assert.strictEqual(stAfterFwd.history[0].text, longText, 'Full text must be stored for history copy');
+      assert.ok(stAfterFwd.history.length >= Math.min(10, hist0 + 1));
+
+      // CRLF/LF duplicate must be ignored
+      const countBeforeDupPhone = stAfterFwd.slots.phone.syncCount;
+      const countBeforeDupPad = stAfterFwd.slots.pad.syncCount;
+      const timeBeforeDup = stAfterFwd.history[0].time;
+      app.clipboardSync.forwardExternalClipboardText(longText.replace(/\r\n/g, '\n'), ['phone', 'pad']);
+      const stAfterDup = app.clipboardSync.getStatus();
+      assert.strictEqual(stAfterDup.slots.phone.syncCount, countBeforeDupPhone, 'CRLF/LF equivalent text must dedupe');
+      assert.strictEqual(stAfterDup.slots.pad.syncCount, countBeforeDupPad, 'CRLF/LF equivalent text must dedupe');
+      assert.strictEqual(stAfterDup.history[0].time, timeBeforeDup);
+
+      // Device -> PC text while all enabled slots are relayConnected (observed via _pollPcClipboard)
+      pcClipText = 'from-phone-via-8904';
+      app.clipboardSync._pollPcClipboard();
+      assert.strictEqual(phoneWsSent.filter((m) => m.startsWith('CLIPBOARD_TEXT:')).length, 0, 'Must NOT echo super clipboard text over 10380');
+      assert.strictEqual(padWsSent.filter((m) => m.startsWith('CLIPBOARD_TEXT:')).length, 0);
+      const stAfterSuperPoll = app.clipboardSync.getStatus();
+      assert.strictEqual(stAfterSuperPoll.slots.phone.syncCount, countBeforeDupPhone + 1);
+      assert.strictEqual(stAfterSuperPoll.slots.pad.syncCount, countBeforeDupPad + 1);
+      assert.strictEqual(stAfterSuperPoll.history[0].kind, 'text');
+      assert.strictEqual(stAfterSuperPoll.history[0].direction, 'super');
+      assert.strictEqual(stAfterSuperPoll.history[0].text, 'from-phone-via-8904');
+      assert.deepStrictEqual(stAfterSuperPoll.history[0].slots, ['phone', 'pad']);
+
+      // Manual pushNow text override succeeds while relayConnected
+      const manualTextRes = await app.clipboardSync.pushNow('phone', 'manual-relay-text');
+      assert.strictEqual(manualTextRes.kind, 'text');
+      assert.deepStrictEqual(manualTextRes.pushedSlots, ['phone']);
+      assert.ok(phoneWsSent.includes('CLIPBOARD_TEXT:manual-relay-text'));
+      const stAfterManualText = app.clipboardSync.getStatus();
+      assert.strictEqual(stAfterManualText.slots.phone.syncCount, countBeforeDupPhone + 2);
+      assert.strictEqual(stAfterManualText.history[0].kind, 'text');
+      assert.strictEqual(stAfterManualText.history[0].text, 'manual-relay-text');
+
+      // Frontend history modal supports super label, multi-slot labels, and full-text copy
+      assert.ok(js02.includes("super: '超级剪贴板'"), 'History modal must label super clipboard direction');
+      assert.ok(js02.includes('entry.slots'), 'History modal must render multi-slot labels');
+      assert.ok(js02.includes('entry.text || entry.preview'), 'History copy must prefer full text over truncated preview');
+    } finally {
+      app.clipboardSync.setRelayConnected('phone', false);
+      app.clipboardSync.setRelayConnected('pad', false);
+      phoneConn.sendWsMessage = origPhoneSend;
+      padConn.status = 'disconnected';
+    }
   } finally {
     app.fileManager.uploadFilesWithProgress = origUpload;
     app.taskRelay.stop();
@@ -7665,17 +7745,23 @@ async function testAdbDaemonRecoveryAndPcMusicCoverFix() {
         return { stdout: '', stderr: '' };
       },
     };
-    await ra.start({ mainPort: 18380, enableLan: false });
+    const stRa = await ra.start({ mainPort: 18380, enableLan: false });
     try {
+      assert.ok(stRa.audioPort > 0 && stRa.audioPort !== 18380, 'ADB reverse must use isolated audio port, not mainPort 18380');
+      assert.strictEqual(stRa.lanPort, 0, 'enableLan: false must bind loopback only');
       await ra.openOnDevice('192.168.6.215:38381', { adbManager: mockAdb });
+      const revCall = calls.find((a) => a.includes('reverse') && !a.includes('--remove'));
+      assert.deepStrictEqual(revCall, ['-s', '192.168.6.215:38381', 'reverse', `tcp:${stRa.audioPort}`, `tcp:${stRa.audioPort}`]);
       const amCall = calls.find((a) => a.includes('am'));
       assert.ok(amCall, 'am start must be called');
       const dIdx = amCall.indexOf('-d');
-      assert.ok(dIdx > 0 && amCall[dIdx + 1].startsWith("'http://127.0.0.1:18380/audio-client.html?token="));
+      assert.ok(dIdx > 0 && amCall[dIdx + 1].startsWith(`'http://127.0.0.1:${stRa.audioPort}/audio-client.html?token=`));
       assert.ok(amCall[dIdx + 1].endsWith("'"));
     } finally {
       await ra.stop();
     }
+    const removeCall = calls.find((a) => a.includes('reverse') && a.includes('--remove'));
+    assert.deepStrictEqual(removeCall, ['-s', '192.168.6.215:38381', 'reverse', '--remove', `tcp:${stRa.audioPort}`], 'stop() must remove ADB reverse tunnel');
   }
 
   // 5. AdbMusicMonitor ignores reverse-audio receiver MediaSession and prioritizes pc:local when preferPcMusic is true
@@ -7932,6 +8018,1011 @@ async function testPcMusicLocalNeteaseCacheAndCloudSearchFix() {
   assert.ok(seenUrls[0].url.includes('/api/cloudsearch/pc'));
 }
 
+async function testYrcWordByWordKaraokeLyrics() {
+  const { parseYrcLyrics, mergeYrcWithTranslation } = require('../../src/adb-music');
+  const { lookupLocalNeteaseTrack } = require('../../src/pc-music');
+  const rootDir = path.join(__dirname, '..', '..');
+
+  // 1. parseYrcLyrics parses NetEase YRC lines, skips JSON metadata, handles (0,0,0), and sorts by timeMs
+  const sampleYrc = [
+    '{"t":0,"c":[{"tx":"作词: 魁"}]}',
+    '[10170,5810](10170,1310,0)花(11480,300,0)火(11780,1710,0)に',
+    '[0,0](0,0,0)作词 : 魁',
+    '[1220,7590](1220,490,0)夜(1710,1060,0)空(2770,2700,0)を',
+  ].join('\n');
+  const parsed = parseYrcLyrics(sampleYrc);
+  assert.strictEqual(parsed.length, 3, 'JSON metadata line must be ignored');
+  assert.strictEqual(parsed[0].timeMs, 0);
+  assert.strictEqual(parsed[0].durationMs, 0);
+  assert.deepStrictEqual(parsed[0].words, [{ timeMs: 0, durationMs: 0, text: '作词 : 魁' }]);
+  assert.strictEqual(parsed[1].timeMs, 1220);
+  assert.strictEqual(parsed[1].durationMs, 7590);
+  assert.strictEqual(parsed[1].text, '夜空を');
+  assert.deepStrictEqual(parsed[1].words, [
+    { timeMs: 1220, durationMs: 490, text: '夜' },
+    { timeMs: 1710, durationMs: 1060, text: '空' },
+    { timeMs: 2770, durationMs: 2700, text: 'を' },
+  ]);
+  assert.strictEqual(parsed[2].timeMs, 10170);
+  assert.strictEqual(parsed[2].text, '花火に');
+
+  // 2. mergeYrcWithTranslation aligns translation LRC within 800ms tolerance while preserving words[]
+  const sampleTrans = [
+    '[00:01.600]仰望夜空',
+    '[00:12.000]超出容差不应匹配',
+  ].join('\n');
+  const merged = mergeYrcWithTranslation(sampleYrc, sampleTrans);
+  assert.strictEqual(merged[1].translation, '仰望夜空');
+  assert.strictEqual(merged[1].words.length, 3);
+  assert.strictEqual(merged[2].translation, undefined);
+
+  // 3. lookupLocalNeteaseTrack reads yrc.lyric and ytlrc.lyric from local NetEase webdata
+  const fakeLocalAppData = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-ncm-yrc-'));
+  try {
+    const fileDir = path.join(fakeLocalAppData, 'NetEase', 'CloudMusic', 'webdata', 'file');
+    const lyrDir = path.join(fakeLocalAppData, 'NetEase', 'CloudMusic', 'webdata', 'lyric');
+    fs.mkdirSync(fileDir, { recursive: true });
+    fs.mkdirSync(lyrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(fileDir, 'history'),
+      JSON.stringify([
+        {
+          track: {
+            id: 1311346849,
+            name: '夜奏花',
+            artists: [{ name: 'YURiKA' }],
+            album: { name: 'Summer Pockets OST' },
+            duration: 352960,
+          },
+        },
+      ]),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(lyrDir, '1311346849'),
+      JSON.stringify({
+        yrc: { lyric: '[1220,7590](1220,490,0)夜(1710,1060,0)空\n' },
+        ytlrc: { lyric: '[00:01.220]夜空\n' },
+        lrc: { lyric: '[00:01.220]夜空\n' },
+      }),
+      'utf8'
+    );
+    const localHit = lookupLocalNeteaseTrack({
+      trackName: '夜奏花',
+      artistName: 'YURiKA',
+      durationMs: 352000,
+      localAppData: fakeLocalAppData,
+    });
+    assert.ok(localHit, 'local NetEase YRC cache should match track');
+    assert.strictEqual(localHit.localLyricHit, true);
+    assert.ok(localHit.yrcLrc.includes('(1220,490,0)夜'));
+    assert.ok(localHit.ytransLrc.includes('夜空'));
+  } finally {
+    fs.rmSync(fakeLocalAppData, { recursive: true, force: true });
+  }
+
+  // 4. AdbMusicMonitor._resolveOnlineEnrichment prefers interface3 yrc.lyric and falls back to plain LRC
+  const makeEnrichMon = (lyricPayload) => {
+    const requestedUrls = [];
+    const mon = new AdbMusicMonitor({
+      fetchImpl: async (url) => {
+        requestedUrls.push(String(url));
+        if (String(url).includes('/api/song/lyric')) {
+          return { ok: true, json: async () => lyricPayload };
+        }
+        return { ok: true, json: async () => ({ code: 200, songs: [] }) };
+      },
+    });
+    return { mon, requestedUrls };
+  };
+
+  const yrcCase = makeEnrichMon({
+    code: 200,
+    yrc: { lyric: '[1220,7590](1220,490,0)夜(1710,1060,0)空\n' },
+    ytlrc: { lyric: '[00:01.220]夜空翻译\n' },
+    lrc: { lyric: '[00:01.220]夜空\n' },
+  });
+  await yrcCase.mon._resolveOnlineEnrichment(
+    '__pc__',
+    'yrc-key-1',
+    '夜奏花',
+    'YURiKA',
+    '',
+    352960,
+    true,
+    '1311346849',
+    'cloudmusic.exe'
+  );
+  const yrcCached = yrcCase.mon._enrichCache.get('yrc-key-1');
+  assert.ok(yrcCase.requestedUrls.some((u) => u.includes('interface3.music.163.com/api/song/lyric') && u.includes('yv=1')));
+  assert.strictEqual(yrcCached.lyricsSource, 'netease_yrc');
+  assert.ok(Array.isArray(yrcCached.lyrics) && yrcCached.lyrics.length === 1);
+  assert.ok(Array.isArray(yrcCached.lyrics[0].words) && yrcCached.lyrics[0].words.length === 2);
+  assert.strictEqual(yrcCached.lyrics[0].translation, '夜空翻译');
+
+  const lrcFallbackCase = makeEnrichMon({
+    code: 200,
+    lrc: { lyric: '[00:01.220]普通歌词\n' },
+    tlyric: { lyric: '[00:01.220]普通翻译\n' },
+  });
+  await lrcFallbackCase.mon._resolveOnlineEnrichment(
+    '__pc__',
+    'lrc-key-1',
+    'PlainSong',
+    'Artist',
+    '',
+    180000,
+    true,
+    '999001',
+    'cloudmusic.exe'
+  );
+  const lrcCached = lrcFallbackCase.mon._enrichCache.get('lrc-key-1');
+  assert.strictEqual(lrcCached.lyricsSource, 'netease');
+  assert.ok(Array.isArray(lrcCached.lyrics) && lrcCached.lyrics.length === 1);
+  assert.strictEqual(lrcCached.lyrics[0].text, '普通歌词');
+  assert.strictEqual(lrcCached.lyrics[0].translation, '普通翻译');
+  assert.strictEqual(lrcCached.lyrics[0].words, undefined);
+
+  // 5. Static wiring checks for karaoke CSS & JS hooks
+  const css = fs.readFileSync(path.join(rootDir, 'public', 'css', 'app.css'), 'utf8');
+  assert.ok(css.includes('@property --kw-g'), 'app.css must register typed @property --kw-g for smooth glow transition');
+  assert.ok(css.includes('.mi-kword'), 'app.css must style .mi-kword');
+  assert.ok(css.includes('.mi-kword.is-sung'), 'app.css must keep persistent glow on .mi-kword.is-sung');
+  assert.ok(css.includes('--kw-p'), 'app.css must use --kw-p variable');
+  assert.ok(
+    /\.mi-stage-line\.is-karaoke[\s\S]{0,200}text-shadow:\s*none;/.test(css),
+    'app.css must disable whole-line text-shadow on karaoke stage lines'
+  );
+  assert.ok(
+    /\.mi-stage-line\.is-karaoke\s+\.mi-kword\s*\{[^}]*transition:\s*--kw-g\s/.test(css),
+    'app.css must smoothly transition --kw-g on karaoke words'
+  );
+  assert.ok(
+    !/\.mi-lyric-line\.active\s+\.mi-kword[^{]*\{[^}]*drop-shadow/.test(css),
+    'app.css must not apply drop-shadow glow to top expanded-panel lyrics'
+  );
+  assert.ok(
+    /\.mi-lyric-line\.active\s+\.mi-kword\s*\{[^}]*--kw-lit:\s*var\(--mi-accent-text/.test(css),
+    'app.css active lyric line must fill from dim neutral to accent color'
+  );
+
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="musicWordLyricsCheck"'), 'index.html must include musicWordLyricsCheck toggle');
+  assert.ok(indexHtml.includes('setMusicWordLyricsEnabled'), 'index.html must wire setMusicWordLyricsEnabled');
+
+  const islandJs = fs.readFileSync(path.join(rootDir, 'public', 'js', '06-search-and-music-island.js'), 'utf8');
+  for (const needle of [
+    'buildKaraokeWordsHtml',
+    'fillKaraokeMainSpan',
+    'updateKaraokeWordSweep',
+    'syncKaraokeRaf',
+    'isMusicWordLyricsEnabled',
+    'isEffectiveWordLyricsActive',
+    'is-karaoke',
+    'is-sung',
+  ]) {
+    assert.ok(islandJs.includes(needle), `06-search-and-music-island.js missing: ${needle}`);
+  }
+
+  // 6. AppPrefs defaults musicWordLyricsEnabled=true and persists false/true
+  const { AppPrefsStore } = require('../../src/app-prefs');
+  const tmpPrefsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-word-lyr-prefs-'));
+  try {
+    const store = new AppPrefsStore({ filePath: path.join(tmpPrefsDir, 'app-prefs.json') });
+    assert.strictEqual(store.get().musicWordLyricsEnabled, true);
+    assert.strictEqual(store.update({ musicWordLyricsEnabled: false }).musicWordLyricsEnabled, false);
+    assert.strictEqual(store.update({ musicWordLyricsEnabled: true }).musicWordLyricsEnabled, true);
+  } finally {
+    fs.rmSync(tmpPrefsDir, { recursive: true, force: true });
+  }
+}
+
+async function testMusicLyricsStyle2RnpArcAndSettings() {
+  const vm = require('vm');
+  const { AppPrefsStore } = require('../../src/app-prefs');
+  const rootDir = path.join(__dirname, '..', '..');
+
+  // 1. AppPrefs defaults, clamping, enum guards, and persistence for Style 2 prefs
+  const tmpPrefsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-style2-prefs-'));
+  try {
+    const store = new AppPrefsStore({ filePath: path.join(tmpPrefsDir, 'app-prefs.json') });
+    const d0 = store.get();
+    assert.strictEqual(d0.musicLyricsStyle, 'style1');
+    assert.strictEqual(d0.musicRnpZoom, true);
+    assert.strictEqual(d0.musicRnpRotate, true);
+    assert.strictEqual(d0.musicRnpCurvature, 30);
+    assert.strictEqual(d0.musicRnpKaraokeAnim, 'float');
+    assert.strictEqual(d0.musicRnpStagger, true);
+    assert.strictEqual(d0.musicRnpFontSize, 51);
+    assert.strictEqual(d0.musicRnpGap, 208);
+    assert.strictEqual(d0.musicBackdropDim, 50);
+
+    const u1 = store.update({
+      musicLyricsStyle: 'style2',
+      musicRnpZoom: false,
+      musicRnpRotate: false,
+      musicRnpCurvature: 999,
+      musicRnpKaraokeAnim: 'slide',
+      musicRnpStagger: false,
+      musicRnpFontSize: 5,
+      musicRnpGap: 500,
+      musicBackdropDim: -10,
+    });
+    assert.strictEqual(u1.musicLyricsStyle, 'style2');
+    assert.strictEqual(u1.musicRnpZoom, false);
+    assert.strictEqual(u1.musicRnpRotate, false);
+    assert.strictEqual(u1.musicRnpCurvature, 80, 'curvature must clamp to max 80');
+    assert.strictEqual(u1.musicRnpKaraokeAnim, 'slide');
+    assert.strictEqual(u1.musicRnpStagger, false);
+    assert.strictEqual(u1.musicRnpFontSize, 16, 'fontSize must clamp to min 16');
+    assert.strictEqual(u1.musicRnpGap, 360, 'gap must clamp to max 360');
+    assert.strictEqual(u1.musicBackdropDim, 0, 'backdropDim must clamp to min 0');
+
+    const uInvalid = store.update({
+      musicLyricsStyle: 'bogus',
+      musicRnpKaraokeAnim: 'bounce',
+      musicRnpCurvature: 1,
+      musicRnpFontSize: 200,
+      musicRnpGap: -20,
+      musicBackdropDim: 150,
+    });
+    assert.strictEqual(uInvalid.musicLyricsStyle, 'style2');
+    assert.strictEqual(uInvalid.musicRnpKaraokeAnim, 'slide');
+    assert.strictEqual(uInvalid.musicRnpCurvature, 10, 'curvature must clamp to min 10');
+    assert.strictEqual(uInvalid.musicRnpFontSize, 84, 'fontSize must clamp to max 84');
+    assert.strictEqual(uInvalid.musicRnpGap, 0, 'gap must clamp to min 0');
+    assert.strictEqual(uInvalid.musicBackdropDim, 100, 'backdropDim must clamp to max 100');
+  } finally {
+    fs.rmSync(tmpPrefsDir, { recursive: true, force: true });
+  }
+
+  // 2. Extract and verify computeMusicRnpTransforms math via vm
+  const islandJs = fs.readFileSync(path.join(rootDir, 'public', 'js', '06-search-and-music-island.js'), 'utf8');
+  assert.ok(islandJs.includes('panel.offsetWidth'), 'syncMusicRnpLayout must use untransformed panel.offsetWidth');
+  assert.ok(islandJs.includes('[panel, pill, stage, rnpStage]'), 'applyMusicAccentColor must propagate --mi-accent to #musicRnpStage');
+  const fnStart = islandJs.indexOf('function computeMusicRnpTransforms(');
+  assert.ok(fnStart >= 0, '06-search-and-music-island.js must define computeMusicRnpTransforms');
+  const openBrace = islandJs.indexOf('{', islandJs.indexOf(')', fnStart));
+  let depth = 0;
+  let fnEnd = -1;
+  for (let i = openBrace; i < islandJs.length; i += 1) {
+    if (islandJs[i] === '{') depth += 1;
+    else if (islandJs[i] === '}') {
+      depth -= 1;
+      if (depth === 0) { fnEnd = i + 1; break; }
+    }
+  }
+  assert.ok(fnEnd > fnStart, 'computeMusicRnpTransforms must be well-formed');
+  const ctx = vm.createContext({});
+  vm.runInContext(islandJs.slice(fnStart, fnEnd), ctx);
+
+  const heights = [44, 44, 44, 44, 44, 44];
+  const resArc = ctx.computeMusicRnpTransforms({
+    heights,
+    focusIdx: 2,
+    containerHeight: 600,
+    viewportHeight: 900,
+    fontSize: 32,
+    zoom: true,
+    rotate: true,
+    curvature: 30,
+    stagger: true,
+    prevFocusIdx: 1,
+    scrollingMode: false,
+  });
+  assert.strictEqual(resArc.length, heights.length);
+  assert.strictEqual(resArc[2].scale, 1);
+  assert.ok(resArc[1].scale < 1 && resArc[0].scale < resArc[1].scale, 'scale must decay monotonically away from focus');
+  assert.strictEqual(resArc[2].rotate, 0);
+  assert.ok(resArc[1].rotate < 0, 'lines above focus must tilt upward (negative deg)');
+  assert.ok(resArc[3].rotate > 0, 'lines below focus must tilt downward (positive deg)');
+  assert.ok(resArc[1].delay < resArc[2].delay && resArc[2].delay < resArc[3].delay, 'stagger delays must ripple forward');
+
+  const resSteep = ctx.computeMusicRnpTransforms({
+    heights,
+    focusIdx: 2,
+    containerHeight: 600,
+    viewportHeight: 900,
+    fontSize: 32,
+    zoom: false,
+    rotate: true,
+    curvature: 60,
+    stagger: false,
+    prevFocusIdx: 1,
+    scrollingMode: false,
+  });
+  assert.strictEqual(resSteep[0].scale, 1, 'zoom=false must keep scale=1');
+  assert.ok(Math.abs(resSteep[3].rotate) > Math.abs(resArc[3].rotate), 'higher curvature must increase rotation angle');
+  assert.strictEqual(resSteep[3].delay, 0, 'stagger=false must emit delay=0');
+
+  // 3. Static HTML / CSS / JS wiring checks
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  for (const needle of [
+    'id="musicRnpStage"',
+    'id="miRnpLyrics"',
+    'id="musicLyricsStyle1Btn"',
+    'id="musicLyricsStyle2Btn"',
+    'id="musicStyle1Options"',
+    'id="musicStyle2Options"',
+    'id="musicRnpZoomCheck"',
+    'id="musicRnpRotateCheck"',
+    'id="musicRnpCurvatureRange"',
+    'id="musicRnpKaraokeOff"',
+    'id="musicRnpKaraokeFloat"',
+    'id="musicRnpKaraokeSlide"',
+    'id="musicRnpStaggerCheck"',
+    'id="musicRnpFontSizeRange"',
+    'id="musicRnpGapRange"',
+    'id="musicBackdropDimRange"',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing Style 2 element: ${needle}`);
+  }
+
+  const css = fs.readFileSync(path.join(rootDir, 'public', 'css', 'app.css'), 'utf8');
+  for (const needle of [
+    '.mi-panel.style2-mode',
+    '.mi-backdrop.style2-mode',
+    '--mi-dim-k',
+    '.mi-rnp-stage',
+    '.mi-rnp-lyrics',
+    '.mi-rnp-line',
+    '.mi-rnp-kword',
+    '.rnp-karaoke-slide',
+  ]) {
+    assert.ok(css.includes(needle), `app.css missing Style 2 rule: ${needle}`);
+  }
+}
+
+async function testGlobalScrollEdgeFadeAndBlur() {
+  const rootDir = path.join(__dirname, '..', '..');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
+  for (const needle of [
+    'id="mainScrollWrap"',
+    'class="main-edge-blur main-edge-blur-top"',
+    'class="main-edge-blur main-edge-blur-bottom"',
+  ]) {
+    assert.ok(indexHtml.includes(needle), `index.html missing scroll edge element: ${needle}`);
+  }
+
+  const css = fs.readFileSync(path.join(rootDir, 'public', 'css', 'app.css'), 'utf8');
+  assert.ok(css.includes('@property --edge-fade-top'), 'app.css must register @property --edge-fade-top');
+  assert.ok(css.includes('@property --edge-fade-bottom'), 'app.css must register @property --edge-fade-bottom');
+  assert.ok(
+    /\.main-edge-blur-top\s*\{[^}]*backdrop-filter:\s*blur\(/.test(css),
+    'app.css .main-edge-blur-top must apply progressive backdrop-filter blur'
+  );
+  assert.ok(
+    /\.main-edge-blur-bottom\s*\{[^}]*backdrop-filter:\s*blur\(/.test(css),
+    'app.css .main-edge-blur-bottom must apply progressive backdrop-filter blur'
+  );
+
+  const islandJs = fs.readFileSync(path.join(rootDir, 'public', 'js', '06-search-and-music-island.js'), 'utf8');
+  assert.ok(islandJs.includes('function syncMainScrollEdges()'), '06-search-and-music-island.js must define syncMainScrollEdges');
+  assert.ok(islandJs.includes('function initScrollEdgeFades()'), '06-search-and-music-island.js must define initScrollEdgeFades');
+}
+
+async function testLyricsInterludeDotsAndExtrasCardSpringAnim() {
+  const vm = require('vm');
+  const rootDir = path.join(__dirname, '..', '..');
+  const islandJs = fs.readFileSync(path.join(rootDir, 'public', 'js', '06-search-and-music-island.js'), 'utf8');
+
+  const extractFn = (src, name) => {
+    const start = src.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Could not find ${name}`);
+    const open = src.indexOf('{', src.indexOf(')', start));
+    let depth = 0;
+    for (let i = open; i < src.length; i += 1) {
+      if (src[i] === '{') depth += 1;
+      else if (src[i] === '}') {
+        depth -= 1;
+        if (depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unclosed ${name}`);
+  };
+
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    [
+      extractFn(islandJs, 'buildDisplayLinesWithInterludes'),
+      extractFn(islandJs, 'computeMusicRnpTransforms'),
+    ].join('\n'),
+    ctx
+  );
+
+  // 1. Intro (>5s), YRC gap (>=5s), no duplicate consecutive interludes
+  const yrcRes = ctx.buildDisplayLinesWithInterludes([
+    { timeMs: 8000, durationMs: 3000, text: '第一句' },
+    { timeMs: 20000, durationMs: 2000, text: '第二句' },
+    { timeMs: 22500, durationMs: 1500, text: '' },
+    { timeMs: 29000, durationMs: 2000, text: '第三句' },
+  ]);
+  assert.strictEqual(yrcRes[0].isInterlude, true, 'intro >5s must insert interlude');
+  assert.strictEqual(yrcRes[0].timeMs, 500);
+  assert.strictEqual(yrcRes[1].text, '第一句');
+  assert.strictEqual(yrcRes[2].isInterlude, true, 'YRC gap >=5s must insert interlude');
+  assert.strictEqual(yrcRes[3].text, '第二句');
+  assert.strictEqual(yrcRes[4].isInterlude, true, 'explicit blank gap >5s must insert interlude');
+  assert.strictEqual(yrcRes[5].text, '第三句');
+
+  // 2. Plain LRC without durationMs uses >=10s gap threshold
+  const lrcRes = ctx.buildDisplayLinesWithInterludes([
+    { timeMs: 1000, text: 'A' },
+    { timeMs: 9000, text: 'B' },
+    { timeMs: 22000, text: 'C' },
+  ]);
+  assert.strictEqual(lrcRes.length, 4, '8s LRC gap must not insert interlude; 13s gap must');
+  assert.strictEqual(lrcRes[2].isInterlude, true);
+  assert.strictEqual(lrcRes[3].text, 'C');
+
+  // 3. Single-line pure music notice must skip interlude
+  const pureRes = ctx.buildDisplayLinesWithInterludes([
+    { timeMs: 12000, text: '纯音乐，请欣赏' },
+  ]);
+  assert.strictEqual(pureRes.length, 1);
+  assert.strictEqual(pureRes[0].isInterlude, false);
+
+  // 4. computeMusicRnpTransforms collapses inactive interlude and expands active interlude
+  const heights = [44, 0, 44];
+  const flags = [false, true, false];
+  const trInactive = ctx.computeMusicRnpTransforms({
+    heights,
+    interludeFlags: flags,
+    focusIdx: 0,
+    containerHeight: 600,
+    viewportHeight: 900,
+    fontSize: 32,
+    zoom: false,
+    rotate: false,
+    curvature: 30,
+    stagger: false,
+    prevFocusIdx: 0,
+    scrollingMode: false,
+  });
+  const trActive = ctx.computeMusicRnpTransforms({
+    heights,
+    interludeFlags: flags,
+    focusIdx: 1,
+    containerHeight: 600,
+    viewportHeight: 900,
+    fontSize: 32,
+    zoom: false,
+    rotate: false,
+    curvature: 30,
+    stagger: false,
+    prevFocusIdx: 1,
+    scrollingMode: false,
+  });
+  const spanInactive = trInactive[2].top - trInactive[0].top;
+  const spanActive = trActive[2].top - trActive[0].top;
+  assert.ok(spanActive > spanInactive + 30, `active interlude must expand spacing (active=${spanActive}, inactive=${spanInactive})`);
+
+  // 5. CSS & JS wiring guards
+  const css = fs.readFileSync(path.join(rootDir, 'public', 'css', 'app.css'), 'utf8');
+  for (const needle of [
+    '@keyframes miInterludeBreath',
+    '.mi-interlude-dot',
+    '.mi-rnp-line.is-interlude',
+    '.mi-stage-line.is-interlude',
+  ]) {
+    assert.ok(css.includes(needle), `app.css missing interlude rule: ${needle}`);
+  }
+
+  assert.ok(
+    /\.mi-rnp-line\.is-interlude\s*\{[^}]*height:\s*1\.4em;/.test(css),
+    'app.css .mi-rnp-line.is-interlude must reserve height: 1.4em so dots sit dead-center'
+  );
+  assert.ok(
+    /\.mi-progress-bar\.dragging\s+\.mi-progress-fill\s*\{[^}]*transition:\s*background/.test(css),
+    'app.css must disable width transition lag while dragging progress bar'
+  );
+  assert.ok(
+    islandJs.includes('seekHoldUntil'),
+    '06-search-and-music-island.js must guard seekHoldUntil to prevent snap-back after drag'
+  );
+
+  const connJs = fs.readFileSync(path.join(rootDir, 'public', 'js', '02-connections-and-devices.js'), 'utf8');
+  assert.ok(
+    /function collectPageAnimBoxes[\s\S]{0,450}\.settings-cat-card/.test(connJs),
+    'collectPageAnimBoxes must include .settings-cat-card for Extras/Settings hub fly-in animation'
+  );
+  assert.ok(
+    /function collectPageAnimBoxes[\s\S]{0,650}\.settings-view-hidden/.test(connJs),
+    'collectPageAnimBoxes must ignore cards inside .settings-view-hidden'
+  );
+}
+
+async function testPostV137CodeReviewAllFixes() {
+  const { ReverseAudioManager } = require('../../src/reverse-audio');
+  const {
+    ClipboardSyncManager,
+    detectImageMimeFromBuffer,
+    sanitizeImageFileName,
+  } = require('../../src/clipboard-sync');
+  const { CacheManager } = require('../../src/cache-manager');
+  const { AppPrefsStore } = require('../../src/app-prefs');
+  const { parseYrcLyrics } = require('../../src/adb-music');
+  const { lookupLocalNeteaseTrack } = require('../../src/pc-music');
+  const { PcsuiteCallbackServer } = require('../../src/callback-server');
+  const { decodeDataUrlBuffer } = require('../../src/server-http-utils');
+  const { MdnsAdbWatcher } = require('../../src/adb-manager');
+
+  // 1. ReverseAudioManager: stdin error listener, 96kHz ready, concurrent start/stop cancellation
+  {
+    const { PassThrough } = require('stream');
+    const ra = new ReverseAudioManager({
+      helperPath: __filename,
+      spawnImpl: () => {
+        const proc = new EventEmitter();
+        proc.stdin = new PassThrough();
+        proc.stdout = new PassThrough();
+        proc.stderr = new PassThrough();
+        proc.exitCode = null;
+        proc.signalCode = null;
+        proc.killed = false;
+        proc.kill = () => {
+          proc.killed = true;
+          proc.exitCode = 1;
+          setImmediate(() => proc.emit('exit', 1));
+        };
+        setImmediate(() => {
+          proc.stderr.write(JSON.stringify({ type: 'ready', sampleRate: 96000, channels: 2 }) + '\n');
+        });
+        return proc;
+      },
+    });
+    const st = await ra.start({ source: 'wasapi-system', enableLan: false });
+    assert.strictEqual(st.running, true);
+    assert.strictEqual(st.sampleRate, 96000, '96kHz WASAPI mix format must be accepted');
+    assert.strictEqual(ra._captureProc.stdin.listenerCount('error') >= 1, true, 'stdin must have error listener to prevent EPIPE crash');
+    await ra.stop();
+    assert.strictEqual(ra.getStatus().running, false);
+
+    // Concurrent stop cancels pending start without leaving state running
+    const pStart = ra.start({ source: 'tone', enableLan: false });
+    const pStop = ra.stop();
+    await Promise.all([pStart, pStop]);
+    assert.strictEqual(ra.getStatus().running, false, 'Cancelled start must not overwrite subsequent stop');
+  }
+
+  // 2. audio-client.html fallback safety fixes
+  {
+    const ac = fs.readFileSync(path.join(ROOT_DIR, 'public', 'audio-client.html'), 'utf8');
+    assert.ok(ac.includes('createScriptProcessor(512, 0, 2)'), 'ScriptProcessor fallback must use 512 frames for 40ms mode');
+    assert.ok(ac.includes('if (outR) outR[i] = lastR * fadeGain;'), 'Mono output must guard outR');
+    assert.ok(ac.includes('arrayBuf.byteLength >> 1'), 'Odd-byte Int16Array framing must be guarded');
+    assert.ok(ac.includes('if (ws !== sock) return;'), 'Stale WebSocket callbacks must be ignored');
+  }
+
+  // 3. Clipboard magic-byte validation, filename truncation, decodeDataUrlBuffer & copyHistoryTextToPc
+  {
+    const pngHdr = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    assert.strictEqual(detectImageMimeFromBuffer(pngHdr), 'image/png');
+    assert.strictEqual(detectImageMimeFromBuffer(Buffer.from('<svg></svg>')), '');
+    assert.strictEqual(decodeDataUrlBuffer('data:text/plain,%ZZ'), null, 'Malformed percent encoding must return null instead of throwing');
+    const longName = `${'a'.repeat(120)}.png`;
+    const san = sanitizeImageFileName(longName, 'image/png');
+    assert.ok(san.length <= 96 && san.endsWith('.png'), `sanitizeImageFileName must keep extension: ${san}`);
+
+    let pcTxt = '';
+    const sent = [];
+    const mgr = new ClipboardSyncManager({
+      connectors: { phone: { status: 'connected', mode: 'lan', sendWsMessage: (m) => sent.push(m) } },
+      readText: () => pcTxt,
+      writeText: (t) => { pcTxt = t; return true; },
+    });
+    try {
+      mgr.setRelayConnected('phone', true);
+      mgr.setSlotEnabled('phone', true);
+      assert.strictEqual(sent.includes('RELAY_CONNECT_STATUS:0'), false, 'setSlotEnabled must not emit RELAY_CONNECT_STATUS:0 while relayConnected');
+      mgr.copyHistoryTextToPc('copied-from-history');
+      assert.strictEqual(pcTxt, 'copied-from-history');
+      mgr._pollPcClipboard();
+      assert.strictEqual(sent.filter((m) => m.startsWith('CLIPBOARD_TEXT:')).length, 0, 'copyHistoryTextToPc must suppress echo');
+    } finally {
+      mgr.stop();
+    }
+  }
+
+  // 4. KeyMouseManager _onRelayDisconnected resets superClipboardActive and shadowReady
+  {
+    const { KeyMouseManager } = require('../../src/keymouse-manager');
+    const km = new KeyMouseManager({ connectors: {}, exePath: __filename });
+    km.slots.phone = {
+      active: true,
+      opening: false,
+      superClipboardActive: true,
+      shadowReady: true,
+      relayConnected: true,
+      bizAppConnected: true,
+      pendingDialog: null,
+    };
+    km._onRelayDisconnected();
+    assert.strictEqual(km.slots.phone.superClipboardActive, false);
+    assert.strictEqual(km.slots.phone.shadowReady, false);
+    assert.strictEqual(km.slots.phone.relayConnected, false);
+  }
+
+  // 5. CallbackServer rejects non-object JSON in forward:
+  {
+    const cb = new PcsuiteCallbackServer({ port: 0 });
+    let sent = 0;
+    const peerA = { open: true, pathname: '/a', hashId: 'a', sendText: () => { sent += 1; } };
+    const peerB = { open: true, pathname: '/b', hashId: 'b', sendText: () => { sent += 1; } };
+    cb._wsPeers.add(peerA);
+    cb._wsPeers.add(peerB);
+    assert.strictEqual(cb._routeForwardMessage(peerA, 'forward:123'), false);
+    assert.strictEqual(cb._routeForwardMessage(peerA, 'forward:[]'), false);
+    assert.strictEqual(sent, 0, 'Non-object forward JSON must not broadcast');
+  }
+
+  // 6. MdnsAdbWatcher._pruneKnown caps _recordsBySender at 64
+  {
+    const watcher = new MdnsAdbWatcher();
+    const now = Date.now();
+    for (let i = 0; i < 80; i += 1) {
+      watcher._recordsBySender.set(`192.168.1.${i}`, { ts: now, records: [] });
+    }
+    watcher._pruneKnown(now);
+    assert.strictEqual(watcher._recordsBySender.size, 64, '_recordsBySender must be capped at 64');
+  }
+
+  // 7. CacheManager protects recent files during auto-clean & AppPrefs rejects null/boolean coercion
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-cr-cache-'));
+    try {
+      const openDir = path.join(tmp, 'open');
+      fs.mkdirSync(openDir, { recursive: true });
+      const bigRecent = path.join(openDir, 'active.bin');
+      fs.writeFileSync(bigRecent, Buffer.alloc(1024 * 128));
+      const cm = new CacheManager({ openCacheDir: openDir, dragOutRoot: path.join(tmp, 'drag'), tmpDir: path.join(tmp, 'tmp') });
+      const res = await cm.clear({ maxAgeDays: 7, maxSizeMb: 0.05, includeElectronCache: false });
+      assert.strictEqual(fs.existsSync(bigRecent), true, 'Recent file must be protected during auto-clean');
+      assert.strictEqual(res.deletedFiles, 0);
+
+      const prefs = new AppPrefsStore(path.join(tmp, 'prefs.json'));
+      prefs.update({ autoCleanCacheMaxAgeDays: 14, autoCleanCacheMaxSizeMb: 1024, clipboardImageSyncSlots: { phone: true } });
+      prefs.update({ autoCleanCacheMaxAgeDays: null, autoCleanCacheMaxSizeMb: false, clipboardImageSyncSlots: { pad: false } });
+      const got = prefs.get();
+      assert.strictEqual(got.autoCleanCacheMaxAgeDays, 14, 'null must not coerce to 0');
+      assert.strictEqual(got.autoCleanCacheMaxSizeMb, 1024, 'false must not coerce to 0');
+      assert.deepStrictEqual(got.clipboardImageSyncSlots, { phone: true, pad: false }, 'clipboardImageSyncSlots must merge');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // 8. YRC parenthesized words, derived durationMs & pc-music non-numeric ID rejection
+  {
+    const yrc = parseYrcLyrics('[1000,0](1000,400,0)Hi(1400,600,0)(baby)(2000,500,0)合唱(男)');
+    assert.strictEqual(yrc.length, 1);
+    assert.strictEqual(yrc[0].text, 'Hi(baby)合唱(男)');
+    assert.strictEqual(yrc[0].durationMs, 1500, 'durationMs must derive from last word when lineDur is 0');
+    assert.strictEqual(yrc[0].words.length, 3);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-cr-pc-'));
+    try {
+      const webdata = path.join(tmp, 'NetEase', 'CloudMusic', 'webdata');
+      fs.mkdirSync(path.join(webdata, 'file'), { recursive: true });
+      fs.writeFileSync(path.join(webdata, 'file', 'history'), JSON.stringify([
+        { track: { id: '..\\..\\secret', name: 'BadTrack', artists: [{ name: 'A' }], duration: 10000 } },
+      ]));
+      const hit = lookupLocalNeteaseTrack({ trackName: 'BadTrack', artistName: 'A', localAppData: tmp });
+      assert.strictEqual(hit, null, 'Non-numeric NetEase track.id must be rejected');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // 9. Server endpoint check: POST /api/app/restart-dependencies & clipboard image security headers & malformed id 400
+  {
+    const app = createAppServer({
+      callbackPort: 0,
+      onRestartDependencies: async () => {},
+    });
+    const port = await listenWithRetry(app.server, 0);
+    const reqRaw = (method, reqPath, bodyObj = null) => new Promise((resolve, reject) => {
+      const raw = bodyObj ? JSON.stringify(bodyObj) : '';
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: reqPath,
+        method,
+        headers: raw ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw) } : {},
+      }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.on('error', reject);
+      if (raw) req.write(raw);
+      req.end();
+    });
+    try {
+      const depRes = await reqRaw('POST', '/api/app/restart-dependencies', {});
+      assert.strictEqual(depRes.statusCode, 200);
+      assert.strictEqual(JSON.parse(depRes.body).ok, true);
+
+      const badPct = await reqRaw('GET', '/api/clipboard/image/%E0%A4%A');
+      assert.strictEqual(badPct.statusCode, 400);
+
+      const fakeImg = await reqRaw('POST', '/api/clipboard/push-image', {
+        slot: 'phone',
+        dataUrl: `data:image/png;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}`,
+      });
+      assert.strictEqual(fakeImg.statusCode, 400, 'Non-image magic bytes must be rejected');
+
+      const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+      const entry = app.clipboardSync._storeImage({ buffer: png1, mimeType: 'image/png', fileName: 'sec.png', slot: 'phone', direction: 'pc->device' });
+      const getImg = await reqRaw('GET', `/api/clipboard/image/${entry.id}`);
+      assert.strictEqual(getImg.statusCode, 200);
+      assert.strictEqual(getImg.headers['x-content-type-options'], 'nosniff');
+      assert.ok(String(getImg.headers['content-security-policy'] || '').includes('sandbox'));
+    } finally {
+      await app.dispose({ closeServer: true, stopServiceManager: false });
+    }
+  }
+
+  // 10. UI/CSS invariants: Style 2 click-outside, extras grid/hide CSS, pointercancel abort, non-rotate culling
+  {
+    const html = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT_DIR, 'public', 'css', 'app.css'), 'utf8');
+    const js06 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '06-search-and-music-island.js'), 'utf8');
+    assert.ok(html.includes("!event.target.closest('.mi-rnp-line')"), 'Style 2 empty space click must close music island');
+    assert.ok(!html.includes('settings-hub-grid'), 'extrasHomeView must use defined settings-cat-grid class');
+    assert.ok(css.includes('.settings-stack > .card[data-extras-cat] { display: none; }'), 'CSS must hide inactive extras cards');
+    assert.ok(js06.includes("bar.addEventListener('pointercancel', cancelDrag);"), 'pointercancel must abort drag without seeking');
+    assert.ok(js06.includes('line.hidden = Math.abs(yOffset) > vh * 1.2;'), 'Style 2 must cull offscreen lines when rotate is off');
+    assert.ok(js06.includes("new MutationObserver("), 'Inner scroll containers must observe dynamic DOM mutations');
+  }
+}
+
+async function testMultiSourceLyricsProviderAndStrictScoring() {
+  const zlib = require('zlib');
+  const {
+    AdbMusicMonitor,
+    normalizeTrackMatchText,
+    scoreTrackCandidate,
+    decryptKrcBuffer,
+    parseKrcLyrics,
+  } = require('../../src/adb-music');
+  const { lookupLocalNeteaseTrack } = require('../../src/pc-music');
+  const { AppPrefsStore } = require('../../src/app-prefs');
+
+  // 1. Full-width/half-width normalization & strict version/artist/duration scoring
+  assert.strictEqual(normalizeTrackMatchText('罗生门（Follow）'), normalizeTrackMatchText('罗生门 (Follow)'));
+  const score = (cand) => scoreTrackCandidate({
+    targetTitle: '罗生门 (Follow)',
+    targetArtist: '梨冻紧 / Wiz_H张子豪',
+    targetDurationMs: 243000,
+    ...cand,
+  });
+  const sExact = score({ candTitle: '罗生门（Follow）', candArtist: '梨冻紧 / Wiz_H张子豪', candDurationMs: 243754 });
+  const sInst = score({ candTitle: '罗生门（伴奏）', candArtist: '梨冻紧 / Wiz_H张子豪', candDurationMs: 243754 });
+  const s2024 = score({ candTitle: '罗生门2024', candArtist: 'Wiz_H张子豪 / 梨冻紧', candDurationMs: 220781 });
+  const sWrong = score({ candTitle: '罗生门', candArtist: '麦浚龙 / 谢安琪', candDurationMs: 262000 });
+  assert.ok(sExact > sInst, 'Original must beat instrumental');
+  assert.ok(sExact > s2024, 'Original must beat 2024 remix');
+  assert.ok(sExact > sWrong && sWrong < 8, 'Wrong artist must score below threshold');
+
+  // 2. lookupLocalNeteaseTrack matches full-width history name with half-width query
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-ms-netease-'));
+  try {
+    const webdata = path.join(tmp, 'NetEase', 'CloudMusic', 'webdata');
+    fs.mkdirSync(path.join(webdata, 'file'), { recursive: true });
+    fs.mkdirSync(path.join(webdata, 'lyric'), { recursive: true });
+    fs.writeFileSync(path.join(webdata, 'file', 'history'), JSON.stringify([
+      { track: { id: 1456890009, name: '罗生门（Follow）', artists: [{ name: '梨冻紧' }, { name: 'Wiz_H张子豪' }], album: { name: '罗生门（Follow）' }, duration: 243754 } },
+      { track: { id: 1889155784, name: '罗生门（伴奏）', artists: [{ name: '梨冻紧' }, { name: 'Wiz_H张子豪' }], album: { name: '罗生门（Follow）' }, duration: 243754 } },
+    ]));
+    fs.writeFileSync(path.join(webdata, 'lyric', '1456890009'), JSON.stringify({
+      lrc: { lyric: '[00:30.60]我没转身\n[00:31.71]一直走一直梦' },
+    }));
+    const hit = lookupLocalNeteaseTrack({
+      trackName: '罗生门 (Follow)',
+      artistName: '梨冻紧 / Wiz_H张子豪',
+      durationMs: 243000,
+      localAppData: tmp,
+    });
+    assert.ok(hit && hit.songId === '1456890009', 'Full-width/half-width local NetEase lookup must match original track');
+    assert.ok(hit.localLyricHit);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // 3. KRC XOR+zlib decrypt + word timing + bilingual translation
+  const langPayload = Buffer.from(JSON.stringify({
+    content: [{ type: 1, lyricContent: [[''], ['夜空中'], ['花火']] }],
+  }), 'utf8').toString('base64');
+  const krcPlain = [
+    `[language:${langPayload}]`,
+    '[0,500]<0,500,0>作词 : 魁',
+    '[1000,2000]<0,800,0>夜<800,1200,0>空',
+    '[4000,1500]<0,1500,0>花火',
+  ].join('\n');
+  const key = Buffer.from([64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105]);
+  const deflated = zlib.deflateSync(Buffer.from(krcPlain, 'utf8'));
+  const krcEnc = Buffer.alloc(4 + deflated.length);
+  krcEnc.write('krc1', 0, 'ascii');
+  for (let i = 0; i < deflated.length; i += 1) krcEnc[4 + i] = deflated[i] ^ key[i & 15];
+  const krcDec = decryptKrcBuffer(krcEnc);
+  const krcLines = parseKrcLyrics(krcDec);
+  assert.strictEqual(krcLines.length, 3);
+  assert.strictEqual(krcLines[1].text, '夜空');
+  assert.strictEqual(krcLines[1].translation, '夜空中');
+  assert.deepStrictEqual(krcLines[1].words, [
+    { timeMs: 1000, durationMs: 800, text: '夜' },
+    { timeMs: 1800, durationMs: 1200, text: '空' },
+  ]);
+
+  // 4. AdbMusicMonitor respects selectable lyrics provider ('kugou', 'qq', 'lrclib') & invalidateLyricsCacheAndRefresh keeps cover
+  let curProvider = 'kugou';
+  const makeResp = (obj) => ({ ok: true, json: async () => obj });
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('mobileservice.kugou.com')) {
+      return makeResp({ data: { info: [{ hash: 'h1', songname: '罗生门', singername: '梨冻紧、Wiz_H张子豪', duration: 243 }] } });
+    }
+    if (u.includes('krcs.kugou.com/search')) {
+      return makeResp({ candidates: [{ id: 'c1', accesskey: 'ak1', duration: 243000 }] });
+    }
+    if (u.includes('krcs.kugou.com/download') && u.includes('fmt=krc')) {
+      return makeResp({ content: krcEnc.toString('base64') });
+    }
+    if (u.includes('smartbox_new.fcg')) {
+      return makeResp({ data: { song: { itemlist: [{ mid: 'm1', name: '罗生门 (Follow)', singer: '梨冻紧/Wiz_H张子豪', album: '罗生门' }] } } });
+    }
+    if (u.includes('fcg_query_lyric_new.fcg')) {
+      return makeResp({ lyric: '[00:01.00]QQ &apos;Lyric&apos; Line', trans: '[00:01.00]QQ 翻译' });
+    }
+    if (u.includes('lrclib.net')) {
+      return makeResp([{ trackName: '罗生门 (Follow)', artistName: '梨冻紧 / Wiz_H张子豪', duration: 243, syncedLyrics: '[00:02.00]LRCLIB Line' }]);
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+  const mon = new AdbMusicMonitor({
+    fetchImpl: mockFetch,
+    getLyricsProvider: () => curProvider,
+  });
+  mon._putCoverCache('tk1', Buffer.from([1, 2, 3]), 'image/png');
+  await mon._resolveOnlineEnrichment('s1', 'tk1', '罗生门 (Follow)', '梨冻紧 / Wiz_H张子豪', '', 243000, true);
+  assert.strictEqual(mon._enrichCache.get('tk1').lyricsSource, 'kugou_krc');
+  assert.strictEqual(mon._coverCache.has('tk1'), true);
+
+  curProvider = 'qq';
+  mon._state = { ...mon._state, hasTrack: true, serial: 's1', trackKey: 'tk1', trackName: '罗生门 (Follow)', artistName: '梨冻紧 / Wiz_H张子豪', durationMs: 243000, lyrics: mon._enrichCache.get('tk1').lyrics, lyricsSource: 'kugou_krc' };
+  mon.invalidateLyricsCacheAndRefresh();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.strictEqual(mon._coverCache.has('tk1'), true, 'Switching provider must preserve cover cache');
+  assert.strictEqual(mon._state.lyricsSource, 'qq');
+  assert.strictEqual(mon._state.lyrics[0].text, "QQ 'Lyric' Line");
+  assert.strictEqual(mon._state.lyrics[0].translation, 'QQ 翻译');
+
+  curProvider = 'lrclib';
+  mon.invalidateLyricsCacheAndRefresh();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.strictEqual(mon._state.lyricsSource, 'lrclib');
+  assert.strictEqual(mon._state.lyrics[0].text, 'LRCLIB Line');
+
+  // 5. AppPrefs validation + UI markup
+  const pTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-ms-prefs-'));
+  try {
+    const store = new AppPrefsStore(path.join(pTmp, 'prefs.json'));
+    assert.strictEqual(store.get().musicLyricsProvider, 'auto');
+    store.update({ musicLyricsProvider: 'kugou' });
+    assert.strictEqual(store.get().musicLyricsProvider, 'kugou');
+    store.update({ musicLyricsProvider: 'invalid_source' });
+    assert.strictEqual(store.get().musicLyricsProvider, 'kugou', 'Invalid provider must be ignored');
+  } finally {
+    fs.rmSync(pTmp, { recursive: true, force: true });
+  }
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+  assert.ok(html.includes('id="musicLyricsProviderSelect"'));
+  assert.ok(html.includes('id="musicLyricsSourceHint"'));
+
+  // 6. Review fixes: out-of-range numeric entities, KRC plain/derived duration, 1-char artist, LRCLIB threshold, neg cache & generation race
+  const qqBadEntityMon = new AdbMusicMonitor({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('smartbox_new.fcg')) {
+        return makeResp({ data: { song: { itemlist: [{ mid: 'm2', name: 'SafeEntity', singer: 'Tester' }] } } });
+      }
+      if (u.includes('fcg_query_lyric_new.fcg')) {
+        return makeResp({ lyric: '[00:01.00]A&#9999999;B&#x1234567;C&apos;D' });
+      }
+      return { ok: false, json: async () => ({}) };
+    },
+    getLyricsProvider: () => 'qq',
+  });
+  const qqBadRes = await qqBadEntityMon._fetchQqMusicLyrics('SafeEntity', 'Tester', 0, '');
+  assert.ok(qqBadRes && qqBadRes.lyrics[0].text === "ABC'D", 'Out-of-range numeric HTML entities must not throw');
+
+  const krcPlainAndDerived = parseKrcLyrics([
+    '[1000,3000]纯文本行',
+    '[5000,0]<0,400,0>你<400,600,0>好',
+  ].join('\n'));
+  assert.strictEqual(krcPlainAndDerived.length, 2);
+  assert.strictEqual(krcPlainAndDerived[0].text, '纯文本行');
+  assert.strictEqual(krcPlainAndDerived[0].words, undefined);
+  assert.strictEqual(krcPlainAndDerived[1].durationMs, 1000, 'Missing KRC line duration must be derived from words');
+
+  const oneCharScore = scoreTrackCandidate({
+    targetTitle: 'SameSong',
+    targetArtist: 'A',
+    candTitle: 'SameSong',
+    candArtist: 'Jay Chou',
+  });
+  assert.ok(oneCharScore < 8, `1-char artist must not match arbitrary substring (got ${oneCharScore})`);
+
+  const lrclibRejectMon = new AdbMusicMonitor({
+    fetchImpl: async () => makeResp([
+      { trackName: 'SameSong', artistName: 'Totally Different', duration: 206, syncedLyrics: '[00:01.00]Wrong' },
+    ]),
+    getLyricsProvider: () => 'lrclib',
+  });
+  const lrclibRes = await lrclibRejectMon._fetchLrclibLyrics('SameSong', 'Original Artist', 200000, '');
+  assert.strictEqual(lrclibRes, null, 'LRCLIB candidate below baseScore 8 must be rejected even with syncedLyrics');
+
+  // Negative lyrics cache stops repeated pollOnce spam, and provider switch generation beats slower stale fetch
+  let negFetchCalls = 0;
+  const negMon = new AdbMusicMonitor({
+    fetchImpl: async (url) => {
+      if (String(url).includes('lrclib.net')) {
+        negFetchCalls += 1;
+        return makeResp([]);
+      }
+      return { ok: false, json: async () => ({}) };
+    },
+    getLyricsProvider: () => 'lrclib',
+    pcMusicProvider: {
+      isSupported: () => true,
+      poll: async () => ({ ok: true, hasTrack: true, trackName: 'NoLyricSong', artistName: 'Nobody', durationMs: 180000, isPlaying: true, sourceAppId: 'test.player' }),
+    },
+  });
+  negMon._putCoverCache('test.player|nolyricsong|nobody', Buffer.from([1, 2, 3]), 'image/png');
+  await negMon.pollOnce({ force: false });
+  await new Promise((r) => setTimeout(r, 20));
+  const callsAfterFirst = negFetchCalls;
+  assert.ok(callsAfterFirst >= 1);
+  assert.ok(negMon._lyricsNegCache.has('test.player|nolyricsong|nobody'), 'Missing lyrics must be negatively cached');
+  await negMon.pollOnce({ force: false });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(negFetchCalls, callsAfterFirst, 'Repeated pollOnce must respect _lyricsNegCache');
+
+  let releaseStaleQq;
+  const staleGate = new Promise((r) => { releaseStaleQq = r; });
+  let raceProvider = 'qq';
+  const raceMon = new AdbMusicMonitor({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('smartbox_new.fcg')) {
+        await staleGate;
+        return makeResp({ data: { song: { itemlist: [{ mid: 'm-stale', name: 'RaceSong', singer: 'Tester' }] } } });
+      }
+      if (u.includes('fcg_query_lyric_new.fcg')) {
+        return makeResp({ lyric: '[00:01.00]STALE QQ' });
+      }
+      if (u.includes('lrclib.net')) {
+        return makeResp([{ trackName: 'RaceSong', artistName: 'Tester', duration: 200, syncedLyrics: '[00:01.00]FRESH LRCLIB' }]);
+      }
+      return { ok: false, json: async () => ({}) };
+    },
+    getLyricsProvider: () => raceProvider,
+  });
+  raceMon._state = { ...raceMon._state, hasTrack: true, serial: 's1', trackKey: 'tk-race', trackName: 'RaceSong', artistName: 'Tester', durationMs: 200000, lyrics: [], lyricsSource: '' };
+  const stalePromise = raceMon._resolveOnlineEnrichment('s1', 'tk-race', 'RaceSong', 'Tester', '', 200000, true);
+  raceProvider = 'lrclib';
+  raceMon.invalidateLyricsCacheAndRefresh();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.strictEqual(raceMon._state.lyricsSource, 'lrclib');
+  assert.strictEqual(raceMon._state.lyrics[0].text, 'FRESH LRCLIB');
+  releaseStaleQq();
+  await stalePromise;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(raceMon._state.lyricsSource, 'lrclib', 'Stale in-flight fetch must not overwrite newly switched provider');
+  assert.strictEqual(raceMon._enrichCache.get('tk-race').lyricsSource, 'lrclib');
+}
+
 const tests = [
   ['testFmTableActionAndCheckboxColumns', testFmTableActionAndCheckboxColumns],
   ['testRenameModalAndOfficialProtocol', testRenameModalAndOfficialProtocol],
@@ -7968,6 +9059,12 @@ const tests = [
   ['testAdbDaemonRecoveryAndPcMusicCoverFix', testAdbDaemonRecoveryAndPcMusicCoverFix],
   ['testNativeWindowsProcessLoopbackHelper', testNativeWindowsProcessLoopbackHelper],
   ['testPcMusicLocalNeteaseCacheAndCloudSearchFix', testPcMusicLocalNeteaseCacheAndCloudSearchFix],
+  ['testYrcWordByWordKaraokeLyrics', testYrcWordByWordKaraokeLyrics],
+  ['testMusicLyricsStyle2RnpArcAndSettings', testMusicLyricsStyle2RnpArcAndSettings],
+  ['testGlobalScrollEdgeFadeAndBlur', testGlobalScrollEdgeFadeAndBlur],
+  ['testLyricsInterludeDotsAndExtrasCardSpringAnim', testLyricsInterludeDotsAndExtrasCardSpringAnim],
+  ['testPostV137CodeReviewAllFixes', testPostV137CodeReviewAllFixes],
+  ['testMultiSourceLyricsProviderAndStrictScoring', testMultiSourceLyricsProviderAndStrictScoring],
   ['testP3MonolithSplitArchitecture', testP3MonolithSplitArchitecture],
 ];
 

@@ -222,6 +222,9 @@
     <div id="miStageSlotTL" class="mi-stage-slot slot-tl"></div>
     <div id="miStageSlotBR" class="mi-stage-slot slot-br"></div>
   </div>
+  <div id="musicRnpStage" class="mi-rnp-stage" aria-hidden="true" onclick="if (!event.target.closest('.mi-rnp-line')) closeMusicIsland()">
+    <div id="miRnpLyrics" class="mi-rnp-lyrics"></div>
+  </div>
   <div id="musicIslandPanel" class="mi-panel" role="dialog" aria-label="音乐显示">
     <div id="miAmbientBg" class="mi-ambient" aria-hidden="true"></div>
     <canvas id="miWaveCanvas" class="mi-wave-canvas" aria-hidden="true"></canvas>
@@ -387,6 +390,7 @@
       </div>
     </aside>
 
+    <div class="main-wrap" id="mainScrollWrap">
     <main class="main">
       <!-- ================= HOME ================= -->
       <section class="page active" id="page-home">
@@ -2562,10 +2566,6 @@
                     <option value="title">显示歌名</option>
                   </select>
                 </div>
-                <div class="music-display-option-row">
-                  <span>展开底部交替歌词</span>
-                  <label class="lead" style="gap:0;"><span class="switch"><input id="musicStageLyricsCheck" type="checkbox" checked onchange="setMusicStageLyricsEnabled(this.checked)" /><span class="track"></span></span></label>
-                </div>
                 <label class="music-size-slider-row">
                   <span>顶部横条宽度</span>
                   <input id="musicPillWidthRange" type="range" min="160" max="380" step="10" value="240" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
@@ -2576,28 +2576,98 @@
                   <input id="musicPanelScaleRange" type="range" min="80" max="135" step="5" value="100" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
                   <span id="musicPanelScaleVal" class="music-size-slider-val">100% (默认)</span>
                 </label>
+                <div class="music-display-option-row">
+                  <span>展开歌词样式</span>
+                  <div class="seg" role="group" aria-label="展开歌词样式">
+                    <button id="musicLyricsStyle1Btn" type="button" class="active" onclick="setMusicLyricsStyle('style1')">样式 1</button>
+                    <button id="musicLyricsStyle2Btn" type="button" onclick="setMusicLyricsStyle('style2')">样式 2</button>
+                  </div>
+                </div>
+                <div id="musicStyle1Options" class="music-style-options-group">
+                  <div class="music-display-option-row">
+                    <span>展开底部交替歌词</span>
+                    <label class="lead" style="gap:0;"><span class="switch"><input id="musicStageLyricsCheck" type="checkbox" checked onchange="setMusicStageLyricsEnabled(this.checked)" /><span class="track"></span></span></label>
+                  </div>
+                  <div class="music-display-option-row">
+                    <span>逐字歌词显示</span>
+                    <label class="lead" style="gap:0;"><span class="switch"><input id="musicWordLyricsCheck" type="checkbox" checked onchange="setMusicWordLyricsEnabled(this.checked)" /><span class="track"></span></span></label>
+                  </div>
+                  <label class="music-size-slider-row">
+                    <span>底部歌词大小</span>
+                    <input id="musicStageLyricsScaleRange" type="range" min="70" max="160" step="5" value="100" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
+                    <span id="musicStageLyricsScaleVal" class="music-size-slider-val">100% (默认)</span>
+                  </label>
+                  <label class="music-size-slider-row">
+                    <span>靠近 Y 轴程度</span>
+                    <input id="musicStageLyricsInsetRange" type="range" min="0" max="100" step="5" value="0" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
+                    <span id="musicStageLyricsInsetVal" class="music-size-slider-val">0% (默认)</span>
+                  </label>
+                  <label class="music-size-slider-row">
+                    <span>靠近 X 轴程度</span>
+                    <input id="musicStageLyricsVInsetRange" type="range" min="0" max="100" step="5" value="0" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
+                    <span id="musicStageLyricsVInsetVal" class="music-size-slider-val">0% (默认)</span>
+                  </label>
+                  <div class="music-display-option-row">
+                    <span>超长歌词显示</span>
+                    <select id="musicStageLyricsWrapSelect" onchange="setMusicStageLyricsWrap(this.value)" style="min-width:168px;">
+                      <option value="wrap">往下多行换行</option>
+                      <option value="nowrap">单行横向显示全部</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="musicStyle2Options" class="music-style-options-group" style="display:none;">
+                  <div class="music-display-option-row">
+                    <span>歌词缩放</span>
+                    <label class="lead" style="gap:0;"><span class="switch"><input id="musicRnpZoomCheck" type="checkbox" checked onchange="setMusicRnpOption('musicRnpZoom', this.checked)" /><span class="track"></span></span></label>
+                  </div>
+                  <div class="music-display-option-row">
+                    <span>歌词旋转</span>
+                    <label class="lead" style="gap:0;"><span class="switch"><input id="musicRnpRotateCheck" type="checkbox" checked onchange="setMusicRnpOption('musicRnpRotate', this.checked)" /><span class="track"></span></span></label>
+                  </div>
+                  <label id="musicRnpCurvatureRow" class="music-size-slider-row">
+                    <span>曲率调整</span>
+                    <input id="musicRnpCurvatureRange" type="range" min="10" max="80" step="1" value="30" oninput="onMusicRnpSliderInput()" onchange="commitMusicRnpSliders()" />
+                    <span id="musicRnpCurvatureVal" class="music-size-slider-val">30 (默认)</span>
+                  </label>
+                  <div class="music-display-option-row">
+                    <span>逐字动画</span>
+                    <div class="seg" role="group" aria-label="逐字动画">
+                      <button id="musicRnpKaraokeOff" type="button" onclick="setMusicRnpKaraokeAnim('off')">关闭</button>
+                      <button id="musicRnpKaraokeFloat" type="button" class="active" onclick="setMusicRnpKaraokeAnim('float')">上浮</button>
+                      <button id="musicRnpKaraokeSlide" type="button" onclick="setMusicRnpKaraokeAnim('slide')">滑动</button>
+                    </div>
+                  </div>
+                  <div class="music-display-option-row">
+                    <span>错位滚动动画</span>
+                    <label class="lead" style="gap:0;"><span class="switch"><input id="musicRnpStaggerCheck" type="checkbox" checked onchange="setMusicRnpOption('musicRnpStagger', this.checked)" /><span class="track"></span></span></label>
+                  </div>
+                  <label class="music-size-slider-row">
+                    <span>字体大小</span>
+                    <input id="musicRnpFontSizeRange" type="range" min="16" max="84" step="1" value="51" oninput="onMusicRnpSliderInput()" onchange="commitMusicRnpSliders()" />
+                    <span id="musicRnpFontSizeVal" class="music-size-slider-val">51 px (默认)</span>
+                  </label>
+                  <label class="music-size-slider-row">
+                    <span>封面与歌词间距</span>
+                    <input id="musicRnpGapRange" type="range" min="0" max="360" step="8" value="208" oninput="onMusicRnpSliderInput()" onchange="commitMusicRnpSliders()" />
+                    <span id="musicRnpGapVal" class="music-size-slider-val">208 px (默认)</span>
+                  </label>
+                </div>
                 <label class="music-size-slider-row">
-                  <span>底部歌词大小</span>
-                  <input id="musicStageLyricsScaleRange" type="range" min="70" max="160" step="5" value="100" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
-                  <span id="musicStageLyricsScaleVal" class="music-size-slider-val">100% (默认)</span>
-                </label>
-                <label class="music-size-slider-row">
-                  <span>靠近 Y 轴程度</span>
-                  <input id="musicStageLyricsInsetRange" type="range" min="0" max="100" step="5" value="0" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
-                  <span id="musicStageLyricsInsetVal" class="music-size-slider-val">0% (默认)</span>
-                </label>
-                <label class="music-size-slider-row">
-                  <span>靠近 X 轴程度</span>
-                  <input id="musicStageLyricsVInsetRange" type="range" min="0" max="100" step="5" value="0" oninput="onMusicDisplaySizeInput()" onchange="commitMusicDisplaySize()" />
-                  <span id="musicStageLyricsVInsetVal" class="music-size-slider-val">0% (默认)</span>
+                  <span>背景渐晕强度</span>
+                  <input id="musicBackdropDimRange" type="range" min="0" max="100" step="5" value="50" oninput="onMusicBackdropDimInput()" onchange="commitMusicBackdropDim()" />
+                  <span id="musicBackdropDimVal" class="music-size-slider-val">50% (默认)</span>
                 </label>
                 <div class="music-display-option-row">
-                  <span>超长歌词显示</span>
-                  <select id="musicStageLyricsWrapSelect" onchange="setMusicStageLyricsWrap(this.value)" style="min-width:168px;">
-                    <option value="wrap">往下多行换行</option>
-                    <option value="nowrap">单行横向显示全部</option>
+                  <span>歌词搜索源</span>
+                  <select id="musicLyricsProviderSelect" onchange="setMusicLyricsProvider(this.value)" style="min-width:210px;">
+                    <option value="auto">自动匹配（网易云 → 酷狗 → QQ → LRCLIB）</option>
+                    <option value="netease">网易云音乐（支持逐字）</option>
+                    <option value="kugou">酷狗音乐（支持逐字）</option>
+                    <option value="qq">QQ 音乐</option>
+                    <option value="lrclib">LRCLIB（海外曲库）</option>
                   </select>
                 </div>
+                <div class="hint" id="musicLyricsSourceHint" style="margin:-4px 0 4px; font-size:12px;">当前歌曲歌词来源：等待播放</div>
                 <div class="music-size-slider-row">
                   <span>歌词延迟调节</span>
                   <div style="display:flex; align-items:center; gap:8px; min-width:0;">
@@ -3229,7 +3299,7 @@
         </div>
 
         <div id="extrasHomeView">
-          <div class="settings-hub-grid">
+          <div class="settings-cat-grid">
             <button type="button" class="settings-cat-card" data-extras-open="reverse-audio" onclick="openExtrasCategory('reverse-audio')">
               <span class="settings-cat-icon"><svg class="ic"><use href="#i-speaker"/></svg></span>
               <span class="settings-cat-body">
@@ -3368,6 +3438,9 @@
         </div>
       </section>
     </main>
+    <div class="main-edge-blur main-edge-blur-top" aria-hidden="true"></div>
+    <div class="main-edge-blur main-edge-blur-bottom" aria-hidden="true"></div>
+    </div>
   </div>
 
   <!-- 浏览器模式降级任务接力浮窗容器（Electron 桌面端使用独立透明置顶窗） -->

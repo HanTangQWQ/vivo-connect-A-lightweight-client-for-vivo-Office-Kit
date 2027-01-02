@@ -595,10 +595,19 @@
         return;
       }
 
+      const escJsAttr = (v) => escapeHtml(
+        String(v || '')
+          .replace(/\\/g, '\\\\')
+          .replace(/'/g, "\\'")
+          .replace(/\r/g, '\\r')
+          .replace(/\n/g, '\\n')
+          .replace(/\u2028/g, '\\u2028')
+          .replace(/\u2029/g, '\\u2029')
+      );
       const renderHistoryRow = (h) => {
         const tStr = h.time ? new Date(h.time).toLocaleTimeString() : '';
         const hDevName = isDemoMode() ? maskDeviceName(h.deviceName || '', { slot: h.slot || 'phone' }) : (h.deviceName || '');
-        const delBtn = `<button class="relay-del-btn" title="删除记录" aria-label="删除记录" onclick="deleteRelayHistoryItem('${escapeHtml(h.id)}')">×</button>`;
+        const delBtn = `<button class="relay-del-btn" title="删除记录" aria-label="删除记录" onclick="deleteRelayHistoryItem('${escJsAttr(h.id)}')">×</button>`;
         if (h.type === 'call') {
           return `
             <div class="relay-hist-item">
@@ -625,10 +634,10 @@
           `;
         }
         if (h.type === 'notification') {
-          const safeId = escapeHtml(String(h.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-          const safeSlot = escapeHtml(String(h.slot || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-          const safePkg = escapeHtml(String(h.packageName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-          const safeApp = escapeHtml(String(h.appName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safeId = escJsAttr(h.id);
+          const safeSlot = escJsAttr(h.slot);
+          const safePkg = escJsAttr(h.packageName);
+          const safeApp = escJsAttr(h.appName);
           return `
             <div class="relay-hist-item">
               <div class="relay-hist-icon">${h.iconUrl ? `<img src="${escapeHtml(h.iconUrl)}" onerror="this.remove()" />` : '🔔'}</div>
@@ -645,6 +654,7 @@
           `;
         }
         if (h.type === 'picture') {
+          const safePicId = escJsAttr(h.id);
           return `
             <div class="relay-hist-item">
               <img class="relay-hist-thumb" src="${escapeHtml(h.thumbUrl)}" />
@@ -653,9 +663,9 @@
                 <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.width)}×${escapeHtml(h.height)} · ${formatBytes(h.size)} · ${escapeHtml(hDevName)} · ${escapeHtml(tStr)}</div>
               </div>
               <div class="row" style="gap:6px;">
-                <button class="sm primary" onclick="relayCopyPicture('${escapeHtml(h.id)}')">复制</button>
-                <button class="sm" onclick="relaySavePicture('${escapeHtml(h.id)}', false)">保存</button>
-                <button class="sm" onclick="relaySavePicture('${escapeHtml(h.id)}', true)">另存为</button>
+                <button class="sm primary" onclick="relayCopyPicture('${safePicId}')">复制</button>
+                <button class="sm" onclick="relaySavePicture('${safePicId}', false)">保存</button>
+                <button class="sm" onclick="relaySavePicture('${safePicId}', true)">另存为</button>
                 ${h.savedPath ? `<button class="sm text" data-safe-action="relay-open-location" data-path="${escapeHtml(h.savedPath)}">打开位置</button>` : ''}
                 ${delBtn}
               </div>
@@ -757,11 +767,21 @@
           </div>
         `);
       }
+      const escJsAttrDock = (v) => escapeHtml(
+        String(v || '')
+          .replace(/\\/g, '\\\\')
+          .replace(/'/g, "\\'")
+          .replace(/\r/g, '\\r')
+          .replace(/\n/g, '\\n')
+          .replace(/\u2028/g, '\\u2028')
+          .replace(/\u2029/g, '\\u2029')
+      );
       for (const c of state.relay.browserCards) {
+        const safeCardId = escJsAttrDock(c.id);
         if (c.type === 'verify-code') {
           blocks.push(`
             <div class="browser-relay-card">
-              <div class="row" style="justify-content:space-between;"><strong>验证码接力</strong><button class="sm text" onclick="dismissBrowserRelayCard('${escapeHtml(c.id)}')">×</button></div>
+              <div class="row" style="justify-content:space-between;"><strong>验证码接力</strong><button class="sm text" onclick="dismissBrowserRelayCard('${safeCardId}')">×</button></div>
               <div style="font-size:20px; font-weight:700; font-family:Consolas,monospace;">${escapeHtml(c.smsCode)}</div>
               <div class="row" style="justify-content:space-between;">
                 <span class="hint" style="margin:0;">${c.smsSign ? `【${escapeHtml(c.smsSign)}】` : ''}</span>
@@ -770,10 +790,10 @@
             </div>
           `);
         } else if (c.type === 'notification') {
-          const safeId = escapeHtml(String(c.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-          const safeSlot = escapeHtml(String(c.slot || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-          const safePkg = escapeHtml(String(c.packageName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-          const safeApp = escapeHtml(String(c.appName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safeId = safeCardId;
+          const safeSlot = escJsAttrDock(c.slot);
+          const safePkg = escJsAttrDock(c.packageName);
+          const safeApp = escJsAttrDock(c.appName);
           blocks.push(`
             <div class="browser-relay-card">
               <div class="row" style="justify-content:space-between;"><strong>【${escapeHtml(c.appName)}】</strong><button class="sm text" onclick="dismissBrowserRelayCard('${safeId}')">×</button></div>
@@ -787,11 +807,11 @@
         } else if (c.type === 'picture') {
           blocks.push(`
             <div class="browser-relay-card">
-              <div class="row" style="justify-content:space-between;"><strong>${escapeHtml(c.kindLabel || '图片接力')}</strong><button class="sm text" onclick="dismissBrowserRelayCard('${escapeHtml(c.id)}')">×</button></div>
+              <div class="row" style="justify-content:space-between;"><strong>${escapeHtml(c.kindLabel || '图片接力')}</strong><button class="sm text" onclick="dismissBrowserRelayCard('${safeCardId}')">×</button></div>
               <img src="${escapeHtml(c.thumbUrl)}" style="max-height:140px; object-fit:contain; border-radius:8px; background:var(--md-surface-low);" />
               <div class="row" style="justify-content:flex-end; gap:6px;">
-                <button class="sm" onclick="relaySavePicture('${escapeHtml(c.id)}', false)">保存</button>
-                <button class="sm primary" onclick="relayCopyPicture('${escapeHtml(c.id)}')">复制</button>
+                <button class="sm" onclick="relaySavePicture('${safeCardId}', false)">保存</button>
+                <button class="sm primary" onclick="relayCopyPicture('${safeCardId}')">复制</button>
               </div>
             </div>
           `);

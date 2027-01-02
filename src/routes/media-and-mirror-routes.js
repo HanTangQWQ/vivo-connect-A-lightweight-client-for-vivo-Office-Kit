@@ -605,7 +605,7 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
       const kmSt = keyMouse.getStatus();
       const slotSt = kmSt && kmSt.slots && kmSt.slots[slot];
       const conn = registry.get(slot);
-      if (!enabled && slotSt && slotSt.superClipboardActive) {
+      if (!enabled && slotSt && (slotSt.superClipboardActive || slotSt.relayConnected)) {
         keyMouse.setSuperClipboardEnabled(slot, false).catch(() => {});
       } else if (
         enabled &&
@@ -632,11 +632,26 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
       const curSlots = { ...(appPrefs.get().clipboardImageSyncSlots || {}) };
       curSlots[slot] = next;
       appPrefs.update({ clipboardImageSyncSlots: curSlots });
+      if (!next && keyMouse) {
+        const kmSt = keyMouse.getStatus();
+        const slotSt = kmSt && kmSt.slots && kmSt.slots[slot];
+        if (slotSt && slotSt.superClipboardActive && !slotSt.active) {
+          keyMouse.setSuperClipboardEnabled(slot, false).catch(() => {});
+        }
+      }
       broadcastSse('app-prefs', appPrefs.get());
     } else if (body.imageSyncEnabled !== undefined) {
       const next = Boolean(body.imageSyncEnabled);
       appPrefs.update({ clipboardImageSync: next, clipboardImageSyncSlots: {} });
       clipboardSync.setImageSyncEnabled(next);
+      if (!next && keyMouse) {
+        const kmSt = keyMouse.getStatus();
+        for (const [s, slotSt] of Object.entries((kmSt && kmSt.slots) || {})) {
+          if (slotSt && slotSt.superClipboardActive && !slotSt.active) {
+            keyMouse.setSuperClipboardEnabled(s, false).catch(() => {});
+          }
+        }
+      }
       broadcastSse('app-prefs', appPrefs.get());
     }
     sendJson(res, 200, { ok: true, clipboard: clipboardSync.getStatus(), prefs: appPrefs.get() });
@@ -680,18 +695,25 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
         sendJson(res, 400, { ok: false, error: '无效的图片数据' });
         return true;
       }
-      const mime = String(decoded.mimeType || '').split(';')[0].trim().toLowerCase();
-      if (!/^image\/(png|jpeg|jpg|webp|gif|bmp)$/.test(mime)) {
-        sendJson(res, 400, { ok: false, error: `不支持的图片格式: ${mime || 'unknown'}` });
+      const { detectImageMimeFromBuffer } = require('../clipboard-sync');
+      const detectedMime = detectImageMimeFromBuffer(decoded.buffer);
+      const declaredMime = String(decoded.mimeType || '').split(';')[0].trim().toLowerCase();
+      if (!detectedMime) {
+        sendJson(res, 400, { ok: false, error: `不支持的图片格式或内容无效: ${declaredMime || 'unknown'}` });
         return true;
       }
+      if (declaredMime && declaredMime !== 'application/octet-stream' && !/^image\/(png|jpeg|jpg|webp|gif|bmp)$/.test(declaredMime)) {
+        sendJson(res, 400, { ok: false, error: `不支持的图片格式: ${declaredMime}` });
+        return true;
+      }
+      const mime = detectedMime;
       if (decoded.buffer.length > clipboardSync.maxImageBytes) {
         sendJson(res, 413, { ok: false, error: `图片过大（上限 ${Math.round(clipboardSync.maxImageBytes / 1024 / 1024)} MB）` });
         return true;
       }
       result = await clipboardSync.pushNow(slot, '', {
         imageBuffer: decoded.buffer,
-        mimeType: mime === 'image/jpg' ? 'image/jpeg' : mime,
+        mimeType: mime,
         width: Number(body.width) || 0,
         height: Number(body.height) || 0,
         fileName: body.fileName ? String(body.fileName) : '',
@@ -704,7 +726,13 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
   }
 
   if (req.method === 'GET' && pathname.startsWith('/api/clipboard/image/')) {
-    const id = decodeURIComponent(pathname.slice('/api/clipboard/image/'.length)).split('/')[0];
+    let id = '';
+    try {
+      id = decodeURIComponent(pathname.slice('/api/clipboard/image/'.length)).split('/')[0];
+    } catch (_) {
+      sendJson(res, 400, { ok: false, error: '无效的图片 ID 编码' });
+      return true;
+    }
     if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) {
       sendJson(res, 400, { ok: false, error: '无效的图片 ID' });
       return true;
@@ -714,12 +742,24 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
       sendJson(res, 404, { ok: false, error: '剪贴板图片不存在或已过期' });
       return true;
     }
+    const safeMime = /^image\/(png|jpeg|webp|gif|bmp)$/.test(String(entry.mimeType || ''))
+      ? entry.mimeType
+      : 'application/octet-stream';
     res.writeHead(200, {
-      'Content-Type': entry.mimeType || 'image/png',
+      'Content-Type': safeMime,
       'Content-Length': entry.buffer.length,
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
     });
     res.end(entry.buffer);
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/clipboard/copy-text') {
+    const body = await readJsonBody(req);
+    const result = clipboardSync.copyHistoryTextToPc(body && body.text ? String(body.text) : '');
+    sendJson(res, 200, { ok: true, ...result, clipboard: clipboardSync.getStatus() });
     return true;
   }
 
@@ -1321,7 +1361,7 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
       bufferMs: body && body.bufferMs !== undefined ? Number(body.bufferMs) : 80,
       volume: body && body.volume !== undefined ? Number(body.volume) : undefined,
       muted: body && body.muted !== undefined ? Boolean(body.muted) : undefined,
-      source: body && body.source ? String(body.source) : 'loopback',
+      source: body && body.source ? String(body.source) : 'wasapi-system',
       targetPid: body && body.targetPid !== undefined ? Number(body.targetPid) : 0,
       targetProcessName: body && body.targetProcessName ? String(body.targetProcessName) : '',
       enableLan: body && body.enableLan !== undefined ? Boolean(body.enableLan) : true,

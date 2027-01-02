@@ -5845,7 +5845,8 @@ async function testAdbMusicAppFunctionsAndDynamicIsland() {
     'light mode stage lyrics must use brightened --mi-accent mixed with white and layered theme bloom without white shadow box'
   );
   assert.ok(
-    indexHtml.includes('displayLines[curDispIdx - 1]'),
+    indexHtml.includes('displayLines[curDispIdx - 1]') ||
+    (indexHtml.includes('for (let i = curDispIdx - 1; i >= 0; i -= 1)') && indexHtml.includes('prevEntry = displayLines[i]')),
     'stage lyrics must keep previous line and show newly playing line on alternating slot'
   );
   assert.ok(indexHtml.includes('.mi-stage-meteor'), 'active stage lyric must render shooting meteor element');

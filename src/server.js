@@ -679,7 +679,8 @@ function createAppServer({
             clipboardSync.isSlotImageEnabled(slot) &&
             clipboardSync.getStatus().slots[slot]?.enabled &&
             keyMouse &&
-            keyMouse.getStatus().available
+            keyMouse.getStatus().available &&
+            !(conn.ip && isLanIpv4(conn.ip) && classifyTargetSubnet(conn.ip).crossSubnet)
           ) {
             keyMouse.setSuperClipboardEnabled(slot, true, { ipcPort: callbackServer.port || 9199 }).catch((err) => {
               pushLog({
@@ -1059,6 +1060,7 @@ function createAppServer({
     getDeviceOptions: getMusicDeviceOptions,
     isDemoMode: () => Boolean(appPrefs.get().demoMode),
     preferPcMusic: () => Boolean(reverseAudio && reverseAudio.running),
+    getLyricsProvider: () => appPrefs.get().musicLyricsProvider || 'auto',
     enablePcMusic: process.platform === 'win32' && process.env.VIVO_DISABLE_PC_MUSIC !== '1',
     onLog: (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MUSIC', message }),
     ...(adbMusicOptions || {}),
@@ -1653,11 +1655,15 @@ function createAppServer({
   function isLanIpv4(ip) {
     const s = String(ip || '').trim();
     if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) return false;
-    if (s.startsWith('127.') || s === '0.0.0.0') return false;
-    return s.split('.').every((part) => {
-      const n = Number(part);
-      return Number.isInteger(n) && n >= 0 && n <= 255;
-    });
+    const parts = s.split('.').map(Number);
+    if (!parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) return false;
+    const [a, b] = parts;
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
   }
 
   function resolveSlotLanIp(conn) {
@@ -1899,6 +1905,7 @@ function createAppServer({
     return services;
   }
 
+  const inFlightDeepScans = new Map();
   async function discoverWirelessAdbWithDiagnostics({ targetIp = '', deepScan = false, scanOptions = null } = {}) {
     let cleanIp = String(targetIp || '').trim();
     if (!cleanIp) {
@@ -1912,6 +1919,10 @@ function createAppServer({
         }
       }
     }
+    if (deepScan && cleanIp && !scanOptions && inFlightDeepScans.has(cleanIp)) {
+      return inFlightDeepScans.get(cleanIp);
+    }
+    const runTask = async () => {
     const subnetInfo = cleanIp ? classifyTargetSubnet(cleanIp) : null;
     let services = await refreshMdnsServices({
       targetIps: cleanIp ? [cleanIp] : [],
@@ -1992,6 +2003,15 @@ function createAppServer({
         matchedCount,
       },
     };
+    };
+    if (deepScan && cleanIp && !scanOptions) {
+      const p = runTask().finally(() => {
+        if (inFlightDeepScans.get(cleanIp) === p) inFlightDeepScans.delete(cleanIp);
+      });
+      inFlightDeepScans.set(cleanIp, p);
+      return p;
+    }
+    return runTask();
   }
 
   async function findWirelessPortCandidatesForIp(ip, _slot = '', { hardwareId = '' } = {}) {
@@ -2961,9 +2981,17 @@ function createAppServer({
           return { feature, enabled: prefs.mirrorAlwaysOnTop, prefs };
         }
         if (feature === 'clipboard') {
-          const status = clipboardSync.setSlotEnabled(effSlot, Boolean(enabled));
+          const nextOn = Boolean(enabled);
+          const status = clipboardSync.setSlotEnabled(effSlot, nextOn);
+          if (!nextOn && keyMouse) {
+            const kmSt = keyMouse.getStatus();
+            const slotSt = kmSt && kmSt.slots && kmSt.slots[effSlot];
+            if (slotSt && (slotSt.superClipboardActive || slotSt.relayConnected)) {
+              keyMouse.setSuperClipboardEnabled(effSlot, false).catch(() => {});
+            }
+          }
           broadcastFeatures();
-          return { feature, slot: effSlot, enabled: Boolean(enabled), clipboard: status };
+          return { feature, slot: effSlot, enabled: nextOn, clipboard: status };
         }
         if (feature === 'mirror') {
           if (!enabled) {
@@ -4361,6 +4389,7 @@ function createAppServer({
     await safeStop(() => { if (cameraShare && typeof cameraShare.stop === 'function') cameraShare.stop('shutdown'); });
     await safeStop(() => { if (keyMouse && typeof keyMouse.stopProcess === 'function') return keyMouse.stopProcess(); });
     await safeStop(() => { if (adbTaskRelay && typeof adbTaskRelay.stopAll === 'function') adbTaskRelay.stopAll(); });
+    await safeStop(() => { if (clipboardSync && typeof clipboardSync.stop === 'function') clipboardSync.stop(); });
     await safeStop(() => { if (adbClipboard && typeof adbClipboard.stopAll === 'function') adbClipboard.stopAll(); });
     await safeStop(() => { if (adbMusicVisualizer && typeof adbMusicVisualizer.stop === 'function') adbMusicVisualizer.stop(); });
     await safeStop(() => { if (adbMusic && typeof adbMusic.stop === 'function') adbMusic.stop(); });
@@ -4540,6 +4569,7 @@ async function main() {
     await safeStop(() => { if (cameraShare) cameraShare.stop('shutdown'); });
     await safeStop(() => { if (keyMouse) return keyMouse.stopProcess(); });
     await safeStop(() => { if (adbTaskRelay) adbTaskRelay.stopAll(); });
+    await safeStop(() => { if (clipboardSync && typeof clipboardSync.stop === 'function') clipboardSync.stop(); });
     await safeStop(() => { if (adbClipboard) adbClipboard.stopAll(); });
     await safeStop(() => { if (adbMusicVisualizer) adbMusicVisualizer.stop(); });
     await safeStop(() => { if (adbMusic) adbMusic.stop(); });

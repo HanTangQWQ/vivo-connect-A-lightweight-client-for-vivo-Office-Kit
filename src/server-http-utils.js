@@ -227,9 +227,14 @@ function decodeDataUrlBuffer(dataUrl) {
   if (!m) return null;
   const mimeType = m[1] || 'application/octet-stream';
   const isBase64 = Boolean(m[2]);
-  const buffer = isBase64
-    ? Buffer.from(m[3], 'base64')
-    : Buffer.from(decodeURIComponent(m[3]), 'utf8');
+  let buffer;
+  try {
+    buffer = isBase64
+      ? Buffer.from(m[3], 'base64')
+      : Buffer.from(decodeURIComponent(m[3]), 'utf8');
+  } catch (_) {
+    return null;
+  }
   return { buffer, mimeType };
 }
 

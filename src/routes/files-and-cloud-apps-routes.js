@@ -99,11 +99,45 @@ async function handleFilesAndCloudAppsRoutes(req, res, urlObj, pathname, ctx) {
       ctx.activeSlot ||
       'phone';
     if (!targetConn || targetConn.status !== 'connected') {
-      const isPad = String(targetSlot).toLowerCase().startsWith('pad');
-      const cPeers = Array.from((cloudManager && cloudManager.peers ? cloudManager.peers.values() : [])).filter(
+      const peers = Array.from((cloudManager && cloudManager.peers ? cloudManager.peers.values() : [])).filter(
         (p) => p && p.status === 'connected'
       );
-      const cPeer = cPeers.find((p) => (String(p.deviceType || '').toLowerCase() === 'pad') === isPad);
+      let cPeer = null;
+      if (peers.length > 0) {
+        const regEntries = typeof registry.entries === 'function' ? registry.entries() : [];
+        const nearAliveIds = new Set();
+        const nearAliveBySlot = new Set();
+        for (const [s, c] of regEntries) {
+          if (!c || (c.status !== 'connected' && c.status !== 'connecting')) continue;
+          nearAliveBySlot.add(s);
+          const id = String((c.deviceInfo && (c.deviceInfo.mobileDeviceId || c.deviceInfo.deviceId)) || '').trim();
+          if (id) nearAliveIds.add(id);
+        }
+        const unmapped = peers.filter((p) => {
+          const pid = String(p.mobileDeviceId || '').trim();
+          return !pid || !nearAliveIds.has(pid);
+        });
+        const candidateSlots = ['phone', 'pad'];
+        for (const [s] of regEntries) {
+          if (s && !candidateSlots.includes(s)) candidateSlots.push(s);
+        }
+        if (targetSlot && !candidateSlots.includes(targetSlot)) candidateSlots.push(targetSlot);
+        const usedSlots = new Set(nearAliveBySlot);
+        for (const p of unmapped) {
+          const dt = String(p.deviceType || '').trim().toLowerCase();
+          const wantPad = dt === 'pad' || dt === '2';
+          const freeSlot = candidateSlots.find(
+            (s) => !usedSlots.has(s) && String(s).toLowerCase().startsWith('pad') === wantPad
+          );
+          if (freeSlot) {
+            if (freeSlot === targetSlot) {
+              cPeer = p;
+              break;
+            }
+            usedSlots.add(freeSlot);
+          }
+        }
+      }
       if (cPeer) {
         const reqType = body.type || 'REQUEST_POSTS_FILELIST';
         const reqData =

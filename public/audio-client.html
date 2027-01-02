@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>vivo 轻连 · 反向音频流</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f131a;
+      --surface: #181e29;
+      --surface-hi: #212a39;
+      --primary: #8ab4ff;
+      --on-primary: #0b2248;
+      --text: #eaf0ff;
+      --muted: #98a6c2;
+      --ok: #5be09d;
+      --warn: #ffc86b;
+      --err: #ff7b82;
+      --border: rgba(255, 255, 255, 0.09);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", sans-serif;
+      background: radial-gradient(circle at top, #1d273b 0%, var(--bg) 56%);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: 24px 20px;
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface-hi);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(91, 224, 157, 0.35); background: rgba(91, 224, 157, 0.1); }
+    .pill.warn { color: var(--warn); border-color: rgba(255, 200, 107, 0.35); background: rgba(255, 200, 107, 0.1); }
+    .pill.err { color: var(--err); border-color: rgba(255, 123, 130, 0.35); background: rgba(255, 123, 130, 0.1); }
+    .vu-wrap {
+      height: 14px;
+      border-radius: 999px;
+      background: var(--surface-hi);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .vu-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #5be09d 0%, #8ab4ff 65%, #ffc86b 100%);
+      transition: width 60ms linear;
+    }
+    .cta {
+      appearance: none;
+      border: 0;
+      border-radius: 999px;
+      padding: 15px 18px;
+      font-size: 16px;
+      font-weight: 700;
+      background: var(--primary);
+      color: var(--on-primary);
+      cursor: pointer;
+      width: 100%;
+      box-shadow: 0 8px 22px rgba(138, 180, 255, 0.28);
+    }
+    .cta.stop {
+      background: #2f3b50;
+      color: var(--text);
+      box-shadow: none;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .metric {
+      background: var(--surface-hi);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+    .metric-val {
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .metric-lbl {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .ctrl {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--surface-hi);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--primary);
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg);
+      padding: 3px;
+      border-radius: 999px;
+      gap: 2px;
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .seg button.active {
+      background: var(--primary);
+      color: var(--on-primary);
+    }
+    .btn-sm {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="head">
+      <div>
+        <div class="title">反向音频流</div>
+        <div class="sub">vivo 轻连 · 电脑音频实时播放端</div>
+      </div>
+      <span id="statusPill" class="pill">待开始</span>
+    </div>
+
+    <div class="vu-wrap" aria-label="实时音量">
+      <div id="vuFill" class="vu-fill"></div>
+    </div>
+
+    <button id="toggleBtn" class="cta" type="button">点击开始播放</button>
+
+    <div class="metrics">
+      <div class="metric">
+        <div id="mDelay" class="metric-val">--</div>
+        <div class="metric-lbl">缓冲延迟</div>
+      </div>
+      <div class="metric">
+        <div id="mRate" class="metric-val">--</div>
+        <div class="metric-lbl">实时码率</div>
+      </div>
+      <div class="metric">
+        <div id="mFmt" class="metric-val">--</div>
+        <div class="metric-lbl">音频规格</div>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="row">
+        <span style="font-size:13px;">音量</span>
+        <input id="volSlider" type="range" min="0" max="150" value="100" />
+        <span id="volVal" style="font-size:12px; color:var(--muted); min-width:34px; text-align:right;">100%</span>
+        <button id="muteBtn" class="btn-sm" type="button">静音</button>
+      </div>
+      <div class="row">
+        <span style="font-size:13px;">缓冲策略</span>
+        <div class="seg" id="bufSeg">
+          <button type="button" data-ms="40">40ms</button>
+          <button type="button" data-ms="80" class="active">80ms</button>
+          <button type="button" data-ms="160">160ms</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="hintText" class="hint">点击上方按钮解锁手机音频输出，播放期间会尽量保持屏幕常亮。音量与缓冲策略会与电脑端实时同步。</div>
+  </main>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const token = (params.get('token') || '').trim();
+      const statusPill = document.getElementById('statusPill');
+      const toggleBtn = document.getElementById('toggleBtn');
+      const vuFill = document.getElementById('vuFill');
+      const mDelay = document.getElementById('mDelay');
+      const mRate = document.getElementById('mRate');
+      const mFmt = document.getElementById('mFmt');
+      const volSlider = document.getElementById('volSlider');
+      const volVal = document.getElementById('volVal');
+      const muteBtn = document.getElementById('muteBtn');
+      const hintText = document.getElementById('hintText');
+      const bufSeg = document.getElementById('bufSeg');
+
+      let playing = false;
+      let ws = null;
+      let audioCtx = null;
+      let gainNode = null;
+      let outputNode = null;
+      let workletUrl = '';
+      let wakeLock = null;
+      let streamSampleRate = 48000;
+      let channels = 2;
+      let targetBufferMs = 80;
+      let volumePct = 100;
+      let muted = false;
+      let bytesInWindow = 0;
+      let statsTimer = null;
+      let reconnectTimer = null;
+      let manualStop = true;
+      let volDragging = false;
+      let lastVolSendAt = 0;
+      let pendingVolTimer = null;
+      let fallbackPlayer = null;
+      let lastPeak = 0;
+      let currentBufferMs = 0;
+
+      // ===== Ring-buffer + linear resampler + micro-drift core (shared for ScriptProcessor fallback) =====
+      function createRingBufferPlayer(ctxSampleRate) {
+        const cap = 131072; // ~2.7s @ 48kHz per channel
+        const mask = cap - 1;
+        let chL = new Float32Array(cap);
+        let chR = new Float32Array(cap);
+        let readPos = 0; // integer frame index (monotonic)
+        let writePos = 0; // integer frame index (monotonic)
+        let frac = 0; // fractional read offset [0, 1)
+        let inSampleRate = 48000;
+        let inChannels = 2;
+        let tgtMs = 80;
+        let primed = false;
+        let fadeGain = 0;
+        let lastL = 0;
+        let lastR = 0;
+
+        function reset() {
+          readPos = 0;
+          writePos = 0;
+          frac = 0;
+          primed = false;
+          fadeGain = 0;
+          lastL = 0;
+          lastR = 0;
+        }
+
+        function setConfig(sr, ch, ms) {
+          if (sr > 0) inSampleRate = sr;
+          if (ch === 1 || ch === 2) inChannels = ch;
+          if (ms > 0) tgtMs = ms;
+        }
+
+        function availableFrames() {
+          return Math.max(0, writePos - readPos);
+        }
+
+        function pushInt16(arrayBuf) {
+          const int16 = new Int16Array(arrayBuf);
+          const ch = inChannels;
+          const frames = Math.floor(int16.length / ch);
+          if (frames <= 0) return 0;
+
+          let peak = 0;
+          const maxHold = Math.floor(inSampleRate * ((tgtMs + 260) / 1000));
+          const availAfter = availableFrames() + frames;
+          if (availAfter > maxHold) {
+            const targetFrames = Math.floor(inSampleRate * (tgtMs / 1000));
+            const drop = Math.max(0, availAfter - targetFrames);
+            readPos += drop;
+            frac = 0;
+          }
+
+          for (let i = 0; i < frames; i += 1) {
+            const l = int16[i * ch] / 32768;
+            const r = ch === 2 ? int16[i * ch + 1] / 32768 : l;
+            const idx = writePos & mask;
+            chL[idx] = l;
+            chR[idx] = r;
+            writePos += 1;
+            const al = Math.abs(l);
+            const ar = Math.abs(r);
+            if (al > peak) peak = al;
+            if (ar > peak) peak = ar;
+          }
+          return peak;
+        }
+
+        function pull(outL, outR) {
+          const len = outL.length;
+          const targetFrames = inSampleRate * (tgtMs / 1000);
+          const baseStep = inSampleRate / ctxSampleRate;
+          const fadeStep = 1 / Math.max(16, Math.round(ctxSampleRate * 0.005));
+
+          for (let i = 0; i < len; i += 1) {
+            const avail = availableFrames();
+            if (!primed) {
+              if (avail >= Math.max(128, Math.floor(targetFrames * 0.75))) {
+                primed = true;
+              } else {
+                fadeGain = Math.max(0, fadeGain - fadeStep);
+                outL[i] = lastL * fadeGain;
+                outR[i] = outR ? lastR * fadeGain : 0;
+                continue;
+              }
+            }
+
+            if (avail < 2) {
+              primed = false;
+              fadeGain = Math.max(0, fadeGain - fadeStep);
+              outL[i] = lastL * fadeGain;
+              if (outR) outR[i] = lastR * fadeGain;
+              continue;
+            }
+
+            // Gentle +/-0.4% drift tracking keeps buffer centered without pitch wobble or glitches
+            const errFrames = avail - targetFrames;
+            const normErr = Math.max(-1, Math.min(1, errFrames / Math.max(1, targetFrames * 1.5)));
+            const rateAdj = 1 + normErr * 0.004;
+            const step = baseStep * rateAdj;
+
+            const idx0 = readPos & mask;
+            const idx1 = (readPos + 1) & mask;
+            const sL = chL[idx0] + (chL[idx1] - chL[idx0]) * frac;
+            const sR = chR[idx0] + (chR[idx1] - chR[idx0]) * frac;
+
+            fadeGain = Math.min(1, fadeGain + fadeStep);
+            lastL = sL;
+            lastR = sR;
+            outL[i] = sL * fadeGain;
+            if (outR) outR[i] = sR * fadeGain;
+
+            frac += step;
+            const adv = Math.floor(frac);
+            if (adv > 0) {
+              readPos += adv;
+              frac -= adv;
+            }
+          }
+          return Math.round((availableFrames() / Math.max(1, inSampleRate)) * 1000);
+        }
+
+        return { reset, setConfig, pushInt16, pull };
+      }
+
+      const WORKLET_CODE = `
+        class ReverseAudioRingProcessor extends AudioWorkletProcessor {
+          constructor() {
+            super();
+            this.cap = 131072;
+            this.mask = this.cap - 1;
+            this.chL = new Float32Array(this.cap);
+            this.chR = new Float32Array(this.cap);
+            this.readPos = 0;
+            this.writePos = 0;
+            this.frac = 0;
+            this.inSampleRate = 48000;
+            this.inChannels = 2;
+            this.tgtMs = 80;
+            this.primed = false;
+            this.fadeGain = 0;
+            this.lastL = 0;
+            this.lastR = 0;
+            this.tick = 0;
+            this.port.onmessage = (ev) => {
+              const d = ev.data;
+              if (!d) return;
+              if (d.type === 'config') {
+                if (d.sampleRate > 0) this.inSampleRate = d.sampleRate;
+                if (d.channels === 1 || d.channels === 2) this.inChannels = d.channels;
+                if (d.bufferMs > 0) this.tgtMs = d.bufferMs;
+              } else if (d.type === 'reset') {
+                this.readPos = 0;
+                this.writePos = 0;
+                this.frac = 0;
+                this.primed = false;
+                this.fadeGain = 0;
+                this.lastL = 0;
+                this.lastR = 0;
+              } else if (d.type === 'pcm' && d.buffer) {
+                const int16 = new Int16Array(d.buffer);
+                const ch = this.inChannels;
+                const frames = Math.floor(int16.length / ch);
+                if (frames <= 0) return;
+                const availAfter = Math.max(0, this.writePos - this.readPos) + frames;
+                const maxHold = Math.floor(this.inSampleRate * ((this.tgtMs + 260) / 1000));
+                if (availAfter > maxHold) {
+                  const targetFrames = Math.floor(this.inSampleRate * (this.tgtMs / 1000));
+                  this.readPos += Math.max(0, availAfter - targetFrames);
+                  this.frac = 0;
+                }
+                for (let i = 0; i < frames; i += 1) {
+                  const l = int16[i * ch] / 32768;
+                  const r = ch === 2 ? int16[i * ch + 1] / 32768 : l;
+                  const idx = this.writePos & this.mask;
+                  this.chL[idx] = l;
+                  this.chR[idx] = r;
+                  this.writePos += 1;
+                }
+              }
+            };
+          }
+          process(_inputs, outputs) {
+            const out = outputs[0];
+            if (!out || !out.length) return true;
+            const outL = out[0];
+            const outR = out[1] || null;
+            const len = outL.length;
+            const targetFrames = this.inSampleRate * (this.tgtMs / 1000);
+            const baseStep = this.inSampleRate / sampleRate;
+            const fadeStep = 1 / Math.max(16, Math.round(sampleRate * 0.005));
+
+            for (let i = 0; i < len; i += 1) {
+              const avail = Math.max(0, this.writePos - this.readPos);
+              if (!this.primed) {
+                if (avail >= Math.max(128, Math.floor(targetFrames * 0.75))) {
+                  this.primed = true;
+                } else {
+                  this.fadeGain = Math.max(0, this.fadeGain - fadeStep);
+                  outL[i] = this.lastL * this.fadeGain;
+                  if (outR) outR[i] = this.lastR * this.fadeGain;
+                  continue;
+                }
+              }
+              if (avail < 2) {
+                this.primed = false;
+                this.fadeGain = Math.max(0, this.fadeGain - fadeStep);
+                outL[i] = this.lastL * this.fadeGain;
+                if (outR) outR[i] = this.lastR * this.fadeGain;
+                continue;
+              }
+              const errFrames = avail - targetFrames;
+              const normErr = Math.max(-1, Math.min(1, errFrames / Math.max(1, targetFrames * 1.5)));
+              const step = baseStep * (1 + normErr * 0.004);
+              const idx0 = this.readPos & this.mask;
+              const idx1 = (this.readPos + 1) & this.mask;
+              const sL = this.chL[idx0] + (this.chL[idx1] - this.chL[idx0]) * this.frac;
+              const sR = this.chR[idx0] + (this.chR[idx1] - this.chR[idx0]) * this.frac;
+              this.fadeGain = Math.min(1, this.fadeGain + fadeStep);
+              this.lastL = sL;
+              this.lastR = sR;
+              outL[i] = sL * this.fadeGain;
+              if (outR) outR[i] = sR * this.fadeGain;
+              this.frac += step;
+              const adv = Math.floor(this.frac);
+              if (adv > 0) {
+                this.readPos += adv;
+                this.frac -= adv;
+              }
+            }
+            this.tick += 1;
+            if ((this.tick & 15) === 0) {
+              const availNow = Math.max(0, this.writePos - this.readPos);
+              const delayMs = Math.round((availNow / Math.max(1, this.inSampleRate)) * 1000);
+              this.port.postMessage({ type: 'stats', delayMs });
+            }
+            return true;
+          }
+        }
+        registerProcessor('reverse-audio-ring-processor', ReverseAudioRingProcessor);
+      `;
+
+      function setStatus(text, cls) {
+        statusPill.textContent = text;
+        statusPill.className = 'pill' + (cls ? ' ' + cls : '');
+      }
+
+      function applyGainSmooth() {
+        volVal.textContent = `${volumePct}%`;
+        if (!volDragging) volSlider.value = String(volumePct);
+        muteBtn.textContent = muted ? '取消静音' : '静音';
+        if (!gainNode || !audioCtx) return;
+        const target = muted ? 0 : (volumePct / 100);
+        try {
+          gainNode.gain.setTargetAtTime(target, audioCtx.currentTime, 0.015);
+        } catch (_) {
+          gainNode.gain.value = target;
+        }
+      }
+
+      function setBufferButtons(ms) {
+        const nextMs = Math.max(20, Math.min(500, Math.round(Number(ms) || 80)));
+        targetBufferMs = nextMs;
+        bufSeg.querySelectorAll('button').forEach((b) => {
+          b.classList.toggle('active', Number(b.getAttribute('data-ms')) === nextMs);
+        });
+        syncOutputConfig();
+      }
+
+      function syncOutputConfig() {
+        mFmt.textContent = `${Math.round(streamSampleRate / 1000)}k/${channels === 2 ? '立体' : '单'}`;
+        if (outputNode && outputNode.port) {
+          try {
+            outputNode.port.postMessage({
+              type: 'config',
+              sampleRate: streamSampleRate,
+              channels,
+              bufferMs: targetBufferMs,
+            });
+          } catch (_) {}
+        }
+        if (fallbackPlayer) {
+          fallbackPlayer.setConfig(streamSampleRate, channels, targetBufferMs);
+        }
+      }
+
+      function sendControl(patch) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        try {
+          ws.send(JSON.stringify({ type: 'control', ...patch }));
+        } catch (_) {}
+      }
+
+      async function requestWakeLock() {
+        try {
+          if ('wakeLock' in navigator && !wakeLock) {
+            wakeLock = await navigator.wakeLock.request('screen');
+            wakeLock.addEventListener('release', () => { wakeLock = null; });
+          }
+        } catch (_) {}
+      }
+
+      function releaseWakeLock() {
+        try {
+          if (wakeLock) wakeLock.release().catch(() => {});
+        } catch (_) {}
+        wakeLock = null;
+      }
+
+      function updateMediaSession(_isLive) {
+        // Intentionally clear metadata instead of publishing a fake track so the phone browser
+        // tab never hijacks the PC's music island display (e.g. NetEase Cloud Music).
+        try {
+          if (!('mediaSession' in navigator)) return;
+          navigator.mediaSession.metadata = null;
+          navigator.mediaSession.playbackState = 'none';
+        } catch (_) {}
+      }
+
+      function teardownAudio() {
+        if (outputNode) {
+          try { outputNode.disconnect(); } catch (_) {}
+          if (outputNode.onaudioprocess) outputNode.onaudioprocess = null;
+          outputNode = null;
+        }
+        fallbackPlayer = null;
+        if (workletUrl) {
+          try { URL.revokeObjectURL(workletUrl); } catch (_) {}
+          workletUrl = '';
+        }
+        if (gainNode) {
+          try { gainNode.disconnect(); } catch (_) {}
+          gainNode = null;
+        }
+        if (audioCtx) {
+          try { audioCtx.close().catch(() => {}); } catch (_) {}
+          audioCtx = null;
+        }
+      }
+
+      async function ensureAudioGraph() {
+        if (audioCtx && audioCtx.state !== 'closed' && outputNode) {
+          if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+          return;
+        }
+        teardownAudio();
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new Ctx({ latencyHint: 'interactive' });
+        gainNode = audioCtx.createGain();
+        gainNode.connect(audioCtx.destination);
+        applyGainSmooth();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+
+        if (audioCtx.audioWorklet && typeof AudioWorkletNode === 'function') {
+          try {
+            const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+            workletUrl = URL.createObjectURL(blob);
+            await audioCtx.audioWorklet.addModule(workletUrl);
+            const node = new AudioWorkletNode(audioCtx, 'reverse-audio-ring-processor', {
+              numberOfInputs: 0,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+            });
+            node.port.onmessage = (ev) => {
+              if (ev.data && ev.data.type === 'stats') {
+                currentBufferMs = Number(ev.data.delayMs) || 0;
+              }
+            };
+            node.connect(gainNode);
+            outputNode = node;
+            syncOutputConfig();
+            return;
+          } catch (_) {
+            if (workletUrl) {
+              try { URL.revokeObjectURL(workletUrl); } catch (_) {}
+              workletUrl = '';
+            }
+          }
+        }
+
+        // Plain HTTP LAN fallback: single continuous ring-buffer ScriptProcessorNode
+        fallbackPlayer = createRingBufferPlayer(audioCtx.sampleRate || 48000);
+        fallbackPlayer.setConfig(streamSampleRate, channels, targetBufferMs);
+        const proc = audioCtx.createScriptProcessor(2048, 0, 2);
+        proc.onaudioprocess = (ev) => {
+          const outL = ev.outputBuffer.getChannelData(0);
+          const outR = ev.outputBuffer.numberOfChannels > 1 ? ev.outputBuffer.getChannelData(1) : null;
+          currentBufferMs = fallbackPlayer ? fallbackPlayer.pull(outL, outR) : 0;
+        };
+        proc.connect(gainNode);
+        outputNode = proc;
+      }
+
+      function computeQuickPeak(arrayBuf) {
+        const int16 = new Int16Array(arrayBuf);
+        const step = Math.max(1, Math.floor(int16.length / 96));
+        let peak = 0;
+        for (let i = 0; i < int16.length; i += step) {
+          const v = Math.abs(int16[i]) / 32768;
+          if (v > peak) peak = v;
+        }
+        return peak;
+      }
+
+      function handlePcmChunk(arrayBuf) {
+        if (!playing || !outputNode) return;
+        bytesInWindow += arrayBuf.byteLength;
+        lastPeak = Math.max(lastPeak * 0.72, computeQuickPeak(arrayBuf));
+        if (outputNode.port) {
+          try {
+            outputNode.port.postMessage({ type: 'pcm', buffer: arrayBuf }, [arrayBuf]);
+          } catch (_) {}
+        } else if (fallbackPlayer) {
+          fallbackPlayer.pushInt16(arrayBuf);
+        }
+      }
+
+      function connectWs() {
+        if (!token) {
+          setStatus('缺少令牌', 'err');
+          hintText.textContent = '链接无效：请从电脑端重新扫码或在设备上一键打开。';
+          return;
+        }
+        if (ws) {
+          try { ws.close(); } catch (_) {}
+          ws = null;
+        }
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const url = `${proto}//${location.host}/api/reverse-audio/listen?token=${encodeURIComponent(token)}`;
+        setStatus('连接中…', 'warn');
+        ws = new WebSocket(url);
+        ws.binaryType = 'arraybuffer';
+        ws.onopen = () => {
+          setStatus('已连接', 'ok');
+          hintText.textContent = '正在实时接收电脑音频（环形缓冲 + 连续重采样）。音量与缓冲策略会与电脑端实时同步。';
+          updateMediaSession(true);
+        };
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            try {
+              const cfg = JSON.parse(ev.data);
+              if (cfg && cfg.type === 'config') {
+                if (cfg.sampleRate) streamSampleRate = Number(cfg.sampleRate);
+                if (cfg.channels) channels = Number(cfg.channels);
+                if (cfg.bufferMs !== undefined && cfg.bufferMs !== null) {
+                  setBufferButtons(cfg.bufferMs);
+                } else {
+                  syncOutputConfig();
+                }
+                if (cfg.volume !== undefined && cfg.volume !== null && !volDragging) {
+                  volumePct = Math.max(0, Math.min(150, Math.round(Number(cfg.volume))));
+                }
+                if (cfg.muted !== undefined && cfg.muted !== null) {
+                  muted = Boolean(cfg.muted);
+                }
+                applyGainSmooth();
+              }
+            } catch (_) {}
+            return;
+          }
+          if (ev.data instanceof ArrayBuffer) {
+            handlePcmChunk(ev.data);
+          }
+        };
+        ws.onclose = (ev) => {
+          ws = null;
+          vuFill.style.width = '0%';
+          if (manualStop) {
+            setStatus('已停止', '');
+            return;
+          }
+          if (ev && (ev.code === 1008 || ev.code === 1006)) {
+            setStatus('已断开', 'warn');
+          } else {
+            setStatus('重连中…', 'warn');
+          }
+          clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => {
+            if (!manualStop) connectWs();
+          }, 1500);
+        };
+        ws.onerror = () => {
+          setStatus('连接异常', 'err');
+        };
+      }
+
+      async function startPlayback() {
+        manualStop = false;
+        playing = true;
+        await ensureAudioGraph();
+        requestWakeLock();
+        toggleBtn.textContent = '停止播放';
+        toggleBtn.classList.add('stop');
+        bytesInWindow = 0;
+        let tick = 0;
+        clearInterval(statsTimer);
+        statsTimer = setInterval(() => {
+          tick += 1;
+          vuFill.style.width = `${Math.min(100, Math.round(lastPeak * 135))}%`;
+          lastPeak *= 0.65;
+          if (tick % 2 === 0) {
+            mDelay.textContent = currentBufferMs > 0 ? `${currentBufferMs} ms` : '--';
+          }
+          if (tick % 10 === 0) {
+            const kbps = Math.round((bytesInWindow * 8) / 1000);
+            mRate.textContent = `${kbps} kbps`;
+            bytesInWindow = 0;
+          }
+        }, 100);
+        connectWs();
+      }
+
+      function stopPlayback() {
+        manualStop = true;
+        playing = false;
+        clearTimeout(reconnectTimer);
+        clearInterval(statsTimer);
+        clearTimeout(pendingVolTimer);
+        if (ws) {
+          try { ws.close(); } catch (_) {}
+          ws = null;
+        }
+        teardownAudio();
+        releaseWakeLock();
+        updateMediaSession(false);
+        vuFill.style.width = '0%';
+        lastPeak = 0;
+        currentBufferMs = 0;
+        mDelay.textContent = '--';
+        mRate.textContent = '--';
+        toggleBtn.textContent = '点击开始播放';
+        toggleBtn.classList.remove('stop');
+        setStatus('已停止', '');
+      }
+
+      toggleBtn.addEventListener('click', () => {
+        if (playing) stopPlayback();
+        else startPlayback().catch(() => {});
+      });
+
+      const flushVolumeControl = (val) => {
+        const nextVol = Math.max(0, Math.min(150, Math.round(Number(val) || 0)));
+        volumePct = nextVol;
+        muted = false;
+        applyGainSmooth();
+        sendControl({ volume: volumePct, muted: false });
+      };
+
+      volSlider.addEventListener('pointerdown', () => { volDragging = true; });
+      window.addEventListener('pointerup', () => { volDragging = false; });
+      volSlider.addEventListener('input', () => {
+        volDragging = true;
+        volumePct = Math.max(0, Math.min(150, Math.round(Number(volSlider.value) || 0)));
+        muted = false;
+        applyGainSmooth();
+        const now = Date.now();
+        if (now - lastVolSendAt >= 65) {
+          lastVolSendAt = now;
+          sendControl({ volume: volumePct, muted: false });
+        } else {
+          clearTimeout(pendingVolTimer);
+          pendingVolTimer = setTimeout(() => {
+            lastVolSendAt = Date.now();
+            sendControl({ volume: volumePct, muted: false });
+          }, 65);
+        }
+      });
+      volSlider.addEventListener('change', () => {
+        volDragging = false;
+        clearTimeout(pendingVolTimer);
+        flushVolumeControl(volSlider.value);
+      });
+
+      muteBtn.addEventListener('click', () => {
+        muted = !muted;
+        applyGainSmooth();
+        sendControl({ muted });
+      });
+
+      bufSeg.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('button[data-ms]');
+        if (!btn) return;
+        const ms = Number(btn.getAttribute('data-ms'));
+        setBufferButtons(ms);
+        sendControl({ bufferMs: ms });
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && playing) {
+          requestWakeLock();
+          if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        }
+      });
+
+      applyGainSmooth();
+      if (!token) {
+        setStatus('缺少令牌', 'err');
+        hintText.textContent = '未检测到访问令牌，请从电脑端「其他功能 → 反向音频流」重新打开。';
+      }
+    })();
+  </script>
+</body>
+</html>

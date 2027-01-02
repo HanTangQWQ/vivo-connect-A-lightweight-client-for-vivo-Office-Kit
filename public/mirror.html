@@ -758,14 +758,15 @@
                   <option value="120">120 FPS</option>
                 </select>
               </div>
+              <div id="fpsLimitHint" class="more-hint" style="display:none;">WebCodecs (10381) 受手机端限制最高 60 FPS，如需 90/120 FPS 请切换 ADB Scrcpy 投屏</div>
               <div class="more-row">
                 <span>音频播放</span>
-                <select id="audioOutputSelect" title="ADB 投屏音频输出" onchange="onMirrorOptionChange()">
+                <select id="audioOutputSelect" title="投屏音频输出" onchange="onMirrorOptionChange()">
                   <option value="phone">手机/设备播放</option>
                   <option value="pc">电脑播放</option>
                 </select>
               </div>
-              <div id="audioOutputHint" class="more-hint" style="display:none;">仅 ADB 低延迟投屏支持切换电脑播放</div>
+              <div id="audioOutputHint" class="more-hint" style="display:none;">应用子窗口暂不支持单独切换电脑播放</div>
               <div class="more-row">
                 <span>屏幕方向</span>
                 <select id="orientationSelect" title="投屏画面方向" onchange="onOrientationChange()">
@@ -866,6 +867,7 @@
     const overlayMsg = document.getElementById('overlayMsg');
     const qualitySelect = document.getElementById('qualitySelect');
     const fpsSelect = document.getElementById('fpsSelect');
+    const fpsLimitHint = document.getElementById('fpsLimitHint');
     const audioOutputSelect = document.getElementById('audioOutputSelect');
     const audioOutputHint = document.getElementById('audioOutputHint');
     const orientationSelect = document.getElementById('orientationSelect');
@@ -932,6 +934,9 @@
     let rawH = 0;
     let audioCtx = null;
     let audioNextTime = 0;
+    let aacDecoder = null;
+    let aacDecoderSig = '';
+    let aacTimestampUs = 0;
     let accelPreference = 'prefer-hardware';
     let hasRenderedFrame = false;
     let waitingForKeyFrame = true;
@@ -1007,6 +1012,28 @@
       }, 2400);
     }
 
+    function syncFpsOptionsUi() {
+      const isWeb10381 = currentSource !== 'adb';
+      if (fpsSelect && fpsSelect.options) {
+        for (const opt of Array.from(fpsSelect.options)) {
+          const val = Number(opt.value);
+          if (val > 60) {
+            opt.disabled = isWeb10381;
+            opt.textContent = isWeb10381 ? `${val} FPS (仅 ADB)` : `${val} FPS`;
+          }
+        }
+        if (isWeb10381 && Number(fpsSelect.value) > 60) {
+          fpsSelect.value = '60';
+        }
+        fpsSelect.title = isWeb10381
+          ? 'WebCodecs (10381) 最高仅支持 60 FPS，高刷请切换 ADB Scrcpy 投屏'
+          : '目标帧率（ADB 支持最高 120 FPS）';
+      }
+      if (fpsLimitHint) {
+        fpsLimitHint.style.display = isWeb10381 ? 'block' : 'none';
+      }
+    }
+
     function syncScreenPrivacyUi() {
       const isWeb10381 = currentSource === '10381';
       if (screenPrivacyCheck) {
@@ -1058,7 +1085,7 @@
 
     function updateMetaText() {
       const srcTag = currentSource === 'adb' ? ' · ADB' : '';
-      const audTag = currentSource === 'adb' && currentAudioOutput === 'pc' ? ' · 电脑音频' : '';
+      const audTag = !isSubWindow && currentAudioOutput === 'pc' ? ' · 电脑音频' : '';
       const offTag = currentSource === 'adb' && screenOffActive ? ' · 已熄屏' : '';
       const privTag = currentSource === '10381' && screenPrivacyActive ? ' · 隐私保护' : '';
       const oriTag = orientationMode === 'left' ? ' · 左横屏' : orientationMode === 'right' ? ' · 右横屏' : '';
@@ -1563,6 +1590,7 @@
           window.vivoMirrorWin.onTopbarAction((action) => {
             if (action === 'toggle-more') toggleMoreMenu();
             else if (action === 'toggle-app-win') onNewAppWindowClick();
+            else if (action === 'open-app-win-menu') openAppWindowMenu({ fromHover: true });
             else if (action === 'power') tapKey(26);
           });
         }
@@ -1610,17 +1638,161 @@
       layoutCanvasToStage();
     })();
 
-    function ensureAudioContext() {
+    function ensureAudioContext(preferredRate = 48000) {
       if (typeof AudioContext === 'undefined' && typeof webkitAudioContext === 'undefined') return null;
       if (!audioCtx) {
         const Ctor = window.AudioContext || window.webkitAudioContext;
-        audioCtx = new Ctor({ sampleRate: 48000, latencyHint: 'interactive' });
+        const rate = Number(preferredRate) > 0 ? Number(preferredRate) : 48000;
+        try {
+          audioCtx = new Ctor({ sampleRate: rate, latencyHint: 'interactive' });
+        } catch (_) {
+          audioCtx = new Ctor({ latencyHint: 'interactive' });
+        }
         audioNextTime = 0;
       }
       if (audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
       }
       return audioCtx;
+    }
+
+    function resetAacDecoder() {
+      if (aacDecoder) {
+        try {
+          if (aacDecoder.state !== 'closed') aacDecoder.close();
+        } catch (_) {}
+      }
+      aacDecoder = null;
+      aacDecoderSig = '';
+      aacTimestampUs = 0;
+      audioNextTime = 0;
+    }
+
+    function parseAdtsHeader(buf) {
+      if (!buf || buf.length < 7) return null;
+      if (buf[0] !== 0xff || (buf[1] & 0xf6) !== 0xf0) return null;
+      const profile = ((buf[2] >> 6) & 0x03) + 1;
+      const freqIdx = (buf[2] >> 2) & 0x0f;
+      if (freqIdx >= 13) return null;
+      const chCfg = ((buf[2] & 0x01) << 2) | ((buf[3] >> 6) & 0x03);
+      const freqs = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+      const sampleRate = freqs[freqIdx];
+      const channels = chCfg > 0 ? chCfg : 2;
+      const hasCrc = (buf[1] & 0x01) === 0;
+      const headerLen = hasCrc ? 9 : 7;
+      const frameLen = ((buf[3] & 0x03) << 11) | (buf[4] << 3) | ((buf[5] & 0xe0) >> 5);
+      if (frameLen < headerLen || frameLen > buf.length) return null;
+      return { profile, freqIdx, chCfg: chCfg || 2, sampleRate, channels, headerLen, frameLen };
+    }
+
+    function playDecodedAudioData(audioData) {
+      try {
+        if (currentAudioOutput !== 'pc') return;
+        const ctxAud = ensureAudioContext(audioData.sampleRate);
+        if (!ctxAud || ctxAud.state !== 'running') return;
+        const ch = Math.max(1, Number(audioData.numberOfChannels) || 2);
+        const frames = Number(audioData.numberOfFrames) || 0;
+        if (frames <= 0) return;
+        const audioBuffer = ctxAud.createBuffer(ch, frames, audioData.sampleRate);
+        try {
+          for (let c = 0; c < ch; c++) {
+            const tmp = new Float32Array(frames);
+            audioData.copyTo(tmp, { planeIndex: c, format: 'f32-planar' });
+            audioBuffer.copyToChannel(tmp, c);
+          }
+        } catch (_) {
+          const interleaved = new Float32Array(frames * ch);
+          audioData.copyTo(interleaved, { planeIndex: 0, format: 'f32' });
+          for (let c = 0; c < ch; c++) {
+            const channelData = audioBuffer.getChannelData(c);
+            for (let i = 0; i < frames; i++) {
+              channelData[i] = interleaved[i * ch + c];
+            }
+          }
+        }
+        const srcNode = ctxAud.createBufferSource();
+        srcNode.buffer = audioBuffer;
+        srcNode.connect(ctxAud.destination);
+        const now = ctxAud.currentTime;
+        if (audioNextTime < now || audioNextTime - now > 0.25) {
+          audioNextTime = now + 0.025;
+        }
+        srcNode.start(audioNextTime);
+        audioNextTime += audioBuffer.duration;
+      } catch (_) {
+        // ignore audio scheduling glitches
+      } finally {
+        try { audioData.close(); } catch (_) {}
+      }
+    }
+
+    function ensureAacDecoder(info) {
+      if (typeof AudioDecoder !== 'function' || typeof EncodedAudioChunk !== 'function') return null;
+      const sig = `${info.profile}:${info.freqIdx}:${info.chCfg}`;
+      if (aacDecoder && aacDecoder.state === 'configured' && aacDecoderSig === sig) {
+        return aacDecoder;
+      }
+      resetAacDecoder();
+      const asc = new Uint8Array([
+        ((info.profile & 0x1f) << 3) | ((info.freqIdx >> 1) & 0x07),
+        ((info.freqIdx & 0x01) << 7) | ((info.chCfg & 0x0f) << 3),
+      ]);
+      aacDecoder = new AudioDecoder({
+        output: (audioData) => playDecodedAudioData(audioData),
+        error: () => {
+          resetAacDecoder();
+        },
+      });
+      aacDecoder.configure({
+        codec: `mp4a.40.${info.profile || 2}`,
+        sampleRate: info.sampleRate,
+        numberOfChannels: info.channels,
+        description: asc,
+      });
+      aacDecoderSig = sig;
+      return aacDecoder;
+    }
+
+    function playAdtsAudioChunk(adtsBytes) {
+      if (!adtsBytes || adtsBytes.byteLength < 7 || currentAudioOutput !== 'pc') return;
+      let offset = 0;
+      let ctxEnsured = false;
+      while (offset + 7 <= adtsBytes.byteLength) {
+        const info = parseAdtsHeader(adtsBytes.subarray(offset));
+        if (!info) {
+          let nextSync = -1;
+          for (let i = offset + 1; i <= adtsBytes.byteLength - 7; i++) {
+            if (adtsBytes[i] === 0xff && (adtsBytes[i + 1] & 0xf6) === 0xf0) {
+              nextSync = i;
+              break;
+            }
+          }
+          if (nextSync < 0) break;
+          offset = nextSync;
+          continue;
+        }
+        if (!ctxEnsured) {
+          ctxEnsured = true;
+          ensureAudioContext(info.sampleRate);
+        }
+        const rawAac = adtsBytes.subarray(offset + info.headerLen, offset + info.frameLen);
+        offset += info.frameLen;
+        const dec = ensureAacDecoder(info);
+        if (!dec || dec.state !== 'configured') continue;
+        if (dec.decodeQueueSize > 24) continue;
+        const frameDurUs = Math.round((1024 * 1000000) / info.sampleRate);
+        try {
+          dec.decode(new EncodedAudioChunk({
+            type: 'key',
+            timestamp: aacTimestampUs,
+            duration: frameDurUs,
+            data: rawAac,
+          }));
+          aacTimestampUs += frameDurUs;
+        } catch (_) {
+          resetAacDecoder();
+        }
+      }
     }
 
     function playPcmAudioChunk(pcmBytes) {
@@ -1799,43 +1971,81 @@
       }
     }
 
+    const APP_MENU_HOVER_OPEN_MS = 500;
+    let appMenuHoverTimer = null;
+
+    function clearAppMenuHoverTimer() {
+      if (appMenuHoverTimer) {
+        clearTimeout(appMenuHoverTimer);
+        appMenuHoverTimer = null;
+      }
+    }
+
+    function scheduleAppMenuHoverOpen() {
+      clearAppMenuHoverTimer();
+      if (isSubWindow || !appWindowMenu || appWindowMenu.classList.contains('open')) return;
+      appMenuHoverTimer = setTimeout(() => {
+        appMenuHoverTimer = null;
+        openAppWindowMenu({ fromHover: true });
+      }, APP_MENU_HOVER_OPEN_MS);
+    }
+
+    async function openAppWindowMenu({ fromHover = false } = {}) {
+      clearAppMenuHoverTimer();
+      if (isSubWindow || !appWindowMenu || appWindowMenu.classList.contains('open')) return;
+      closeMoreMenu();
+      if (appSearchInput) appSearchInput.value = '';
+      if (cachedLaunchApps.length > 0) {
+        renderAppPickerList();
+      }
+      appWindowMenu.classList.add('open');
+      if (btnNewAppWindow) {
+        btnNewAppWindow.setAttribute('aria-expanded', 'true');
+        btnNewAppWindow.classList.add('btn-active');
+      }
+      syncDetachedTopbarState();
+      const info = await loadLaunchAppsForPicker();
+      if (
+        currentSource === '10381' &&
+        appPickerList &&
+        cachedLaunchApps.length === 0 &&
+        (!info || (!info.hasAdb && !(info.foreground && info.foreground.packageName)))
+      ) {
+        const hint = document.createElement('div');
+        hint.className = 'more-hint';
+        hint.textContent = '请先在手机上打开要分窗的应用';
+        appPickerList.replaceChildren(hint);
+      }
+      if (!fromHover && appSearchInput && typeof appSearchInput.focus === 'function') {
+        appSearchInput.focus();
+      }
+    }
+
     async function onNewAppWindowClick(ev) {
       if (ev) ev.stopPropagation();
+      clearAppMenuHoverTimer();
       closeMoreMenu();
-      // Official 10381 WebCodecs 1-click flow when device reports a castable foreground app
-      if (currentSource === '10381' && latestBgCast && latestBgCast.canOpenSubWindow && latestBgCast.appPackageName) {
-        await openSubWindowForApp(latestBgCast.appPackageName, latestBgCast.appName || latestBgCast.appPackageName);
+      closeAppWindowMenu();
+      if (currentSource === '10381') {
+        if (latestBgCast && latestBgCast.canOpenSubWindow && latestBgCast.appPackageName) {
+          await openSubWindowForApp(latestBgCast.appPackageName, latestBgCast.appName || latestBgCast.appPackageName);
+          return;
+        }
+        const info = await loadLaunchAppsForPicker();
+        if (info && info.foreground && info.foreground.packageName) {
+          await openSubWindowForApp(info.foreground.packageName, info.foreground.name || info.foreground.packageName);
+          return;
+        }
+        showMirrorToast('请先在手机上打开要分窗的应用，再点击「新建窗口打开」', true);
         return;
       }
-      if (!appWindowMenu) return;
-      const open = !appWindowMenu.classList.contains('open');
-      if (open) {
-        if (appSearchInput) appSearchInput.value = '';
-        if (currentSource === '10381') {
-          const info = await loadLaunchAppsForPicker();
-          if ((!info || (!info.hasAdb && !(info.foreground && info.foreground.packageName)))) {
-            showMirrorToast('请先在手机上打开要分窗的应用，再点击「新建窗口打开」', true);
-            return;
-          }
-        }
-        if (currentSource === 'adb' && cachedLaunchApps.length > 0) {
-          renderAppPickerList();
-        }
-        appWindowMenu.classList.add('open');
-        if (btnNewAppWindow) {
-          btnNewAppWindow.setAttribute('aria-expanded', 'true');
-          btnNewAppWindow.classList.add('btn-active');
-        }
-        syncDetachedTopbarState();
-        if (currentSource === 'adb') {
-          loadLaunchAppsForPicker();
-        }
-        if (appSearchInput && typeof appSearchInput.focus === 'function') {
-          appSearchInput.focus();
-        }
-      } else {
-        closeAppWindowMenu();
-      }
+      await openSubWindowForApp('', '');
+    }
+
+    if (btnNewAppWindow && !isSubWindow && typeof btnNewAppWindow.addEventListener === 'function') {
+      btnNewAppWindow.addEventListener('mouseenter', scheduleAppMenuHoverOpen);
+      btnNewAppWindow.addEventListener('mouseleave', clearAppMenuHoverTimer);
+      btnNewAppWindow.addEventListener('mousedown', clearAppMenuHoverTimer);
     }
 
     function updateBgCastUi(info) {
@@ -1844,8 +2054,8 @@
       if (newAppDot) newAppDot.classList.toggle('on', canCast);
       if (btnNewAppWindow) {
         btnNewAppWindow.title = canCast && latestBgCast.appName
-          ? `新建窗口打开：${latestBgCast.appName}`
-          : '新建窗口打开';
+          ? `新建窗口打开：${latestBgCast.appName}（悬停选择其他应用）`
+          : '新建窗口打开当前应用（悬停选择其他应用）';
       }
       syncDetachedTopbarState();
     }
@@ -2020,16 +2230,22 @@
     });
 
     function onMirrorOptionChange() {
-      if (currentSource === 'adb' && audioOutputSelect) {
+      const selectedFps = currentSource !== 'adb'
+        ? Math.min(Number(fpsSelect.value), 60)
+        : Number(fpsSelect.value);
+      if (fpsSelect && Number(fpsSelect.value) !== selectedFps) {
+        fpsSelect.value = String(selectedFps);
+      }
+      if (!isSubWindow && audioOutputSelect) {
         currentAudioOutput = audioOutputSelect.value === 'pc' ? 'pc' : 'phone';
         try { localStorage.setItem('vivo_mirror_audio', currentAudioOutput); } catch (_) {}
         if (currentAudioOutput === 'pc') ensureAudioContext();
-        else audioNextTime = 0;
+        else resetAacDecoder();
         updateMetaText();
         sendCtrl({
           type: 'reconfigure',
           quality: Number(qualitySelect.value),
-          fps: Number(fpsSelect.value),
+          fps: selectedFps,
           audioOutput: currentAudioOutput,
         });
         focusMirrorIme({ force: true });
@@ -2038,7 +2254,7 @@
       sendCtrl({
         type: 'reconfigure',
         quality: Number(qualitySelect.value),
-        fps: Number(fpsSelect.value),
+        fps: selectedFps,
       });
       focusMirrorIme({ force: true });
     }
@@ -2838,14 +3054,14 @@
                 currentSource = String(msg.source);
                 const isAdb = currentSource === 'adb';
                 if (btnRefreshOrient) btnRefreshOrient.style.display = isAdb ? 'block' : 'none';
-                if (audioOutputSelect) audioOutputSelect.disabled = !isAdb;
-                if (audioOutputHint) audioOutputHint.style.display = isAdb ? 'none' : 'block';
               }
+              if (audioOutputSelect) audioOutputSelect.disabled = Boolean(isSubWindow);
+              if (audioOutputHint) audioOutputHint.style.display = isSubWindow ? 'block' : 'none';
               if (msg.audioOutput !== undefined) {
                 currentAudioOutput = msg.audioOutput === 'pc' ? 'pc' : 'phone';
                 if (audioOutputSelect) audioOutputSelect.value = currentAudioOutput;
                 if (currentAudioOutput === 'pc') ensureAudioContext();
-                else audioNextTime = 0;
+                else resetAacDecoder();
               }
               if (msg.screenOff !== undefined) {
                 screenOffActive = Boolean(msg.screenOff);
@@ -2856,6 +3072,7 @@
               if (msg.quality !== undefined) qualitySelect.value = String(msg.quality);
               if (msg.fps !== undefined) fpsSelect.value = String(msg.fps);
               if (msg.codec) ensureDecoder(msg.codec);
+              syncFpsOptionsUi();
               syncScreenPrivacyUi();
               updatePowerButton();
               updateMetaText();
@@ -2870,9 +3087,10 @@
                 screenPrivacyActive = Boolean(msg.screenPrivacy);
               }
               syncScreenPrivacyUi();
-              audioNextTime = 0;
+              resetAacDecoder();
               if (msg.quality !== undefined) qualitySelect.value = String(msg.quality);
               if (msg.fps !== undefined) fpsSelect.value = String(msg.fps);
+              syncFpsOptionsUi();
               if (msg.width && msg.height) {
                 deviceWidth = Number(msg.width);
                 deviceHeight = Number(msg.height);
@@ -2913,6 +3131,10 @@
         const pktType = bytes[0];
         if (pktType === 2) {
           playPcmAudioChunk(bytes.subarray(1));
+          return;
+        }
+        if (pktType === 3) {
+          playAdtsAudioChunk(bytes.subarray(1));
           return;
         }
         const isKey = pktType === 1;
@@ -2984,6 +3206,7 @@
           try { decoder.close(); } catch (_) {}
         }
         decoder = null;
+        resetAacDecoder();
         if (audioCtx) {
           try { audioCtx.close(); } catch (_) {}
           audioCtx = null;
@@ -3014,6 +3237,7 @@
       }, { once: true });
     }
 
+    syncFpsOptionsUi();
     syncScreenPrivacyUi();
     connectStream();
   </script>

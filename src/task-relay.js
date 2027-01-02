@@ -58,6 +58,7 @@ const DEFAULT_RELAY_CONFIG = {
   suppressNotifyWhileMirroring: true,
   appFilterMode: 'blacklist',
   appFilterList: [],
+  keywordMuteList: [],
   dndEnabled: false,
   dndScheduleEnabled: false,
   dndStart: '23:00',
@@ -66,6 +67,24 @@ const DEFAULT_RELAY_CONFIG = {
   dndAllowVerifyCode: true,
   deviceEnabled: {},
 };
+
+const VERIFY_CODE_VAULT_TTL_MS = 24 * 60 * 60 * 1000;
+
+function normalizeKeywordMuteList(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const item = String(raw || '').trim();
+    if (!item) continue;
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item.slice(0, 40));
+    if (out.length >= 50) break;
+  }
+  return out;
+}
 
 function normalizeTimeHHMM(val, fallback = '23:00') {
   const s = String(val || '').trim();
@@ -132,7 +151,7 @@ function matchesAppFilterRule(rule, { packageName = '', appName = '' } = {}) {
   return Boolean((app && (app === r || app.includes(r))) || (pkg && pkg.includes(r)));
 }
 
-function evaluateRelaySuppression(config = {}, { type = '', packageName = '', appName = '', nowDate = new Date() } = {}) {
+function evaluateRelaySuppression(config = {}, { type = '', packageName = '', appName = '', title = '', content = '', nowDate = new Date() } = {}) {
   const cfg = { ...DEFAULT_RELAY_CONFIG, ...(config || {}) };
   if (isDndActiveNow(cfg, nowDate)) {
     const allowCall = type === 'call' && cfg.dndAllowCalls !== false;
@@ -165,6 +184,18 @@ function evaluateRelaySuppression(config = {}, { type = '', packageName = '', ap
           suppressed: true,
           reason: 'app-filter-whitelist',
           detail: `应用「${appName || packageName}」不在白名单中，已过滤`,
+        };
+      }
+    }
+    const muteWords = normalizeKeywordMuteList(cfg.keywordMuteList);
+    if (muteWords.length > 0) {
+      const hay = `${appName || ''} ${title || ''} ${content || ''}`.toLowerCase();
+      const matchedWord = muteWords.find((w) => hay.includes(w.toLowerCase()));
+      if (matchedWord) {
+        return {
+          suppressed: true,
+          reason: 'keyword-mute',
+          detail: `命中屏蔽关键词「${matchedWord}」，已静默过滤`,
         };
       }
     }
@@ -349,6 +380,7 @@ class TaskRelayManager extends EventEmitter {
 
     this.config = this._loadConfig();
     this.history = [];
+    this.verifyCodeVault = [];
     this.activeCalls = new Map(); // slot -> call object
     this._callControls = new Map(); // slot -> { ws, heartbeatTimer, conn }
     this._callAudioBridges = new Map(); // slot -> Set<{ clientSocket, outputWs, inputWs }>
@@ -369,6 +401,7 @@ class TaskRelayManager extends EventEmitter {
     const base = {
       ...DEFAULT_RELAY_CONFIG,
       appFilterList: [],
+      keywordMuteList: [],
       deviceEnabled: {},
     };
     if (!this.configPath) return base;
@@ -384,6 +417,9 @@ class TaskRelayManager extends EventEmitter {
           }
           if (Array.isArray(parsed.appFilterList)) {
             base.appFilterList = normalizeAppFilterList(parsed.appFilterList);
+          }
+          if (Array.isArray(parsed.keywordMuteList)) {
+            base.keywordMuteList = normalizeKeywordMuteList(parsed.keywordMuteList);
           }
           if (parsed.dndStart !== undefined) {
             base.dndStart = normalizeTimeHHMM(parsed.dndStart, DEFAULT_RELAY_CONFIG.dndStart);
@@ -423,16 +459,25 @@ class TaskRelayManager extends EventEmitter {
     return Object.values(this.connectors).find((c) => c && c.status === 'connected') || null;
   }
 
+  _getActiveVerifyCodes(nowMs = Date.now()) {
+    const cutoff = nowMs - VERIFY_CODE_VAULT_TTL_MS;
+    this.verifyCodeVault = (Array.isArray(this.verifyCodeVault) ? this.verifyCodeVault : [])
+      .filter((item) => item && new Date(item.time).getTime() >= cutoff)
+      .slice(0, 50);
+    return this.verifyCodeVault.map((item) => ({ ...item }));
+  }
+
   _addHistory(entry) {
     this.history.unshift(entry);
-    if (this.history.length > 60) {
-      this.history.length = 60;
+    if (this.history.length > 200) {
+      this.history.length = 200;
     }
     this.emit('history', entry);
   }
 
   clearHistory() {
     this.history = [];
+    this.verifyCodeVault = [];
     this._pictures.clear();
     this._notifications.clear();
     this._recentNotifMerges.clear();
@@ -450,6 +495,7 @@ class TaskRelayManager extends EventEmitter {
     if (idx >= 0) {
       this.history.splice(idx, 1);
     }
+    this.verifyCodeVault = (this.verifyCodeVault || []).filter((v) => v && v.id !== targetId);
     this._pictures.delete(targetId);
     this._notifications.delete(targetId);
     for (const [k, v] of this._recentNotifMerges.entries()) {
@@ -495,6 +541,7 @@ class TaskRelayManager extends EventEmitter {
     return {
       ...this.config,
       appFilterList: Array.isArray(this.config.appFilterList) ? [...this.config.appFilterList] : [],
+      keywordMuteList: Array.isArray(this.config.keywordMuteList) ? [...this.config.keywordMuteList] : [],
       deviceEnabled: { ...(this.config.deviceEnabled || {}) },
     };
   }
@@ -557,6 +604,15 @@ class TaskRelayManager extends EventEmitter {
       const nextSig = JSON.stringify(nextList);
       if (prevSig !== nextSig) {
         this.config.appFilterList = nextList;
+        changed = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'keywordMuteList')) {
+      const nextMute = normalizeKeywordMuteList(patch.keywordMuteList);
+      const prevSig = JSON.stringify(this.config.keywordMuteList || []);
+      const nextSig = JSON.stringify(nextMute);
+      if (prevSig !== nextSig) {
+        this.config.keywordMuteList = nextMute;
         changed = true;
       }
     }
@@ -1391,6 +1447,17 @@ class TaskRelayManager extends EventEmitter {
     };
 
     this._recentSmsMerges.set(smsCode, { id: item.id, ts: now });
+    this.verifyCodeVault.unshift({
+      id: item.id,
+      slot,
+      deviceName: devName,
+      smsCode,
+      smsSign,
+      content: String(data.content || ''),
+      copied,
+      time: item.time,
+    });
+    this._getActiveVerifyCodes(now);
     this._addHistory(item);
     this.onLog('info', `验证码接力 (${item.deviceName}): ${smsCode}${smsSign ? ` 【${smsSign}】` : ''}${copied ? ' (已自动复制)' : ''}`);
     this.emit('verify-code', item);
@@ -1458,14 +1525,14 @@ class TaskRelayManager extends EventEmitter {
 
     const packageName = String(data.packageName || '').trim();
     const appName = String(data.appName || packageName || '手机通知').trim();
+    const title = String(data.title || '').trim();
+    const content = String(data.content || '').trim();
     this._recordSeenApp(packageName, appName);
-    const check = evaluateRelaySuppression(this.config, { type: 'notification', packageName, appName });
+    const check = evaluateRelaySuppression(this.config, { type: 'notification', packageName, appName, title, content });
     if (check.suppressed) {
       this.onLog('info', `已过滤通知接力 (${slot}): ${check.detail}`);
       return;
     }
-    const title = String(data.title || '').trim();
-    const content = String(data.content || '').trim();
     const pendingIntentId = String(data.pendingIntentId || '').trim();
     const now = Date.now();
     const devName = this._deviceName(slot, conn);
@@ -1554,7 +1621,7 @@ class TaskRelayManager extends EventEmitter {
       title,
       content,
     });
-    if (this._notifications.size > 60) {
+    if (this._notifications.size > 200) {
       const oldest = this._notifications.keys().next().value;
       if (oldest) this._notifications.delete(oldest);
     }
@@ -1589,8 +1656,26 @@ class TaskRelayManager extends EventEmitter {
     return this._iconCache.get(String(packageName || '').trim()) || null;
   }
 
+  getNotificationRecord(id) {
+    const targetId = String(id || '').trim();
+    if (!targetId) return null;
+    const direct = this._notifications.get(targetId);
+    if (direct) return { ...direct };
+    const hist = this.history.find((h) => h && h.id === targetId && h.type === 'notification');
+    if (!hist) return null;
+    return {
+      id: hist.id,
+      slot: hist.slot,
+      pendingIntentId: hist.pendingIntentId || '',
+      appName: hist.appName || '',
+      packageName: hist.packageName || '',
+      title: hist.title || '',
+      content: hist.content || '',
+    };
+  }
+
   clickNotification(id) {
-    const rec = this._notifications.get(String(id || '').trim());
+    const rec = this.getNotificationRecord(id);
     if (!rec) {
       throw new Error('通知记录不存在或已过期');
     }
@@ -1605,16 +1690,16 @@ class TaskRelayManager extends EventEmitter {
           .runAdb(['-s', conn.serial, 'shell', 'monkey', '-p', safePkg, '-c', 'android.intent.category.LAUNCHER', '1'], 5000)
           .catch(() => {});
         this.onLog('info', `已通过 ADB 拉起通知对应应用 (${rec.slot}): ${safePkg}`);
-        return { ok: true, slot: rec.slot, packageName: safePkg };
+        return { ok: true, slot: rec.slot, packageName: safePkg, appName: rec.appName || '' };
       }
-      return { ok: true, slot: rec.slot, skipped: true };
+      return { ok: true, slot: rec.slot, packageName: safePkg, appName: rec.appName || '', skipped: true };
     }
     if (!rec.pendingIntentId) {
-      return { ok: true, slot: rec.slot, skipped: true };
+      return { ok: true, slot: rec.slot, packageName: rec.packageName || '', appName: rec.appName || '', skipped: true };
     }
     conn.sendWsMessage(`PC_CLICK_NOTIFICATION:${rec.pendingIntentId}`);
     this.onLog('info', `已点击通知接力 (${rec.slot}): pendingIntentId=${rec.pendingIntentId}`);
-    return { ok: true, slot: rec.slot, pendingIntentId: rec.pendingIntentId };
+    return { ok: true, slot: rec.slot, packageName: rec.packageName || '', appName: rec.appName || '', pendingIntentId: rec.pendingIntentId };
   }
 
   ingestAdbVerifyCode(slot, conn, { code, sign = '', content = '' } = {}) {
@@ -1635,7 +1720,7 @@ class TaskRelayManager extends EventEmitter {
     const resolvedApp = String(appName || resolvedPkg || '通知').trim();
     this._recordSeenApp(resolvedPkg, resolvedApp);
     if (this.config.suppressNotifyWhileMirroring && this.isDeviceMirroringOrExt(slot)) return null;
-    const check = evaluateRelaySuppression(this.config, { type: 'notification', packageName: resolvedPkg, appName: resolvedApp });
+    const check = evaluateRelaySuppression(this.config, { type: 'notification', packageName: resolvedPkg, appName: resolvedApp, title, content });
     if (check.suppressed) {
       this.onLog('info', `已过滤 ADB 通知接力 (${slot}): ${check.detail}`);
       return null;
@@ -1651,7 +1736,7 @@ class TaskRelayManager extends EventEmitter {
       title: String(title || ''),
       content: String(content || ''),
     });
-    if (this._notifications.size > 60) {
+    if (this._notifications.size > 200) {
       const oldest = this._notifications.keys().next().value;
       if (oldest) this._notifications.delete(oldest);
     }
@@ -1893,6 +1978,26 @@ class TaskRelayManager extends EventEmitter {
     this._addHistory(publicItem);
     this.onLog('info', `图片接力 (${record.deviceName}): [${kindLabel}] ${fileName}`);
     this.emit('picture', publicItem);
+
+    if (
+      !data.isTest &&
+      this.clipboardSync &&
+      typeof this.clipboardSync.shouldAutoSyncIncomingImage === 'function' &&
+      this.clipboardSync.shouldAutoSyncIncomingImage(slot)
+    ) {
+      this.downloadPictureFull(id)
+        .then(({ buffer, contentType, fileName: fullName }) => this.clipboardSync.applyIncomingDeviceImage(slot, {
+          buffer,
+          mimeType: contentType || thumbContentType || 'image/jpeg',
+          width,
+          height,
+          fileName: fullName || fileName,
+          source: 'picture-relay',
+        }))
+        .catch((err) => {
+          this.onLog('warn', `自动同步接力图片到剪贴板失败 (${fileName}): ${err.message || err}`);
+        });
+    }
   }
 
   _toPublicPicture(rec) {
@@ -1962,6 +2067,9 @@ class TaskRelayManager extends EventEmitter {
     if (!ok) {
       throw new Error('写入系统剪贴板图片失败');
     }
+    if (this.clipboardSync && typeof this.clipboardSync.suppressNextImageEcho === 'function') {
+      this.clipboardSync.suppressNextImageEcho();
+    }
     this.onLog('info', `已复制接力图片到剪贴板: ${fileName} (${buffer.length} bytes)`);
     return { ok: true, fileName, size: buffer.length };
   }
@@ -2017,7 +2125,9 @@ class TaskRelayManager extends EventEmitter {
       return { ok: true, type: 'verify-code' };
     }
     if (t === 'notification') {
-      const check = evaluateRelaySuppression(this.config, { type: 'notification', appName: '微信', packageName: 'com.tencent.mm' });
+      const testTitle = '测试联系人';
+      const testContent = '这是一条手机端通知接力测试消息';
+      const check = evaluateRelaySuppression(this.config, { type: 'notification', appName: '微信', packageName: 'com.tencent.mm', title: testTitle, content: testContent });
       if (check.suppressed) {
         this._recordSeenApp('com.tencent.mm', '微信');
         return { ok: true, type: 'notification', suppressed: true, reason: check.reason, detail: check.detail };
@@ -2025,8 +2135,8 @@ class TaskRelayManager extends EventEmitter {
       this._handleNotification(slot, conn, {
         appName: '微信',
         packageName: 'com.tencent.mm',
-        title: '测试联系人',
-        content: '这是一条手机端通知接力测试消息',
+        title: testTitle,
+        content: testContent,
         pendingIntentId: 'test-intent-1',
         isTest: true,
       });
@@ -2058,6 +2168,7 @@ class TaskRelayManager extends EventEmitter {
       config: this.getConfig(),
       activeCalls,
       history: this.history.slice(),
+      verifyCodes: this._getActiveVerifyCodes(),
       seenApps: this.getSeenApps(),
       dndActive: this.isDndActive(),
     };
@@ -2086,6 +2197,7 @@ module.exports = {
   VALID_APP_FILTER_MODES,
   normalizeTimeHHMM,
   normalizeAppFilterList,
+  normalizeKeywordMuteList,
   isWithinDndSchedule,
   isDndActiveNow,
   matchesAppFilterRule,

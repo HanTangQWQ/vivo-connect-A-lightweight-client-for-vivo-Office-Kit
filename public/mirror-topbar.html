@@ -198,11 +198,36 @@
     const btnPower = document.getElementById('btnPower');
     const btnMoreMenu = document.getElementById('btnMoreMenu');
 
+    const APP_MENU_HOVER_OPEN_MS = 500;
+    let appMenuHoverTimer = null;
+
+    function clearAppMenuHoverTimer() {
+      if (appMenuHoverTimer) {
+        clearTimeout(appMenuHoverTimer);
+        appMenuHoverTimer = null;
+      }
+    }
+
     function sendAction(name) {
+      if (name === 'toggle-app-win') clearAppMenuHoverTimer();
       if (window.vivoMirrorTopbar && typeof window.vivoMirrorTopbar.action === 'function') {
         window.vivoMirrorTopbar.action(name);
       }
     }
+
+    btnNewAppWindow.addEventListener('mouseenter', () => {
+      clearAppMenuHoverTimer();
+      if (btnNewAppWindow.classList.contains('btn-active')) return;
+      appMenuHoverTimer = setTimeout(() => {
+        appMenuHoverTimer = null;
+        if (!btnNewAppWindow.classList.contains('btn-active')) {
+          sendAction('open-app-win-menu');
+        }
+      }, APP_MENU_HOVER_OPEN_MS);
+    });
+    btnNewAppWindow.addEventListener('mouseleave', clearAppMenuHoverTimer);
+    btnNewAppWindow.addEventListener('mousedown', clearAppMenuHoverTimer);
+    btnNewAppWindow.addEventListener('click', clearAppMenuHoverTimer);
 
     function applyState(s) {
       if (!s || typeof s !== 'object') return;
@@ -273,6 +298,7 @@
             void shell.offsetHeight;
             shell.classList.add('visible');
           } else {
+            clearAppMenuHoverTimer();
             shell.classList.remove('visible');
           }
         });

@@ -93,6 +93,8 @@ class VdfsManager extends EventEmitter {
     vdfsDir = '',
     desPath = '',
     logDir = '',
+    sessionKey = '',
+    sessionIv = '',
     checkDriverFn = null,
     spawnFn = null,
     openPathFn = null,
@@ -104,8 +106,8 @@ class VdfsManager extends EventEmitter {
     this.callbackServer = callbackServer;
     this.cloudManager = cloudManager;
     this.accountManager = accountManager;
-    this._sessionKey = createRandomAlphaNum(32);
-    this._sessionIv = createRandomAlphaNum(16);
+    this._sessionKey = sessionKey ? String(sessionKey) : createRandomAlphaNum(32);
+    this._sessionIv = sessionIv ? String(sessionIv) : createRandomAlphaNum(16);
     this._vdfsDir = vdfsDir || VdfsManager.resolveVdfsDir();
     this.clientExePath = this._vdfsDir ? path.join(this._vdfsDir, 'vdfs.exe') : '';
     this.serverExePath = this._vdfsDir ? path.join(this._vdfsDir, 'vdfsServer.exe') : '';
@@ -164,10 +166,10 @@ class VdfsManager extends EventEmitter {
     const candidates = [
       process.resourcesPath ? path.join(process.resourcesPath, 'vdfs') : '',
       path.resolve(__dirname, '..', 'vendor', 'vdfs'),
-      path.resolve(__dirname, '..', '..', 'pcsuite', 'vdfs'),
       'E:\\vivo\\pcsuite\\vdfs',
       'C:\\Program Files\\vivo\\pcsuite\\vdfs',
       'C:\\Program Files (x86)\\vivo\\pcsuite\\vdfs',
+      path.resolve(__dirname, '..', '..', 'pcsuite', 'vdfs'),
     ].filter(Boolean);
     for (const dir of candidates) {
       if (fs.existsSync(path.join(dir, 'vdfs.exe'))) return dir;
@@ -859,6 +861,26 @@ class VdfsManager extends EventEmitter {
       this._emitState();
       throw err;
     }
+  }
+
+  async ensureProcessesReady({ timeoutMs = 5000 } = {}) {
+    if (!this.clientExePath || !fs.existsSync(this.clientExePath)) {
+      return { ok: false, reason: 'missing-exe' };
+    }
+    const driver = await this.checkDriver({ force: false });
+    if (!driver || !driver.running) {
+      return { ok: false, reason: 'driver-not-running' };
+    }
+    if (!(this._clientPeer && this._clientPeer.open)) {
+      this._spawnProcesses({ startServer: true });
+      await this._waitForClientPeer(timeoutMs);
+    }
+    await this.registerModule().catch(() => '');
+    return {
+      ok: true,
+      clientConnected: Boolean(this._clientPeer && this._clientPeer.open),
+      serverConnected: Boolean(this._serverPeer && this._serverPeer.open),
+    };
   }
 
   async onShadowStartup(slot, conn, mobileConnectedPayload) {

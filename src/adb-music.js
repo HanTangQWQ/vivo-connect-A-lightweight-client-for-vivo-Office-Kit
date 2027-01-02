@@ -2,7 +2,7 @@
 
 const EventEmitter = require('events');
 const { execFile } = require('child_process');
-const { PC_LOCAL_SERIAL, resolvePcAppDisplayName, WindowsPcMusicProvider } = require('./pc-music');
+const { PC_LOCAL_SERIAL, resolvePcAppDisplayName, lookupLocalNeteaseTrack, WindowsPcMusicProvider } = require('./pc-music');
 
 const APP_FUNCTION_PKG = 'com.vivo.musicwidgetmix';
 const MEDIA_CONTROL_PREFIX = 'com.vivo.musicwidgetmix.appfunctions.MediaControlFunctions#';
@@ -1070,6 +1070,17 @@ function _emptyState({ demoMode = false, serial = '', source = 'none', error = '
   };
 }
 
+function isReverseAudioReceiverTrack(parsed) {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const title = String(parsed.trackName || '').trim();
+  const artist = String(parsed.artistName || '').trim();
+  const album = String(parsed.albumName || '').trim();
+  if (/audio-client\.html/i.test(title) || /audio-client\.html/i.test(album)) return true;
+  if (title === '电脑音频实时串流' || title === '反向音频流') return true;
+  if (artist === 'vivo 轻连' && /音频|串流/.test(`${title} ${album}`)) return true;
+  return false;
+}
+
 class AdbMusicMonitor extends EventEmitter {
   constructor({
     adbManager = null,
@@ -1077,6 +1088,7 @@ class AdbMusicMonitor extends EventEmitter {
     getTargetSerials = null,
     getDeviceOptions = null,
     isDemoMode = () => false,
+    preferPcMusic = null,
     pcMusicProvider = null,
     enablePcMusic = false,
     fetchImpl = null,
@@ -1091,6 +1103,7 @@ class AdbMusicMonitor extends EventEmitter {
     this.getTargetSerials = typeof getTargetSerials === 'function' ? getTargetSerials : null;
     this.getDeviceOptions = typeof getDeviceOptions === 'function' ? getDeviceOptions : null;
     this.isDemoMode = isDemoMode;
+    this.preferPcMusic = typeof preferPcMusic === 'function' ? preferPcMusic : null;
     this.fetchImpl = fetchImpl;
     this.execFileImpl = execFileImpl;
     this.pollPlayingMs = Math.max(500, Number(pollPlayingMs) || 2500);
@@ -1720,18 +1733,81 @@ class AdbMusicMonitor extends EventEmitter {
 
   async _lookupNeteaseSong(trackName, artistName, targetDurationMs = 0, targetAlbumName = '') {
     const cleanTitle = _cleanSearchTitle(trackName);
+    const primaryArtist = String(artistName || '').split(/\s*[\/、,&，]\s*/)[0].trim();
     const queries = [];
-    const q1 = `${cleanTitle} ${artistName || ''}`.trim();
-    const q2 = `${trackName} ${artistName || ''}`.trim();
-    if (q1) queries.push(q1);
-    if (q2 && q2 !== q1) queries.push(q2);
+    const pushQ = (q) => {
+      const trimmed = String(q || '').trim();
+      if (trimmed && !queries.includes(trimmed)) queries.push(trimmed);
+    };
+    if (cleanTitle && primaryArtist) pushQ(`${cleanTitle} ${primaryArtist}`);
+    pushQ(`${cleanTitle} ${artistName || ''}`);
+    pushQ(`${trackName} ${artistName || ''}`);
+    pushQ(cleanTitle);
 
     const tCleanLow = cleanTitle.toLowerCase();
     const tRawLow = String(trackName || '').trim().toLowerCase();
     const aLow = String(artistName || '').trim().toLowerCase();
+    const primaryALow = primaryArtist.toLowerCase();
     const albLow = String(targetAlbumName || '').trim().toLowerCase();
 
+    const pickBest = (rawSongs) => {
+      let best = null;
+      let bestScore = -1;
+      for (const s of rawSongs) {
+        if (!s || !s.id) continue;
+        const sName = String(s.name || '').toLowerCase();
+        const artistArr = Array.isArray(s.ar) ? s.ar : (Array.isArray(s.artists) ? s.artists : []);
+        const sArtists = artistArr.map((a) => String((a && a.name) || '').toLowerCase()).join(' ');
+        const sAlbumObj = s.al || s.album || {};
+        const sAlbum = String(sAlbumObj.name || '').toLowerCase();
+        const sDur = Number(s.dt || s.duration || 0);
+        let score = 0;
+        if (sName === tRawLow || sName === tCleanLow) score += 6;
+        else if (tCleanLow && (sName.includes(tCleanLow) || tCleanLow.includes(sName))) score += 3;
+        if (primaryALow && sArtists.includes(primaryALow)) score += 5;
+        if (aLow && sArtists.includes(aLow)) score += 3;
+        if (albLow && sAlbum && (sAlbum === albLow || sAlbum.includes(albLow) || albLow.includes(sAlbum))) score += 4;
+        if (targetDurationMs > 0 && sDur > 0) {
+          const diff = Math.abs(sDur - targetDurationMs);
+          if (diff <= 5000) score += 4;
+          else if (diff <= 15000) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = {
+            id: s.id,
+            name: s.name,
+            album: { name: String(sAlbumObj.name || ''), picUrl: String(sAlbumObj.picUrl || '') },
+            duration: sDur,
+          };
+        }
+      }
+      return best;
+    };
+
     for (const term of queries) {
+      // Primary: POST /api/cloudsearch/pc (GET /api/search/get/web now returns code=405 on live NetEase)
+      const pcResp = await this._fetchWithTimeout(
+        'https://music.163.com/api/cloudsearch/pc',
+        {
+          method: 'POST',
+          headers: { ...NETEASE_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `s=${encodeURIComponent(term)}&type=1&limit=5`,
+        },
+        4500
+      );
+      if (pcResp && pcResp.ok) {
+        try {
+          const pcJson = await pcResp.json();
+          const pcSongs = Array.isArray(pcJson && pcJson.result && pcJson.result.songs) ? pcJson.result.songs : [];
+          if (pcSongs.length > 0) {
+            const hit = pickBest(pcSongs);
+            if (hit) return hit;
+          }
+        } catch (_) {}
+      }
+
+      // Fallback: legacy search/get/web (keeps compatibility with mocked tests / alternate mirrors)
       const url = `https://music.163.com/api/search/get/web?s=${encodeURIComponent(term)}&type=1&limit=5`;
       const resp = await this._fetchWithTimeout(url, { headers: NETEASE_HEADERS }, 4500);
       if (!resp || !resp.ok) continue;
@@ -1739,30 +1815,8 @@ class AdbMusicMonitor extends EventEmitter {
       try { json = await resp.json(); } catch (_) { continue; }
       const songs = Array.isArray(json && json.result && json.result.songs) ? json.result.songs : [];
       if (!songs.length) continue;
-
-      let best = null;
-      let bestScore = -1;
-      for (const s of songs) {
-        if (!s || !s.id) continue;
-        const sName = String(s.name || '').toLowerCase();
-        const sArtists = Array.isArray(s.artists) ? s.artists.map((a) => String((a && a.name) || '').toLowerCase()).join(' ') : '';
-        const sAlbum = String((s.album && s.album.name) || '').toLowerCase();
-        let score = 0;
-        if (sName === tRawLow || sName === tCleanLow) score += 6;
-        else if (tCleanLow && (sName.includes(tCleanLow) || tCleanLow.includes(sName))) score += 3;
-        if (aLow && sArtists.includes(aLow)) score += 5;
-        if (albLow && sAlbum && (sAlbum === albLow || sAlbum.includes(albLow) || albLow.includes(sAlbum))) score += 4;
-        if (targetDurationMs > 0 && s.duration > 0) {
-          const diff = Math.abs(Number(s.duration) - targetDurationMs);
-          if (diff <= 5000) score += 4;
-          else if (diff <= 15000) score += 1;
-        }
-        if (score > bestScore) {
-          bestScore = score;
-          best = s;
-        }
-      }
-      if (best) return best;
+      const hit = pickBest(songs);
+      if (hit) return hit;
     }
     return null;
   }
@@ -1821,17 +1875,37 @@ class AdbMusicMonitor extends EventEmitter {
         }
       }
 
+      // Tier 1.5: Local NetEase PC webdata cache (instant songId + local lyric file when present)
+      let effectiveHintSongId = String(hintSongId || '');
+      const pkgLow = String(hintSourcePkg || '').toLowerCase();
+      const isPcNeteasePkg = pkgLow.includes('cloudmusic') || pkgLow.includes('netease');
+      if (serial === PC_LOCAL_SERIAL && isPcNeteasePkg && !effectiveHintSongId && trackName) {
+        const localHit = lookupLocalNeteaseTrack({ trackName, artistName, durationMs });
+        if (localHit) {
+          if (!albumName && localHit.albumName) albumName = localHit.albumName;
+          if (!durationMs && localHit.durationMs > 0) durationMs = localHit.durationMs;
+          if (needLyrics && !lyrics.length && localHit.localLyricHit) {
+            const merged = mergeLrcWithTranslation(localHit.mainLrc, localHit.transLrc);
+            if (merged.length > 0) {
+              lyrics = merged;
+              lyricsSource = 'netease_local';
+            }
+          }
+          if (localHit.songId) {
+            effectiveHintSongId = localHit.songId;
+          }
+        }
+      }
+
       // Tier 2: NetEase public API (cover + album + missing duration + bilingual lyrics)
       const isNeteaseHint =
-        /^\d+$/.test(String(hintSongId || '')) &&
-        ['com.netease.cloudmusic', 'com.netease.cloudmusic.lite', 'com.hihonor.cloudmusic'].includes(
-          String(hintSourcePkg || '').toLowerCase()
-        );
+        /^\d+$/.test(effectiveHintSongId) &&
+        (isPcNeteasePkg || ['com.netease.cloudmusic', 'com.netease.cloudmusic.lite', 'com.hihonor.cloudmusic'].includes(pkgLow));
       const wantNetease =
         (isNeteaseHint || trackName) && ((!cachedCover && !foundCover) || !durationMs || (needLyrics && !lyrics.length));
       if (wantNetease) {
         const song = isNeteaseHint
-          ? { id: String(hintSongId) }
+          ? { id: effectiveHintSongId }
           : await this._lookupNeteaseSong(trackName, artistName, durationMs, albumName);
         if (song && song.id) {
           if (!albumName && song.album && song.album.name) {
@@ -2031,7 +2105,12 @@ class AdbMusicMonitor extends EventEmitter {
         return { serial, parsed: null, source: 'windows_smtc', error: '电脑媒体监听不可用', cachedSupport: false };
       }
       try {
-        const res = await this.pcMusicProvider.poll({ force });
+        const missingPcCover = Boolean(
+          this._state.serial === PC_LOCAL_SERIAL
+          && this._state.trackKey
+          && !this._coverCache.has(this._state.trackKey)
+        );
+        const res = await this.pcMusicProvider.poll({ force: Boolean(force || missingPcCover) });
         if (!res || !res.ok || !res.hasTrack) {
           return {
             serial,
@@ -2126,6 +2205,12 @@ class AdbMusicMonitor extends EventEmitter {
       }
     }
 
+    if (parsed && isReverseAudioReceiverTrack(parsed)) {
+      parsed = null;
+      source = 'none';
+      error = '';
+    }
+
     return { serial, parsed, source, error, cachedSupport };
   }
 
@@ -2149,7 +2234,10 @@ class AdbMusicMonitor extends EventEmitter {
     if (lockedSerial) {
       if (candidates.includes(lockedSerial)) ordered.push(lockedSerial);
     } else {
-      if (this._state.serial && this._state.hasTrack && candidates.includes(this._state.serial)) {
+      const wantPcFirst = Boolean(this.preferPcMusic && this.preferPcMusic());
+      if (wantPcFirst && candidates.includes(PC_LOCAL_SERIAL)) {
+        ordered.push(PC_LOCAL_SERIAL);
+      } else if (this._state.serial && this._state.hasTrack && candidates.includes(this._state.serial)) {
         ordered.push(this._state.serial);
       }
       for (const s of candidates) {
@@ -2552,6 +2640,7 @@ module.exports = {
   resolveNextLoopModeAfterSwitch,
   resolveAppDisplayName,
   buildTrackKey,
+  isReverseAudioReceiverTrack,
   parseAppFunctionOutput,
   parsePlaybackStateData,
   parseDeviceLyricsPayload,

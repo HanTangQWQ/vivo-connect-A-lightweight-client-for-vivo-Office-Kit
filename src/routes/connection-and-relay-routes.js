@@ -5,7 +5,9 @@ async function handleConnectionAndRelayRoutes(req, res, urlObj, pathname, ctx) {
     VivoEsServiceManager,
     activeAccountMgr,
     activeMdnsWatcher,
+    adbBindings,
     adbManager,
+    appPrefs,
     applyAdbBatteryToConnector,
     applyAdbDevices,
     broadcastConnections,
@@ -26,19 +28,24 @@ async function handleConnectionAndRelayRoutes(req, res, urlObj, pathname, ctx) {
     isVivoSavedEntry,
     manualDisconnectedIds,
     mergeMdnsServiceLists,
+    onCloseMirrorWindow,
     onFocusMainWindow,
     onOpenMirrorWindow,
     onSaveFileDialog,
     onShowItemInFolder,
     path,
+    pollAdbBatteryLevels,
     pushLog,
     readJsonBody,
+    refreshAdbDevices,
     refreshMdnsServices,
     registry,
     releaseFailedSlot,
     resetDemoConnector,
     resolvePcReceiveDir,
+    resolveSlotAdbSerial,
     resolveSlotAllocation,
+    runConnectionDiagnostics,
     savedDevices,
     sendJson,
     spawn,
@@ -47,6 +54,130 @@ async function handleConnectionAndRelayRoutes(req, res, urlObj, pathname, ctx) {
     vivoesBridge,
     webMirror,
   } = ctx;
+
+  if (req.method === 'POST' && pathname === '/api/connect/diagnose') {
+    const body = await readJsonBody(req);
+    if (typeof runConnectionDiagnostics !== 'function') {
+      sendJson(res, 501, { ok: false, error: '连接体检不可用' });
+      return true;
+    }
+    const result = await runConnectionDiagnostics({
+      targetIp: String((body && body.targetIp) || '').trim(),
+      slot: String((body && body.slot) || '').trim(),
+    });
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/connect/adb-wake-direct') {
+    const body = await readJsonBody(req);
+    const reqSerial = String((body && body.serial) || '').trim();
+    const reqSlot = String((body && body.slot) || '').trim();
+    let online = [];
+    try {
+      const list = typeof adbManager.listDevices === 'function'
+        ? await adbManager.listDevices({ quick: true })
+        : [];
+      online = (Array.isArray(list) ? list : []).filter((d) => d && d.state === 'device');
+    } catch (_) {
+      online = [];
+    }
+    let serial = reqSerial;
+    let hintDevice = serial ? online.find((d) => d.serial === serial) || null : null;
+    if (!serial && reqSlot && typeof resolveSlotAdbSerial === 'function') {
+      const boundSer = resolveSlotAdbSerial(reqSlot, registry.has(reqSlot) ? registry.get(reqSlot) : null);
+      if (boundSer) {
+        serial = boundSer;
+        hintDevice = online.find((d) => d.serial === boundSer) || null;
+      }
+    }
+    if (!serial && online.length > 0) {
+      hintDevice = online.find((d) => d.isVivoBrand !== false && d.pcsuiteInstalled !== false) || online[0];
+      serial = hintDevice.serial;
+    }
+    if (!serial) {
+      sendJson(res, 400, { ok: false, error: '未检测到在线的 USB 或无线 ADB 设备，无法执行 ADB 唤醒直连' });
+      return true;
+    }
+
+    const activeAuth = getActiveAuth ? getActiveAuth() : {};
+    const queriedInfo = typeof adbManager.queryDeviceInfo === 'function'
+      ? await adbManager.queryDeviceInfo(serial, hintDevice).catch(() => null)
+      : null;
+    const hwId = (queriedInfo && queriedInfo.hardwareId) || (hintDevice && hintDevice.hardwareId) || '';
+    const existing = findConnectedSlotForIdentity({
+      hardwareId: hwId,
+      serial,
+      ip: (queriedInfo && queriedInfo.wlanIp) || '',
+    });
+    const alloc = existing
+      ? { slot: existing.slot, connector: existing.connector, isNew: false }
+      : resolveSlotAllocation({
+        slot: reqSlot,
+        deviceType: (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || 'phone',
+        serial,
+        deviceId: hwId || serial,
+        hardwareId: hwId,
+      });
+    const targetConn = alloc.connector;
+    try {
+      const snap = await targetConn.connect({
+        mode: 'usb',
+        serial,
+        deviceType: (queriedInfo && queriedInfo.deviceType) || (hintDevice && hintDevice.deviceType) || '',
+        adbManager,
+        deviceHint: hintDevice,
+        preQueriedDeviceInfo: queriedInfo,
+        vivoesBridge,
+        openid: activeAuth.openid || '',
+        pcLoginAccount: activeAuth.pcLoginAccount || '',
+      });
+      if (hwId || serial) {
+        const isWireless = serial.includes(':');
+        adbBindings.set(alloc.slot, {
+          hardwareId: hwId,
+          serial,
+          transport: isWireless ? 'wireless' : 'usb',
+          usbSerial: isWireless ? '' : serial,
+          wirelessSerial: isWireless ? serial : '',
+        });
+      }
+      if (queriedInfo && typeof applyAdbBatteryToConnector === 'function') {
+        applyAdbBatteryToConnector(targetConn, queriedInfo);
+      }
+      if (savedDevices && typeof savedDevices.recordConnected === 'function') {
+        savedDevices.recordConnected(snap, { adbBinding: adbBindings.get(alloc.slot) || null });
+        broadcastSse('saved-devices', savedDevices.list());
+      }
+      if (typeof pollAdbBatteryLevels === 'function') {
+        pollAdbBatteryLevels({ force: true, slots: [alloc.slot] }).catch(() => {});
+      }
+      broadcastConnections();
+      pushLog({
+        time: new Date().toISOString(),
+        level: 'info',
+        tag: 'ADB-WAKE',
+        message: `已通过 ADB 唤醒并直连 10380 (${alloc.slot} · ${serial})`,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        slot: alloc.slot,
+        serial,
+        connection: targetConn.getSnapshot(),
+        connections: getConnectionsPayload(),
+      });
+    } catch (err) {
+      if (alloc.isNew && typeof releaseFailedSlot === 'function') {
+        await releaseFailedSlot(alloc.slot, targetConn);
+      }
+      sendJson(res, 502, {
+        ok: false,
+        serial,
+        error: err && err.message ? err.message : String(err),
+      });
+    }
+    return true;
+  }
 
   if (req.method === 'GET' && pathname === '/api/es/status') {
     const esStatus = await vivoesBridge.queryAdapter();
@@ -848,8 +979,140 @@ async function handleConnectionAndRelayRoutes(req, res, urlObj, pathname, ctx) {
     return true;
   }
 
+  async function openNotificationSubWindowOrFallback({ id = '', slot = '', packageName = '', appName = '' } = {}) {
+    const rec = id && typeof taskRelay.getNotificationRecord === 'function'
+      ? taskRelay.getNotificationRecord(id)
+      : null;
+    const targetSlot = String(slot || (rec && rec.slot) || ctx.activeSlot || 'phone').trim() || 'phone';
+    const targetPkg = String(packageName || (rec && rec.packageName) || '').trim();
+    const targetAppName = String(appName || (rec && rec.appName) || targetPkg || '应用窗口').trim();
+    const targetConn = getTargetConnector(targetSlot);
+    if (!targetConn || targetConn.status !== 'connected') {
+      sendJson(res, 409, { ok: false, error: '对应设备未连接，无法拉起应用小窗' });
+      return;
+    }
+
+    const onLog = (level, message) => pushLog({ time: new Date().toISOString(), level, tag: 'MIRROR', message });
+    let subErr = null;
+    let openedSub = null;
+    if (targetPkg && webMirror && typeof webMirror.openSubWindow === 'function') {
+      try {
+        const existingSession = webMirror.sessions && typeof webMirror.sessions.get === 'function'
+          ? webMirror.sessions.get(targetSlot)
+          : null;
+        if (!existingSession || !existingSession.running) {
+          const boundSer = typeof resolveSlotAdbSerial === 'function'
+            ? resolveSlotAdbSerial(targetSlot, targetConn)
+            : '';
+          const prefs = appPrefs && typeof appPrefs.get === 'function' ? appPrefs.get() : {};
+          const preferAdb = targetConn.mode === 'adb' || (Boolean(boundSer) && prefs.defaultMirrorEngine === 'adb');
+          await webMirror.start(targetConn, {
+            slot: targetSlot,
+            preferAdb,
+            adbSerial: boundSer || targetConn.serial || '',
+            adbManager,
+            onLog,
+            onStateChange: broadcastFeatures,
+          });
+        }
+        openedSub = await webMirror.openSubWindow(targetSlot, {
+          packageName: targetPkg,
+          appName: targetAppName,
+          adbManager,
+          onLog,
+          onStateChange: broadcastFeatures,
+          onSubWindowClosed: (subSlot) => {
+            if (onCloseMirrorWindow) onCloseMirrorWindow(subSlot);
+            broadcastFeatures();
+          },
+        });
+      } catch (err) {
+        subErr = err;
+        pushLog({
+          time: new Date().toISOString(),
+          level: 'warn',
+          tag: 'RELAY',
+          message: `拉起通知应用小窗失败 (${targetPkg})，回退到主投屏打开: ${err.message}`,
+        });
+      }
+    }
+
+    if (openedSub) {
+      const url = `/mirror.html?slot=${encodeURIComponent(openedSub.slot)}&sub=1&appName=${encodeURIComponent(openedSub.appName || targetAppName)}`;
+      if (onOpenMirrorWindow) {
+        const dInfo = targetConn.deviceInfo || {};
+        onOpenMirrorWindow({
+          slot: openedSub.slot,
+          parentSlot: targetSlot,
+          isSubWindow: true,
+          deviceType: dInfo.deviceType || targetConn.deviceType || 'phone',
+          url,
+          title: openedSub.appName || targetAppName || targetPkg,
+        });
+      }
+      broadcastFeatures();
+      sendJson(res, 200, {
+        ok: true,
+        mode: 'subwindow',
+        ...openedSub,
+        url,
+      });
+      return;
+    }
+
+    let clickRes = { ok: true, slot: targetSlot, packageName: targetPkg, appName: targetAppName };
+    if (id && rec) {
+      try {
+        clickRes = taskRelay.clickNotification(id);
+      } catch (_) {}
+    }
+    try {
+      await webMirror.start(targetConn, {
+        slot: targetSlot,
+        onLog,
+        onStateChange: broadcastFeatures,
+      });
+      if (onOpenMirrorWindow) {
+        const dInfo = targetConn.deviceInfo || {};
+        onOpenMirrorWindow({
+          slot: targetSlot,
+          deviceType: dInfo.deviceType || targetConn.deviceType || '',
+          url: `/mirror.html?slot=${encodeURIComponent(targetSlot)}`,
+          title: `${dInfo.mobileDeviceName || (String(targetSlot).startsWith('pad') ? '平板' : '手机')} · 投屏`,
+        });
+      }
+      broadcastFeatures();
+    } catch (_) {}
+    sendJson(res, 200, {
+      ...clickRes,
+      ok: true,
+      mode: 'mirror-fallback',
+      fallbackReason: subErr ? subErr.message : (!targetPkg ? 'missing-package' : ''),
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/relay/notification/open-subwindow') {
+    const body = await readJsonBody(req);
+    await openNotificationSubWindowOrFallback({
+      id: String((body && body.id) || '').trim(),
+      slot: String((body && body.slot) || '').trim(),
+      packageName: String((body && body.packageName) || '').trim(),
+      appName: String((body && body.appName) || '').trim(),
+    });
+    return true;
+  }
+
   if (req.method === 'POST' && pathname === '/api/relay/notification/click') {
     const body = await readJsonBody(req);
+    if (body && body.openSubWindow) {
+      await openNotificationSubWindowOrFallback({
+        id: String(body.id || '').trim(),
+        slot: String(body.slot || '').trim(),
+        packageName: String(body.packageName || '').trim(),
+        appName: String(body.appName || '').trim(),
+      });
+      return true;
+    }
     const clickRes = taskRelay.clickNotification(body.id);
     if (body.openMirror) {
       const targetSlot = clickRes.slot || ctx.activeSlot || 'phone';
@@ -1011,6 +1274,22 @@ async function handleConnectionAndRelayRoutes(req, res, urlObj, pathname, ctx) {
     return true;
   }
 
+  if (req.method === 'POST' && pathname === '/api/adb/restart-server') {
+    const restartRes = await adbManager.restartServer({ forceKillOnHang: true, ignoreCooldown: true });
+    let devices = [];
+    if (typeof refreshAdbDevices === 'function') {
+      devices = await refreshAdbDevices({ quick: false }).catch(() => []);
+    } else if (typeof adbManager.listDevices === 'function') {
+      devices = await adbManager.listDevices({ quick: true }).catch(() => []);
+    }
+    if (typeof broadcastConnections === 'function') broadcastConnections();
+    sendJson(res, restartRes && restartRes.ok ? 200 : 500, {
+      ok: Boolean(restartRes && restartRes.ok),
+      error: (restartRes && restartRes.error) || '',
+      devices,
+    });
+    return true;
+  }
 
   return false;
 }

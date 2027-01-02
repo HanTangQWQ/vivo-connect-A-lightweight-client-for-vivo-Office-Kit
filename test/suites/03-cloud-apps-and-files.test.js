@@ -516,7 +516,17 @@ async function testMultiAppSubWindowBothEngines() {
   assert.ok(mirrorHtml.includes('id="appWindowMenu"'));
   assert.ok(mirrorHtml.includes('title="新建窗口打开"'));
   assert.ok(mirrorHtml.includes('function onNewAppWindowClick('));
+  assert.ok(mirrorHtml.includes('function openAppWindowMenu('));
+  assert.ok(mirrorHtml.includes('APP_MENU_HOVER_OPEN_MS'));
+  assert.ok(mirrorHtml.includes('scheduleAppMenuHoverOpen'));
+  assert.ok(mirrorHtml.includes("action === 'open-app-win-menu'"));
+  assert.ok(mirrorHtml.includes("await openSubWindowForApp('', '');"));
   assert.ok(mirrorHtml.includes('function openSubWindowForApp('));
+  const mirrorTopbarHtml = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'mirror-topbar.html'), 'utf8');
+  assert.ok(mirrorTopbarHtml.includes("sendAction('open-app-win-menu')"));
+  assert.ok(mirrorTopbarHtml.includes('clearAppMenuHoverTimer'));
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes("act === 'open-app-win-menu'"));
   const btnBlock = topbar.slice(topbar.indexOf('id="btnNewAppWindow"'), topbar.indexOf('</button>', topbar.indexOf('id="btnNewAppWindow"')));
   assert.ok(btnBlock.includes('<svg') && !btnBlock.includes('新建窗口打开<'), 'btnNewAppWindow should be icon-only with no visible text');
 }
@@ -547,13 +557,13 @@ async function testInnoInstallerAndLocalePruning() {
   }
 
   // 2. Verify Inno Setup script generation for public (nobin) and full installers
-  assert.strictEqual(toNumericVersion('v1.3.6'), '1.3.6.0');
+  assert.strictEqual(toNumericVersion('v1.3.7'), '1.3.7.0');
   const nobinIss = generateInnoScript({
-    appVersion: '1.3.6',
-    tag: 'v1.3.6',
+    appVersion: '1.3.7',
+    tag: 'v1.3.7',
     sourceDir: 'C:\\stage\\nobin',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.3.6-win32-x64-setup-nobin',
+    outputBaseName: 'vivo-connect-v1.3.7-win32-x64-setup-nobin',
     licenseFile: 'C:\\repo\\LICENSE',
     isFull: false,
   });
@@ -561,7 +571,7 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('Compression=lzma2/ultra64'));
   assert.ok(nobinIss.includes('SolidCompression=yes'));
   assert.ok(nobinIss.includes('PrivilegesRequired=lowest'));
-  assert.ok(nobinIss.includes('VersionInfoVersion=1.3.6.0'));
+  assert.ok(nobinIss.includes('VersionInfoVersion=1.3.7.0'));
   assert.ok(nobinIss.includes('Name: "syncpcsuite"'));
   assert.ok(nobinIss.includes('setup-components.ps1'));
   assert.ok(nobinIss.includes('-FromInstaller'));
@@ -569,16 +579,16 @@ async function testInnoInstallerAndLocalePruning() {
   assert.ok(nobinIss.includes('[Messages]'));
 
   const fullIss = generateInnoScript({
-    appVersion: '1.3.6',
-    tag: 'v1.3.6',
+    appVersion: '1.3.7',
+    tag: 'v1.3.7',
     sourceDir: 'C:\\dist\\full',
     outputDir: 'C:\\release',
-    outputBaseName: 'vivo-connect-v1.3.6-win32-x64-setup-full',
+    outputBaseName: 'vivo-connect-v1.3.7-win32-x64-setup-full',
     isFull: true,
     chineseIslPath: 'C:\\Inno\\Languages\\ChineseSimplified.isl',
   });
   assert.ok(fullIss.includes('SolidCompression=yes'));
-  assert.ok(fullIss.includes('VersionInfoVersion=1.3.6.0'));
+  assert.ok(fullIss.includes('VersionInfoVersion=1.3.7.0'));
   assert.ok(fullIss.includes('ChineseSimplified.isl'));
   assert.ok(!fullIss.includes('syncpcsuite'));
   assert.ok(!fullIss.includes('setup-components.ps1'));
@@ -2408,7 +2418,7 @@ async function testReviewHardeningFixes() {
     controlWs: null,
   });
   wm.start = async () => wm.getStatus();
-  await wm.reconfigure('phone', { fps: 90 });
+  await wm.reconfigure('phone', { fps: 30 });
   const joined = Buffer.concat(sentToViewer).toString('utf8');
   assert.ok(joined.includes('"stream_reset"'), '10381 reconfigure must send stream_reset before clearing viewers');
 

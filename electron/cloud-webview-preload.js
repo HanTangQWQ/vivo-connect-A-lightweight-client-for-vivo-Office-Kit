@@ -31,7 +31,7 @@ try {
   }
 } catch (_) {}
 
-let _pkgVersion = '1.3.6';
+let _pkgVersion = '1.3.7';
 try {
   const pkg = require('../package.json');
   if (pkg && pkg.version) _pkgVersion = String(pkg.version);

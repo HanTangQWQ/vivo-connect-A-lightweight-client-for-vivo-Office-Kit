@@ -20,6 +20,7 @@ const MIRROR_QUALITY_PRESETS = {
 };
 
 const VALID_MIRROR_FPS = new Set([30, 60, 90, 120]);
+const MAX_WEB10381_MIRROR_FPS = 60;
 
 function normalizeMirrorOptions({ quality, fps } = {}) {
   const qNum = Number(quality);
@@ -79,6 +80,48 @@ function extractAnnexBPayload(buf) {
 
   const idx4 = findStartCode(buf, 0, 64, true);
   if (idx4 >= 0) return buf.subarray(idx4);
+  return null;
+}
+
+function isH264StartAt(buf, idx) {
+  return (
+    (idx >= 0 && idx + 3 < buf.length && buf[idx] === 0x00 && buf[idx + 1] === 0x00 && buf[idx + 2] === 0x00 && buf[idx + 3] === 0x01) ||
+    (idx >= 0 && idx + 2 < buf.length && buf[idx] === 0x00 && buf[idx + 1] === 0x00 && buf[idx + 2] === 0x01)
+  );
+}
+
+function isValidAdtsAt(buf, idx) {
+  if (!Buffer.isBuffer(buf) || idx < 0 || idx + 6 >= buf.length) return false;
+  if (buf[idx] !== 0xff || (buf[idx + 1] & 0xf6) !== 0xf0) return false;
+  const freqIdx = (buf[idx + 2] >> 2) & 0x0f;
+  if (freqIdx >= 13) return false;
+  const hasCrc = (buf[idx + 1] & 0x01) === 0;
+  const headerLen = hasCrc ? 9 : 7;
+  const frameLen = ((buf[idx + 3] & 0x03) << 11) | (buf[idx + 4] << 3) | ((buf[idx + 5] & 0xe0) >> 5);
+  return frameLen >= headerLen && idx + frameLen <= buf.length;
+}
+
+/**
+ * Extract AAC-ADTS audio frame bytes from a `:10381` `/mirror/screen` binary packet.
+ * Official protocol (VivoCastSDK.dll): `"FRAME:"` (6B) + 8B timestamp + 2B meta (16B header)
+ * followed directly by ADTS frames (`0xFF 0xF0..0xF9`). Video packets start with Annex-B `00 00 00 01`.
+ * @param {Buffer} buf
+ * @returns {Buffer|null}
+ */
+function extractMirrorAdtsPayload(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 7) return null;
+
+  if (buf.length >= 6 && buf.subarray(0, 6).toString('latin1') === 'FRAME:') {
+    if (isValidAdtsAt(buf, 16)) return buf.subarray(16);
+    if (isH264StartAt(buf, 16) || isH264StartAt(buf, 6) || isH264StartAt(buf, 14)) return null;
+    const limit = Math.min(buf.length - 7, 32);
+    for (let i = 6; i <= limit; i++) {
+      if (isValidAdtsAt(buf, i)) return buf.subarray(i);
+    }
+    return null;
+  }
+
+  if (!isH264StartAt(buf, 0) && isValidAdtsAt(buf, 0)) return buf;
   return null;
 }
 
@@ -318,7 +361,7 @@ class WebMirrorManager {
     const frame = buildWsServerFrame(0x2, buf);
     const pktType = Buffer.isBuffer(buf) && buf.length > 0 ? buf[0] : -1;
     const isDelta = pktType === 0;
-    const isAudio = pktType === 2;
+    const isAudio = pktType === 2 || pktType === 3;
     for (const sock of session.viewers) {
       if (!sock.destroyed && sock.writable) {
         if (sock.writableLength > 16 * 1024 * 1024) {
@@ -467,6 +510,15 @@ class WebMirrorManager {
     const packet = Buffer.allocUnsafe(1 + pcmBuf.length);
     packet[0] = 2;
     pcmBuf.copy(packet, 1);
+    this._broadcastBinary(session, packet);
+  }
+
+  _pushAdtsAudioPayload(session, adtsBuf) {
+    if (!session.running || session.audioOutput !== 'pc' || !Buffer.isBuffer(adtsBuf) || adtsBuf.length < 7) return;
+    if (session.viewers.size === 0) return;
+    const packet = Buffer.allocUnsafe(1 + adtsBuf.length);
+    packet[0] = 3;
+    adtsBuf.copy(packet, 1);
     this._broadcastBinary(session, packet);
   }
 
@@ -773,7 +825,15 @@ class WebMirrorManager {
     const mirrorPort = Number(snap.mirrorPort) || 10381;
     const token = snap.token || '';
 
-    onLog('info', `正在建立 WebCodecs 投屏通道 (${effectiveSlot}): ${snap.ip}:${mirrorPort}/mirror/screen [${preset.label}, ${normFps}FPS]`);
+    const effectiveWebFps = Math.min(normFps, MAX_WEB10381_MIRROR_FPS);
+    if (normFps > MAX_WEB10381_MIRROR_FPS) {
+      onLog(
+        'info',
+        `WebCodecs (10381) 协议受手机端限制最高支持 60 FPS，已自动锁定为 60 FPS（如需 ${normFps} FPS 请切换 ADB 低延迟投屏）`
+      );
+    }
+
+    onLog('info', `正在建立 WebCodecs 投屏通道 (${effectiveSlot}): ${snap.ip}:${mirrorPort}/mirror/screen [${preset.label}, ${effectiveWebFps}FPS]`);
     let videoConn;
     try {
       videoConn = await this._connectDeviceWsWithFallback({
@@ -844,10 +904,12 @@ class WebMirrorManager {
       running: true,
       source: '10381',
       quality: normQuality,
-      targetFps: normFps,
+      targetFps: effectiveWebFps,
       screenOff: Boolean(screenOff),
       screenOffMode: screenOff ? '10381' : '',
       screenPrivacy: Boolean(screenPrivacy),
+      audioOutput: normAudioOutput,
+      withAudio: null,
       connector,
       adbManager,
       adbSerial,
@@ -867,6 +929,7 @@ class WebMirrorManager {
       _loggedFirstBinary: false,
       _loggedFirstParsed: false,
       _loggedFirstKeyFrame: false,
+      _loggedFirstAudio: false,
       _onLog: onLog,
       videoWs,
       controlWs,
@@ -887,6 +950,7 @@ class WebMirrorManager {
             if (info.video_height) session.height = Number(info.video_height);
             if (info.device_model) session.deviceName = String(info.device_model);
             if (info.sessionId !== undefined) session.sessionId = Number(info.sessionId) || 0;
+            if (info.with_audio !== undefined) session.withAudio = Boolean(Number(info.with_audio));
             this._broadcastJson(session, {
               type: 'device_info',
               slot: effectiveSlot,
@@ -915,6 +979,16 @@ class WebMirrorManager {
           session._loggedTextCount += 1;
           onLog('info', `投屏通道文本消息 (${effectiveSlot}): ${msg.slice(0, 200)}`);
         }
+        return;
+      }
+
+      const adts = extractMirrorAdtsPayload(msg);
+      if (adts) {
+        if (!session._loggedFirstAudio) {
+          session._loggedFirstAudio = true;
+          onLog('info', `收到首帧 10381 音频包 (${effectiveSlot}): len=${adts.length}, head=${adts.subarray(0, 7).toString('hex')}`);
+        }
+        this._pushAdtsAudioPayload(session, adts);
         return;
       }
 
@@ -994,9 +1068,9 @@ class WebMirrorManager {
       mirror_type: 0,
       msg_send_key_mode: '0',
       need_open_file: true,
-      no_audio: true,
+      no_audio: normAudioOutput !== 'pc',
       pc_version: '703',
-      refresh_rate: normFps,
+      refresh_rate: effectiveWebFps,
       screenOffMirroringEnabled: Boolean(screenOff),
       screenPrivacy: Boolean(screenPrivacy),
       show_touch_spot: false,
@@ -1200,8 +1274,84 @@ class WebMirrorManager {
         return this.getStatus();
       }
 
+      const requestedFps = nextFps;
+      const effectiveNextFps = Math.min(nextFps, MAX_WEB10381_MIRROR_FPS);
+      const qualityChanged = nextQuality !== curSession.quality;
+      const fpsChanged = effectiveNextFps !== curSession.targetFps;
+      const audioChanged = nextAudioOutput !== (curSession.audioOutput || 'phone');
+
+      if (requestedFps > MAX_WEB10381_MIRROR_FPS) {
+        if (typeof curSession._onLog === 'function') {
+          curSession._onLog(
+            'warn',
+            `WebCodecs (10381) 协议最高仅支持 60 FPS，已忽略 ${requestedFps} FPS 请求（如需 90/120 FPS 请切换 ADB 低延迟投屏）`
+          );
+        }
+        this._broadcastJson(curSession, {
+          type: 'notice',
+          level: 'warn',
+          message: 'WebCodecs (10381) 协议最高仅支持 60 FPS，如需 90/120 FPS 请切换 ADB 低延迟投屏',
+        });
+        if (!qualityChanged && !fpsChanged && !audioChanged) {
+          this._broadcastJson(curSession, {
+            type: 'meta',
+            slot: effectiveSlot,
+            source: curSession.source,
+            quality: curSession.quality,
+            fps: curSession.targetFps,
+            screenOff: Boolean(curSession.screenOff),
+            screenOffMode: curSession.screenOffMode || '',
+            screenPrivacy: Boolean(curSession.screenPrivacy),
+            audioOutput: curSession.audioOutput || 'phone',
+            deviceName: curSession.deviceName,
+            width: curSession.width,
+            height: curSession.height,
+            codec: curSession.codec,
+          });
+          return this.getStatus();
+        }
+      }
+
       if (
-        nextFps === curSession.targetFps &&
+        !qualityChanged &&
+        !fpsChanged &&
+        audioChanged &&
+        !curSession.isSubWindow &&
+        curSession.controlWs &&
+        curSession.controlWs.readyState === 1
+      ) {
+        curSession.audioOutput = nextAudioOutput;
+        curSession.controlWs.send(
+          `PC_MIRROR_CONFIG:${JSON.stringify({
+            sessionId: curSession.sessionId || 0,
+            no_audio: nextAudioOutput === 'pc' ? 'false' : 'true',
+            update_place: 'no_audio',
+          })}`
+        );
+        if (typeof curSession._onLog === 'function') {
+          curSession._onLog('info', `已切换投屏音频输出 (${effectiveSlot}): ${nextAudioOutput === 'pc' ? '电脑播放' : '手机/设备播放'}`);
+        }
+        this._broadcastJson(curSession, {
+          type: 'meta',
+          slot: effectiveSlot,
+          source: curSession.source,
+          quality: curSession.quality,
+          fps: curSession.targetFps,
+          screenOff: Boolean(curSession.screenOff),
+          screenOffMode: curSession.screenOffMode || '',
+          screenPrivacy: Boolean(curSession.screenPrivacy),
+          audioOutput: curSession.audioOutput || 'phone',
+          deviceName: curSession.deviceName,
+          width: curSession.width,
+          height: curSession.height,
+          codec: curSession.codec,
+        });
+        if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
+        return this.getStatus();
+      }
+
+      if (
+        !fpsChanged &&
         nextQuality !== 3 &&
         curSession.quality !== 3 &&
         curSession.controlWs &&
@@ -1211,6 +1361,16 @@ class WebMirrorManager {
         curSession.controlWs.send(
           `RESOLUTION_SETTINGS:${JSON.stringify({ pixels: preset.imageQuality, sessionId: curSession.sessionId || 0 })}`
         );
+        if (audioChanged && !curSession.isSubWindow) {
+          curSession.audioOutput = nextAudioOutput;
+          curSession.controlWs.send(
+            `PC_MIRROR_CONFIG:${JSON.stringify({
+              sessionId: curSession.sessionId || 0,
+              no_audio: nextAudioOutput === 'pc' ? 'false' : 'true',
+              update_place: 'no_audio',
+            })}`
+          );
+        }
         if (typeof curSession._onLog === 'function') {
           curSession._onLog('info', `已切换投屏画质 (${effectiveSlot}): ${preset.label}`);
         }
@@ -1220,6 +1380,7 @@ class WebMirrorManager {
           source: curSession.source,
           quality: curSession.quality,
           fps: curSession.targetFps,
+          screenPrivacy: Boolean(curSession.screenPrivacy),
           audioOutput: curSession.audioOutput || 'phone',
           deviceName: curSession.deviceName,
           width: curSession.width,
@@ -1232,6 +1393,10 @@ class WebMirrorManager {
           source: curSession.source,
           quality: curSession.quality,
           fps: curSession.targetFps,
+          screenOff: Boolean(curSession.screenOff),
+          screenOffMode: curSession.screenOffMode || '',
+          screenPrivacy: Boolean(curSession.screenPrivacy),
+          audioOutput: curSession.audioOutput || 'phone',
           deviceName: curSession.deviceName,
           width: curSession.width,
           height: curSession.height,
@@ -1247,7 +1412,7 @@ class WebMirrorManager {
         slot: effectiveSlot,
         source: '10381',
         quality: nextQuality,
-        fps: nextFps,
+        fps: effectiveNextFps,
         audioOutput: nextAudioOutput,
         deviceName: curSession.deviceName,
         width: curSession.width,
@@ -1285,11 +1450,11 @@ class WebMirrorManager {
         } catch (_) {}
       }
 
-      savedOnLog('info', `正在重配置投屏参数 (${effectiveSlot}): ${preset.label}, ${nextFps}FPS`);
+      savedOnLog('info', `正在重配置投屏参数 (${effectiveSlot}): ${preset.label}, ${effectiveNextFps}FPS`);
       return this.start(savedConnector, {
         slot: effectiveSlot,
         quality: nextQuality,
-        fps: nextFps,
+        fps: effectiveNextFps,
         screenOff: savedScreenOff,
         screenPrivacy: savedScreenPrivacy,
         audioOutput: savedAudioOutput,
@@ -1391,6 +1556,7 @@ class WebMirrorManager {
       fps: session.targetFps,
       screenOff: next,
       screenPrivacy: Boolean(session.screenPrivacy),
+      audioOutput: session.audioOutput || 'phone',
       adbManager: savedAdbMgr,
       adbSerial: savedAdbSerial,
       onLog: savedOnLog,
@@ -1437,6 +1603,51 @@ class WebMirrorManager {
     });
     if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
     return this.getStatus();
+  }
+
+  async setAudioOutput(slot, audioOutput) {
+    const effectiveSlot = String(slot || '').trim() || 'phone';
+    const session = this.sessions.get(effectiveSlot);
+    if (!session || !session.running) {
+      throw new Error('当前设备未开启投屏');
+    }
+    if (session.isSubWindow) {
+      throw new Error('应用子窗口暂不支持单独切换电脑播放音频，请在主投屏窗口中切换');
+    }
+    const next = audioOutput === 'pc' ? 'pc' : 'phone';
+    if (session.source === 'adb') {
+      return this.reconfigure(effectiveSlot, { audioOutput: next });
+    }
+    if (session.controlWs && session.controlWs.readyState === 1) {
+      const payload = {
+        sessionId: session.sessionId || 0,
+        no_audio: next === 'pc' ? 'false' : 'true',
+        update_place: 'no_audio',
+      };
+      session.controlWs.send(`PC_MIRROR_CONFIG:${JSON.stringify(payload)}`);
+      session.audioOutput = next;
+      if (typeof session._onLog === 'function') {
+        session._onLog('info', `已切换投屏音频输出 (${effectiveSlot}): ${next === 'pc' ? '电脑播放' : '手机/设备播放'}`);
+      }
+      this._broadcastJson(session, {
+        type: 'meta',
+        slot: effectiveSlot,
+        source: session.source || '10381',
+        quality: session.quality,
+        fps: session.targetFps,
+        screenOff: Boolean(session.screenOff),
+        screenOffMode: session.screenOffMode || '',
+        screenPrivacy: Boolean(session.screenPrivacy),
+        audioOutput: next,
+        deviceName: session.deviceName,
+        width: session.width,
+        height: session.height,
+        codec: session.codec,
+      });
+      if (typeof this._onStateChange === 'function') this._onStateChange(this.getStatus());
+      return this.getStatus();
+    }
+    return this.reconfigure(effectiveSlot, { audioOutput: next });
   }
 
   attachViewer(slot, req, socket, head) {
@@ -1573,6 +1784,37 @@ class WebMirrorManager {
                     type: 'notice',
                     level: 'warn',
                     message: err.message || '切换投屏隐私保护失败',
+                  });
+                  this._broadcastJson(s, {
+                    type: 'meta',
+                    slot: effectiveSlot,
+                    source: s.source || '10381',
+                    quality: s.quality,
+                    fps: s.targetFps,
+                    screenOff: Boolean(s.screenOff),
+                    screenOffMode: s.screenOffMode || '',
+                    screenPrivacy: Boolean(s.screenPrivacy),
+                    audioOutput: s.audioOutput || 'phone',
+                    deviceName: s.deviceName,
+                    width: s.width,
+                    height: s.height,
+                    codec: s.codec,
+                  });
+                }
+              });
+              return;
+            }
+            if (cmd && cmd.type === 'audio_output') {
+              this.setAudioOutput(effectiveSlot, cmd.audioOutput).catch((err) => {
+                const s = this.sessions.get(effectiveSlot);
+                if (s && typeof s._onLog === 'function') {
+                  s._onLog('warn', `切换投屏音频输出失败 (${effectiveSlot}): ${err.message}`);
+                }
+                if (s) {
+                  this._broadcastJson(s, {
+                    type: 'notice',
+                    level: 'warn',
+                    message: err.message || '切换投屏音频输出失败',
                   });
                   this._broadcastJson(s, {
                     type: 'meta',
@@ -2236,6 +2478,7 @@ class WebMirrorManager {
       targetFps: parent.targetFps,
       screenOff: false,
       screenOffMode: '',
+      audioOutput: 'phone',
       connector: parent.connector,
       adbManager: parent.adbManager,
       adbSerial: parent.adbSerial,
@@ -2460,9 +2703,11 @@ class WebMirrorManager {
 
 module.exports = {
   WebMirrorManager,
+  MAX_WEB10381_MIRROR_FPS,
   MIRROR_QUALITY_PRESETS,
   normalizeMirrorOptions,
   extractAnnexBPayload,
+  extractMirrorAdtsPayload,
   extractH264Nalus,
   buildAvcCodecString,
   buildWsServerFrame,

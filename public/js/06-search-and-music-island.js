@@ -25,6 +25,9 @@
       { key: 'clouddisk', title: 'vivo 云盘', sub: '云端文件管理与下载', icon: 'i-cloud', kw: 'clouddisk yunpan 云盘 网盘', run: () => openCloudServicePage('clouddisk') },
       { key: 'findphone', title: '查找设备', sub: '远程定位、响铃与锁定', icon: 'i-finddevice', kw: 'findphone chazhao 查找设备 定位 响铃', run: () => openCloudServicePage('findphone') },
       { key: 'remotepc', title: '远控 PC', sub: '手机跨网远程控制本机桌面', icon: 'i-remote', kw: 'remotepc yuankong 远控 pc 远程桌面', check: () => Boolean(state.remotePc && (state.remotePc.dependsAvailable || state.remotePc.installed)), run: () => openAppPage('remote-pc') },
+      { key: 'extras', title: '其他功能', sub: '实验性与扩展工具中心', icon: 'i-grid', kw: 'extras other qita 其他 其他功能 扩展 实验', run: () => openExtras() },
+      { key: 'reverse-audio', title: '反向音频流', sub: '将电脑声音实时发送到手机或平板播放', icon: 'i-speaker', kw: 'reverse audio yinpin 反向音频 音频流 电脑声音 扬声器', run: () => openExtras('reverse-audio') },
+      { key: 'cache-clean', title: '缓存清理与自动清理', sub: '查看并清理临时缓存与自动清理策略', icon: 'i-folder', kw: 'cache clean huancun 缓存 清理 自动清理 存储', run: () => openSettings('storage') },
       { key: 'settings', title: '设置', sub: '壁纸、主题色、托盘、更新与侧边栏', icon: 'i-settings', kw: 'settings shezhi 设置 壁纸 主题 暗色 亮色 更新 侧边栏', run: () => openSettings() },
       { key: 'logs', title: '运行日志', sub: '协议日志与连通性调试', icon: 'i-log', kw: 'logs rizhi 日志 调试 报错', run: () => navTo('logs') },
     ];
@@ -2759,7 +2762,7 @@
         '.tws-mc-row', '.fm-table-wrap', '.docs-table-wrap', '.update-box', '.note-item', '.note-card',
         '.note-fmt-bar', '.note-hdw-viewer', '.note-hdw-ocr', '.cal-week-wrap', '.cal-list-group',
         '.cal-list-row', '.cal-agenda-card', '.cal-recent-item', '.cal-year-card', '.rec-summary-panel',
-        '.log-box', '.transfer-item', '.sidebar-cust-group', '.settings-cat-card', '#webExtActivePanel',
+        '.transfer-item', '.sidebar-cust-group', '.settings-cat-card', '#webExtActivePanel',
       ].join(', ');
       const TOPBAR_SELECTOR = '.topbar';
 

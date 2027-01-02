@@ -68,7 +68,7 @@ function stopOccupyingProcesses(distDir) {
   const resolvedDist = path.resolve(distDir).replace(/[\\\/]+$/, '') + '\\';
   const escapedDist = resolvedDist.replace(/'/g, "''");
   const psScript = [
-    "$names = @('vivo-connect','vivo-bt-helper','vivo-stylus-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer','vivo_remote_service','vivoesService_x64')",
+    "$names = @('vivo-connect','vivo-bt-helper','vivo-stylus-helper','vivo-audio-loopback-helper','vCamera','PCMode','vivoScreen','VivoExtScreen','vivorelay','vdfs','vdfsServer','vivo_remote_service','vivoesService_x64')",
     `$distPrefix = '${escapedDist}'`,
     'foreach ($n in $names) { Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($distPrefix, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue }',
   ].join('; ');

@@ -89,7 +89,12 @@
     }
     function getVisibleDeviceSlots() {
       const all = getAllDeviceEntries();
-      const active = all.filter((d) => d.status === 'connected' || d.status === 'connecting' || d.status === 'error');
+      const active = all.filter((d) => (
+        d.status === 'connected' ||
+        d.status === 'connecting' ||
+        d.status === 'error' ||
+        (typeof getCloudPeerForSlot === 'function' && Boolean(getCloudPeerForSlot(d.slot)))
+      ));
       return active.length ? active : all.filter((d) => d.slot === 'phone' || d.slot === 'pad');
     }
     function showToast(message, actionText, actionFn, variant, durationMs = 9000) {
@@ -317,8 +322,44 @@
     }
 
     function renderLocalIps(ips) {
-      const formatted = (ips || []).map((ip) => ip.startsWith('198.18.') ? `${ip} (代理TUN)` : ip);
+      state.localIps = Array.isArray(ips) ? ips.slice() : [];
+      const formatted = state.localIps.map((ip) => ip.startsWith('198.18.') ? `${ip} (代理TUN)` : ip);
       document.getElementById('localIpHint').textContent = `本机 IP: ${formatted.join(', ') || '未检测到'}`;
+    }
+
+    function canUseSuperClipboardNet(conn) {
+      if (!conn || conn.status !== 'connected') {
+        return { ok: false, reason: '设备未连接' };
+      }
+      const mode = String(conn.mode || '').toLowerCase();
+      const targetIp = String(conn.ip || '').trim();
+      if (mode === 'usb' || !targetIp || targetIp === '127.0.0.1') {
+        return { ok: true, reason: '' };
+      }
+      const targetParts = targetIp.split('.');
+      if (targetParts.length !== 4) {
+        return { ok: true, reason: '' };
+      }
+      const rawLocals = Array.isArray(state.localIps) && state.localIps.length
+        ? state.localIps
+        : (conn.deviceInfo && conn.deviceInfo.pcIp ? [String(conn.deviceInfo.pcIp)] : []);
+      const lanLocals = rawLocals
+        .map((ip) => String(ip || '').trim())
+        .filter((ip) => /^\d+\.\d+\.\d+\.\d+$/.test(ip) && !ip.startsWith('198.18.') && !ip.startsWith('169.254.'));
+      if (!lanLocals.length) {
+        return { ok: true, reason: '' };
+      }
+      const sameSubnet = lanLocals.some((loc) => {
+        const lp = loc.split('.');
+        return lp[0] === targetParts[0] && lp[1] === targetParts[1] && lp[2] === targetParts[2];
+      });
+      if (sameSubnet) {
+        return { ok: true, reason: '' };
+      }
+      return {
+        ok: false,
+        reason: `设备 (${targetIp}) 与电脑 (${lanLocals.join(' / ')}) 不在同一网段且未通过 USB 连接，无法直连 8904 超级剪贴板（当前已使用 10380 图文同步）`,
+      };
     }
 
     function renderCallbackStatus(cb) {
@@ -533,6 +574,100 @@
       if (revealBtn) revealBtn.style.display = hasScript && missingCore.length > 0 ? '' : 'none';
       if (camBtn) camBtn.style.display = ch.state === 'stale_camera_driver' ? '' : 'none';
       banner.classList.add('show');
+      if (typeof document !== 'undefined') {
+        const compModal = document.getElementById('componentHealthModal');
+        if (compModal && compModal.classList && compModal.classList.contains('open')) {
+          renderComponentHealthModal();
+        }
+      }
+    }
+
+    function openComponentHealthModal() {
+      const modal = document.getElementById('componentHealthModal');
+      if (!modal) return;
+      renderComponentHealthModal();
+      openModalEl(modal);
+    }
+
+    function closeComponentHealthModal() {
+      closeModalEl('componentHealthModal');
+    }
+
+    async function refreshComponentHealthModal() {
+      const btn = document.getElementById('btnRefreshComponentHealth');
+      if (btn) { btn.disabled = true; btn.textContent = '检测中...'; }
+      try {
+        const status = await api('/api/status');
+        if (status && status.componentHealth) {
+          renderComponentHealth(status.componentHealth, status.service, status.es);
+        }
+        renderComponentHealthModal();
+        showToast('组件完整度已刷新', '', null, 'success', 2500);
+      } catch (err) {
+        showErrorToast('刷新组件完整度失败', err);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '重新检测'; }
+      }
+    }
+
+    function renderComponentHealthModal() {
+      const body = document.getElementById('componentHealthModalBody');
+      const revealBtn = document.getElementById('btnRevealSetupScriptModal');
+      if (!body) return;
+      const ch = state.lastComponentHealth;
+      if (!ch) {
+        body.innerHTML = '<div class="empty" style="padding:20px;">暂未获取到组件检测信息，请点击「重新检测」</div>';
+        if (revealBtn) revealBtn.style.display = 'none';
+        return;
+      }
+      const comps = ch.components && typeof ch.components === 'object' ? Object.entries(ch.components) : [];
+      const coreTotal = comps.filter(([, v]) => v && v.required).length;
+      const coreOk = comps.filter(([, v]) => v && v.required && v.present).length;
+      const optTotal = comps.filter(([, v]) => v && !v.required).length;
+      const optOk = comps.filter(([, v]) => v && !v.required && v.present).length;
+      const sevCls = ch.severity === 'error' ? 'err' : ch.severity === 'warn' ? 'warn' : ch.severity === 'info' ? '' : 'ok';
+      const sevTxt = ch.severity === 'error' ? '缺少核心组件' : ch.severity === 'warn' ? '需留意' : ch.severity === 'info' ? '提示' : '完整';
+
+      const rowsHtml = comps.map(([key, v]) => {
+        const reqTag = v && v.required ? '<span class="tag">核心</span>' : '<span class="tag">可选</span>';
+        const stTag = v && v.present ? '<span class="tag ok">已就绪</span>' : (v && v.required ? '<span class="tag err">缺失</span>' : '<span class="tag warn">未安装</span>');
+        const pTxt = v && v.path ? `<div class="comp-health-path" title="${escapeHtml(v.path)}">${escapeHtml(v.path)}</div>` : '';
+        return `
+          <div class="comp-health-row">
+            <div style="min-width:0; flex:1;">
+              <div class="comp-health-name">${escapeHtml((v && v.label) || key)} ${reqTag}</div>
+              ${pTxt}
+            </div>
+            <div>${stTag}</div>
+          </div>
+        `;
+      }).join('');
+
+      const metaBadges = [
+        `<span class="tag ${sevCls}">${sevTxt}</span>`,
+        `<span class="tag">${ch.isNobinPackage ? 'nobin 无组件包' : '完整/本地环境'}</span>`,
+        `<span class="tag">核心 ${coreOk}/${coreTotal}</span>`,
+        `<span class="tag">可选 ${optOk}/${optTotal}</span>`,
+      ];
+      if (ch.serviceBinPathMissing) metaBadges.push('<span class="tag warn">vivoesService 路径失效</span>');
+      if (ch.cameraDriverPathMissing) metaBadges.push('<span class="tag warn">摄像头驱动路径失效</span>');
+
+      const solHtml = Array.isArray(ch.solutions) && ch.solutions.length > 0
+        ? `<div class="comp-health-sols"><div style="font-weight:600; margin-bottom:4px;">处理建议</div>${ch.solutions.map((s) => `<div>• ${escapeHtml(s)}</div>`).join('')}</div>`
+        : '';
+
+      body.innerHTML = `
+        <div class="comp-health-summary">
+          <div style="font-size:15px; font-weight:700; margin-bottom:6px;">${escapeHtml(ch.title || '官方组件完整度')}</div>
+          <div class="row" style="gap:6px; flex-wrap:wrap; margin-bottom:8px;">${metaBadges.join('')}</div>
+          <div class="hint" style="margin:0; line-height:1.55;">${escapeHtml(ch.message || '')}</div>
+        </div>
+        <div class="comp-health-list">${rowsHtml || '<div class="empty">无组件项</div>'}</div>
+        ${solHtml}
+      `;
+      if (revealBtn) {
+        revealBtn.style.display = ch.setupScriptPath ? '' : 'none';
+      }
     }
 
     function renderServiceWarnBanner(service, es) {
@@ -813,6 +948,118 @@
         renderCallbackStatus(res.callbackServer);
       } catch (err) {
         renderEsStatus({ available: false, error: err.message });
+      }
+    }
+
+    function _diagLevelTag(level) {
+      if (level === 'ok') return { cls: 'tag ok', label: '正常' };
+      if (level === 'warn') return { cls: 'tag warn', label: '注意' };
+      if (level === 'error') return { cls: 'tag err', label: '异常' };
+      return { cls: 'tag', label: '提示' };
+    }
+
+    function closeConnectDiagCard() {
+      const card = document.getElementById('connectDiagCard');
+      if (card) card.style.display = 'none';
+    }
+
+    function renderConnectionDiagnostics(diag) {
+      const card = document.getElementById('connectDiagCard');
+      const listEl = document.getElementById('connectDiagList');
+      const badgeEl = document.getElementById('connectDiagBadge');
+      const actionsEl = document.getElementById('connectDiagActions');
+      if (!card || !listEl) return;
+      card.style.display = '';
+      if (badgeEl) {
+        const lv = _diagLevelTag(diag && diag.summaryLevel);
+        badgeEl.className = lv.cls;
+        badgeEl.textContent = diag && diag.summaryLevel === 'ok'
+          ? '体检通过'
+          : diag && diag.summaryLevel === 'warn'
+            ? '发现风险项'
+            : '发现异常';
+      }
+      const checks = Array.isArray(diag && diag.checks) ? diag.checks : [];
+      listEl.innerHTML = checks.map((c) => {
+        const lv = _diagLevelTag(c.level);
+        return `
+          <div class="connect-diag-row">
+            <div class="connect-diag-row-main">
+              <div class="connect-diag-row-title">${escapeHtml(c.label || '')}</div>
+              <div class="connect-diag-row-sum">${escapeHtml(c.summary || '')}</div>
+              ${c.detail ? `<div class="connect-diag-row-detail">${escapeHtml(c.detail)}</div>` : ''}
+            </div>
+            <span class="${lv.cls}" style="flex-shrink:0;">${lv.label}</span>
+          </div>
+        `;
+      }).join('');
+      if (actionsEl) {
+        const btns = [];
+        if (diag && diag.actions && diag.actions.canRestartVivoes) {
+          btns.push('<button type="button" class="sm primary" onclick="restartDependenciesAndRediagnose()">重启/同步依赖服务</button>');
+        }
+        if (diag && diag.actions && diag.actions.canAdbWakeDirect) {
+          const ser = (diag.adbAssist && diag.adbAssist.serial) ? String(diag.adbAssist.serial) : '';
+          const safeSer = escapeHtml(ser.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          btns.push(`<button type="button" class="sm primary" onclick="runAdbWakeDirectConnect('${safeSer}')">通过 ADB 唤醒并直连 10380</button>`);
+        }
+        btns.push('<button type="button" class="sm" onclick="runConnectionDiagnostics()">重新体检</button>');
+        btns.push('<button type="button" class="sm text" onclick="closeConnectDiagCard()">收起</button>');
+        actionsEl.innerHTML = btns.join('');
+      }
+    }
+
+    async function runConnectionDiagnostics() {
+      const btn = document.getElementById('btnRunConnectDiag');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '体检中...';
+      }
+      try {
+        const ipInput = document.getElementById('adbTargetIp');
+        const selSlot = document.getElementById('adbTargetSlotSelect');
+        const targetIp = (ipInput && ipInput.value ? ipInput.value : '').trim();
+        const slot = (selSlot && selSlot.value ? selSlot.value : '').trim();
+        const diag = await api('/api/connect/diagnose', 'POST', { targetIp, slot });
+        renderConnectionDiagnostics(diag);
+        if (diag && diag.summaryLevel === 'ok') {
+          showToast('连接体检完成，各项通道正常', '', null, 'success', 3500);
+        } else if (diag && diag.actions && diag.actions.canAdbWakeDirect && diag.adbAssist && diag.adbAssist.ipMismatch) {
+          showToast(`检测到云端 IP 缓存与 ADB 真实 IP (${diag.adbAssist.realWlanIp}) 不一致`, 'ADB 直连', () => runAdbWakeDirectConnect(diag.adbAssist.serial), 'warn', 7000);
+        }
+      } catch (err) {
+        showErrorToast('连接体检失败', err);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '一键连接体检';
+        }
+      }
+    }
+
+    async function restartDependenciesAndRediagnose() {
+      try {
+        showToast('正在重启/同步依赖服务...', '', null, 'info', 3000);
+        await api('/api/app/restart-dependencies', 'POST', {});
+        await new Promise((r) => setTimeout(r, 900));
+        await refreshEsStatus();
+        await runConnectionDiagnostics();
+      } catch (err) {
+        showErrorToast('重启依赖服务失败', err);
+      }
+    }
+
+    async function runAdbWakeDirectConnect(serial = '') {
+      try {
+        const selSlot = document.getElementById('adbTargetSlotSelect');
+        const slot = (selSlot && selSlot.value ? selSlot.value : '').trim();
+        showToast('正在通过 ADB 唤醒手机 10380 服务并直连...', '', null, 'info', 4000);
+        const res = await api('/api/connect/adb-wake-direct', 'POST', { serial, slot });
+        if (res && res.connections) renderConnections(res.connections);
+        showToast(`已通过 ADB 唤醒并直连 10380 (${res.serial || serial})`, '', null, 'success', 4500);
+        await runConnectionDiagnostics();
+      } catch (err) {
+        showErrorToast('ADB 唤醒直连失败', err);
       }
     }
 
@@ -1195,17 +1442,54 @@
       connectLan(ip, port, '', document.getElementById('manualSlotSelect').value);
     }
 
-    function getCloudPeerForSlot(slot) {
+    function _isCloudPeerPad(peer) {
+      const dt = String((peer && peer.deviceType) || '').trim().toLowerCase();
+      return dt === 'pad' || dt === '2';
+    }
+
+    function _getCloudPeerSlotMap() {
+      const map = new Map();
       const cloud = (state.features && state.features.cloud) || state.cloud || {};
       const peers = Array.isArray(cloud.peers) ? cloud.peers.filter((p) => p && p.status === 'connected') : [];
-      if (!peers.length) return null;
-      const wantPad = isPadSlot(slot);
-      const exact = peers.find((p) => (String(p.deviceType || '').toLowerCase() === 'pad') === wantPad);
-      if (exact) return exact;
-      if (!wantPad && String(slot || '') === 'phone' && String(peers[0].deviceType || '').toLowerCase() !== 'pad') {
-        return peers[0];
+      if (!peers.length) return map;
+      const all = getAllDeviceEntries();
+      const nearAliveIds = new Set();
+      const nearAliveBySlot = new Set();
+      for (const d of all) {
+        if (!d || !d.slot) continue;
+        if (d.status === 'connected' || d.status === 'connecting') {
+          nearAliveBySlot.add(d.slot);
+          const id = String((d.deviceInfo && (d.deviceInfo.mobileDeviceId || d.deviceInfo.deviceId)) || '').trim();
+          if (id) nearAliveIds.add(id);
+        }
       }
-      return null;
+      const unmapped = peers.filter((p) => {
+        const pid = String(p.mobileDeviceId || '').trim();
+        return !pid || !nearAliveIds.has(pid);
+      });
+      const candidateSlots = [];
+      for (const base of ['phone', 'pad']) {
+        if (!all.some((d) => d && d.slot === base)) candidateSlots.push(base);
+      }
+      for (const d of all) {
+        if (d && d.slot && !candidateSlots.includes(d.slot)) candidateSlots.push(d.slot);
+      }
+      const usedSlots = new Set(nearAliveBySlot);
+      for (const p of unmapped) {
+        const wantPad = _isCloudPeerPad(p);
+        const freeSlot = candidateSlots.find((s) => !usedSlots.has(s) && isPadSlot(s) === wantPad);
+        if (freeSlot) {
+          map.set(freeSlot, p);
+          usedSlots.add(freeSlot);
+        }
+      }
+      return map;
+    }
+
+    function getCloudPeerForSlot(slot) {
+      const s = String(slot || '').trim();
+      if (!s) return null;
+      return _getCloudPeerSlotMap().get(s) || null;
     }
 
     async function disconnect(slot = 'all') {
@@ -1244,7 +1528,7 @@
           const fmPathInput = document.getElementById('fmPathInput');
           if (fmPathInput) fmPathInput.value = '/';
           const conn = state.connections[slot];
-          if (conn && conn.status === 'connected') {
+          if ((conn && conn.status === 'connected') || (typeof getCloudPeerForSlot === 'function' && Boolean(getCloudPeerForSlot(slot)))) {
             loadFmFiles().catch(() => {});
           }
         }
@@ -1407,12 +1691,15 @@
         syncAlbumSlotSelect();
       }
 
-      const anyBusyOrConnected = entries.some((c) => c && (c.status === 'connected' || c.status === 'connecting'));
+      const cloudInfoAll = (state.features && state.features.cloud) || state.cloud || {};
+      const anyCloudConnected = Array.isArray(cloudInfoAll.peers) && cloudInfoAll.peers.some((p) => p && p.status === 'connected');
+      const anyBusyOrConnected = anyCloudConnected || entries.some((c) => c && (c.status === 'connected' || c.status === 'connecting'));
       const activeConn = payload[activeSlot] || entries.find((c) => c.status === 'connected') || payload.phone || payload.pad;
       if (activeConn) renderConnection(activeConn);
       const disconnectBtn = document.getElementById('disconnectBtn');
       if (disconnectBtn) {
-        const actOk = activeConn && (activeConn.status === 'connected' || activeConn.status === 'connecting');
+        const actCloud = Boolean(typeof getCloudPeerForSlot === 'function' && getCloudPeerForSlot(activeSlot));
+        const actOk = actCloud || (activeConn && (activeConn.status === 'connected' || activeConn.status === 'connecting'));
         disconnectBtn.disabled = !actOk && !anyBusyOrConnected;
       }
       const disconnectAllBtn = document.getElementById('disconnectAllBtn');
@@ -1574,12 +1861,18 @@
           return null;
         }
       };
-      es.addEventListener('connections', (ev) => { const d = parseSseJson(ev); if (d !== null) renderConnections(d); });
+      es.addEventListener('connections', (ev) => {
+        const d = parseSseJson(ev);
+        if (d === null) return;
+        renderConnections(d);
+        if (typeof renderReverseAudioStatus === 'function') renderReverseAudioStatus();
+      });
       es.addEventListener('adb-devices', (ev) => {
         const d = parseSseJson(ev);
         if (d === null) return;
         renderUsbDevices(d || []);
         updateAdbTransportControls();
+        if (typeof renderReverseAudioStatus === 'function') renderReverseAudioStatus();
       });
       es.addEventListener('adb-mdns', (ev) => {
         const d = parseSseJson(ev);
@@ -1908,6 +2201,14 @@
         const st = parseSseJson(ev);
         if (st !== null && typeof applyMusicState === 'function') applyMusicState(st);
       });
+      es.addEventListener('reverse-audio', (ev) => {
+        const st = parseSseJson(ev);
+        if (st !== null && typeof renderReverseAudioStatus === 'function') renderReverseAudioStatus(st);
+      });
+      es.addEventListener('reverse-audio-vu', (ev) => {
+        const vu = parseSseJson(ev);
+        if (vu !== null && typeof renderReverseAudioVu === 'function') renderReverseAudioVu(vu.peak);
+      });
       es.addEventListener('fm-changed', (ev) => {
         const info = parseSseJson(ev) || {};
         const activeSlot = (state.connections && state.connections.activeSlot) || 'phone';
@@ -1966,6 +2267,7 @@
                   <button class="danger sm" onclick="stopKeyMouse('${escapeHtml(slot)}')" style="display:${kmActive ? 'inline-block' : 'none'};">关闭键鼠</button>
                   ${kmActive ? `<button class="sm" onclick="openKeyMouseSettingsModal()">协同设置</button>` : ''}` : '';
             const pcModeButtons = (!adbOnly && !pad) ? `
+                  <span style="width:1px; height:22px; background:var(--border);"></span>
                   <button class="sm ${pcRun ? 'km-active' : ''}" onclick="${pcRun ? `stopPcMode('${escapeHtml(slot)}')` : `startPcMode('${escapeHtml(slot)}')`}" ${pcStarting || (!ok && !pcRun) ? 'disabled' : ''}>${pcStarting ? '启动中…' : pcRun ? '关闭电脑模式' : '电脑模式'}</button>` : '';
             const extBtns = adbOnly
               ? `<button class="sm" onclick="openWebExtScreenModal('${escapeHtml(slot)}')" ${(!ok && !adbMatch) || eRun ? 'disabled' : ''}>ADB扩展</button>`
@@ -2334,25 +2636,135 @@
       }
     }
 
+    function renderClipboardHistoryModal() {
+      const histBox = document.getElementById('clipboardHistoryList');
+      if (!histBox) return;
+      const clip = (state.features && state.features.clipboard) || { history: [] };
+      const hist = Array.isArray(clip.history) ? clip.history.slice(0, 10) : [];
+      const anyConnected = getVisibleDeviceSlots().some((d) => d.status === 'connected');
+      if (!hist.length) {
+        const emptyHtml = '<div class="clip-history-empty">暂无同步记录 · 复制文本或截图后将自动出现在这里</div>';
+        if (histBox.__lastRenderedHtml !== emptyHtml) {
+          histBox.innerHTML = emptyHtml;
+          histBox.__lastRenderedHtml = emptyHtml;
+        }
+        return;
+      }
+      const dirMap = {
+        'pc->device': '电脑 → 设备',
+        'device->pc': '设备 → 电脑',
+        relay: '跨端转发',
+      };
+      const html = hist.map((entry, idx) => {
+        const dirLabel = dirMap[entry.direction] || entry.direction || '';
+        const timeStr = entry.time ? new Date(entry.time).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+        if (entry.kind === 'image' && entry.imageId) {
+          const dim = entry.width && entry.height ? `${entry.width}×${entry.height}` : '';
+          const sizeText = entry.sizeKb ? `${entry.sizeKb} KB` : '';
+          const subParts = [dirLabel, slotName(entry.slot), dim, sizeText, timeStr].filter(Boolean).join(' · ');
+          const imgUrl = `/api/clipboard/image/${encodeURIComponent(entry.imageId)}`;
+          return `
+            <div class="clip-history-item" data-clip-img-id="${escapeHtml(entry.imageId)}">
+              <img class="clip-history-thumb" src="${escapeHtml(imgUrl)}" alt="${escapeHtml(entry.fileName || '剪贴板图片')}" loading="lazy" />
+              <div class="clip-history-meta">
+                <div class="clip-history-text">${escapeHtml(entry.fileName || '剪贴板图片')}</div>
+                <div class="clip-history-sub">${escapeHtml(subParts)}</div>
+              </div>
+              <div class="clip-history-actions">
+                <button class="sm" type="button" onclick="copyClipboardHistoryImage('${escapeHtml(entry.imageId)}')">复制</button>
+                <button class="sm" type="button" onclick="repushClipboardHistoryImage('${escapeHtml(entry.imageId)}')" ${!anyConnected ? 'disabled' : ''}>重推</button>
+              </div>
+            </div>`;
+        }
+        const subParts = [dirLabel, slotName(entry.slot), `${entry.length || 0} 字符`, timeStr].filter(Boolean).join(' · ');
+        return `
+          <div class="clip-history-item">
+            <div class="clip-history-meta">
+              <div class="clip-history-text">${escapeHtml(entry.preview || '')}</div>
+              <div class="clip-history-sub">${escapeHtml(subParts)}</div>
+            </div>
+            <div class="clip-history-actions">
+              <button class="sm" type="button" onclick="copyClipboardHistoryText(${idx})">复制</button>
+            </div>
+          </div>`;
+      }).join('');
+      if (histBox.__lastRenderedHtml !== html) {
+        histBox.innerHTML = html;
+        histBox.__lastRenderedHtml = html;
+      }
+    }
+
+    function openClipboardHistoryModal() {
+      renderClipboardHistoryModal();
+      openModalEl('clipboardHistoryModal');
+    }
+
+    function closeClipboardHistoryModal() {
+      closeModalEl('clipboardHistoryModal');
+    }
+
+    async function copyClipboardHistoryText(idx) {
+      const clip = (state.features && state.features.clipboard) || { history: [] };
+      const entry = Array.isArray(clip.history) ? clip.history[idx] : null;
+      const text = entry && entry.preview ? String(entry.preview) : '';
+      if (!text) return;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(text);
+          showToast('已复制到电脑剪贴板', '', null, 'success');
+        } else {
+          showToast('当前环境不支持直接写入剪贴板', '', null, 'warning');
+        }
+      } catch (err) {
+        showErrorToast('复制文本失败', err);
+      }
+    }
+
     function renderClipboardSection(entries) {
       const listDevices = Array.isArray(entries) ? entries : getVisibleDeviceSlots();
-      const clip = (state.features && state.features.clipboard) || { slots: {}, history: [] };
+      const clip = (state.features && state.features.clipboard) || { slots: {}, history: [], imageSyncEnabled: true };
       const slotsMap = clip.slots || {};
+      const kmState = (state.features && state.features.keyMouse) || { available: false, slots: {} };
+      const kmSlots = kmState.slots || {};
+      const globalImgOn = clip.imageSyncEnabled !== undefined
+        ? clip.imageSyncEnabled !== false
+        : !(state.appPrefs && state.appPrefs.clipboardImageSync === false);
+
+      const imgSettingChk = document.getElementById('clipImageSyncSettingCheck');
+      if (imgSettingChk && imgSettingChk.checked !== globalImgOn) imgSettingChk.checked = globalImgOn;
 
       const box = document.getElementById('clipboardDeviceRows');
       if (box) {
         const items = listDevices.map((d) => {
           const s = d.slot;
           const st = slotsMap[s] || {};
+          const kmSt = kmSlots[s] || {};
           const adbOnly = isAdbOnlyConn(d);
           const ok = d.status === 'connected';
           const count = st.syncCount || 0;
-          const modeLabel = adbOnly ? 'ADB 常驻双向' : '同步';
+          const slotImgOn = st.imageEnabled !== undefined ? Boolean(st.imageEnabled) : globalImgOn;
+          const isRelay = Boolean(st.relayConnected);
+          const canSuper = Boolean(ok && !adbOnly && slotImgOn && st.enabled && kmState.available && !isRelay && kmSt.superClipboardSupported !== false);
+          const superNet = canSuper ? canUseSuperClipboardNet(d) : { ok: true, reason: '' };
+          const canDowngrade = Boolean(ok && !adbOnly && isRelay);
+          const baseModeLabel = isRelay
+            ? '超级剪贴板 8904 图文'
+            : adbOnly
+              ? (slotImgOn ? 'ADB 图文双向' : 'ADB 文本双向')
+              : (slotImgOn ? '10380 图文同步' : '10380 文本同步');
+          const modeLabel = (canSuper && !superNet.ok) ? `${baseModeLabel} · 跨网段` : baseModeLabel;
           const sub = st.enabled ? `已开启 (${modeLabel}) · 同步 ${count} 次` : (ok ? '未开启同步' : '等待设备连接');
           return {
             slot: s,
             enabled: Boolean(st.enabled),
+            imageEnabled: slotImgOn,
             ok,
+            canSuper,
+            superDisabled: canSuper && !superNet.ok,
+            superTitle: superNet.ok
+              ? '尝试启用官方 vivorelay 8904 超级剪贴板（需与电脑同局域网或 USB 连接且设备亮屏）'
+              : superNet.reason,
+            canDowngrade,
             title: `${slotName(s)}剪贴板`,
             sub,
           };
@@ -2365,7 +2777,10 @@
             kids[i] &&
             kids[i].classList &&
             kids[i].classList.contains('switch-row') &&
-            kids[i].getAttribute('data-clip-slot') === item.slot
+            kids[i].getAttribute('data-clip-slot') === item.slot &&
+            Boolean(kids[i].querySelector('.btn-super-clip')) === item.canSuper &&
+            Boolean(kids[i].querySelector('.btn-downgrade-clip')) === item.canDowngrade &&
+            (!item.canSuper || Boolean(kids[i].querySelector('.btn-super-clip').disabled) === item.superDisabled)
           ))
         );
         if (canPatch) {
@@ -2374,40 +2789,103 @@
             const row = kids[i];
             const chk = row.querySelector('input[type="checkbox"]');
             if (chk && chk.checked !== item.enabled) chk.checked = item.enabled;
+            const imgChkEl = row.querySelector('input.clip-slot-img-chk');
+            if (imgChkEl && imgChkEl.checked !== item.imageEnabled) imgChkEl.checked = item.imageEnabled;
             const titleEl = row.querySelector('.clip-slot-title');
             if (titleEl && titleEl.textContent !== item.title) titleEl.textContent = item.title;
             const subEl = row.querySelector('.sw-sub');
             if (subEl && subEl.textContent !== item.sub) subEl.textContent = item.sub;
-            const btn = row.querySelector('button.sm');
+            const btn = row.querySelector('button.btn-clip-push');
             if (btn && btn.disabled !== !item.ok) btn.disabled = !item.ok;
           }
         } else {
           box.__lastRenderedHtml = '';
-          box.innerHTML = items.map((item) => `
+          box.innerHTML = items.map((item) => {
+            const superBtnHtml = item.canSuper
+              ? (item.superDisabled
+                ? `<span class="clip-btn-tip-wrap" title="${escapeHtml(item.superTitle)}"><button class="sm btn-super-clip" type="button" disabled>超级剪贴板</button></span>`
+                : `<button class="sm btn-super-clip" type="button" onclick="toggleSuperClipboard('${escapeHtml(item.slot)}', true)" title="${escapeHtml(item.superTitle)}">超级剪贴板</button>`)
+              : '';
+            const downgradeBtnHtml = item.canDowngrade
+              ? `<button class="sm btn-downgrade-clip" type="button" onclick="toggleSuperClipboard('${escapeHtml(item.slot)}', false)" title="关闭 8904 超级剪贴板并降级回 10380 图文通道">降级 10380</button>`
+              : '';
+            return `
             <div class="switch-row" data-clip-slot="${escapeHtml(item.slot)}">
               <label class="lead">
                 <span class="switch"><input type="checkbox" ${item.enabled ? 'checked' : ''} onchange="toggleClipboardSync('${escapeHtml(item.slot)}', this.checked)" /><span class="track"></span></span>
                 <span><span class="clip-slot-title">${escapeHtml(item.title)}</span><div class="sw-sub">${escapeHtml(item.sub)}</div></span>
               </label>
-              <button class="sm" onclick="pushClipboardNow('${escapeHtml(item.slot)}')" ${!item.ok ? 'disabled' : ''}>推送到设备</button>
-            </div>
-          `).join('');
+              <div class="clip-row-controls">
+                <label class="clip-img-toggle" title="为${escapeHtml(slotName(item.slot))}开启或关闭图片自动同步">
+                  <span class="switch switch-sm"><input class="clip-slot-img-chk" type="checkbox" ${item.imageEnabled ? 'checked' : ''} onchange="toggleSlotClipboardImageSync('${escapeHtml(item.slot)}', this.checked)" /><span class="track"></span></span>
+                  <span>图片</span>
+                </label>
+                ${superBtnHtml}
+                ${downgradeBtnHtml}
+                <button class="sm btn-clip-push" type="button" onclick="pushClipboardNow('${escapeHtml(item.slot)}')" ${!item.ok ? 'disabled' : ''}>推送到设备</button>
+              </div>
+            </div>`;
+          }).join('');
         }
       }
 
+      const anyConnected = listDevices.some((d) => d.status === 'connected');
       const pushAllBtn = document.getElementById('btnPushClipboardAll');
-      if (pushAllBtn) {
-        pushAllBtn.disabled = !listDevices.some((d) => d.status === 'connected');
+      if (pushAllBtn) pushAllBtn.disabled = !anyConnected;
+
+      const histLen = Array.isArray(clip.history) ? clip.history.length : 0;
+      const badge = document.getElementById('clipHistoryCountBadge');
+      if (badge) {
+        badge.textContent = String(histLen);
+        badge.style.display = histLen > 0 ? '' : 'none';
+      }
+      const modal = document.getElementById('clipboardHistoryModal');
+      if (modal && modal.classList && modal.classList.contains('open')) {
+        renderClipboardHistoryModal();
       }
     }
 
+    function syncMirrorFpsUi({ notify = false } = {}) {
+      const engEl = document.getElementById('mirrorEngineSelect');
+      const fEl = document.getElementById('mirrorFpsSelect');
+      if (!fEl || !fEl.options) return;
+      const eng = (engEl && engEl.value) || (state.appPrefs && state.appPrefs.defaultMirrorEngine) || 'web';
+      const isWeb10381 = eng === 'web';
+      for (const opt of Array.from(fEl.options)) {
+        const val = Number(opt.value);
+        if (val > 60) {
+          opt.disabled = isWeb10381;
+          opt.textContent = isWeb10381 ? `${val} FPS (仅 ADB)` : `${val} FPS`;
+        }
+      }
+      if (isWeb10381 && Number(fEl.value) > 60) {
+        fEl.value = '60';
+        if (notify && typeof showToast === 'function') {
+          showToast('WebCodecs (10381) 最高仅支持 60 FPS，已自动切换为 60 FPS；如需 90/120 FPS 请使用 ADB Scrcpy 投屏', '', null, 'info', 4500);
+        }
+      } else if (!isWeb10381) {
+        try {
+          const savedFps = localStorage.getItem('vivo_mirror_fps');
+          if (savedFps === '90' || savedFps === '120') {
+            fEl.value = savedFps;
+          }
+        } catch (_) {}
+      }
+      fEl.title = isWeb10381
+        ? 'WebCodecs (10381) 最高仅支持 60 FPS，如需 90/120 FPS 请切换 ADB Scrcpy 投屏'
+        : '目标帧率（ADB 支持最高 120 FPS）';
+    }
+
     function getMirrorOptions() {
+      const engEl = document.getElementById('mirrorEngineSelect');
       const qEl = document.getElementById('mirrorQualitySelect');
       const fEl = document.getElementById('mirrorFpsSelect');
       const sEl = document.getElementById('mirrorScreenOffCheck');
+      const eng = (engEl && engEl.value) || (state.appPrefs && state.appPrefs.defaultMirrorEngine) || 'web';
+      const rawFps = Number(fEl ? fEl.value : 60);
       return {
         quality: Number(qEl ? qEl.value : 2),
-        fps: Number(fEl ? fEl.value : 60),
+        fps: eng === 'web' ? Math.min(rawFps, 60) : rawFps,
         screenOff: Boolean(sEl && sEl.checked),
         screenPrivacy: Boolean((state.appPrefs && state.appPrefs.mirrorScreenPrivacy) || localStorage.getItem('vivo_mirror_screen_privacy') === '1'),
         audioOutput: localStorage.getItem('vivo_mirror_audio') === 'pc' ? 'pc' : 'phone',
@@ -2420,6 +2898,7 @@
       const defEl = document.getElementById('defaultMirrorEngineSelect');
       if (defEl) defEl.value = next;
       try { localStorage.setItem('vivo_mirror_engine', next); } catch (_) {}
+      syncMirrorFpsUi({ notify: true });
       updateAppPrefs({ defaultMirrorEngine: next }).catch(() => {});
       renderFeatureButtons();
       renderHero();
@@ -2576,48 +3055,140 @@
       }
     }
 
-    function syncWirelessAdbMdnsUi() {
+    function _formatMdnsSourceLabel(source) {
+      if (source === 'online') return '已在线';
+      if (source === 'tcp-probe') return '端口探测';
+      if (source === 'tcp-scan') return '深度扫描';
+      return 'mDNS';
+    }
+
+    function syncWirelessAdbMdnsUi(diagnostic = null) {
       const sel = document.getElementById('adbTargetSlotSelect');
       if (sel && sel.value) {
         fillWirelessAdbInputsForSlot(sel.value, { force: false });
       }
       const hint = document.getElementById('adbMdnsHint');
-      if (!hint) return;
+      const deepBtn = document.getElementById('btnDeepScanAdbPort');
       const list = Array.isArray(state.adbMdns) ? state.adbMdns : [];
+      const curIp = (document.getElementById('adbTargetIp')?.value || '').trim();
+      const matched = curIp ? list.filter((s) => s && s.ip === curIp) : [];
+      const isCrossSubnet = Boolean(diagnostic && diagnostic.crossSubnet && diagnostic.targetIp);
+      const canDeepScan = Boolean(diagnostic && diagnostic.canDeepScan && diagnostic.targetIp);
+
+      if (deepBtn) {
+        const showDeep = matched.length === 0 && (isCrossSubnet || canDeepScan);
+        deepBtn.style.display = showDeep ? 'inline-block' : 'none';
+      }
+      if (!hint) return;
+      if (matched.length) {
+        const sources = Array.from(new Set(matched.map((s) => _formatMdnsSourceLabel(s.source)))).join('/');
+        hint.textContent = `已通过 ${sources} 自动匹配端口：${matched.map((s) => `${s.ip}:${s.port}`).join('、')}`;
+        return;
+      }
+      if (isCrossSubnet) {
+        hint.textContent = `本机 ${diagnostic.preferredLocalIp} 与设备 ${diagnostic.targetIp} 不在同一网段，组播 mDNS 无法跨网段发现动态端口；可点「深度扫描」探测或手动输入端口。`;
+        return;
+      }
+      if (canDeepScan) {
+        hint.textContent = `未收到 ${diagnostic.targetIp} 的 mDNS 广播（可能被路由器隔离或防火墙丢包）；可点「深度扫描」直接探测无线调试端口。`;
+        return;
+      }
       if (!list.length) {
         hint.textContent = 'Android 11+ 无线调试使用动态端口（非固定 5555）；点「发现端口」可通过 mDNS 自动获取。';
         return;
       }
-      const curIp = (document.getElementById('adbTargetIp')?.value || '').trim();
-      const matched = curIp ? list.filter((s) => s && s.ip === curIp) : [];
-      if (matched.length) {
-        hint.textContent = `已通过 mDNS 自动匹配动态端口：${matched.map((s) => `${s.ip}:${s.port}`).join('、')}`;
-      } else {
-        hint.textContent = `mDNS 已发现无线调试设备：${list.slice(0, 3).map((s) => `${s.ip}:${s.port}`).join('、')}${list.length > 3 ? ` 等 ${list.length} 个` : ''}`;
-      }
+      const sources = Array.from(new Set(list.map((s) => _formatMdnsSourceLabel(s.source)))).join('/');
+      hint.textContent = `已发现无线调试设备 (${sources})：${list.slice(0, 3).map((s) => `${s.ip}:${s.port}`).join('、')}${list.length > 3 ? ` 等 ${list.length} 个` : ''}`;
     }
 
-    async function discoverWirelessAdbPorts() {
+    async function discoverWirelessAdbPorts({ deepScan = false } = {}) {
       const btn = document.getElementById('btnDiscoverMdnsPorts');
+      const deepBtn = document.getElementById('btnDeepScanAdbPort');
+      const ipInput = document.getElementById('adbTargetIp');
+      const portInput = document.getElementById('adbTargetPort');
+      const targetIp = (ipInput?.value || '').trim();
       if (btn) {
         btn.disabled = true;
-        btn.textContent = '发现中...';
+        if (!deepScan) btn.textContent = '发现中...';
+      }
+      if (deepBtn) {
+        deepBtn.disabled = true;
+        if (deepScan) deepBtn.textContent = '深度扫描中...';
       }
       try {
-        const res = await api('/api/adb/mdns');
+        const params = new URLSearchParams();
+        if (targetIp) params.set('ip', targetIp);
+        if (deepScan) params.set('deepScan', '1');
+        const qs = params.toString();
+        if (deepScan && targetIp) {
+          showToast(`正在绕过代理 TUN 扫描 ${targetIp} 的无线调试端口（约 5-25 秒）...`, '', null, 'info', 4000);
+        }
+        const res = await api(`/api/adb/mdns${qs ? `?${qs}` : ''}`);
+        const diagnostic = res && res.diagnostic ? res.diagnostic : null;
         state.adbMdns = Array.isArray(res && res.services) ? res.services : [];
-        syncWirelessAdbMdnsUi();
-        if (state.adbMdns.length) {
+        const matched = targetIp
+          ? state.adbMdns.filter((s) => s && s.ip === targetIp && Number(s.port) > 0)
+          : state.adbMdns;
+        if (matched.length && portInput) {
+          portInput.dataset.userEdited = '';
+          portInput.value = String(matched[0].port);
+          if (ipInput && !targetIp && matched[0].ip) {
+            ipInput.dataset.userEdited = '';
+            ipInput.value = String(matched[0].ip);
+          }
+        }
+        syncWirelessAdbMdnsUi(diagnostic);
+        if (matched.length) {
+          const first = matched[0];
+          const srcLabel = _formatMdnsSourceLabel(first.source);
+          showToast(
+            `已发现无线调试端口 (${srcLabel})：${matched.map((s) => `${s.ip}:${s.port}`).join('、')}`,
+            '立即连接',
+            () => connectTargetWirelessAdb(),
+            'success',
+            6000
+          );
+        } else if (state.adbMdns.length && !targetIp) {
           showToast(`发现 ${state.adbMdns.length} 个无线调试端口：${state.adbMdns.map((s) => `${s.ip}:${s.port}`).join('、')}`, '', null, 'success', 4500);
+        } else if (diagnostic && diagnostic.crossSubnet && !deepScan) {
+          showToast(
+            `本机 (${diagnostic.preferredLocalIp}) 与设备 (${diagnostic.targetIp}) 不在同一网段，组播 mDNS 无法跨网段发现动态端口。`,
+            '深度扫描端口',
+            () => discoverWirelessAdbPorts({ deepScan: true }),
+            'warn',
+            7500
+          );
+        } else if (diagnostic && diagnostic.canDeepScan && !deepScan) {
+          showToast(
+            `未收到 ${diagnostic.targetIp} 的 mDNS 广播（可能受路由器组播隔离或防火墙影响）。`,
+            '深度扫描端口',
+            () => discoverWirelessAdbPorts({ deepScan: true }),
+            'warn',
+            7500
+          );
+        } else if (deepScan && res && res.scanned && res.scanned.firewallMode === 'proxy-tun-hijack') {
+          showToast('检测到代理 TUN 拦截了 TCP 探测流量，请暂时关闭代理 TUN 模式或手动输入端口。', '', null, 'warn', 6500);
         } else {
-          showToast('未发现 mDNS 无线调试端口，请确认设备已开启「无线调试」', '', null, 'warn', 4500);
+          showToast(
+            deepScan
+              ? '深度扫描未发现可用的无线调试端口，请确认设备已开启「无线调试」并核对 IP 地址。'
+              : '未发现 mDNS 无线调试端口，请确认设备已开启「无线调试」',
+            '',
+            null,
+            'warn',
+            5000
+          );
         }
       } catch (err) {
-        showErrorToast('发现无线调试端口失败', err);
+        showErrorToast(deepScan ? '深度扫描无线调试端口失败' : '发现无线调试端口失败', err);
       } finally {
         if (btn) {
           btn.disabled = false;
           btn.textContent = '发现端口';
+        }
+        if (deepBtn) {
+          deepBtn.disabled = false;
+          deepBtn.textContent = '深度扫描';
         }
       }
     }
@@ -2795,21 +3366,277 @@
       }
     }
 
+    async function toggleClipboardImageSync(enabled) {
+      const next = Boolean(enabled);
+      try {
+        const res = await api('/api/clipboard/config', 'POST', { imageSyncEnabled: next });
+        if (res.clipboard) state.features.clipboard = res.clipboard;
+        if (res.prefs && state.appPrefs) {
+          state.appPrefs.clipboardImageSync = res.prefs.clipboardImageSync;
+          state.appPrefs.clipboardImageSyncSlots = { ...(res.prefs.clipboardImageSyncSlots || {}) };
+        }
+        renderFeatureButtons();
+        showToast(next ? '已开启全局剪贴板图片同步' : '已关闭全局剪贴板图片同步', '', null, 'success');
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'CLIPBOARD', message: err.message });
+        showErrorToast('切换剪贴板图片同步失败', err);
+      }
+    }
+
+    async function toggleSlotClipboardImageSync(slot, enabled) {
+      const next = Boolean(enabled);
+      try {
+        const res = await api('/api/clipboard/config', 'POST', { slot, imageEnabled: next });
+        if (res.clipboard) state.features.clipboard = res.clipboard;
+        if (res.prefs && state.appPrefs) {
+          state.appPrefs.clipboardImageSyncSlots = { ...(res.prefs.clipboardImageSyncSlots || {}) };
+        }
+        renderFeatureButtons();
+        showToast(next ? `已开启${slotName(slot)}剪贴板图片同步` : `已关闭${slotName(slot)}剪贴板图片同步`, '', null, 'success');
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'CLIPBOARD', message: err.message });
+        showErrorToast('切换设备图片同步失败', err);
+      }
+    }
+
+    async function toggleSuperClipboard(slot, enabled) {
+      try {
+        const res = await api('/api/clipboard/super', 'POST', { slot, enabled: Boolean(enabled) });
+        if (res.clipboard) state.features.clipboard = res.clipboard;
+        if (res.keyMouse) state.features.keyMouse = res.keyMouse;
+        renderFeatureButtons();
+        showToast(enabled ? `已向${slotName(slot)}请求启用超级剪贴板 (8904)` : `已将${slotName(slot)}降级回 10380 图文通道`, '', null, 'success');
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'warn', tag: 'CLIPBOARD', message: err.message });
+        showErrorToast('切换超级剪贴板失败', err);
+      }
+    }
+
+    function measureDataUrlImageSize(dataUrl) {
+      if (typeof Image === 'undefined' || !dataUrl) {
+        return Promise.resolve({ width: 0, height: 0 });
+      }
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = (w, h) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve({ width: Number(w) || 0, height: Number(h) || 0 });
+        };
+        const timer = setTimeout(() => finish(0, 0), 800);
+        const img = new Image();
+        img.onload = () => finish(img.naturalWidth, img.naturalHeight);
+        img.onerror = () => finish(0, 0);
+        img.src = dataUrl;
+      });
+    }
+
+    async function pushClipboardImageDataUrl(dataUrl, fileName = '', slot = 'both') {
+      try {
+        const size = await measureDataUrlImageSize(dataUrl);
+        const res = await api('/api/clipboard/push-image', 'POST', {
+          slot,
+          dataUrl,
+          fileName,
+          width: size.width,
+          height: size.height,
+        });
+        if (res.clipboard) state.features.clipboard = res.clipboard;
+        renderFeatureButtons();
+        const pushed = Array.isArray(res.pushedSlots) ? res.pushedSlots : [];
+        showToast(`已发送图片到 ${pushed.length > 1 ? `${pushed.length} 台设备` : slotName(pushed[0] || slot)}`, res.savedPath || '', null, 'success');
+        return res;
+      } catch (err) {
+        appendLog({ time: new Date().toISOString(), level: 'error', tag: 'CLIPBOARD', message: err.message });
+        showErrorToast('发送剪贴板图片失败', err);
+      }
+    }
+
+    async function copyClipboardHistoryImage(id) {
+      try {
+        await api('/api/clipboard/copy-image', 'POST', { id });
+        showToast('已重新复制到电脑剪贴板', '', null, 'success');
+      } catch (err) {
+        showErrorToast('复制历史图片失败', err);
+      }
+    }
+
+    async function repushClipboardHistoryImage(id) {
+      try {
+        const res = await api('/api/clipboard/push-image', 'POST', { slot: 'both', id });
+        if (res.clipboard) state.features.clipboard = res.clipboard;
+        renderFeatureButtons();
+        const pushed = Array.isArray(res.pushedSlots) ? res.pushedSlots : [];
+        showToast(`已重推图片到 ${pushed.length > 1 ? `${pushed.length} 台设备` : slotName(pushed[0] || 'both')}`, res.savedPath || '', null, 'success');
+      } catch (err) {
+        showErrorToast('重推图片失败', err);
+      }
+    }
+
     async function pushClipboardNow(slot) {
       try {
         const res = await api('/api/clipboard/push', 'POST', { slot });
         state.features.clipboard = res.clipboard;
         renderFeatureButtons();
         const pushed = Array.isArray(res.pushedSlots) ? res.pushedSlots : [];
+        const label = res.kind === 'image' ? '剪贴板图片' : '电脑剪贴板';
         if (slot === 'both' || slot === 'all') {
-          showToast(`已推送电脑剪贴板到 ${pushed.length} 台设备`, '', null, 'success');
+          showToast(`已推送${label}到 ${pushed.length} 台设备`, '', null, 'success');
         } else {
-          showToast(`已推送电脑剪贴板到 ${slotName(pushed[0] || slot)}`, '', null, 'success');
+          showToast(`已推送${label}到 ${slotName(pushed[0] || slot)}`, '', null, 'success');
         }
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'CLIPBOARD', message: err.message });
+        showErrorToast('推送剪贴板失败', err);
       }
     }
+
+    (function initClipboardCardPaste() {
+      if (typeof document === 'undefined' || !document.getElementById) return;
+      const onPaste = (ev) => {
+        const target = ev.target;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+        const items = ev.clipboardData && ev.clipboardData.items;
+        if (!items || !items.length) return;
+        for (const item of items) {
+          if (item && item.type && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (!file) continue;
+            ev.preventDefault();
+            if (file.size > 15 * 1024 * 1024) {
+              showToast('粘贴的图片过大（上限 15 MB）', '', null, 'warning');
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (typeof reader.result === 'string') {
+                pushClipboardImageDataUrl(reader.result, file.name || '', 'both');
+              }
+            };
+            reader.readAsDataURL(file);
+            return;
+          }
+        }
+      };
+      const bind = () => {
+        for (const id of ['clipboardCard', 'clipboardHistoryModal']) {
+          const el = document.getElementById(id);
+          if (!el || el.__pasteBound) continue;
+          el.__pasteBound = true;
+          el.addEventListener('paste', onPaste);
+        }
+      };
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bind, { once: true });
+      } else {
+        bind();
+      }
+    })();
+
+    (function initClipboardDragAndDrop() {
+      if (typeof document === 'undefined' || !document.getElementById) return;
+      const isImageFile = (f) => Boolean(
+        f && ((f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(f.name || '')))
+      );
+      const hasDraggedFiles = (dt) => {
+        if (!dt || !dt.types) return false;
+        return Array.from(dt.types).includes('Files');
+      };
+      const clearHighlights = (card) => {
+        if (card) card.classList.remove('clip-card-drop-active');
+        if (document.querySelectorAll) {
+          document.querySelectorAll('#clipboardDeviceRows .switch-row.clip-drop-active').forEach((row) => {
+            row.classList.remove('clip-drop-active');
+          });
+        }
+      };
+      const bind = () => {
+        const card = document.getElementById('clipboardCard');
+        if (!card || card.__clipDndBound) return;
+        card.__clipDndBound = true;
+
+        const highlightTarget = (ev) => {
+          const row = ev.target && typeof ev.target.closest === 'function'
+            ? ev.target.closest('#clipboardDeviceRows .switch-row[data-clip-slot]')
+            : null;
+          clearHighlights(card);
+          if (row) {
+            row.classList.add('clip-drop-active');
+          } else {
+            card.classList.add('clip-card-drop-active');
+          }
+          return row;
+        };
+
+        card.addEventListener('dragenter', (ev) => {
+          if (!hasDraggedFiles(ev.dataTransfer)) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          highlightTarget(ev);
+        });
+        card.addEventListener('dragover', (ev) => {
+          if (!hasDraggedFiles(ev.dataTransfer)) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+          highlightTarget(ev);
+        });
+        card.addEventListener('dragleave', (ev) => {
+          if (!card.contains(ev.relatedTarget)) {
+            clearHighlights(card);
+          }
+        });
+        card.addEventListener('drop', (ev) => {
+          if (!hasDraggedFiles(ev.dataTransfer)) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const row = ev.target && typeof ev.target.closest === 'function'
+            ? ev.target.closest('#clipboardDeviceRows .switch-row[data-clip-slot]')
+            : null;
+          const targetSlot = row ? (row.getAttribute('data-clip-slot') || '') : 'both';
+          clearHighlights(card);
+
+          const files = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []).filter(isImageFile).slice(0, 5);
+          if (!files.length) {
+            showToast('请拖入图片文件 (PNG/JPG/WEBP/GIF/BMP)', '', null, 'warning');
+            return;
+          }
+          const visible = getVisibleDeviceSlots();
+          if (targetSlot !== 'both') {
+            const dev = visible.find((d) => d.slot === targetSlot);
+            if (!dev || dev.status !== 'connected') {
+              showToast(`${slotName(targetSlot)}未连接，无法推送图片`, '', null, 'warning');
+              return;
+            }
+          } else if (!visible.some((d) => d.status === 'connected')) {
+            showToast('当前没有已连接的设备', '', null, 'warning');
+            return;
+          }
+          for (const file of files) {
+            if (file.size > 15 * 1024 * 1024) {
+              showToast(`图片 ${file.name || ''} 过大（上限 15 MB）`, '', null, 'warning');
+              continue;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (typeof reader.result === 'string') {
+                pushClipboardImageDataUrl(reader.result, file.name || '', targetSlot);
+              }
+            };
+            reader.readAsDataURL(file);
+          }
+        });
+        if (typeof window !== 'undefined' && window.addEventListener) {
+          window.addEventListener('dragend', () => clearHighlights(card));
+        }
+      };
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bind, { once: true });
+      } else {
+        bind();
+      }
+    })();
 
     function openWindowsDisplaySettings() {
       const bridge = window.vivoWin;
@@ -3713,7 +4540,8 @@
       state.fm.path = pathVal;
       const slot = (state.connections && state.connections.activeSlot) || 'phone';
       const conn = state.connections && state.connections[slot];
-      if (!conn || conn.status !== 'connected') {
+      const hasCloud = typeof getCloudPeerForSlot === 'function' && Boolean(getCloudPeerForSlot(slot));
+      if ((!conn || conn.status !== 'connected') && !hasCloud) {
         return { ok: false, disconnected: true };
       }
       const seq = ++state.fm.loadSeq;
@@ -3771,8 +4599,10 @@
           state.fm.loading = false;
         }
         if (!silent && refBtn) {
-          const curConn = state.connections && state.connections[(state.connections && state.connections.activeSlot) || 'phone'];
-          refBtn.disabled = !(curConn && curConn.status === 'connected');
+          const curSlot = (state.connections && state.connections.activeSlot) || 'phone';
+          const curConn = state.connections && state.connections[curSlot];
+          const curCloud = typeof getCloudPeerForSlot === 'function' && Boolean(getCloudPeerForSlot(curSlot));
+          refBtn.disabled = !(curConn && curConn.status === 'connected') && !curCloud;
           refBtn.textContent = '刷新';
         }
       }
@@ -4041,6 +4871,7 @@
       if (eEl && savedEng && ['web', 'adb', 'native'].includes(savedEng)) eEl.value = savedEng;
       if (qEl && savedQ !== null) qEl.value = savedQ;
       if (fEl && savedFps !== null) fEl.value = savedFps;
+      syncMirrorFpsUi({ notify: false });
       if (sEl && savedScreenOff !== null) sEl.checked = savedScreenOff === '1';
       if (fmSortEl) fmSortEl.value = state.fm.sortCondition || '5';
 
@@ -4056,6 +4887,8 @@
         document.getElementById('adbPathHint').textContent = `ADB 路径: ${status.adbPath}`;
         if (status.features) state.features = status.features;
         if (status.vdfs) state.vdfs = status.vdfs;
+        if (status.drive) state.drive = status.drive;
+        else if (status.features && status.features.drive) state.drive = status.features.drive;
         if (status.cloud) state.cloud = status.cloud;
         renderCameraPage();
         renderEarbudsPage();

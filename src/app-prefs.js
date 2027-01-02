@@ -4,6 +4,46 @@ const fs = require('fs');
 const path = require('path');
 
 const VALID_CLOSE_BEHAVIORS = new Set(['exit', 'minimize']);
+const MAX_WIRELESS_ADB_NOT_FOUND_HINTS = 2;
+const VALID_FESTIVAL_THEMES = new Set([
+  'auto',
+  'spring',
+  'lantern',
+  'newyear',
+  'dragonboat',
+  'valentine',
+  'midautumn',
+  'national',
+  'halloween',
+  'christmas',
+]);
+
+function normalizeFestivalThemeOverride(val, fallback = 'auto') {
+  if (val === undefined || val === null) return fallback;
+  const cleaned = String(val).trim().toLowerCase();
+  return VALID_FESTIVAL_THEMES.has(cleaned) ? cleaned : fallback;
+}
+
+function normalizeWirelessAdbNotFoundHintCount(val, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.floor(n)));
+}
+
+function normalizeClipboardImageSyncSlots(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k || '').trim();
+    if (!key || !/^[A-Za-z0-9_-]{1,32}$/.test(key)) continue;
+    if (typeof v !== 'boolean') continue;
+    out[key] = v;
+    count += 1;
+    if (count >= 16) break;
+  }
+  return out;
+}
 const VALID_ACCENT_SOURCES = new Set(['manual', 'wallpaper', 'music', 'windows']);
 const VALID_MUSIC_ACCENT_MODES = new Set(['cover', 'app']);
 const VALID_MUSIC_PILL_TEXT_MODES = new Set(['lyric', 'title']);
@@ -109,6 +149,23 @@ function normalizeFontDisplayName(raw) {
 }
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+const DEFAULT_CACHE_MAX_AGE_DAYS = 7;
+const VALID_CACHE_MAX_AGE_DAYS = new Set([0, 1, 3, 7, 14, 30]);
+const DEFAULT_CACHE_MAX_SIZE_MB = 500;
+const VALID_CACHE_MAX_SIZE_MB = new Set([0, 200, 500, 1024, 2048]);
+
+function normalizeCacheMaxAgeDays(val, fallback = DEFAULT_CACHE_MAX_AGE_DAYS) {
+  const n = Number(val);
+  if (!Number.isInteger(n) || !VALID_CACHE_MAX_AGE_DAYS.has(n)) return fallback;
+  return n;
+}
+
+function normalizeCacheMaxSizeMb(val, fallback = DEFAULT_CACHE_MAX_SIZE_MB) {
+  const n = Number(val);
+  if (!Number.isInteger(n) || !VALID_CACHE_MAX_SIZE_MB.has(n)) return fallback;
+  return n;
+}
+
 const DEFAULT_SIDEBAR_VISIBLE = Object.freeze({
   devices: true,
   notes: true,
@@ -125,17 +182,19 @@ const DEFAULT_SIDEBAR_VISIBLE = Object.freeze({
   clouddisk: true,
   findphone: true,
   remotepc: true,
+  extras: true,
 });
 
 const SIDEBAR_ORDER_VERSION = 2;
 
 const DEFAULT_SIDEBAR_ORDER = Object.freeze({
-  groups: Object.freeze(['devices', 'apps', 'tools', 'cloud']),
+  groups: Object.freeze(['devices', 'apps', 'tools', 'cloud', 'other']),
   items: Object.freeze({
     devices: Object.freeze(['devices']),
     apps: Object.freeze(['notes', 'docs', 'album', 'calendar', 'recorder']),
     tools: Object.freeze(['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs']),
     cloud: Object.freeze(['clouddisk', 'findphone', 'remotepc']),
+    other: Object.freeze(['extras']),
   }),
 });
 
@@ -289,16 +348,24 @@ function normalizePrefs(raw) {
     defaultMirrorQuality: normalizeMirrorQuality(obj.defaultMirrorQuality, DEFAULT_MIRROR_QUALITY),
     cameraAutoPreviewOnStart: obj.cameraAutoPreviewOnStart !== false,
     largeFileWarnEnabled: obj.largeFileWarnEnabled !== false,
+    autoCleanCacheOnExit: Boolean(obj.autoCleanCacheOnExit),
+    autoCleanCacheMaxAgeDays: normalizeCacheMaxAgeDays(obj.autoCleanCacheMaxAgeDays, DEFAULT_CACHE_MAX_AGE_DAYS),
+    autoCleanCacheMaxSizeMb: normalizeCacheMaxSizeMb(obj.autoCleanCacheMaxSizeMb, DEFAULT_CACHE_MAX_SIZE_MB),
     autoCheckUpdate: obj.autoCheckUpdate !== false,
     onboardingCompleted: Boolean(obj.onboardingCompleted),
     autoLaunch: Boolean(obj.autoLaunch),
     autoLaunchMinimized: Boolean(obj.autoLaunchMinimized),
     autoWirelessAdb: obj.autoWirelessAdb !== false,
+    wirelessAdbNotFoundHintCount: normalizeWirelessAdbNotFoundHintCount(obj.wirelessAdbNotFoundHintCount, 0),
     autoClipboardSync: obj.autoClipboardSync !== false,
+    clipboardImageSync: obj.clipboardImageSync !== false,
+    clipboardImageSyncSlots: normalizeClipboardImageSyncSlots(obj.clipboardImageSyncSlots),
     demoMode: Boolean(obj.demoMode),
     animationsEnabled: obj.animationsEnabled !== false,
     touchGlowEnabled: obj.touchGlowEnabled !== false,
     gpuAccelerationDisabled: Boolean(obj.gpuAccelerationDisabled),
+    festivalThemeEnabled: obj.festivalThemeEnabled !== false,
+    festivalThemeOverride: normalizeFestivalThemeOverride(obj.festivalThemeOverride, 'auto'),
     musicAccentMode: VALID_MUSIC_ACCENT_MODES.has(obj.musicAccentMode) ? obj.musicAccentMode : 'cover',
     musicPillTextMode: VALID_MUSIC_PILL_TEXT_MODES.has(obj.musicPillTextMode) ? obj.musicPillTextMode : 'lyric',
     musicPillStyle: VALID_MUSIC_PILL_STYLES.has(obj.musicPillStyle) ? obj.musicPillStyle : 'detailed',
@@ -433,6 +500,15 @@ class AppPrefsStore {
     if (src.largeFileWarnEnabled !== undefined) {
       next.largeFileWarnEnabled = Boolean(src.largeFileWarnEnabled);
     }
+    if (src.autoCleanCacheOnExit !== undefined) {
+      next.autoCleanCacheOnExit = Boolean(src.autoCleanCacheOnExit);
+    }
+    if (src.autoCleanCacheMaxAgeDays !== undefined) {
+      next.autoCleanCacheMaxAgeDays = normalizeCacheMaxAgeDays(src.autoCleanCacheMaxAgeDays, next.autoCleanCacheMaxAgeDays);
+    }
+    if (src.autoCleanCacheMaxSizeMb !== undefined) {
+      next.autoCleanCacheMaxSizeMb = normalizeCacheMaxSizeMb(src.autoCleanCacheMaxSizeMb, next.autoCleanCacheMaxSizeMb);
+    }
     if (src.autoCheckUpdate !== undefined) {
       next.autoCheckUpdate = Boolean(src.autoCheckUpdate);
     }
@@ -448,8 +524,17 @@ class AppPrefsStore {
     if (src.autoWirelessAdb !== undefined) {
       next.autoWirelessAdb = Boolean(src.autoWirelessAdb);
     }
+    if (src.wirelessAdbNotFoundHintCount !== undefined) {
+      next.wirelessAdbNotFoundHintCount = normalizeWirelessAdbNotFoundHintCount(src.wirelessAdbNotFoundHintCount, next.wirelessAdbNotFoundHintCount);
+    }
     if (src.autoClipboardSync !== undefined) {
       next.autoClipboardSync = Boolean(src.autoClipboardSync);
+    }
+    if (src.clipboardImageSync !== undefined) {
+      next.clipboardImageSync = Boolean(src.clipboardImageSync);
+    }
+    if (src.clipboardImageSyncSlots !== undefined) {
+      next.clipboardImageSyncSlots = normalizeClipboardImageSyncSlots(src.clipboardImageSyncSlots);
     }
     if (src.demoMode !== undefined) {
       next.demoMode = Boolean(src.demoMode);
@@ -462,6 +547,12 @@ class AppPrefsStore {
     }
     if (src.gpuAccelerationDisabled !== undefined) {
       next.gpuAccelerationDisabled = Boolean(src.gpuAccelerationDisabled);
+    }
+    if (src.festivalThemeEnabled !== undefined) {
+      next.festivalThemeEnabled = Boolean(src.festivalThemeEnabled);
+    }
+    if (src.festivalThemeOverride !== undefined) {
+      next.festivalThemeOverride = normalizeFestivalThemeOverride(src.festivalThemeOverride, next.festivalThemeOverride);
     }
     if (src.musicAccentMode !== undefined && VALID_MUSIC_ACCENT_MODES.has(src.musicAccentMode)) {
       next.musicAccentMode = src.musicAccentMode;
@@ -704,6 +795,10 @@ function readStartupGpuDisabled(configPath) {
 
 module.exports = {
   AppPrefsStore,
+  MAX_WIRELESS_ADB_NOT_FOUND_HINTS,
+  normalizeWirelessAdbNotFoundHintCount,
+  VALID_FESTIVAL_THEMES,
+  normalizeFestivalThemeOverride,
   DEFAULT_SIDEBAR_VISIBLE,
   DEFAULT_SIDEBAR_ORDER,
   SIDEBAR_ORDER_VERSION,
@@ -718,6 +813,12 @@ module.exports = {
   DEFAULT_CALENDAR_TIMEZONE,
   DEFAULT_CALENDAR_NOTIFY_LEAD_MINUTES,
   VALID_CALENDAR_NOTIFY_LEAD_MINUTES,
+  DEFAULT_CACHE_MAX_AGE_DAYS,
+  VALID_CACHE_MAX_AGE_DAYS,
+  DEFAULT_CACHE_MAX_SIZE_MB,
+  VALID_CACHE_MAX_SIZE_MB,
+  normalizeCacheMaxAgeDays,
+  normalizeCacheMaxSizeMb,
   normalizeCalendarTimezone,
   VALID_MIRROR_ENGINES,
   VALID_MIRROR_QUALITIES,

@@ -171,6 +171,7 @@
     <span class="app-ambient-orb orb-2"></span>
     <span class="app-ambient-orb orb-3"></span>
   </div>
+  <div id="festivalThemeLayer" class="festival-theme-layer" aria-hidden="true" data-festival=""></div>
   <div class="tip" id="tip"></div>
   <div class="toast" id="toast"><span id="toastIcon" class="toast-icon"><svg class="ic"><use href="#i-check"/></svg></span><span id="toastMsg"></span><button id="toastAction" class="sm primary"></button><button class="toast-close" type="button" onclick="hideToast()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
   <div class="titlebar">
@@ -311,6 +312,8 @@
     <symbol id="i-remote" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zm-8.5-2.5l4-3.5-4-3.5v2.3H7v2.4h5.5v2.3z"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></symbol>
     <symbol id="i-perf" viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h6v6H4V4zm10 0h6v6h-6V4zM4 14h6v6H4v-6zm10 0h6v6h-6v-6z"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></symbol>
   </svg>
 
   <div class="shell">
@@ -363,11 +366,17 @@
             </div>
           </div>
           <div class="nav-group" data-sidebar-group-wrap="cloud">
-            <div class="nav-label" data-sidebar-group="cloud">更多云服务</div>
+            <div class="nav-label" data-sidebar-group="cloud">云服务</div>
             <div class="nav-group-items" data-sidebar-group-items="cloud">
               <button class="nav" data-page="cloud-service" data-cloud-service="clouddisk" data-sidebar-key="clouddisk" data-tip="vivo 云盘 · 云端文件管理与下载" onclick="openCloudServicePage('clouddisk')"><svg class="ic"><use href="#i-cloud"/></svg>云盘</button>
               <button class="nav" data-page="cloud-service" data-cloud-service="findphone" data-sidebar-key="findphone" data-tip="查找设备 · 远程定位、响铃与锁定" onclick="openCloudServicePage('findphone')"><svg class="ic"><use href="#i-finddevice"/></svg>查找设备</button>
               <button id="navRemotePcBtn" class="nav" data-page="remote-pc" data-sidebar-key="remotepc" data-tip="手机跨网远程控制本机桌面" onclick="openAppPage('remote-pc')" style="display:none;"><svg class="ic"><use href="#i-remote"/></svg><span class="grow">远控 PC</span><span class="nav-dot" id="navRemotePcDot"></span></button>
+            </div>
+          </div>
+          <div class="nav-group" data-sidebar-group-wrap="other">
+            <div class="nav-label" data-sidebar-group="other">其他</div>
+            <div class="nav-group-items" data-sidebar-group-items="other">
+              <button class="nav" data-page="extras" data-sidebar-key="extras" data-tip="扩展与实验性实用工具（如反向音频流）" onclick="openExtras()"><svg class="ic"><use href="#i-grid"/></svg>其他功能</button>
             </div>
           </div>
         </div>
@@ -466,10 +475,13 @@
             </div>
           </div>
 
-          <div class="card">
+          <div class="card" id="clipboardCard" tabindex="-1" title="可直接拖入图片到设备行（单独推送）或卡片空白处（推送全部设备），也可选中卡片后按 Ctrl+V 粘贴图片">
             <div class="card-head">
               <h2 class="card-title"><svg class="ic"><use href="#i-paste"/></svg>剪贴板</h2>
-              <button id="btnPushClipboardAll" class="sm" onclick="pushClipboardNow('both')" disabled>推送电脑剪贴板</button>
+              <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                <button id="btnClipboardHistory" class="sm" type="button" onclick="openClipboardHistoryModal()" title="查看最近同步记录（弹窗内也可按 Ctrl+V 粘贴发图）">记录 <span id="clipHistoryCountBadge" class="clip-hist-badge" style="display:none">0</span></button>
+                <button id="btnPushClipboardAll" class="sm" type="button" onclick="pushClipboardNow('both')" disabled title="推送当前电脑剪贴板（自动识别文本或图片）">推送电脑剪贴板</button>
+              </div>
             </div>
             <div id="clipboardDeviceRows"></div>
           </div>
@@ -484,11 +496,11 @@
             <div class="row">
               <div class="help-wrap">
                 <button class="help-btn" type="button" aria-label="投屏模式说明">?</button>
-                <div class="help-bubble" role="tooltip">由于平板端vivo办公套件没有投屏端口，所以原生vivoscreen和webcodecs不支持平板投屏。平板端仅支持adb低延迟投屏，需要手动开启平板端usb(或无线)调试，并在连接中心连接平板adb后投屏。</div>
+                <div class="help-bubble" role="tooltip">由于平板端vivo办公套件没有投屏端口，所以原生vivoscreen和webcodecs不支持平板投屏。平板端仅支持 ADB Scrcpy 投屏，需要手动开启平板端usb(或无线)调试，并在连接中心连接平板adb后投屏。WebCodecs (10381) 最高支持 60 FPS，如需 90/120 FPS 高刷投屏请选择 ADB Scrcpy 模式。</div>
               </div>
               <select id="mirrorEngineSelect" onchange="onMirrorEngineChanged()" title="投屏引擎">
                 <option value="web">WebCodecs (10381)</option>
-                <option value="adb">ADB 低延迟</option>
+                <option value="adb">ADB Scrcpy</option>
                 <option value="native">原生 vivoScreen</option>
               </select>
               <select id="mirrorQualitySelect" onchange="onMirrorConfigChanged()" title="投屏画质">
@@ -617,6 +629,9 @@
             <h1 class="page-title">连接中心</h1>
             <div class="page-sub">近场唤醒 · USB · 局域网 · 手动直连</div>
           </div>
+          <div class="chips">
+            <button id="btnRunConnectDiag" type="button" class="sm primary" onclick="runConnectionDiagnostics()">一键连接体检</button>
+          </div>
         </div>
 
         <div class="card">
@@ -626,6 +641,15 @@
           </div>
           <div id="stepsBox" class="steps"></div>
           <div id="errorBanner" class="error-banner"></div>
+        </div>
+
+        <div id="connectDiagCard" class="card" style="display:none; margin-top:16px;">
+          <div class="card-head">
+            <h2 class="card-title"><svg class="ic"><use href="#i-near"/></svg>连接体检与自愈建议</h2>
+            <span id="connectDiagBadge" class="tag">待体检</span>
+          </div>
+          <div id="connectDiagList" class="connect-diag-list"></div>
+          <div id="connectDiagActions" class="row" style="gap:8px; flex-wrap:wrap; margin-top:12px;"></div>
         </div>
 
         <div style="height:16px"></div>
@@ -666,6 +690,7 @@
               <span id="adbTransportHint" class="hint" style="margin:0;">ADB 通道：未检测</span>
               <div class="row" style="gap:6px;">
                 <button id="btnDiscoverMdnsPorts" class="sm" onclick="discoverWirelessAdbPorts()">发现端口</button>
+                <button id="btnDeepScanAdbPort" class="sm" style="display:none;" onclick="discoverWirelessAdbPorts({ deepScan: true })" title="跨网段或路由器屏蔽组播时，直接绕过代理 TUN 探测设备无线调试端口">深度扫描</button>
                 <button id="btnAdbTransport" class="sm" onclick="toggleAdbTransport()" disabled>切换无线 ADB</button>
               </div>
             </div>
@@ -1362,6 +1387,14 @@
           </div>
         </div>
 
+        <div id="relayVerifyVaultCard" class="card" style="display:none; margin-top:16px;">
+          <div class="card-head">
+            <h2 class="card-title">近 24 小时验证码保险箱</h2>
+            <span id="relayVerifyVaultCount" class="tag">0 条</span>
+          </div>
+          <div id="relayVerifyVaultList" class="relay-vault-list"></div>
+        </div>
+
         <div class="card" style="margin-top:16px;">
           <div class="card-head">
             <h2 class="card-title">接力记录</h2>
@@ -1375,6 +1408,10 @@
               </div>
               <button class="sm danger" onclick="clearRelayHistory()">清除全部记录</button>
             </div>
+          </div>
+          <div class="row" style="gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+            <input id="relayHistorySearch" type="text" placeholder="搜索应用名、通知内容、验证码或文件名..." style="flex:1; min-width:200px;" oninput="onRelayHistorySearchInput()" />
+            <button id="relayGroupByAppBtn" type="button" class="sm" onclick="toggleRelayGroupByApp()">按应用分组</button>
           </div>
           <div id="relayHistoryList" class="relay-hist-list">
             <div class="hint" style="text-align:center; padding:18px;">暂无接力记录，连接手机后收到的来电、验证码、通知与截屏/拍照将显示在此处</div>
@@ -1492,34 +1529,6 @@
               <div class="cam-seg" id="camOrientSeg">
                 <button type="button" data-cam-orient="0" onclick="updateCameraSetting({ videoOrientation: 0 })">横屏</button>
                 <button type="button" data-cam-orient="90" onclick="updateCameraSetting({ videoOrientation: 90 })">竖屏</button>
-              </div>
-            </div>
-
-            <div class="cam-setting-group">
-              <div class="cam-setting-label">
-                <span>预览画面比例</span>
-                <div class="row" style="gap:6px;">
-                  <span id="camAspectHint" class="hint" style="margin:0;">原始比例</span>
-                  <button id="btnCamAspectReset" type="button" class="sm" style="display:none; height:24px; padding:0 8px; font-size:11px;" onclick="resetCameraPreviewAspect()">恢复默认</button>
-                </div>
-              </div>
-              <div class="cam-seg" id="camAspectSeg">
-                <button type="button" data-cam-aspect="auto" onclick="setCameraPreviewAspect({ aspect: 'auto' })">原始</button>
-                <button type="button" data-cam-aspect="16:9" onclick="setCameraPreviewAspect({ aspect: '16:9' })">16:9</button>
-                <button type="button" data-cam-aspect="4:3" onclick="setCameraPreviewAspect({ aspect: '4:3' })">4:3</button>
-                <button type="button" data-cam-aspect="1:1" onclick="setCameraPreviewAspect({ aspect: '1:1' })">1:1</button>
-                <button type="button" data-cam-aspect="3:4" onclick="setCameraPreviewAspect({ aspect: '3:4' })">3:4</button>
-                <button type="button" data-cam-aspect="9:16" onclick="setCameraPreviewAspect({ aspect: '9:16' })">9:16</button>
-                <button type="button" data-cam-aspect="fill-box" onclick="setCameraPreviewAspect({ aspect: 'fill-box' })">铺满</button>
-              </div>
-              <div class="cam-seg" id="camAspectFitSeg" style="margin-top:6px;">
-                <button type="button" data-cam-fit="cover" onclick="setCameraPreviewAspect({ fit: 'cover' })">裁切填充</button>
-                <button type="button" data-cam-fit="fill" onclick="setCameraPreviewAspect({ fit: 'fill' })">拉伸适配</button>
-              </div>
-              <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
-                <span class="hint" style="margin:0; white-space:nowrap;">横向比例微调</span>
-                <input id="camAspectScaleRange" type="range" min="60" max="160" step="2" value="100" style="flex:1; min-width:0;" oninput="setCameraPreviewAspect({ ratioScale: Number(this.value) })" />
-                <span id="camAspectScaleVal" class="hint" style="min-width:42px; text-align:right; margin:0;">100%</span>
               </div>
             </div>
 
@@ -2267,7 +2276,7 @@
             <div class="page-sub">外观配色、窗口行为、日历与跨端工具偏好</div>
           </div>
           <div class="chips">
-            <span class="tag ok" id="settingsTopVerBadge">v1.3.6</span>
+            <span class="tag ok" id="settingsTopVerBadge">v1.3.7</span>
           </div>
         </div>
 
@@ -2342,7 +2351,7 @@
                 <span class="settings-cat-name">关于与更新</span>
                 <span class="settings-cat-desc">版本检测、自动更新、演示模式与项目链接</span>
               </span>
-              <span class="settings-cat-summary" id="settingsSummaryAbout">v1.3.6</span>
+              <span class="settings-cat-summary" id="settingsSummaryAbout">v1.3.7</span>
               <svg class="settings-cat-chevron" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.29 6.71a1 1 0 0 0 0 1.41L13.17 12l-3.88 3.88a1 1 0 1 0 1.41 1.41l4.59-4.59a1 1 0 0 0 0-1.41L10.7 6.7a1 1 0 0 0-1.41.01z"/></svg>
             </button>
           </div>
@@ -2362,7 +2371,9 @@
           <div class="settings-stack">
           <div class="card" data-settings-cat="appearance">
             <h2 class="settings-cat-title"><svg class="ic"><use href="#i-settings"/></svg>外观与主题</h2>
-            <div class="settings-item-row">
+            <div class="settings-subgroup" data-settings-subgroup="theme-wallpaper">
+              <div class="settings-subgroup-title">主题与壁纸</div>
+              <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">明暗模式</div>
                 <div class="settings-item-sub">切换全局 Material You 深色或浅色表面</div>
@@ -2455,6 +2466,9 @@
                 </div>
               </div>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="typography">
+              <div class="settings-subgroup-title">字体与排版</div>
             <div class="settings-item-row" style="flex-direction:column; align-items:stretch; gap:8px;">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                 <div>
@@ -2500,6 +2514,9 @@
                 <div id="typographyPreview" class="typography-preview">vivo 轻连 · 字体与字号预览 0123456789 AaBbCc</div>
               </div>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="titlebar-music">
+              <div class="settings-subgroup-title">标题栏与音乐显示</div>
             <div class="settings-item-row" style="flex-direction:column; align-items:stretch; gap:8px;">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                 <div>
@@ -2592,10 +2609,83 @@
                 </div>
               </div>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="festival">
+              <div class="settings-subgroup-title">节日氛围</div>
+              <div class="settings-item-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                  <div>
+                    <div class="settings-item-title">节日顶部装饰</div>
+                    <div class="settings-item-sub">在春节、中秋、万圣节、圣诞节等节日期间，于软件顶部背景自动悬挂对应节日挂饰（不遮挡操作，随时可开关或测试预览）</div>
+                  </div>
+                  <label class="lead" style="gap:0;"><span class="switch"><input id="festivalThemeEnabledCheck" type="checkbox" checked onchange="setFestivalThemeEnabled(this.checked)" /><span class="track"></span></span></label>
+                </div>
+                <div class="festival-settings-panel">
+                  <div class="festival-status-bar">
+                    <span id="festivalStatusBadge" class="tag">自动模式</span>
+                    <div class="row" style="gap:8px; flex-wrap:wrap;">
+                      <button type="button" class="sm primary" onclick="cycleFestivalThemeTest()">下一个节日</button>
+                      <button id="btnFestivalResetAuto" type="button" class="sm" onclick="resetFestivalThemeTest()" disabled>恢复自动</button>
+                    </div>
+                  </div>
+                  <div id="festivalThemeGrid" class="festival-chip-grid" role="group" aria-label="节日装饰测试预览">
+                    <button type="button" class="festival-chip active" data-festival-pick="auto" aria-pressed="true" onclick="setFestivalThemeOverride('auto')">
+                      <span class="festival-chip-name">自动（跟随日期）</span>
+                      <span class="festival-chip-sub">公历 + 农历自动识别</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="spring" aria-pressed="false" onclick="setFestivalThemeOverride('spring')">
+                      <span class="festival-chip-name">春节</span>
+                      <span class="festival-chip-sub">爆竹 · 福字 · 灯笼</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="lantern" aria-pressed="false" onclick="setFestivalThemeOverride('lantern')">
+                      <span class="festival-chip-name">元宵节</span>
+                      <span class="festival-chip-sub">花灯 · 宫灯</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="newyear" aria-pressed="false" onclick="setFestivalThemeOverride('newyear')">
+                      <span class="festival-chip-name">元旦</span>
+                      <span class="festival-chip-sub">星光 · 彩旗</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="dragonboat" aria-pressed="false" onclick="setFestivalThemeOverride('dragonboat')">
+                      <span class="festival-chip-name">端午节</span>
+                      <span class="festival-chip-sub">粽子 · 香囊</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="valentine" aria-pressed="false" onclick="setFestivalThemeOverride('valentine')">
+                      <span class="festival-chip-name">七夕 / 情人节</span>
+                      <span class="festival-chip-sub">星月 · 爱心</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="midautumn" aria-pressed="false" onclick="setFestivalThemeOverride('midautumn')">
+                      <span class="festival-chip-name">中秋节</span>
+                      <span class="festival-chip-sub">满月 · 玉兔</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="national" aria-pressed="false" onclick="setFestivalThemeOverride('national')">
+                      <span class="festival-chip-name">国庆节</span>
+                      <span class="festival-chip-sub">红灯 · 金星</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="halloween" aria-pressed="false" onclick="setFestivalThemeOverride('halloween')">
+                      <span class="festival-chip-name">万圣节</span>
+                      <span class="festival-chip-sub">南瓜灯 · 幽灵</span>
+                    </button>
+                    <button type="button" class="festival-chip" data-festival-pick="christmas" aria-pressed="false" onclick="setFestivalThemeOverride('christmas')">
+                      <span class="festival-chip-name">圣诞节</span>
+                      <span class="festival-chip-sub">彩灯 · 铃铛</span>
+                    </button>
+                  </div>
+                  <div class="festival-date-test-row">
+                    <span class="festival-date-test-label">日期检测测试</span>
+                    <input id="festivalTestDateInput" type="date" aria-label="模拟检测日期" />
+                    <button type="button" class="sm" onclick="testFestivalByDateInput()">按此日期测试</button>
+                    <button type="button" class="sm text" onclick="resetFestivalDateTest()">恢复今天</button>
+                    <span id="festivalDateTestResult" class="festival-date-test-result"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="card" id="settingsPerfCard" data-settings-cat="performance">
             <h2 class="settings-cat-title"><svg class="ic"><use href="#i-perf"/></svg>性能</h2>
+            <div class="settings-subgroup" data-settings-subgroup="perf-render">
+              <div class="settings-subgroup-title">界面动画与渲染</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">软件动画</div>
@@ -2621,6 +2711,9 @@
                 <label class="lead" style="gap:0;"><span class="switch"><input id="gpuAccelerationDisabledCheck" type="checkbox" onchange="setGpuAccelerationDisabled(this.checked)" /><span class="track"></span></span></label>
               </div>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="perf-audio">
+              <div class="settings-subgroup-title">音频频谱</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">音乐显示实时音频频谱</div>
@@ -2628,10 +2721,13 @@
               </div>
               <label class="lead" style="gap:0;"><span class="switch"><input id="musicRealtimeVisualizerCheck" type="checkbox" checked onchange="setMusicRealtimeVisualizer(this.checked)" /><span class="track"></span></span></label>
             </div>
+            </div>
           </div>
 
           <div class="card" data-settings-cat="general">
             <h2 class="settings-cat-title"><svg class="ic"><use href="#i-desktop"/></svg>通用与窗口行为</h2>
+            <div class="settings-subgroup" data-settings-subgroup="general-startup-window">
+              <div class="settings-subgroup-title">启动与窗口</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">开机自启动</div>
@@ -2659,6 +2755,9 @@
                 <button id="btnQuitAppNow" type="button" class="sm danger" onclick="quitAppNow()" style="display:none;">立即退出</button>
               </div>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="general-ui-layout">
+              <div class="settings-subgroup-title">界面定制</div>
             <div class="settings-item-row" style="flex-direction:column; align-items:stretch; gap:8px;">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                 <div>
@@ -2692,6 +2791,9 @@
                 <button type="button" class="sm" onclick="openSidebarCustomizeModal()">自定义显示</button>
               </div>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="general-auto-connect">
+              <div class="settings-subgroup-title">自动连接与同步</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">启动自动预连接</div>
@@ -2713,6 +2815,16 @@
               </div>
               <label class="lead" style="gap:0;"><span class="switch"><input id="autoClipCheck" type="checkbox" checked onchange="setAutoClip(this.checked)" /><span class="track"></span></span></label>
             </div>
+            <div class="settings-item-row">
+              <div>
+                <div class="settings-item-title">同步剪贴板图片</div>
+                <div class="settings-item-sub">自动同步电脑剪贴板图片至设备并写入手机截屏接力图片（支持 8904 超级剪贴板与通用图文通道，单图上限 15 MB）</div>
+              </div>
+              <label class="lead" style="gap:0;"><span class="switch"><input id="clipImageSyncSettingCheck" type="checkbox" checked onchange="toggleClipboardImageSync(this.checked)" /><span class="track"></span></span></label>
+            </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="general-mirror-camera">
+              <div class="settings-subgroup-title">投屏与摄像头偏好</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">投屏时熄屏</div>
@@ -2755,7 +2867,7 @@
               </div>
               <select id="defaultMirrorEngineSelect" onchange="setDefaultMirrorEngine(this.value)" style="min-width:170px;">
                 <option value="web">WebCodecs (10381)</option>
-                <option value="adb">ADB 低延迟</option>
+                <option value="adb">ADB Scrcpy</option>
                 <option value="native">原生 vivoScreen</option>
               </select>
             </div>
@@ -2789,12 +2901,16 @@
                 <div class="mirror-shortcut-item"><span>复制 / 粘贴 / 剪切</span><kbd>Ctrl+C / V / X</kbd></div>
               </div>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="general-transfer">
+              <div class="settings-subgroup-title">文件传输</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">大文件传输提醒（&gt; 5 GB）</div>
                 <div class="settings-item-sub">电脑与手机互传超过 5 GB 的文件时弹出确认提示；传输本身无大小限制</div>
               </div>
               <label class="lead" style="gap:0;"><span class="switch"><input id="largeFileWarnCheck" type="checkbox" checked onchange="setLargeFileWarnEnabled(this.checked)" /><span class="track"></span></span></label>
+            </div>
             </div>
           </div>
 
@@ -2839,6 +2955,8 @@
 
           <div class="card" data-settings-cat="calendar">
             <h2 class="settings-cat-title"><svg class="ic"><use href="#i-cal"/></svg>日历显示</h2>
+            <div class="settings-subgroup" data-settings-subgroup="cal-view-tz">
+              <div class="settings-subgroup-title">视图与时区</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">每周起始日</div>
@@ -2885,6 +3003,9 @@
                 <option value="UTC">协调世界时 (UTC)</option>
               </select>
             </div>
+            </div>
+            <div class="settings-subgroup" data-settings-subgroup="cal-reminders">
+              <div class="settings-subgroup-title">日程提醒</div>
             <div class="settings-item-row">
               <div>
                 <div class="settings-item-title">日程 Windows 通知提醒</div>
@@ -2908,6 +3029,7 @@
                 </select>
                 <button id="btnTestCalNotify" type="button" class="sm" onclick="testCalReminderNotification()">测试通知</button>
               </div>
+            </div>
             </div>
           </div>
 
@@ -2937,90 +3059,311 @@
           </div>
 
           <div class="card" data-settings-cat="storage">
-            <h2 class="settings-cat-title"><svg class="ic"><use href="#i-folder"/></svg>文件接收目录</h2>
-            <div class="settings-item-sub" style="margin-bottom:10px;">手机发送文件或图片到电脑时的默认存储位置</div>
-            <div class="form-row">
-              <input id="receiveDirInput" type="text" placeholder="留空自动读取 vivo 办公套件配置或默认 Downloads\\vivo办公套件" />
-              <button id="btnPickReceiveDir" type="button" class="sm" onclick="pickReceiveDir()" style="display:none;">选择目录</button>
-              <button class="sm primary" onclick="saveReceiveDir()">保存</button>
-              <button class="sm" onclick="openReceiveFolder()">打开目录</button>
+            <div class="settings-subgroup" data-settings-subgroup="storage-receive">
+              <div class="settings-subgroup-title">文件接收目录</div>
+              <div class="settings-item-sub" style="margin-bottom:10px;">手机发送文件或图片到电脑时的默认存储位置</div>
+              <div class="form-row">
+                <input id="receiveDirInput" type="text" placeholder="留空自动读取 vivo 办公套件配置或默认 Downloads\\vivo办公套件" />
+                <button id="btnPickReceiveDir" type="button" class="sm" onclick="pickReceiveDir()" style="display:none;">选择目录</button>
+                <button class="sm primary" onclick="saveReceiveDir()">保存</button>
+                <button class="sm" onclick="openReceiveFolder()">打开目录</button>
+              </div>
+              <div id="receiveDirSourceHint" class="hint" style="margin-top:8px;">目录来源: 检测中...</div>
             </div>
-            <div id="receiveDirSourceHint" class="hint" style="margin-top:8px;">目录来源: 检测中...</div>
 
-            <div class="storage-section-divider"></div>
-            <h2 class="settings-cat-title"><svg class="ic"><use href="#i-folder"/></svg>同步数据与缓存存储位置</h2>
-            <div class="settings-item-sub" style="margin-bottom:10px;">保存应用偏好、账号凭证、已配对设备、壁纸/字体以及临时打开与拖拽缓存。默认存储在软件安装路径下的 data 目录；修改后会自动迁移已有数据并在重启软件后生效。</div>
-            <div class="form-row">
-              <input id="dataDirInput" type="text" placeholder="留空恢复为默认软件安装路径 data 目录" />
-              <button id="btnPickDataDir" type="button" class="sm" onclick="pickDataDir()" style="display:none;">选择目录</button>
-              <button id="btnSaveDataDir" type="button" class="sm primary" onclick="saveDataDir()">保存并迁移</button>
-              <button id="btnResetDataDir" type="button" class="sm" onclick="resetDataDir()">恢复默认</button>
-              <button id="btnOpenDataDir" type="button" class="sm" onclick="openDataDirFolder()">打开目录</button>
-              <button id="btnRestartForDataDir" type="button" class="sm primary" onclick="restartAppForDataDir()" style="display:none;">立即重启</button>
+            <div class="settings-subgroup" data-settings-subgroup="storage-data">
+              <div class="settings-subgroup-title">同步数据与缓存存储位置</div>
+              <div class="settings-item-sub" style="margin-bottom:10px;">保存应用偏好、账号凭证、已配对设备、壁纸/字体以及临时打开与拖拽缓存。默认存储在软件安装路径下的 data 目录；修改后会自动迁移已有数据并在重启软件后生效。</div>
+              <div class="form-row">
+                <input id="dataDirInput" type="text" placeholder="留空恢复为默认软件安装路径 data 目录" />
+                <button id="btnPickDataDir" type="button" class="sm" onclick="pickDataDir()" style="display:none;">选择目录</button>
+                <button id="btnSaveDataDir" type="button" class="sm primary" onclick="saveDataDir()">保存并迁移</button>
+                <button id="btnResetDataDir" type="button" class="sm" onclick="resetDataDir()">恢复默认</button>
+                <button id="btnOpenDataDir" type="button" class="sm" onclick="openDataDirFolder()">打开目录</button>
+                <button id="btnRestartForDataDir" type="button" class="sm primary" onclick="restartAppForDataDir()" style="display:none;">立即重启</button>
+              </div>
+              <div id="dataDirSourceHint" class="hint" style="margin-top:8px;">存储位置: 检测中...</div>
             </div>
-            <div id="dataDirSourceHint" class="hint" style="margin-top:8px;">存储位置: 检测中...</div>
+
+            <div class="settings-subgroup" data-settings-subgroup="storage-cache">
+              <div class="settings-subgroup-title">缓存清理与自动清理</div>
+              <div class="settings-item-row">
+                <div style="min-width:0; flex:1;">
+                  <div class="settings-item-title">当前可清理缓存</div>
+                  <div class="settings-item-sub" id="cacheStatsSummary">计算中...</div>
+                </div>
+                <div class="row" style="gap:8px; flex-wrap:wrap; flex-shrink:0;">
+                  <button id="btnRefreshCacheStats" type="button" class="sm" onclick="loadCacheStatus()">刷新统计</button>
+                  <button id="btnClearCacheNow" type="button" class="sm primary" onclick="clearAppCacheNow()">立即清除缓存</button>
+                </div>
+              </div>
+              <div id="cacheStatsBreakdown" class="hint" style="margin:2px 0 10px; line-height:1.6;">仅清理临时打开缓存、拖拽暂存、临时日志/脚本、缩略图内存缓存与浏览器 HTTP 缓存；不会删除登录态、偏好设置、壁纸、字体或已接收文件。</div>
+              <div class="settings-item-row">
+                <div>
+                  <div class="settings-item-title">退出软件时自动清理缓存</div>
+                  <div class="settings-item-sub">退出时自动清除临时缓存与 HTTP 缓存（保留登录态与用户文件）</div>
+                </div>
+                <label class="lead" style="gap:0;"><span class="switch"><input id="autoCleanCacheOnExitCheck" type="checkbox" onchange="setAutoCleanCachePref('autoCleanCacheOnExit', this.checked)" /><span class="track"></span></span></label>
+              </div>
+              <div class="settings-item-row">
+                <div>
+                  <div class="settings-item-title">自动清理过期缓存</div>
+                  <div class="settings-item-sub">启动后与运行期间定时清理超过指定天数的临时缓存文件</div>
+                </div>
+                <select id="autoCleanCacheMaxAgeSelect" onchange="setAutoCleanCachePref('autoCleanCacheMaxAgeDays', Number(this.value))" style="max-width:170px;">
+                  <option value="0">不按时间清理</option>
+                  <option value="1">超过 1 天</option>
+                  <option value="3">超过 3 天</option>
+                  <option value="7">超过 7 天</option>
+                  <option value="14">超过 14 天</option>
+                  <option value="30">超过 30 天</option>
+                </select>
+              </div>
+              <div class="settings-item-row">
+                <div>
+                  <div class="settings-item-title">缓存体积上限自动裁剪</div>
+                  <div class="settings-item-sub">磁盘临时缓存超过上限时，按最旧时间优先自动清理</div>
+                </div>
+                <select id="autoCleanCacheMaxSizeSelect" onchange="setAutoCleanCachePref('autoCleanCacheMaxSizeMb', Number(this.value))" style="max-width:170px;">
+                  <option value="0">不限大小</option>
+                  <option value="200">200 MB</option>
+                  <option value="500">500 MB</option>
+                  <option value="1024">1 GB</option>
+                  <option value="2048">2 GB</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <div class="card" data-settings-cat="about">
             <h2 class="settings-cat-title"><svg class="ic"><use href="#i-link"/></svg>关于与更新</h2>
-            <div class="about-card-head">
-              <div class="about-brand">
-                <div class="about-logo"><img class="about-logo-img" src="/icon.svg" alt="vivo 轻连" /></div>
-                <div style="min-width:0;">
-                  <div class="row" style="gap:8px; flex-wrap:wrap;">
-                    <span style="font-size:17px; font-weight:700;">vivo 轻连</span>
-                    <span class="tag ok" id="aboutVersionBadge">v1.3.6</span>
+            <div class="settings-subgroup" data-settings-subgroup="about-version">
+              <div class="settings-subgroup-title">版本与更新</div>
+              <div class="about-card-head">
+                <div class="about-brand">
+                  <div class="about-logo"><img class="about-logo-img" src="/icon.svg" alt="vivo 轻连" /></div>
+                  <div style="min-width:0;">
+                    <div class="row" style="gap:8px; flex-wrap:wrap;">
+                      <span style="font-size:17px; font-weight:700;">vivo 轻连</span>
+                      <span class="tag ok" id="aboutVersionBadge">v1.3.7</span>
+                    </div>
+                    <div class="settings-item-sub">vivo 办公套件轻量化跨端桌面客户端 · 作者 HanTangQWQ</div>
                   </div>
-                  <div class="settings-item-sub">vivo 办公套件轻量化跨端桌面客户端 · 作者 HanTangQWQ</div>
+                </div>
+                <div class="row" style="gap:8px; flex-wrap:wrap;">
+                  <button id="btnTestAppUpdate" type="button" class="sm" onclick="testAppUpdateModal()">测试更新提示</button>
+                  <button id="btnCheckUpdate" type="button" class="primary" onclick="checkAppUpdate()">检测更新</button>
                 </div>
               </div>
-              <button id="btnCheckUpdate" type="button" class="primary" onclick="checkAppUpdate()">检测更新</button>
-            </div>
-            <div class="settings-item-row" style="margin-top:12px;">
-              <div>
-                <div class="settings-item-title">启动时自动检测更新</div>
-                <div class="settings-item-sub">开启后每次启动应用时静默检查 GitHub 新版本，发现更新时弹出提示</div>
+              <div class="settings-item-row" style="margin-top:10px;">
+                <div>
+                  <div class="settings-item-title">启动时自动检测更新</div>
+                  <div class="settings-item-sub">开启后每次启动应用时静默检查 GitHub 新版本，发现更新时弹出提示</div>
+                </div>
+                <label class="lead" style="gap:0;"><span class="switch"><input id="autoCheckUpdateCheck" type="checkbox" checked onchange="setAutoCheckUpdate(this.checked)" /><span class="track"></span></span></label>
               </div>
-              <label class="lead" style="gap:0;"><span class="switch"><input id="autoCheckUpdateCheck" type="checkbox" checked onchange="setAutoCheckUpdate(this.checked)" /><span class="track"></span></span></label>
+              <div id="updateCheckResult" class="update-box"></div>
             </div>
-            <div class="settings-item-row">
-              <div>
-                <div class="settings-item-title">演示模式</div>
-                <div class="settings-item-sub">开启后全局隐藏账户名称、头像、设备具体名称、设备 ID、云端 ID 与非演示耳机 MAC，并为笔记、文档、相册、日历、录音展示模拟界面</div>
+
+            <div class="settings-subgroup" data-settings-subgroup="about-diagnostics">
+              <div class="settings-subgroup-title">诊断与日志</div>
+              <div class="settings-item-row">
+                <div>
+                  <div class="settings-item-title">官方组件完整度</div>
+                  <div class="settings-item-sub" id="aboutComponentHealthText">检测中...</div>
+                </div>
+                <div class="row" style="gap:8px; flex-wrap:wrap;">
+                  <button id="btnShowComponentHealthDetail" type="button" class="sm" onclick="openComponentHealthModal()">查看完整详情</button>
+                  <button id="btnRevealSetupScriptAbout" type="button" class="sm" style="display:none;" onclick="revealSetupScript()">定位同步脚本</button>
+                </div>
               </div>
-              <label class="lead" style="gap:0;"><span class="switch"><input id="demoModeCheck" type="checkbox" onchange="setDemoMode(this.checked)" /><span class="track"></span></span></label>
-            </div>
-            <div class="settings-item-row">
-              <div>
-                <div class="settings-item-title">首次使用教程</div>
-                <div class="settings-item-sub">重新体验新用户引导（亮/暗色外观、开机自启、关闭主面板行为与无线 ADB 提示）</div>
+              <div class="settings-item-row">
+                <div>
+                  <div class="settings-item-title">导出运行日志</div>
+                  <div class="settings-item-sub">将当前运行与协议诊断日志导出为 .log 文件，便于排查连接或服务异常</div>
+                </div>
+                <button id="btnExportLogsAbout" type="button" class="sm" onclick="exportAppLogs()">导出日志</button>
               </div>
-              <button id="btnTestOnboarding" type="button" class="sm" onclick="openOnboardingTutorial({ isTest: true })">测试首次使用教程</button>
             </div>
-            <div class="settings-item-row">
-              <div>
-                <div class="settings-item-title">官方组件完整度</div>
-                <div class="settings-item-sub" id="aboutComponentHealthText">检测中...</div>
+
+            <div class="settings-subgroup" data-settings-subgroup="about-demo-links">
+              <div class="settings-subgroup-title">演示、引导与链接</div>
+              <div class="settings-item-row">
+                <div>
+                  <div class="settings-item-title">演示模式</div>
+                  <div class="settings-item-sub">开启后全局隐藏账户名称、头像、设备具体名称、设备 ID、云端 ID 与非演示耳机 MAC，并为笔记、文档、相册、日历、录音展示模拟界面</div>
+                </div>
+                <label class="lead" style="gap:0;"><span class="switch"><input id="demoModeCheck" type="checkbox" onchange="setDemoMode(this.checked)" /><span class="track"></span></span></label>
               </div>
-              <button id="btnRevealSetupScriptAbout" type="button" class="sm" style="display:none;" onclick="revealSetupScript()">定位同步脚本</button>
-            </div>
-            <div class="settings-item-row">
-              <div>
-                <div class="settings-item-title">导出运行日志</div>
-                <div class="settings-item-sub">将当前运行与协议诊断日志导出为 .log 文件，便于排查连接或服务异常</div>
+              <div class="settings-item-row">
+                <div>
+                  <div class="settings-item-title">首次使用教程</div>
+                  <div class="settings-item-sub">重新体验新用户引导（亮/暗色外观、开机自启、关闭主面板行为与无线 ADB 提示）</div>
+                </div>
+                <button id="btnTestOnboarding" type="button" class="sm" onclick="openOnboardingTutorial({ isTest: true })">测试首次使用教程</button>
               </div>
-              <button id="btnExportLogsAbout" type="button" class="sm" onclick="exportAppLogs()">导出日志</button>
+              <div class="about-links">
+                <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit')">GitHub 项目仓库</button>
+                <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ')">作者主页（HanTangQWQ）</button>
+              </div>
+              <div class="hint" style="margin-top:8px; word-break:break-all;">
+                项目地址：<a href="https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit" onclick="event.preventDefault(); openExternalUrl(this.href);" style="color:var(--md-primary);">https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit</a><br />
+                作者主页：<a href="https://github.com/HanTangQWQ" onclick="event.preventDefault(); openExternalUrl(this.href);" style="color:var(--md-primary);">https://github.com/HanTangQWQ</a>
+              </div>
             </div>
-            <div class="about-links">
-              <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit')">GitHub 项目仓库</button>
-              <button type="button" class="about-link-btn" onclick="openExternalUrl('https://github.com/HanTangQWQ')">作者主页（HanTangQWQ）</button>
-            </div>
-            <div class="hint" style="margin-top:8px; word-break:break-all;">
-              项目地址：<a href="https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit" onclick="event.preventDefault(); openExternalUrl(this.href);" style="color:var(--md-primary);">https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit</a><br />
-              作者主页：<a href="https://github.com/HanTangQWQ" onclick="event.preventDefault(); openExternalUrl(this.href);" style="color:var(--md-primary);">https://github.com/HanTangQWQ</a>
-            </div>
-            <div id="updateCheckResult" class="update-box"></div>
           </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= EXTRAS (其他功能) ================= -->
+      <section class="page" id="page-extras">
+        <div class="topbar">
+          <div>
+            <h1 class="page-title">其他功能</h1>
+            <div class="page-sub">实验性与扩展工具，按需启用</div>
+          </div>
+          <div class="chips">
+            <button type="button" class="sm" onclick="navTo('home')">返回首页</button>
+          </div>
+        </div>
+
+        <div id="extrasHomeView">
+          <div class="settings-hub-grid">
+            <button type="button" class="settings-cat-card" data-extras-open="reverse-audio" onclick="openExtrasCategory('reverse-audio')">
+              <span class="settings-cat-icon"><svg class="ic"><use href="#i-speaker"/></svg></span>
+              <span class="settings-cat-body">
+                <span class="settings-cat-name">反向音频流</span>
+                <span class="settings-cat-desc">将电脑系统声音实时串流到手机或平板网页端播放</span>
+              </span>
+              <span class="settings-cat-summary" id="extrasSummaryReverseAudio">未开启</span>
+              <svg class="settings-cat-chevron" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.29 6.71a1 1 0 0 0 0 1.41L13.17 12l-3.88 3.88a1 1 0 1 0 1.41 1.41l4.59-4.59a1 1 0 0 0 0-1.41L10.7 6.7a1 1 0 0 0-1.41.01z"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="extrasDetailView" class="settings-view-hidden">
+          <div id="extrasDetailBar" class="settings-detail-bar">
+            <button type="button" id="extrasBackBtn" class="settings-back-btn" onclick="closeExtrasCategory()">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+              <span>返回其他功能</span>
+            </button>
+            <div class="settings-detail-meta">
+              <div id="extrasDetailTitle" class="settings-detail-title">其他功能</div>
+              <div id="extrasDetailSub" class="settings-detail-sub"></div>
+            </div>
+          </div>
+          <div class="settings-stack">
+            <div class="card" data-extras-cat="reverse-audio">
+              <h2 class="settings-cat-title"><svg class="ic"><use href="#i-speaker"/></svg>反向音频流</h2>
+              <div class="settings-subgroup" data-extras-subgroup="reverse-audio-control">
+                <div class="settings-subgroup-title">播放控制与音质参数</div>
+                <div class="settings-item-row">
+                  <div style="min-width:0; flex:1;">
+                    <div class="row" style="gap:8px; flex-wrap:wrap;">
+                      <span class="settings-item-title">反向音频串流服务</span>
+                      <span id="reverseAudioStatusTag" class="tag">未开启</span>
+                    </div>
+                    <div class="settings-item-sub" id="reverseAudioStatsText">开启后可将电脑音频通过 USB/无线 ADB 或局域网发送到手机/平板浏览器播放（无需安装 App）</div>
+                  </div>
+                  <button id="btnToggleReverseAudio" type="button" class="primary" onclick="toggleReverseAudio()">开启反向音频流</button>
+                </div>
+                <div style="margin:8px 0 12px;">
+                  <div class="settings-item-sub" style="margin-bottom:6px;">采集电平监控</div>
+                  <div style="height:10px; border-radius:999px; background:var(--md-surface-highest, rgba(255,255,255,0.08)); overflow:hidden;">
+                    <div id="reverseAudioVuFill" style="height:100%; width:0%; border-radius:999px; background:linear-gradient(90deg, #5be09d 0%, var(--md-primary) 70%, #ffc86b 100%); transition:width 70ms linear;"></div>
+                  </div>
+                </div>
+                <div class="settings-item-row">
+                  <div>
+                    <div class="settings-item-title">音频采集源</div>
+                    <div class="settings-item-sub">默认使用原生 Windows WASAPI / Process Loopback（免驱动、零浏览器 AGC 压缩、支持只捕获单个软件）</div>
+                  </div>
+                  <select id="reverseAudioSourceSelect" onchange="onReverseAudioSourceChange(this.value)" style="max-width:250px;">
+                    <option value="wasapi-system" selected>电脑系统声音（原生 WASAPI 无损）</option>
+                    <option value="wasapi-process">指定软件声音（Win10/11 进程独立捕获）</option>
+                    <option value="loopback">浏览器兼容采集（Electron Loopback）</option>
+                    <option value="mic">电脑麦克风输入</option>
+                    <option value="tone">440Hz 测试音</option>
+                  </select>
+                </div>
+                <div class="settings-item-row" id="reverseAudioProcessRow" style="display:none;">
+                  <div>
+                    <div class="settings-item-title">目标软件进程</div>
+                    <div class="settings-item-sub" id="reverseAudioProcessHint">仅捕获所选软件及其子进程音频（不混入其他系统提示音，免驱动）</div>
+                  </div>
+                  <div class="row" style="gap:8px; flex-wrap:wrap;">
+                    <select id="reverseAudioProcessSelect" style="max-width:240px;"></select>
+                    <button type="button" class="sm" onclick="loadReverseAudioSessions()">刷新列表</button>
+                  </div>
+                </div>
+                <div class="settings-item-row">
+                  <div>
+                    <div class="settings-item-title">音质规格</div>
+                    <div class="settings-item-sub">修改后重新开启或切换生效</div>
+                  </div>
+                  <select id="reverseAudioQualitySelect" style="max-width:200px;">
+                    <option value="48000:2">立体声 · 48 kHz（推荐）</option>
+                    <option value="24000:1">省流量单声道 · 24 kHz</option>
+                  </select>
+                </div>
+                <div class="settings-item-row">
+                  <div>
+                    <div class="settings-item-title">目标缓冲延迟</div>
+                    <div class="settings-item-sub">与手机/平板播放端实时双向同步；Wi-Fi 波动较大时可选择 160ms</div>
+                  </div>
+                  <select id="reverseAudioBufferSelect" onchange="onReverseAudioBufferChange(this.value)" style="max-width:200px;">
+                    <option value="40">超低延迟 · 40 ms</option>
+                    <option value="80" selected>均衡 · 80 ms（推荐）</option>
+                    <option value="160">抗抖动 · 160 ms</option>
+                  </select>
+                </div>
+                <div class="settings-item-row">
+                  <div>
+                    <div class="settings-item-title">播放端音量与静音</div>
+                    <div class="settings-item-sub">与手机/平板播放端实时双向同步，电脑端或手机端调整均会互相跟随</div>
+                  </div>
+                  <div class="row" style="gap:8px; align-items:center; flex-wrap:nowrap;">
+                    <input id="reverseAudioVolumeSlider" type="range" min="0" max="150" value="100" oninput="onReverseAudioVolumeInput(this.value)" onchange="onReverseAudioVolumeCommit(this.value)" style="width:130px;" />
+                    <span id="reverseAudioVolumeVal" class="settings-item-sub" style="min-width:38px; text-align:right;">100%</span>
+                    <button id="btnReverseAudioMute" type="button" class="sm" onclick="toggleReverseAudioMute()">静音</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-subgroup" data-extras-subgroup="reverse-audio-connect">
+                <div class="settings-subgroup-title">设备连接与扫码播放</div>
+                <div>
+                  <div class="settings-item-title" style="margin-bottom:6px;">已连接的无线 / 有线 ADB 设备（点击直接开启并打开播放器）</div>
+                  <div id="reverseAudioDevicesRow" class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:10px;"></div>
+                </div>
+                <div id="reverseAudioConnectIdleHint" class="hint" style="margin:0;">开启反向音频流（或直接点击上方已连接设备）后，此处将显示局域网扫码播放二维码与地址。</div>
+                <div id="reverseAudioConnectPanel" style="display:none; flex-direction:column; gap:12px;">
+                  <div class="row" style="gap:16px; align-items:flex-start; flex-wrap:wrap;">
+                    <div id="reverseAudioQrWrap" style="padding:10px; background:#fff; border-radius:14px; display:none;">
+                      <img id="reverseAudioQrImg" alt="反向音频流扫码播放二维码" style="width:148px; height:148px; display:block;" />
+                    </div>
+                    <div style="flex:1; min-width:220px; display:flex; flex-direction:column; gap:8px;">
+                      <div>
+                        <div class="settings-item-sub" style="margin-bottom:4px;">局域网播放地址（扫码或手机浏览器打开）</div>
+                        <div class="form-row">
+                          <input id="reverseAudioLanUrl" type="text" readonly placeholder="未检测到可用局域网 IP" />
+                          <button type="button" class="sm" onclick="copyReverseAudioUrl('lan')">复制</button>
+                        </div>
+                      </div>
+                      <div>
+                        <div class="settings-item-sub" style="margin-bottom:4px;">ADB 反向代理地址（adb reverse 端口映射）</div>
+                        <div class="form-row">
+                          <input id="reverseAudioAdbUrl" type="text" readonly />
+                          <button type="button" class="sm" onclick="copyReverseAudioUrl('adb')">复制</button>
+                        </div>
+                      </div>
+                      <div class="hint" style="margin:0;">安全说明：仅在开启反向音频流时临时监听局域网随机端口并校验一次性访问令牌，停止后立即关闭监听，不会暴露本地主控接口。</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -3161,6 +3504,20 @@
           <button id="btnOnboardingFinishConnect" type="button" class="sm" onclick="finishOnboardingTutorial({ goConnect: true })" style="display:none;">前往连接中心</button>
           <button id="btnOnboardingFinish" type="button" class="sm primary" onclick="finishOnboardingTutorial({ goConnect: false })" style="display:none;">完成并开始使用</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 剪贴板最近同步记录弹窗 -->
+  <div class="modal-back" id="clipboardHistoryModal" role="dialog" aria-modal="true" aria-labelledby="clipHistModalTitle" tabindex="-1" onclick="if(event.target===this)closeClipboardHistoryModal()">
+    <div class="modal" style="max-width:520px;">
+      <div class="modal-head">
+        <h2 id="clipHistModalTitle" style="display:flex; align-items:center; gap:8px;"><svg class="ic"><use href="#i-paste"/></svg>最近剪贴板同步记录</h2>
+        <span class="hint" style="margin:0;">按 Ctrl+V 可粘贴发图</span>
+      </div>
+      <div id="clipboardHistoryList" class="clip-history-list clip-history-modal-list"></div>
+      <div class="row" style="justify-content:flex-end; gap:8px; margin-top:16px;">
+        <button type="button" class="sm primary" onclick="closeClipboardHistoryModal()">关闭</button>
       </div>
     </div>
   </div>
@@ -3465,6 +3822,24 @@
     </div>
   </div>
 
+  <!-- 官方组件完整度详情弹窗 -->
+  <div class="modal-back" id="componentHealthModal" onclick="if(event.target===this)closeComponentHealthModal()">
+    <div class="modal" style="max-width:560px; width:92vw;">
+      <div class="modal-head">
+        <h2>官方组件完整度详情</h2>
+        <button type="button" class="sm text" onclick="closeComponentHealthModal()" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="componentHealthModalBody" style="margin:10px 0 16px; max-height:62vh; overflow-y:auto;"></div>
+      <div class="row" style="justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <button type="button" id="btnRefreshComponentHealth" class="sm" onclick="refreshComponentHealthModal()">重新检测</button>
+        <div class="row" style="gap:8px;">
+          <button type="button" id="btnRevealSetupScriptModal" class="sm" style="display:none;" onclick="revealSetupScript()">定位同步脚本</button>
+          <button type="button" class="sm primary" onclick="closeComponentHealthModal()">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 发现新版本弹窗 -->
   <div class="modal-back" id="appUpdateModal" onclick="if(event.target===this)closeAppUpdateModal()">
     <div class="modal" style="max-width:460px;">
@@ -3597,7 +3972,7 @@
         </div>
         <div class="sidebar-cust-group" data-cust-group="cloud" draggable="true">
           <div class="sidebar-cust-group-head">
-            <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>更多云服务</span>
+            <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>云服务</span>
             <div class="sidebar-cust-group-actions" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()">
               <span class="sidebar-cust-drag-badge">拖动整组</span>
               <label class="switch" title="显示或隐藏整个类别"><input type="checkbox" data-sidebar-group-toggle="cloud" onchange="toggleSidebarGroup('cloud', this.checked)" /><span class="track"></span></label>
@@ -3615,6 +3990,21 @@
             <label class="sidebar-cust-row" data-cust-item="remotepc" data-cust-parent="cloud" draggable="true">
               <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-remote"/></svg>远控 PC <span id="sidebarRemotePcHint" class="sidebar-cust-hint">（未检测到安装）</span></span>
               <span class="switch"><input id="sidebarToggleRemotePc" type="checkbox" data-sidebar-toggle="remotepc" onchange="toggleSidebarItem('remotepc', this.checked)" /><span class="track"></span></span>
+            </label>
+          </div>
+        </div>
+        <div class="sidebar-cust-group" data-cust-group="other" draggable="true">
+          <div class="sidebar-cust-group-head">
+            <span class="sidebar-cust-group-title"><span class="drag-grip" title="拖动调整整个类别顺序">⋮⋮</span>其他</span>
+            <div class="sidebar-cust-group-actions" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()">
+              <span class="sidebar-cust-drag-badge">拖动整组</span>
+              <label class="switch" title="显示或隐藏整个类别"><input type="checkbox" data-sidebar-group-toggle="other" onchange="toggleSidebarGroup('other', this.checked)" /><span class="track"></span></label>
+            </div>
+          </div>
+          <div class="sidebar-cust-items" data-cust-group-items="other">
+            <label class="sidebar-cust-row" data-cust-item="extras" data-cust-parent="other" draggable="true">
+              <span class="sidebar-cust-label"><span class="drag-grip item-grip" title="拖动调整顺序">⋮⋮</span><svg class="ic"><use href="#i-grid"/></svg>其他功能</span>
+              <span class="switch"><input type="checkbox" data-sidebar-toggle="extras" onchange="toggleSidebarItem('extras', this.checked)" /><span class="track"></span></span>
             </label>
           </div>
         </div>
@@ -3695,6 +4085,20 @@
             <div id="relayPresetAppsRow" class="relay-rule-chips"></div>
           </div>
         </div>
+
+        <div class="relay-rule-section">
+          <div class="relay-rule-section-title">
+            <span>通知关键词静默屏蔽</span>
+            <span id="relayKeywordMuteCountTag" class="tag">0 个关键词</span>
+          </div>
+          <div class="hint" style="margin:0;">当应用名、通知标题或正文包含以下任一关键词时，自动静默过滤</div>
+          <div class="row" style="gap:8px;">
+            <input id="relayKeywordMuteInput" type="text" placeholder="输入屏蔽关键词，如 广告 / 推广 / 促销" style="flex:1; min-width:0;" onkeydown="if(event.key==='Enter'){event.preventDefault();addRelayKeywordMuteFromInput();}" />
+            <button type="button" class="sm" onclick="addRelayKeywordMuteFromInput()">添加</button>
+            <button type="button" class="sm text" onclick="clearRelayKeywordMuteDraft()">清空</button>
+          </div>
+          <div id="relayKeywordMuteChips" class="relay-rule-chips"></div>
+        </div>
       </div>
       <div class="row" style="justify-content:space-between; gap:8px; padding-top:4px; border-top:1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);">
         <button type="button" class="sm text" onclick="resetRelayRulesDraft()">恢复默认</button>
@@ -3725,5 +4129,7 @@
   <script src="/js/04-notes-calendar-recorder.js"></script>
   <script src="/js/05-relay-camera-peripherals.js"></script>
   <script src="/js/06-search-and-music-island.js"></script>
+  <script src="/js/07-festival-theme.js"></script>
+  <script src="/js/08-extras-and-cache.js"></script>
 </body>
 </html>

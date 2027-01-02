@@ -27,6 +27,7 @@ async function handleAiAndAppRoutes(req, res, urlObj, pathname, ctx) {
     callbackServer,
     cameraShare,
     cameraShareOptions,
+    cacheManager,
     canToggleGpuAcceleration,
     checkForUpdates,
     clipboardSync,
@@ -529,6 +530,10 @@ async function handleAiAndAppRoutes(req, res, urlObj, pathname, ctx) {
     }
     if (adbMusicVisualizer) adbMusicVisualizer.syncState();
     if (next.autoWirelessAdb && !prev.autoWirelessAdb) {
+      if ((Number(next.wirelessAdbNotFoundHintCount) || 0) > 0) {
+        const resetPrefs = appPrefs.update({ wirelessAdbNotFoundHintCount: 0 });
+        broadcastSse('app-prefs', resetPrefs);
+      }
       for (const [s, c] of registry.entries()) {
         if (c && c.status === 'connected' && c.mode !== 'adb' && !(adbBindings.get(s)?.wirelessSerial)) {
           autoConnectWirelessAdbForSlot(s, c, { force: false }).catch(() => {});
@@ -543,6 +548,15 @@ async function handleAiAndAppRoutes(req, res, urlObj, pathname, ctx) {
         if (c && c.status === 'connected' && !isDemoConn && !enabled) {
           clipboardSync.setSlotEnabled(s, true);
         }
+      }
+    }
+    if (next.clipboardImageSync !== prev.clipboardImageSync) {
+      clipboardSync.setImageSyncEnabled(next.clipboardImageSync !== false);
+    }
+    if (body.clipboardImageSyncSlots && typeof body.clipboardImageSyncSlots === 'object') {
+      const slotMap = next.clipboardImageSyncSlots || {};
+      for (const [s, enabled] of Object.entries(slotMap)) {
+        clipboardSync.setSlotImageEnabled(s, Boolean(enabled));
       }
     }
     sendJson(res, 200, {
@@ -1502,6 +1516,29 @@ async function handleAiAndAppRoutes(req, res, urlObj, pathname, ctx) {
     return true;
   }
 
+  // ===== 缓存统计与安全清理 =====
+  if (req.method === 'GET' && pathname === '/api/cache/status') {
+    if (!cacheManager) {
+      sendJson(res, 200, { ok: true, totalBytes: 0, totalFiles: 0, categories: {} });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, ...cacheManager.getStats() });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/cache/clear') {
+    const body = await readJsonBody(req);
+    if (!cacheManager) {
+      sendJson(res, 200, { ok: true, freedBytes: 0, deletedFiles: 0, skippedFiles: 0, electronCacheCleared: false });
+      return true;
+    }
+    const result = await cacheManager.clear({
+      categories: body && Array.isArray(body.categories) ? body.categories : null,
+      includeElectronCache: body && body.includeElectronCache !== undefined ? Boolean(body.includeElectronCache) : true,
+    });
+    sendJson(res, 200, result);
+    return true;
+  }
 
   return false;
 }

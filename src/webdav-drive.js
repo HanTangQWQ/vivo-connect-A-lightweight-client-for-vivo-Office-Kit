@@ -284,11 +284,40 @@ class WebDavDriveManager extends EventEmitter {
       const hit = this.cloudManager.resolveCloudPeer(explicitId);
       if (hit && hit.status === 'connected') return hit;
     }
-    const isPad = String(slot || '').toLowerCase().startsWith('pad');
+    const targetSlot = String(slot || '').trim();
     const peers = Array.from(this.cloudManager.peers.values()).filter((p) => p && p.status === 'connected');
     if (!peers.length) return null;
-    const exact = peers.find((p) => (String(p.deviceType || '').toLowerCase() === 'pad') === isPad);
-    return exact || null;
+    const connEntries = Object.entries(this.connectors || {});
+    const nearAliveIds = new Set();
+    const nearAliveBySlot = new Set();
+    for (const [s, c] of connEntries) {
+      if (!c || (c.status !== 'connected' && c.status !== 'connecting')) continue;
+      nearAliveBySlot.add(s);
+      const id = String((c.deviceInfo && (c.deviceInfo.mobileDeviceId || c.deviceInfo.deviceId)) || '').trim();
+      if (id) nearAliveIds.add(id);
+    }
+    const unmapped = peers.filter((p) => {
+      const pid = String(p.mobileDeviceId || '').trim();
+      return !pid || !nearAliveIds.has(pid);
+    });
+    const candidateSlots = ['phone', 'pad'];
+    for (const [s] of connEntries) {
+      if (s && !candidateSlots.includes(s)) candidateSlots.push(s);
+    }
+    if (targetSlot && !candidateSlots.includes(targetSlot)) candidateSlots.push(targetSlot);
+    const usedSlots = new Set(nearAliveBySlot);
+    for (const p of unmapped) {
+      const dt = String(p.deviceType || '').trim().toLowerCase();
+      const wantPad = dt === 'pad' || dt === '2';
+      const freeSlot = candidateSlots.find(
+        (s) => !usedSlots.has(s) && String(s).toLowerCase().startsWith('pad') === wantPad
+      );
+      if (freeSlot) {
+        if (freeSlot === targetSlot) return p;
+        usedSlots.add(freeSlot);
+      }
+    }
+    return null;
   }
 
   _resolveTarget(slot, cloudDeviceId = '') {
@@ -1227,7 +1256,9 @@ class WebDavDriveManager extends EventEmitter {
   openDrive(slot = 'phone') {
     const key = String(slot || 'phone').trim() || 'phone';
     const st = this.slots[key];
-    const target = (st && (st.mountPath || st.uncPath)) || '';
+    const letter = st && st.mounted ? normalizeDriveLetter(st.driveLetter) : '';
+    const winRoot = process.platform === 'win32' && letter ? `${letter}\\` : '';
+    const target = winRoot || (st && (st.mountPath || st.uncPath)) || '';
     if (!target) {
       throw new Error('当前设备尚未挂载浏览虚拟盘');
     }

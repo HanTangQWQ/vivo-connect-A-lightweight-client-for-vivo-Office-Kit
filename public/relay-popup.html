@@ -1057,12 +1057,22 @@
       } catch (_) {}
     }
 
-    async function clickNotif(cardId) {
+    async function clickNotif(cardId, openSubWindow = false) {
+      const card = state.cards.find((c) => c.id === cardId);
+      const endpoint = openSubWindow ? '/api/relay/notification/open-subwindow' : '/api/relay/notification/click';
+      const payload = openSubWindow
+        ? {
+          id: cardId,
+          slot: (card && card.slot) || '',
+          packageName: (card && card.packageName) || '',
+          appName: (card && card.appName) || '',
+        }
+        : { id: cardId, openMirror: true };
       try {
-        await fetch('/api/relay/notification/click', {
+        await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: cardId, openMirror: true }),
+          body: JSON.stringify(payload),
         });
       } catch (_) {}
       dismissCard(cardId);
@@ -1226,7 +1236,7 @@
               <div class="notif-body">${esc(c.content || '收到一条新通知')}</div>
               <div class="actions">
                 <button class="btn subtle" onclick="dismissCard('${esc(c.id)}')">忽略</button>
-                <button class="btn primary" onclick="clickNotif('${esc(c.id)}')">查看</button>
+                ${c.packageName ? `<button class="btn primary" onclick="clickNotif('${esc(c.id)}', true)">小窗打开</button>` : `<button class="btn primary" onclick="clickNotif('${esc(c.id)}', false)">查看</button>`}
               </div>
             </div>
           `);

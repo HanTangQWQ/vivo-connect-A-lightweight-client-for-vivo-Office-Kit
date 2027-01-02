@@ -8,6 +8,7 @@ const asar = require('@electron/asar');
 const { packager } = require('@electron/packager');
 const { compileBtHelper } = require('./build-bt-helper');
 const { compileStylusHelper } = require('./build-stylus-helper');
+const { compileAudioHelper } = require('./build-audio-helper');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const WORKSPACE_ROOT = path.resolve(PROJECT_ROOT, '..');
@@ -258,9 +259,11 @@ async function build() {
   const destVivoCamera = path.join(resDir, 'vivoCamera');
   const destCamDrivers = path.join(resDir, 'drivers', 'camera');
   const destBtHelperDir = path.join(resDir, 'bt');
+  const destAudioHelperDir = path.join(resDir, 'audio');
   const srcScrcpyJar = path.join(PROJECT_ROOT, 'vendor', 'adb', 'scrcpy-server.jar');
   const srcBtHelperExe = compileBtHelper({ quiet: false });
   const srcStylusHelperExe = compileStylusHelper({ quiet: false });
+  const srcAudioHelperExe = compileAudioHelper({ quiet: false });
 
   console.log('[build-exe] Copying lightweight vivoesService (~17MB)...');
   copyDirSync(SRC_VIVOES, destVivoes);
@@ -328,6 +331,10 @@ async function build() {
     fs.mkdirSync(destBtHelperDir, { recursive: true });
     fs.copyFileSync(srcStylusHelperExe, path.join(destBtHelperDir, 'vivo-stylus-helper.exe'));
   }
+  if (srcAudioHelperExe && fs.existsSync(srcAudioHelperExe)) {
+    fs.mkdirSync(destAudioHelperDir, { recursive: true });
+    fs.copyFileSync(srcAudioHelperExe, path.join(destAudioHelperDir, 'vivo-audio-loopback-helper.exe'));
+  }
 
   const exePath = path.join(outDir, 'vivo-connect.exe');
   const esExePath = path.join(destVivoes, 'vivoesService_x64.exe');
@@ -341,8 +348,12 @@ async function build() {
   const scrcpyJarPath = path.join(destAdb, 'scrcpy-server.jar');
   const btHelperExePath = path.join(destBtHelperDir, 'vivo-bt-helper.exe');
   const stylusHelperExePath = path.join(destBtHelperDir, 'vivo-stylus-helper.exe');
+  const audioHelperExePath = path.join(destAudioHelperDir, 'vivo-audio-loopback-helper.exe');
 
   const expectedArtifacts = [exePath, esExePath, adbExePath, scrcpyJarPath, screenExePath, pcModeExePath, extExePath, relayExePath, camExePath, camFilterX64Path, btHelperExePath, stylusHelperExePath];
+  if (srcAudioHelperExe && fs.existsSync(srcAudioHelperExe)) {
+    expectedArtifacts.push(audioHelperExePath);
+  }
   if (hasVdfs) {
     expectedArtifacts.push(path.join(destVdfs, 'vdfs.exe'), path.join(destVdfs, 'vdfsServer.exe'));
   }

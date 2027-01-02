@@ -127,7 +127,7 @@ function generateInnoScript({
   chineseIslPath = '',
 }) {
   const stripNewlines = (s) => String(s || '').replace(/[\r\n]/g, '').trim();
-  const version = stripNewlines(appVersion || readPackageVersion() || '1.3.6').replace(/^v/i, '');
+  const version = stripNewlines(appVersion || readPackageVersion() || '1.3.7').replace(/^v/i, '');
   const releaseTag = stripNewlines(tag || `v${version}`);
   const safeCompression = stripNewlines(compression || DEFAULT_COMPRESSION) || DEFAULT_COMPRESSION;
   const safeOutputDir = stripNewlines(outputDir);

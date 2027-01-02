@@ -11,12 +11,17 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
     appPrefs,
     applyAdbDevices,
     autoConnectWirelessAdbForSlot,
+    broadcastConnections,
     broadcastFeatures,
     broadcastSse,
     callbackServer,
     cameraShare,
+    classifyTargetSubnet,
     clipboardSync,
     cloudManager,
+    decodeDataUrlBuffer,
+    discoverWirelessAdbWithDiagnostics,
+    enableAutoSuperClipboard,
     extScreen,
     extTouchInput,
     findWirelessPortCandidatesForIp,
@@ -41,6 +46,7 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
     releaseFailedSlot,
     resolveSlotAllocation,
     resolveSlotLanIp,
+    reverseAudio,
     screenMirror,
     sendJson,
     server,
@@ -261,6 +267,16 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
     return true;
   }
 
+  if (req.method === 'POST' && pathname === '/api/mirror/audio-output') {
+    const body = await readJsonBody(req);
+    const slot = String(body.slot || '').trim() || ctx.activeSlot || 'phone';
+    const next = body.audioOutput === 'pc' ? 'pc' : 'phone';
+    const status = await webMirror.setAudioOutput(slot, next);
+    broadcastFeatures();
+    sendJson(res, 200, { ok: true, audioOutput: next, screenMirror: getCombinedMirrorStatus(), webMirror: status });
+    return true;
+  }
+
   if (req.method === 'GET' && pathname === '/api/mirror/apps') {
     const slot = String(urlObj.searchParams.get('slot') || '').trim() || ctx.activeSlot || 'phone';
     const result = await webMirror.listLaunchableApps(slot, { adbManager });
@@ -311,8 +327,15 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
   }
 
   if (req.method === 'GET' && pathname === '/api/adb/mdns') {
-    const services = await refreshMdnsServices();
-    sendJson(res, 200, { ok: true, services });
+    const targetIp = String(urlObj.searchParams.get('ip') || '').trim();
+    const deepScan = urlObj.searchParams.get('deepScan') === '1';
+    if (typeof discoverWirelessAdbWithDiagnostics === 'function') {
+      const result = await discoverWirelessAdbWithDiagnostics({ targetIp, deepScan });
+      sendJson(res, 200, { ok: true, ...result });
+      return true;
+    }
+    const services = await refreshMdnsServices({ targetIps: targetIp ? [targetIp] : [], probeKnown: true });
+    sendJson(res, 200, { ok: true, services, scanned: null, diagnostic: null });
     return true;
   }
 
@@ -432,11 +455,17 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
         // continue to next candidate
       }
     }
+    const sub = typeof classifyTargetSubnet === 'function' ? classifyTargetSubnet(effectiveIp) : null;
+    const isCrossSubnet = Boolean(sub && sub.crossSubnet);
     sendJson(res, 409, {
       ok: false,
       ip: effectiveIp,
+      crossSubnet: isCrossSubnet,
+      localIp: isCrossSubnet ? sub.preferredLocalIp : '',
       mdnsServices,
-      error: '未发现可用的无线调试端口（请确认设备已开启无线调试并完成过一次配对）',
+      error: isCrossSubnet
+        ? `设备 (${effectiveIp}) 与本机 (${sub.preferredLocalIp}) 不在同一网段，组播 mDNS 无法跨网段发现动态端口；请点击「发现端口 / 深度扫描」或手动输入无线调试端口`
+        : '未发现可用的无线调试端口（请确认设备已开启无线调试并完成过一次配对）',
     });
     return true;
   }
@@ -570,15 +599,152 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
   if (req.method === 'POST' && pathname === '/api/clipboard/toggle') {
     const body = await readJsonBody(req);
     const slot = String(body.slot || '').trim() || ctx.activeSlot || 'phone';
-    const status = clipboardSync.setSlotEnabled(slot, Boolean(body.enabled));
+    const enabled = Boolean(body.enabled);
+    const status = clipboardSync.setSlotEnabled(slot, enabled);
+    if (keyMouse) {
+      const kmSt = keyMouse.getStatus();
+      const slotSt = kmSt && kmSt.slots && kmSt.slots[slot];
+      const conn = registry.get(slot);
+      if (!enabled && slotSt && slotSt.superClipboardActive) {
+        keyMouse.setSuperClipboardEnabled(slot, false).catch(() => {});
+      } else if (
+        enabled &&
+        enableAutoSuperClipboard &&
+        clipboardSync.isSlotImageEnabled(slot) &&
+        kmSt && kmSt.available &&
+        conn && conn.status === 'connected' && conn.mode !== 'adb' &&
+        !(conn.mode === 'demo' || (conn.deviceInfo && conn.deviceInfo.isDemoDevice))
+      ) {
+        keyMouse.setSuperClipboardEnabled(slot, true, { ipcPort: callbackServer.port || 9199 }).catch(() => {});
+      }
+    }
     sendJson(res, 200, { ok: true, clipboard: status });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/clipboard/config') {
+    const body = await readJsonBody(req);
+    const slot = body.slot ? String(body.slot).trim() : '';
+    const hasSlotVal = body.imageEnabled !== undefined || body.imageSyncEnabled !== undefined;
+    if (slot && hasSlotVal) {
+      const next = Boolean(body.imageEnabled !== undefined ? body.imageEnabled : body.imageSyncEnabled);
+      clipboardSync.setSlotImageEnabled(slot, next);
+      const curSlots = { ...(appPrefs.get().clipboardImageSyncSlots || {}) };
+      curSlots[slot] = next;
+      appPrefs.update({ clipboardImageSyncSlots: curSlots });
+      broadcastSse('app-prefs', appPrefs.get());
+    } else if (body.imageSyncEnabled !== undefined) {
+      const next = Boolean(body.imageSyncEnabled);
+      appPrefs.update({ clipboardImageSync: next, clipboardImageSyncSlots: {} });
+      clipboardSync.setImageSyncEnabled(next);
+      broadcastSse('app-prefs', appPrefs.get());
+    }
+    sendJson(res, 200, { ok: true, clipboard: clipboardSync.getStatus(), prefs: appPrefs.get() });
     return true;
   }
 
   if (req.method === 'POST' && pathname === '/api/clipboard/push') {
     const body = await readJsonBody(req);
-    const result = clipboardSync.pushNow(body.slot || 'both', body.text || '');
+    const result = await clipboardSync.pushNow(body.slot || 'both', body.text || '', {
+      preferImage: Boolean(body.preferImage),
+    });
     sendJson(res, 200, { ok: true, ...result, clipboard: clipboardSync.getStatus() });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/clipboard/push-image') {
+    const body = await readJsonBody(req, 22 * 1024 * 1024);
+    const slot = body.slot || 'both';
+    let result;
+    if (body.id) {
+      const id = String(body.id).trim();
+      if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+        sendJson(res, 400, { ok: false, error: '无效的图片 ID' });
+        return true;
+      }
+      const cached = clipboardSync.getImage(id);
+      if (!cached || !Buffer.isBuffer(cached.buffer) || cached.buffer.length === 0) {
+        sendJson(res, 404, { ok: false, error: '剪贴板图片记录不存在或已过期' });
+        return true;
+      }
+      result = await clipboardSync.pushNow(slot, '', {
+        imageBuffer: cached.buffer,
+        mimeType: cached.mimeType || 'image/png',
+        width: Number(cached.width) || 0,
+        height: Number(cached.height) || 0,
+        fileName: body.fileName ? String(body.fileName) : (cached.fileName || ''),
+      });
+    } else if (body.dataUrl) {
+      const decoded = decodeDataUrlBuffer(body.dataUrl);
+      if (!decoded || !Buffer.isBuffer(decoded.buffer) || decoded.buffer.length === 0) {
+        sendJson(res, 400, { ok: false, error: '无效的图片数据' });
+        return true;
+      }
+      const mime = String(decoded.mimeType || '').split(';')[0].trim().toLowerCase();
+      if (!/^image\/(png|jpeg|jpg|webp|gif|bmp)$/.test(mime)) {
+        sendJson(res, 400, { ok: false, error: `不支持的图片格式: ${mime || 'unknown'}` });
+        return true;
+      }
+      if (decoded.buffer.length > clipboardSync.maxImageBytes) {
+        sendJson(res, 413, { ok: false, error: `图片过大（上限 ${Math.round(clipboardSync.maxImageBytes / 1024 / 1024)} MB）` });
+        return true;
+      }
+      result = await clipboardSync.pushNow(slot, '', {
+        imageBuffer: decoded.buffer,
+        mimeType: mime === 'image/jpg' ? 'image/jpeg' : mime,
+        width: Number(body.width) || 0,
+        height: Number(body.height) || 0,
+        fileName: body.fileName ? String(body.fileName) : '',
+      });
+    } else {
+      result = await clipboardSync.pushNow(slot, '', { preferImage: true });
+    }
+    sendJson(res, 200, { ok: true, ...result, clipboard: clipboardSync.getStatus() });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname.startsWith('/api/clipboard/image/')) {
+    const id = decodeURIComponent(pathname.slice('/api/clipboard/image/'.length)).split('/')[0];
+    if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) {
+      sendJson(res, 400, { ok: false, error: '无效的图片 ID' });
+      return true;
+    }
+    const entry = clipboardSync.getImage(id);
+    if (!entry || !Buffer.isBuffer(entry.buffer)) {
+      sendJson(res, 404, { ok: false, error: '剪贴板图片不存在或已过期' });
+      return true;
+    }
+    res.writeHead(200, {
+      'Content-Type': entry.mimeType || 'image/png',
+      'Content-Length': entry.buffer.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(entry.buffer);
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/clipboard/copy-image') {
+    const body = await readJsonBody(req);
+    const result = clipboardSync.copyHistoryImageToPc(body.id || '');
+    sendJson(res, 200, { ok: true, ...result, clipboard: clipboardSync.getStatus() });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/clipboard/super') {
+    const body = await readJsonBody(req);
+    const slot = String(body.slot || '').trim() || ctx.activeSlot || 'phone';
+    const enabled = Boolean(body.enabled);
+    if (!keyMouse || typeof keyMouse.setSuperClipboardEnabled !== 'function') {
+      sendJson(res, 400, { ok: false, error: '当前环境不支持超级剪贴板' });
+      return true;
+    }
+    const kmSt = keyMouse.getStatus();
+    const slotSt = kmSt && kmSt.slots && kmSt.slots[slot];
+    const result = await keyMouse.setSuperClipboardEnabled(slot, enabled, {
+      ipcPort: callbackServer.port || 9199,
+      forceHandshake: Boolean(enabled && !(slotSt && slotSt.relayConnected)),
+    });
+    sendJson(res, 200, { ok: true, ...result, clipboard: clipboardSync.getStatus(), keyMouse: keyMouse.getStatus() });
     return true;
   }
 
@@ -928,8 +1094,16 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
 
   if (req.method === 'POST' && pathname === '/api/vdfs/open-folder') {
     const body = await readJsonBody(req).catch(() => ({}));
-    const mountPath = vdfsManager.openMountFolder(String((body && body.slot) || ctx.activeSlot || '').trim());
-    sendJson(res, 200, { ok: true, path: mountPath });
+    const slot = String((body && body.slot) || ctx.activeSlot || 'phone').trim() || 'phone';
+    const driveSt = webdavDrive && typeof webdavDrive.getStatus === 'function' ? webdavDrive.getStatus() : null;
+    const dSlot = driveSt && driveSt.slots && driveSt.slots[slot];
+    if (dSlot && dSlot.mounted && (dSlot.mountPath || dSlot.driveLetter)) {
+      const mountPath = webdavDrive.openDrive(slot);
+      sendJson(res, 200, { ok: true, path: mountPath, mode: 'webdav' });
+      return true;
+    }
+    const mountPath = vdfsManager.openMountFolder(slot);
+    sendJson(res, 200, { ok: true, path: mountPath, mode: 'vdfs' });
     return true;
   }
 
@@ -1020,10 +1194,34 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
       timeout: Number((body && body.timeout) || 15),
       skipHandshake: Boolean(body && body.skipHandshake),
     });
+    const baseType = String((peer && peer.deviceType) || 'phone').toLowerCase() === 'pad' ? 'pad' : 'phone';
+    const primaryConn = registry.has(baseType) ? getTargetConnector(baseType) : null;
+    const primaryDeviceId = String(
+      (primaryConn && primaryConn.deviceInfo && (primaryConn.deviceInfo.mobileDeviceId || primaryConn.deviceInfo.deviceId)) || ''
+    ).trim();
+    const peerDeviceId = String((peer && (peer.mobileDeviceId || peer.cloudDeviceId)) || cloudDeviceId).trim();
+    if (
+      primaryConn &&
+      primaryConn.status === 'connected' &&
+      (!primaryDeviceId || !peerDeviceId || primaryDeviceId !== peerDeviceId)
+    ) {
+      if (typeof registry.allocateSlot === 'function') {
+        registry.allocateSlot({
+          deviceType: baseType,
+          deviceId: peerDeviceId,
+        });
+      }
+    }
     const cloud = cloudManager.getStatus();
     broadcastSse('cloud-status', cloud);
+    if (typeof broadcastConnections === 'function') broadcastConnections();
     broadcastFeatures();
-    sendJson(res, 200, { ok: true, peer, cloud });
+    sendJson(res, 200, {
+      ok: true,
+      peer,
+      cloud,
+      ...(typeof getConnectionsPayload === 'function' ? { connections: getConnectionsPayload() } : {}),
+    });
     return true;
   }
 
@@ -1069,6 +1267,107 @@ async function handleMediaAndMirrorRoutes(req, res, urlObj, pathname, ctx) {
     return true;
   }
 
+  // ===== 反向音频流（电脑系统声音 -> 手机/平板网页播放） =====
+  if (req.method === 'GET' && pathname === '/api/reverse-audio/status') {
+    sendJson(res, 200, {
+      ok: true,
+      status: reverseAudio ? reverseAudio.getStatus() : { running: false },
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/reverse-audio/sessions') {
+    const data = reverseAudio
+      ? await reverseAudio.listAudioSessions()
+      : { ok: false, processLoopbackSupported: false, sessions: [] };
+    sendJson(res, 200, data);
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/reverse-audio/start') {
+    const body = await readJsonBody(req);
+    const addr = server && typeof server.address === 'function' ? server.address() : null;
+    const mainPort = addr && typeof addr === 'object' ? Number(addr.port) || 0 : 0;
+    const byKey = new Map();
+    const seenSerials = new Set();
+    const addOnline = (d) => {
+      if (!d || d.state !== 'device' || !d.serial) return;
+      const ser = String(d.serial).trim();
+      if (!ser || seenSerials.has(ser)) return;
+      const isWireless = d.transport === 'wireless' || ser.includes(':');
+      const key = d.hardwareId ? `hw:${d.hardwareId}` : `ser:${ser}`;
+      const prev = byKey.get(key);
+      if (prev) {
+        if (prev.isWireless && !isWireless) {
+          seenSerials.add(ser);
+          byKey.set(key, { serial: ser, isWireless: false });
+        }
+        return;
+      }
+      seenSerials.add(ser);
+      byKey.set(key, { serial: ser, isWireless });
+    };
+    if (Array.isArray(ctx.lastUsbDevices)) {
+      for (const d of ctx.lastUsbDevices) addOnline(d);
+    }
+    const adbSerials = Array.from(byKey.values()).map((x) => x.serial);
+    const status = await reverseAudio.start({
+      mainPort,
+      localIps: typeof getLocalIpv4s === 'function' ? getLocalIpv4s() : [],
+      adbManager,
+      adbSerials,
+      sampleRate: body && body.sampleRate !== undefined ? Number(body.sampleRate) : 48000,
+      channels: body && body.channels !== undefined ? Number(body.channels) : 2,
+      bufferMs: body && body.bufferMs !== undefined ? Number(body.bufferMs) : 80,
+      volume: body && body.volume !== undefined ? Number(body.volume) : undefined,
+      muted: body && body.muted !== undefined ? Boolean(body.muted) : undefined,
+      source: body && body.source ? String(body.source) : 'loopback',
+      targetPid: body && body.targetPid !== undefined ? Number(body.targetPid) : 0,
+      targetProcessName: body && body.targetProcessName ? String(body.targetProcessName) : '',
+      enableLan: body && body.enableLan !== undefined ? Boolean(body.enableLan) : true,
+    });
+    sendJson(res, 200, { ok: true, status });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/reverse-audio/config') {
+    const body = await readJsonBody(req);
+    const status = reverseAudio.updateConfig({
+      bufferMs: body && body.bufferMs !== undefined ? Number(body.bufferMs) : undefined,
+      volume: body && body.volume !== undefined ? Number(body.volume) : undefined,
+      muted: body && body.muted !== undefined ? Boolean(body.muted) : undefined,
+    });
+    sendJson(res, 200, { ok: true, status });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/reverse-audio/stop') {
+    const status = await reverseAudio.stop();
+    sendJson(res, 200, { ok: true, status });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/reverse-audio/open-device') {
+    const body = await readJsonBody(req);
+    let serial = String((body && body.serial) || '').trim();
+    if (!serial && body && body.slot) {
+      const slot = String(body.slot);
+      const binding = adbBindings && typeof adbBindings.get === 'function' ? adbBindings.get(slot) : null;
+      const conn = getTargetConnector(slot);
+      serial = String(
+        (binding && (binding.serial || binding.usbSerial || binding.wirelessSerial))
+        || (conn && (conn.serial || conn.adbSerial || (conn.deviceInfo && conn.deviceInfo.adbSerial)))
+        || ''
+      ).trim();
+    }
+    if (!serial) {
+      sendJson(res, 400, { ok: false, error: '未找到可用的 ADB 设备序列号' });
+      return true;
+    }
+    const result = await reverseAudio.openOnDevice(serial, { adbManager });
+    sendJson(res, 200, result);
+    return true;
+  }
 
   return false;
 }

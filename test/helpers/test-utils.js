@@ -51,7 +51,9 @@ const { VivoEsServiceManager } = require('../../src/service-manager');
 const { ScreenMirrorManager } = require('../../src/screen-mirror');
 const {
   WebMirrorManager,
+  MAX_WEB10381_MIRROR_FPS,
   extractAnnexBPayload,
+  extractMirrorAdtsPayload,
   extractH264Nalus,
   buildAvcCodecString,
   buildWsServerFrame,
@@ -69,6 +71,8 @@ const {
 } = require('../../src/file-manager');
 const { AnnexBStreamSplitter, computeAlignedSize, parseAdbDisplaySize, AdbMirrorSession, isDisplayPowerOffSupportedOutput } = require('../../src/adb-mirror');
 const {
+  computeEffectiveScrcpyBitRate,
+  buildScrcpyHighFpsCodecOptions,
   encodeScrcpyKeycode,
   encodeScrcpyText,
   encodeScrcpyTouch,
@@ -199,6 +203,9 @@ module.exports = {
   SavedDevicesStore,
   ScrcpyAudioParser,
   ScrcpyMirrorSession,
+  computeEffectiveScrcpyBitRate,
+  buildScrcpyHighFpsCodecOptions,
+  MAX_WEB10381_MIRROR_FPS,
   ScrcpyVideoParser,
   ScreenMirrorManager,
   SimpleWebSocket,
@@ -245,6 +252,7 @@ module.exports = {
   encodeScrcpyTouch,
   extractAdtsPayload,
   extractAnnexBPayload,
+  extractMirrorAdtsPayload,
   extractH264Nalus,
   extractNotePlainText,
   extractTarResponseStream,

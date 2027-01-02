@@ -134,6 +134,28 @@ function isAllowedSameOriginRequest(req) {
   return true;
 }
 
+/**
+ * Allow top-level Android browser navigation (e.g. `adb shell am start -a VIEW`)
+ * to the read-only ADB extended-screen receiver page and its favicon over loopback.
+ * Android browsers emit `Sec-Fetch-Site: cross-site` on Intent-launched navigations.
+ */
+function isAllowedExtClientPageRequest(req, pathname) {
+  if (!req || String(req.method || '').toUpperCase() !== 'GET') return false;
+  if (
+    pathname !== '/ext-client.html'
+    && pathname !== '/audio-client.html'
+    && pathname !== '/icon.svg'
+    && pathname !== '/favicon.ico'
+  ) return false;
+  const headers = req.headers || {};
+  if (!isAllowedLoopbackHost(headers.host)) return false;
+  const originRaw = String(headers.origin || '').trim();
+  if (originRaw) return false;
+  const mode = String(headers['sec-fetch-mode'] || '').trim().toLowerCase();
+  if (mode && mode !== 'navigate' && mode !== 'no-cors') return false;
+  return true;
+}
+
 function parseCookieHeader(rawCookie) {
   const map = new Map();
   const s = String(rawCookie || '');
@@ -462,19 +484,20 @@ function buildComponentHealthSummary({
   const cameraDriverPathMissing = Boolean(cam.driverPathMissing);
 
   const components = {
-    vivoesService: { label: 'vivoesService', required: true, present: svcBundled },
+    vivoesService: { label: 'vivoesService', required: true, present: svcBundled, path: String(svc.exePath || svc.bundledExePath || svc.serviceBinPath || '').trim() },
     adb: {
       label: 'ADB',
       required: true,
       present: Boolean(adbPath && String(adbPath).trim() !== 'adb' && safeExists(adbPath)),
+      path: adbPath && String(adbPath).trim() !== 'adb' ? String(adbPath).trim() : '',
     },
-    vivoScreen: { label: 'vivoScreen 投屏', required: true, present: safeExists(screenMirrorExePath) },
-    pcMode: { label: 'PCMode 电脑模式', required: true, present: safeExists(pcModeExePath) },
-    vivoExtScreen: { label: 'VivoExtScreen 扩展屏', required: true, present: safeExists(extScreenExePath) },
-    vivorelay: { label: 'vivorelay 键鼠协同', required: true, present: safeExists(keyMouseExePath) },
-    vivoCamera: { label: 'vCamera 共享摄像头', required: true, present: Boolean(cam.available) },
-    vivoControl: { label: 'vivoControl 远控', required: false, present: Boolean(rpc.dependsAvailable) },
-    vdfs: { label: 'VDFS 虚拟磁盘', required: false, present: Boolean(vdfs.available) },
+    vivoScreen: { label: 'vivoScreen 投屏', required: true, present: safeExists(screenMirrorExePath), path: String(screenMirrorExePath || '').trim() },
+    pcMode: { label: 'PCMode 电脑模式', required: true, present: safeExists(pcModeExePath), path: String(pcModeExePath || '').trim() },
+    vivoExtScreen: { label: 'VivoExtScreen 扩展屏', required: true, present: safeExists(extScreenExePath), path: String(extScreenExePath || '').trim() },
+    vivorelay: { label: 'vivorelay 键鼠协同', required: true, present: safeExists(keyMouseExePath), path: String(keyMouseExePath || '').trim() },
+    vivoCamera: { label: 'vCamera 共享摄像头', required: true, present: Boolean(cam.available), path: String(cam.exePath || cam.vCameraPath || '').trim() },
+    vivoControl: { label: 'vivoControl 远控', required: false, present: Boolean(rpc.dependsAvailable), path: String(rpc.serviceExePath || rpc.clientExePath || '').trim() },
+    vdfs: { label: 'VDFS 虚拟磁盘', required: false, present: Boolean(vdfs.available), path: String(vdfs.clientExePath || '').trim() },
   };
 
   const missingCore = Object.entries(components)
@@ -559,6 +582,7 @@ module.exports = {
   isAllowedLoopbackHost,
   parseHostPort,
   isAllowedSameOriginRequest,
+  isAllowedExtClientPageRequest,
   parseCookieHeader,
   timingSafeEqualString,
   isUncPath,

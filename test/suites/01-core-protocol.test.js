@@ -1862,7 +1862,8 @@ async function testMirrorQualityFpsAndAdbStreamSplitter() {
     await new Promise((r) => setTimeout(r, 40));
     assert.ok(capturedScreenStart.includes('"image_quality":1'));
     assert.ok(capturedScreenStart.includes('"max_size":1600'));
-    assert.ok(capturedScreenStart.includes('"refresh_rate":90'));
+    assert.ok(capturedScreenStart.includes('"refresh_rate":60'));
+    assert.strictEqual(mgr.getStatus().slots.phone.targetFps, 60);
 
     await mgr.reconfigure('phone', { quality: 0, fps: 90 });
     await new Promise((r) => setTimeout(r, 40));

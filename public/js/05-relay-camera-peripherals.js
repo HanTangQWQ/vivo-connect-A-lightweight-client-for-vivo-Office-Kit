@@ -4,6 +4,7 @@
       if (st.config) state.relay.config = st.config;
       state.relay.activeCalls = st.activeCalls || {};
       state.relay.history = Array.isArray(st.history) ? st.history : [];
+      state.relay.verifyCodes = Array.isArray(st.verifyCodes) ? st.verifyCodes : [];
       state.relay.seenApps = Array.isArray(st.seenApps) ? st.seenApps : (state.relay.seenApps || []);
       if (st.dndActive !== undefined) state.relay.dndActive = Boolean(st.dndActive);
       renderRelayPage();
@@ -121,6 +122,35 @@
       }
     }
 
+    async function relayOpenNotificationSubWindow(id, slot = '', packageName = '', appName = '') {
+      try {
+        const res = await api('/api/relay/notification/open-subwindow', 'POST', {
+          id,
+          slot,
+          packageName,
+          appName,
+        });
+        if (res && res.mode === 'subwindow') {
+          showToast(`已拉起「${res.appName || appName || packageName}」独立小窗`, '', null, 'success');
+        } else {
+          showToast('已回退到投屏窗口打开通知', '', null, 'info');
+        }
+      } catch (err) {
+        showErrorToast('拉起应用小窗失败', err);
+      }
+    }
+
+    function onRelayHistorySearchInput() {
+      const inp = document.getElementById('relayHistorySearch');
+      state.relay.search = inp ? inp.value.trim() : '';
+      renderRelayPage();
+    }
+
+    function toggleRelayGroupByApp() {
+      state.relay.groupByApp = !state.relay.groupByApp;
+      renderRelayPage();
+    }
+
     async function relayCopyPicture(id) {
       try {
         await api(`/api/relay/picture/${encodeURIComponent(id)}/copy`, 'POST', {});
@@ -184,6 +214,7 @@
       _relayRulesDraft = {
         appFilterMode: ['off', 'blacklist', 'whitelist'].includes(cfg.appFilterMode) ? cfg.appFilterMode : 'blacklist',
         appFilterList: Array.isArray(cfg.appFilterList) ? cfg.appFilterList.slice() : [],
+        keywordMuteList: Array.isArray(cfg.keywordMuteList) ? cfg.keywordMuteList.slice() : [],
         dndEnabled: Boolean(cfg.dndEnabled),
         dndScheduleEnabled: Boolean(cfg.dndScheduleEnabled),
         dndStart: cfg.dndStart || '23:00',
@@ -199,6 +230,7 @@
       if (el('relayDndAllowCalls')) el('relayDndAllowCalls').checked = _relayRulesDraft.dndAllowCalls;
       if (el('relayDndAllowVerifyCode')) el('relayDndAllowVerifyCode').checked = _relayRulesDraft.dndAllowVerifyCode;
       if (el('relayAppFilterInput')) el('relayAppFilterInput').value = '';
+      if (el('relayKeywordMuteInput')) el('relayKeywordMuteInput').value = '';
       syncRelayRulesModalUi();
       openModalEl('relayRulesModal');
     }
@@ -255,11 +287,40 @@
       syncRelayRulesModalUi();
     }
 
+    function addRelayKeywordMuteFromInput() {
+      if (!_relayRulesDraft) return;
+      const inp = document.getElementById('relayKeywordMuteInput');
+      if (!inp) return;
+      const val = inp.value.trim();
+      if (!val) return;
+      const lower = val.toLowerCase();
+      if (!Array.isArray(_relayRulesDraft.keywordMuteList)) _relayRulesDraft.keywordMuteList = [];
+      if (!_relayRulesDraft.keywordMuteList.some((x) => String(x).toLowerCase() === lower)) {
+        _relayRulesDraft.keywordMuteList.push(val.slice(0, 40));
+      }
+      inp.value = '';
+      syncRelayRulesModalUi();
+    }
+
+    function removeRelayKeywordMute(word) {
+      if (!_relayRulesDraft) return;
+      const lower = String(word || '').trim().toLowerCase();
+      _relayRulesDraft.keywordMuteList = (_relayRulesDraft.keywordMuteList || []).filter((x) => String(x).toLowerCase() !== lower);
+      syncRelayRulesModalUi();
+    }
+
+    function clearRelayKeywordMuteDraft() {
+      if (!_relayRulesDraft) return;
+      _relayRulesDraft.keywordMuteList = [];
+      syncRelayRulesModalUi();
+    }
+
     function resetRelayRulesDraft() {
       if (!_relayRulesDraft) return;
       _relayRulesDraft = {
         appFilterMode: 'blacklist',
         appFilterList: [],
+        keywordMuteList: [],
         dndEnabled: false,
         dndScheduleEnabled: false,
         dndStart: '23:00',
@@ -361,6 +422,16 @@
           return `<button type="button" class="relay-quick-chip${active ? ' active' : ''}" onclick="toggleRelayFilterApp('${safe}')">${escapeHtml(name)}</button>`;
         }).join('');
       }
+
+      const muteList = Array.isArray(_relayRulesDraft.keywordMuteList) ? _relayRulesDraft.keywordMuteList : [];
+      const muteCntTag = el('relayKeywordMuteCountTag');
+      if (muteCntTag) muteCntTag.textContent = `${muteList.length} 个关键词`;
+      const muteChips = el('relayKeywordMuteChips');
+      if (muteChips) {
+        muteChips.innerHTML = muteList.length
+          ? muteList.map((w) => `<span class="relay-rule-chip">${escapeHtml(w)}<button type="button" aria-label="移除" onclick="removeRelayKeywordMute('${escapeHtml(w.replace(/\\/g, '\\\\').replace(/'/g, "\\'"))}')">&times;</button></span>`).join('')
+          : '<span class="hint" style="margin:0;">暂无屏蔽关键词，例如：广告 / 推广 / 促销</span>';
+      }
     }
 
     async function saveRelayRulesModal() {
@@ -369,6 +440,7 @@
       const patch = {
         appFilterMode: _relayRulesDraft.appFilterMode,
         appFilterList: _relayRulesDraft.appFilterList.slice(),
+        keywordMuteList: Array.isArray(_relayRulesDraft.keywordMuteList) ? _relayRulesDraft.keywordMuteList.slice() : [],
         dndEnabled: Boolean(el('relayDndEnabled')?.checked),
         dndScheduleEnabled: Boolean(el('relayDndScheduleEnabled')?.checked),
         dndStart: el('relayDndStart')?.value || '23:00',
@@ -428,6 +500,10 @@
         } else if (cfg.appFilterMode === 'blacklist' && fList.length > 0) {
           parts.push(`黑名单 · ${fList.length} 个应用`);
         }
+        const mList = Array.isArray(cfg.keywordMuteList) ? cfg.keywordMuteList : [];
+        if (mList.length > 0) {
+          parts.push(`屏蔽词 · ${mList.length}`);
+        }
         if (parts.length) {
           ruleTag.style.display = 'inline-flex';
           ruleTag.className = dndOn ? 'tag warn' : 'tag';
@@ -464,16 +540,62 @@
         }).join('');
       }
 
+      // 24h verify-code vault
+      const vaultCard = document.getElementById('relayVerifyVaultCard');
+      const vaultCount = document.getElementById('relayVerifyVaultCount');
+      const vaultList = document.getElementById('relayVerifyVaultList');
+      const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+      const vaultItems = (Array.isArray(state.relay.verifyCodes) && state.relay.verifyCodes.length
+        ? state.relay.verifyCodes
+        : (state.relay.history || []).filter((h) => h && h.type === 'verify-code' && new Date(h.time).getTime() >= cutoff24h)
+      ).filter((v) => v && v.smsCode);
+      if (vaultCount) vaultCount.textContent = `${vaultItems.length} 条`;
+      if (vaultCard) vaultCard.style.display = vaultItems.length ? '' : 'none';
+      if (vaultList) {
+        vaultList.innerHTML = vaultItems.map((v) => {
+          const tStr = v.time ? new Date(v.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+          return `
+            <div class="relay-vault-chip">
+              <div class="relay-vault-main">
+                <span class="relay-vault-code">${escapeHtml(v.smsCode)}</span>
+                <span class="relay-vault-meta">${v.smsSign ? `【${escapeHtml(v.smsSign)}】` : '验证码'} · ${escapeHtml(tStr)}</span>
+              </div>
+              <div class="row" style="gap:4px;">
+                <button type="button" class="sm primary" data-safe-action="relay-copy-code" data-code="${escapeHtml(v.smsCode)}">复制</button>
+                <button type="button" class="relay-del-btn" title="删除" aria-label="删除验证码" onclick="deleteRelayHistoryItem('${escapeHtml(v.id)}')">×</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const grpBtn = document.getElementById('relayGroupByAppBtn');
+      if (grpBtn) {
+        grpBtn.classList.toggle('active', Boolean(state.relay.groupByApp));
+        grpBtn.textContent = state.relay.groupByApp ? '取消分组' : '按应用分组';
+      }
+
       const listEl = document.getElementById('relayHistoryList');
       if (!listEl) return;
       const filter = state.relay.filter || 'all';
-      const rows = (state.relay.history || []).filter((item) => filter === 'all' || item.type === filter);
+      const q = String(state.relay.search || '').trim().toLowerCase();
+      const rows = (state.relay.history || []).filter((item) => {
+        if (filter !== 'all' && item.type !== filter) return false;
+        if (!q) return true;
+        const hay = [
+          item.appName, item.packageName, item.title, item.content,
+          item.smsCode, item.smsSign, item.name, item.number, item.fileName,
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
       if (!rows.length) {
-        listEl.innerHTML = '<div class="hint" style="text-align:center; padding:18px;">暂无接力记录，连接手机后收到的来电、验证码、通知与截屏/拍照将显示在此处</div>';
+        listEl.innerHTML = q
+          ? '<div class="hint" style="text-align:center; padding:18px;">未找到匹配的接力记录</div>'
+          : '<div class="hint" style="text-align:center; padding:18px;">暂无接力记录，连接手机后收到的来电、验证码、通知与截屏/拍照将显示在此处</div>';
         return;
       }
 
-      listEl.innerHTML = rows.map((h) => {
+      const renderHistoryRow = (h) => {
         const tStr = h.time ? new Date(h.time).toLocaleTimeString() : '';
         const hDevName = isDemoMode() ? maskDeviceName(h.deviceName || '', { slot: h.slot || 'phone' }) : (h.deviceName || '');
         const delBtn = `<button class="relay-del-btn" title="删除记录" aria-label="删除记录" onclick="deleteRelayHistoryItem('${escapeHtml(h.id)}')">×</button>`;
@@ -503,6 +625,10 @@
           `;
         }
         if (h.type === 'notification') {
+          const safeId = escapeHtml(String(h.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safeSlot = escapeHtml(String(h.slot || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safePkg = escapeHtml(String(h.packageName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safeApp = escapeHtml(String(h.appName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
           return `
             <div class="relay-hist-item">
               <div class="relay-hist-icon">${h.iconUrl ? `<img src="${escapeHtml(h.iconUrl)}" onerror="this.remove()" />` : '🔔'}</div>
@@ -510,8 +636,11 @@
                 <div style="font-weight:600;">【${escapeHtml(h.appName || '通知')}】${escapeHtml(h.title || '')} ${h.deviceCount > 1 ? `<span class="badge">${escapeHtml(hDevName)}</span>` : ''}</div>
                 <div class="hint" style="margin:2px 0 0;">${escapeHtml(h.content || '')} · ${escapeHtml(hDevName)} · ${escapeHtml(tStr)}</div>
               </div>
-              ${h.pendingIntentId ? `<button class="sm" onclick="relayClickNotification('${escapeHtml(h.id)}')">在手机打开</button>` : ''}
-              ${delBtn}
+              <div class="row" style="gap:6px; flex-wrap:wrap;">
+                ${h.packageName ? `<button class="sm primary" onclick="relayOpenNotificationSubWindow('${safeId}','${safeSlot}','${safePkg}','${safeApp}')">小窗打开</button>` : ''}
+                ${h.pendingIntentId ? `<button class="sm" onclick="relayClickNotification('${safeId}')">在手机打开</button>` : ''}
+                ${delBtn}
+              </div>
             </div>
           `;
         }
@@ -534,7 +663,33 @@
           `;
         }
         return '';
-      }).join('');
+      };
+
+      if (state.relay.groupByApp) {
+        const groups = new Map();
+        for (const h of rows) {
+          const gKey = h.type === 'notification'
+            ? (h.appName || h.packageName || '通知')
+            : h.type === 'verify-code'
+              ? '验证码'
+              : h.type === 'call'
+                ? '电话'
+                : '图片';
+          if (!groups.has(gKey)) groups.set(gKey, []);
+          groups.get(gKey).push(h);
+        }
+        listEl.innerHTML = Array.from(groups.entries()).map(([label, items]) => `
+          <div class="relay-group-block">
+            <div class="relay-group-head">
+              <span>${escapeHtml(label)}</span>
+              <span class="tag">${items.length}</span>
+            </div>
+            ${items.map(renderHistoryRow).join('')}
+          </div>
+        `).join('');
+      } else {
+        listEl.innerHTML = rows.map(renderHistoryRow).join('');
+      }
     }
 
     function pushBrowserRelayCard(item, ttlMs) {
@@ -615,12 +770,18 @@
             </div>
           `);
         } else if (c.type === 'notification') {
+          const safeId = escapeHtml(String(c.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safeSlot = escapeHtml(String(c.slot || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safePkg = escapeHtml(String(c.packageName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          const safeApp = escapeHtml(String(c.appName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
           blocks.push(`
             <div class="browser-relay-card">
-              <div class="row" style="justify-content:space-between;"><strong>【${escapeHtml(c.appName)}】</strong><button class="sm text" onclick="dismissBrowserRelayCard('${escapeHtml(c.id)}')">×</button></div>
+              <div class="row" style="justify-content:space-between;"><strong>【${escapeHtml(c.appName)}】</strong><button class="sm text" onclick="dismissBrowserRelayCard('${safeId}')">×</button></div>
               <div style="font-weight:600;">${escapeHtml(c.title || '')}</div>
               <div class="hint" style="margin:0;">${escapeHtml(c.content || '')}</div>
-              <div class="row" style="justify-content:flex-end;"><button class="sm primary" onclick="relayClickNotification('${escapeHtml(c.id)}')">查看</button></div>
+              <div class="row" style="justify-content:flex-end; gap:6px;">
+                ${c.packageName ? `<button class="sm primary" onclick="relayOpenNotificationSubWindow('${safeId}','${safeSlot}','${safePkg}','${safeApp}');dismissBrowserRelayCard('${safeId}')">小窗打开</button>` : `<button class="sm primary" onclick="relayClickNotification('${safeId}')">查看</button>`}
+              </div>
             </div>
           `);
         } else if (c.type === 'picture') {
@@ -844,7 +1005,6 @@
         const dirText = CAM_DIRECTION_LABELS[cfg.cameraType] || '后置摄像头';
         specEl.textContent = `${dirText} · ${curW}×${curH} @ ${cfg.frameRate || 30}fps · 码率:${['低', '中', '高'][brVal] || '中'} · ${cfg.videoMirrored !== false ? '镜像' : '原画向'}`;
       }
-      if (typeof applyCameraPreviewAspect === 'function') applyCameraPreviewAspect();
     }
 
     async function toggleCameraShare() {
@@ -1054,149 +1214,6 @@
       };
     }
 
-    const CAM_PREVIEW_ASPECT_KEYS = {
-      aspect: 'vivo_cam_preview_aspect',
-      fit: 'vivo_cam_preview_fit',
-      scale: 'vivo_cam_preview_ratio_scale',
-    };
-    const CAM_ASPECT_RATIOS = {
-      '16:9': 16 / 9,
-      '4:3': 4 / 3,
-      '1:1': 1,
-      '3:4': 3 / 4,
-      '9:16': 9 / 16,
-    };
-    const CAM_ASPECT_LABELS = {
-      auto: '原始比例',
-      '16:9': '16:9',
-      '4:3': '4:3',
-      '1:1': '1:1',
-      '3:4': '3:4',
-      '9:16': '9:16',
-      'fill-box': '铺满窗口',
-    };
-
-    function normalizeCameraPreviewAspect(raw) {
-      const src = raw && typeof raw === 'object' ? raw : {};
-      const validAspects = ['auto', '16:9', '4:3', '1:1', '3:4', '9:16', 'fill-box'];
-      const aspect = validAspects.includes(src.aspect) ? src.aspect : 'auto';
-      const fit = src.fit === 'fill' ? 'fill' : 'cover';
-      const scaleNum = Number(src.ratioScale);
-      const ratioScale = Number.isFinite(scaleNum) ? Math.max(60, Math.min(160, Math.round(scaleNum))) : 100;
-      return { aspect, fit, ratioScale };
-    }
-
-    function computeCameraPreviewBoxLayout({ boxW = 0, boxH = 0, aspect = 'auto', fit = 'cover', ratioScale = 100 } = {}) {
-      const ratios = { '16:9': 16 / 9, '4:3': 4 / 3, '1:1': 1, '3:4': 3 / 4, '9:16': 9 / 16 };
-      const norm = normalizeCameraPreviewAspect({ aspect, fit, ratioScale });
-      const transform = norm.ratioScale !== 100 ? `scaleX(${(norm.ratioScale / 100).toFixed(2)})` : '';
-      if (norm.aspect === 'auto') {
-        return { width: '100%', height: '100%', objectFit: 'contain', transform };
-      }
-      if (norm.aspect === 'fill-box') {
-        return { width: '100%', height: '100%', objectFit: norm.fit === 'fill' ? 'fill' : 'cover', transform };
-      }
-      const r = ratios[norm.aspect];
-      const bw = Number(boxW) || 0;
-      const bh = Number(boxH) || 0;
-      const objectFit = norm.fit === 'fill' ? 'fill' : 'cover';
-      if (!r || bw <= 0 || bh <= 0) {
-        return { width: '100%', height: '100%', objectFit, transform };
-      }
-      let w = bw;
-      let h = bw / r;
-      if (h > bh) {
-        h = bh;
-        w = bh * r;
-      }
-      return {
-        width: `${Math.round(w)}px`,
-        height: `${Math.round(h)}px`,
-        objectFit,
-        transform,
-      };
-    }
-
-    function loadCameraPreviewAspect() {
-      try {
-        return normalizeCameraPreviewAspect({
-          aspect: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.aspect) || 'auto',
-          fit: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.fit) || 'cover',
-          ratioScale: localStorage.getItem(CAM_PREVIEW_ASPECT_KEYS.scale) || 100,
-        });
-      } catch (_) {
-        return normalizeCameraPreviewAspect({});
-      }
-    }
-
-    function saveCameraPreviewAspect(cfg) {
-      const norm = normalizeCameraPreviewAspect(cfg);
-      try {
-        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.aspect, norm.aspect);
-        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.fit, norm.fit);
-        localStorage.setItem(CAM_PREVIEW_ASPECT_KEYS.scale, String(norm.ratioScale));
-      } catch (_) {}
-      return norm;
-    }
-
-    let _camPreviewAspect = loadCameraPreviewAspect();
-
-    function applyCameraPreviewAspect() {
-      const cfg = normalizeCameraPreviewAspect(_camPreviewAspect);
-      _camPreviewAspect = cfg;
-      const box = document.getElementById('camPreviewBox');
-      const video = document.getElementById('cameraPreviewVideo');
-      if (video) {
-        const rect = box && typeof box.getBoundingClientRect === 'function' ? box.getBoundingClientRect() : { width: 0, height: 0 };
-        const layout = computeCameraPreviewBoxLayout({
-          boxW: rect.width,
-          boxH: rect.height,
-          aspect: cfg.aspect,
-          fit: cfg.fit,
-          ratioScale: cfg.ratioScale,
-        });
-        video.style.width = layout.width;
-        video.style.height = layout.height;
-        video.style.objectFit = layout.objectFit;
-        video.style.transform = layout.transform;
-      }
-      document.querySelectorAll('#camAspectSeg button').forEach((btn) => {
-        btn.classList.toggle('active', btn.getAttribute('data-cam-aspect') === cfg.aspect);
-      });
-      document.querySelectorAll('#camAspectFitSeg button').forEach((btn) => {
-        btn.classList.toggle('active', btn.getAttribute('data-cam-fit') === cfg.fit);
-      });
-      const scaleRange = document.getElementById('camAspectScaleRange');
-      if (scaleRange && Number(scaleRange.value) !== cfg.ratioScale) scaleRange.value = String(cfg.ratioScale);
-      const scaleVal = document.getElementById('camAspectScaleVal');
-      if (scaleVal) scaleVal.textContent = `${cfg.ratioScale}%`;
-      const isDefault = cfg.aspect === 'auto' && cfg.fit === 'cover' && cfg.ratioScale === 100;
-      const hint = document.getElementById('camAspectHint');
-      if (hint) {
-        const parts = [CAM_ASPECT_LABELS[cfg.aspect] || cfg.aspect];
-        if (cfg.aspect !== 'auto') parts.push(cfg.fit === 'fill' ? '拉伸' : '裁切');
-        if (cfg.ratioScale !== 100) parts.push(`${cfg.ratioScale}%`);
-        hint.textContent = parts.join(' · ');
-      }
-      const resetBtn = document.getElementById('btnCamAspectReset');
-      if (resetBtn) resetBtn.style.display = isDefault ? 'none' : '';
-    }
-
-    function setCameraPreviewAspect(patch, { broadcast = true } = {}) {
-      const next = saveCameraPreviewAspect({ ..._camPreviewAspect, ...(patch || {}) });
-      _camPreviewAspect = next;
-      applyCameraPreviewAspect();
-      if (broadcast && _camPreviewSyncChannel) {
-        try {
-          _camPreviewSyncChannel.postMessage({ type: 'preview-aspect-changed', ...next });
-        } catch (_) {}
-      }
-    }
-
-    function resetCameraPreviewAspect() {
-      setCameraPreviewAspect({ aspect: 'auto', fit: 'cover', ratioScale: 100 });
-    }
-
     if (typeof BroadcastChannel === 'function') {
       try {
         _camPreviewSyncChannel = new BroadcastChannel('vivo_camera_preview_sync');
@@ -1208,33 +1225,11 @@
             stopCameraPreviewStream();
           } else if (data.type === 'standalone-closed') {
             _camStandaloneWindowOpen = false;
-          } else if (data.type === 'preview-aspect-changed') {
-            _camPreviewAspect = saveCameraPreviewAspect(data);
-            applyCameraPreviewAspect();
           }
         });
         _camPreviewSyncChannel.postMessage({ type: 'ping-standalone' });
       } catch (_) {}
     }
-
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('storage', (ev) => {
-        if (ev && (ev.key === CAM_PREVIEW_ASPECT_KEYS.aspect || ev.key === CAM_PREVIEW_ASPECT_KEYS.fit || ev.key === CAM_PREVIEW_ASPECT_KEYS.scale)) {
-          _camPreviewAspect = loadCameraPreviewAspect();
-          applyCameraPreviewAspect();
-        }
-      });
-      window.addEventListener('resize', () => applyCameraPreviewAspect());
-    }
-    if (typeof ResizeObserver === 'function') {
-      try {
-        const _camBoxForObs = document.getElementById('camPreviewBox');
-        if (_camBoxForObs) {
-          new ResizeObserver(() => applyCameraPreviewAspect()).observe(_camBoxForObs);
-        }
-      } catch (_) {}
-    }
-    applyCameraPreviewAspect();
 
     function stopCameraPreviewStream({ keepReopening = false } = {}) {
       if (!keepReopening && _camPreviewReopenTimer) {
@@ -1385,7 +1380,6 @@
           video.srcObject = stream;
           video.play().catch(() => {});
         }
-        applyCameraPreviewAspect();
         const box = document.getElementById('camPreviewBox');
         if (box) box.classList.add('has-stream');
         if (btn) btn.textContent = '关闭本地预览';
@@ -1816,6 +1810,7 @@
             for (let i = 0; i < rows.length; i += 1) {
               const r = rows[i];
               const el = kids[i];
+              if (el.getAttribute('data-page') !== 'stylus') el.setAttribute('data-page', 'stylus');
               if (el.getAttribute('data-full-name') !== r.label) el.setAttribute('data-full-name', r.label);
               if (el.getAttribute('data-tip') !== r.tip) el.setAttribute('data-tip', r.tip);
               const growEl = el.querySelector('.grow');
@@ -1833,7 +1828,7 @@
             }
           } else {
             const animCls = wasEmpty ? ' nav-enter' : '';
-            const html = rows.map((r) => `<button type="button" class="nav${animCls}" data-stylus-slot="${escapeHtml(r.slot)}" data-full-name="${escapeHtml(r.label)}" data-tip="${escapeHtml(r.tip)}" onclick="openAppPage('stylus')"><svg class="ic"><use href="#i-stylus"/></svg><span class="grow">${escapeHtml(r.label)}</span><span class="nav-meta-pill${r.isLow ? ' low' : ''}"${r.pctText ? '' : ' style="display:none;"'}>${escapeHtml(r.pctText)}</span><span class="${r.dotCls}"></span></button>`).join('');
+            const html = rows.map((r) => `<button type="button" class="nav${animCls}" data-page="stylus" data-stylus-slot="${escapeHtml(r.slot)}" data-full-name="${escapeHtml(r.label)}" data-tip="${escapeHtml(r.tip)}" onclick="openAppPage('stylus')"><svg class="ic"><use href="#i-stylus"/></svg><span class="grow">${escapeHtml(r.label)}</span><span class="nav-meta-pill${r.isLow ? ' low' : ''}"${r.pctText ? '' : ' style="display:none;"'}>${escapeHtml(r.pctText)}</span><span class="${r.dotCls}"></span></button>`).join('');
             box.__lastRenderedHtml = html;
             box.innerHTML = html;
             scheduleNavAnimCleanup(box);

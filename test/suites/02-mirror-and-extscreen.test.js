@@ -2103,7 +2103,7 @@ async function testMirrorUiAndAdbRequiredGuards() {
   assert.ok(!featureBody.includes('${!adbMatch || mRun ? \'disabled\' : \'\'}'), 'ADB直投 should stay clickable when ADB is disconnected to show prompt');
 
   assert.ok(indexHtml.includes('<option value="web">WebCodecs (10381)</option>'));
-  assert.ok(indexHtml.includes('<option value="adb">ADB 低延迟</option>'));
+  assert.ok(indexHtml.includes('<option value="adb">ADB Scrcpy</option>'));
   assert.ok(indexHtml.includes('<option value="native">原生 vivoScreen</option>'));
   assert.ok(indexHtml.includes('id="adbRequiredModal"') && indexHtml.includes('请先连接 ADB'));
 
@@ -2939,10 +2939,10 @@ async function testAccountProfileNicknameHeadersAndUiOrderGuards() {
 
 async function testAppUpdaterAndPrefsEndpoints() {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '1.3.6');
+  assert.strictEqual(pkg.version, '1.3.7');
 
   const updater = require('../../src/app-updater');
-  assert.strictEqual(updater.compareSemver('1.3.6', '1.3.0'), 1);
+  assert.strictEqual(updater.compareSemver('1.3.7', '1.3.0'), 1);
   assert.strictEqual(updater.compareSemver('v1.1.0', '1.1.0'), 0);
   assert.strictEqual(updater.compareSemver('1.1.0', '1.1.0-beta.1'), 1);
   assert.strictEqual(updater.compareSemver('1.0.9', '1.1.0'), -1);
@@ -2958,9 +2958,9 @@ async function testAppUpdaterAndPrefsEndpoints() {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          tag_name: mode === 'same' ? 'v1.3.6' : 'v1.4.0',
-          name: mode === 'same' ? 'v1.3.6' : 'v1.4.0 Release',
-          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.3.6' : 'v1.4.0'}`,
+          tag_name: mode === 'same' ? 'v1.3.7' : 'v1.4.0',
+          name: mode === 'same' ? 'v1.3.7' : 'v1.4.0 Release',
+          html_url: `${updater.REPO_URL}/releases/tag/${mode === 'same' ? 'v1.3.7' : 'v1.4.0'}`,
           published_at: '2026-12-18T12:00:00Z',
           body: 'Fix & polish',
         })
@@ -2969,7 +2969,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     }
     if (req.url.includes('/tags')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.3.7' }, { name: 'v1.0.0' }]));
+      res.end(JSON.stringify(mode === '404-empty' ? [] : [{ name: 'v1.3.8' }, { name: 'v1.0.0' }]));
       return;
     }
     res.writeHead(404);
@@ -3012,7 +3012,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     // 1. /api/app/info + /api/status version & links
     const infoRes = await reqJson('GET', '/api/app/info');
     assert.strictEqual(infoRes.status, 200);
-    assert.strictEqual(infoRes.data.version, '1.3.6');
+    assert.strictEqual(infoRes.data.version, '1.3.7');
     assert.strictEqual(infoRes.data.repoUrl, 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit');
     assert.strictEqual(infoRes.data.authorUrl, 'https://github.com/HanTangQWQ');
 
@@ -3023,12 +3023,20 @@ async function testAppUpdaterAndPrefsEndpoints() {
       autoLaunch: false,
       autoLaunchMinimized: false,
       autoWirelessAdb: true,
+      wirelessAdbNotFoundHintCount: 0,
       autoClipboardSync: true,
+      clipboardImageSync: true,
+      clipboardImageSyncSlots: {},
       demoMode: false,
       animationsEnabled: true,
       touchGlowEnabled: true,
       gpuAccelerationDisabled: false,
+      festivalThemeEnabled: true,
+      festivalThemeOverride: 'auto',
       cameraAutoPreviewOnStart: true,
+      autoCleanCacheOnExit: false,
+      autoCleanCacheMaxAgeDays: 7,
+      autoCleanCacheMaxSizeMb: 500,
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrder(),
       sidebarOrderVersion: SIDEBAR_ORDER_VERSION,
@@ -3111,7 +3119,7 @@ async function testAppUpdaterAndPrefsEndpoints() {
     const uTag = await reqJson('GET', '/api/app/check-update');
     assert.strictEqual(uTag.data.ok, true);
     assert.strictEqual(uTag.data.source, 'tag');
-    assert.strictEqual(uTag.data.latestVersion, '1.3.7');
+    assert.strictEqual(uTag.data.latestVersion, '1.3.8');
     assert.strictEqual(uTag.data.hasUpdate, true);
 
     mode = '404-empty';
@@ -3160,7 +3168,7 @@ async function testV110UiAndElectronGuards() {
   assert.ok(indexHtml.includes('id="btnCheckUpdate"'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit'));
   assert.ok(indexHtml.includes('https://github.com/HanTangQWQ'));
-  assert.ok(indexHtml.includes('v1.3.6'));
+  assert.ok(indexHtml.includes('v1.3.7'));
 
   // Earbud noise card symmetry & hover tooltip cleanup
   assert.ok(indexHtml.includes('.tws-grid > .card { margin: 0 !important; display: flex; flex-direction: column; }'));

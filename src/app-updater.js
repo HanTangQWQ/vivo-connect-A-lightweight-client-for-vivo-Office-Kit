@@ -54,7 +54,7 @@ function compareSemver(a, b) {
  * @param {{ headers?: Record<string, string>, timeoutMs?: number, maxRedirects?: number }} [opts]
  * @returns {Promise<any>}
  */
-let _pkgVersion = '1.3.6';
+let _pkgVersion = '1.3.7';
 try {
   const pkg = require('../package.json');
   if (pkg && pkg.version) _pkgVersion = String(pkg.version);

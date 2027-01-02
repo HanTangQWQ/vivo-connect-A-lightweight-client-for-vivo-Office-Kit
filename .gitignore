@@ -65,6 +65,7 @@ wallpaper*
 pcsuite/
 vendor/vdfs/
 vendor/bt/
+vendor/audio/
 !vendor/adb/scrcpy-server.jar
 code-review-report*.md
 .codegraph/

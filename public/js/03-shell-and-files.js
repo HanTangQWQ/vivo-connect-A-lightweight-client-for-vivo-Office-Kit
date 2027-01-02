@@ -88,7 +88,9 @@
         if (document.visibilityState !== 'visible') return;
         const slot = (state.connections && state.connections.activeSlot) || 'phone';
         const conn = state.connections && state.connections[slot];
-        if (!conn || conn.status !== 'connected' || state.fm.loading) return;
+        const hasCloud = typeof getCloudPeerForSlot === 'function' && Boolean(getCloudPeerForSlot(slot));
+        if ((!conn || conn.status !== 'connected') && !hasCloud) return;
+        if (state.fm.loading) return;
         const searchVal = (document.getElementById('fmSearchInput')?.value || '').trim();
         if (searchVal) return;
         if (Date.now() - (state.fm.lastRefreshAt || 0) < minAgeMs) return;
@@ -236,7 +238,7 @@
       const payload = {
         isDark,
         lang: 'zh_CN',
-        version: String((state.appInfo && state.appInfo.version) || '1.3.6'),
+        version: String((state.appInfo && state.appInfo.version) || '1.3.7'),
       };
       try {
         wv.send('theme-change', { isDark });
@@ -595,8 +597,8 @@
       if (pmSlot && pmSlot.starting) return;
       return (pmSlot && pmSlot.running) ? stopPcMode(slot) : startPcMode(slot);
     }
-    async function heroVdfs(allowElevation = false) {
-      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+    async function heroVdfs(allowElevation = false, targetSlot = '') {
+      const slot = String(targetSlot || (state.connections && state.connections.activeSlot) || 'phone').trim() || 'phone';
       const vdfs = (state.features && state.features.vdfs) || state.vdfs || {};
       const vSlot = (vdfs.slots && vdfs.slots[slot]) || {};
       const drive = (state.features && state.features.drive) || state.drive || {};
@@ -656,12 +658,12 @@
           renderCloudCard();
 
           if (nextDriveSlot.needsWebClientElevation) {
-            showToast('需要启用 Windows WebClient 服务才能挂载本地盘符', '管理员启用并挂载', () => heroVdfs(true), 'warn', 8000);
+            showToast('需要启用 Windows WebClient 服务才能挂载本地盘符', '管理员启用并挂载', () => heroVdfs(true, slot), 'warn', 8000);
           } else if (nextDriveSlot.mounted) {
             const lbl = nextDriveSlot.driveLabel ? `${nextDriveSlot.driveLabel} · ` : '';
-            showToast(`虚拟磁盘已挂载 (${lbl}${nextDriveSlot.driveLetter}\\)`, '打开磁盘', () => openVdfsFolder(), 'success');
+            showToast(`虚拟磁盘已挂载 (${lbl}${nextDriveSlot.driveLetter}\\)`, '打开磁盘', () => openVdfsFolder(slot), 'success');
           } else {
-            showToast('虚拟磁盘服务已就绪', '打开磁盘', () => openVdfsFolder(), 'success');
+            showToast('虚拟磁盘服务已就绪', '打开磁盘', () => openVdfsFolder(slot), 'success');
           }
         } catch (err) {
           appendLog({ time: new Date().toISOString(), level: 'error', tag: 'DRIVE', message: err.message });
@@ -670,12 +672,9 @@
         return;
       }
 
-      if (vdfs.available === false) {
-        showToast('未检测到 VDFS 组件 (vdfs.exe)，请使用包含官方组件的完整版或配置 pcsuite/vdfs');
-        return;
-      }
       try {
-        const cloudPeer = Array.isArray(cloud.peers) ? cloud.peers.find((p) => p && p.status === 'connected') : null;
+        const cloudPeer = (typeof getCloudPeerForSlot === 'function' ? getCloudPeerForSlot(slot) : null)
+          || (Array.isArray(cloud.peers) ? cloud.peers.find((p) => p && p.status === 'connected') : null);
         if (!cloudPeer) {
           showToast('请先连接设备后再挂载虚拟磁盘');
           return;
@@ -707,28 +706,53 @@
         renderCloudCard();
 
         if (nextDriveSlot.needsWebClientElevation) {
-          showToast('需要启用 Windows WebClient 服务才能在「此电脑」显示盘符', '管理员启用并挂载', () => heroVdfs(true), 'warn', 8000);
+          showToast('需要启用 Windows WebClient 服务才能在「此电脑」显示盘符', '管理员启用并挂载', () => heroVdfs(true, slot), 'warn', 8000);
         } else if (nextDriveSlot.mounted) {
           const lbl = nextDriveSlot.driveLabel ? `${nextDriveSlot.driveLabel} · ` : '';
-          showToast(`跨网虚拟磁盘已挂载 (${lbl}${nextDriveSlot.driveLetter}\\)`, '打开磁盘', () => openVdfsFolder(), 'success');
+          showToast(`跨网虚拟磁盘已挂载 (${lbl}${nextDriveSlot.driveLetter}\\)`, '打开磁盘', () => openVdfsFolder(slot), 'success');
         } else {
-          showToast('跨网虚拟磁盘已挂载', '打开磁盘', () => openVdfsFolder(), 'success');
+          showToast('跨网虚拟磁盘已挂载', '打开磁盘', () => openVdfsFolder(slot), 'success');
         }
       } catch (err) {
         appendLog({ time: new Date().toISOString(), level: 'error', tag: 'VDFS', message: err.message });
         showErrorToast(`虚拟磁盘挂载失败: ${err.message}`);
       }
     }
-    async function openVdfsFolder() {
-      const slot = (state.connections && state.connections.activeSlot) || 'phone';
+    async function openVdfsFolder(targetSlot = '') {
+      const slot = String(targetSlot || (state.connections && state.connections.activeSlot) || 'phone').trim() || 'phone';
       const drive = (state.features && state.features.drive) || state.drive || {};
       const dSlot = (drive.slots && drive.slots[slot]) || {};
       try {
         if (dSlot.mounted) {
           await api('/api/drive/open', 'POST', { slot });
-        } else {
-          await api('/api/vdfs/open-folder', 'POST', { slot });
+          return;
         }
+        if (dSlot.needsWebClientElevation) {
+          showToast('Windows WebClient 服务未启动，启用后才能打开本地虚拟盘符', '管理员启用并挂载', () => heroVdfs(true, slot), 'warn', 8000);
+          return;
+        }
+        const conn = state.connections && state.connections[slot];
+        const nearConnected = Boolean(conn && conn.status === 'connected');
+        const cloudPeer = !nearConnected && typeof getCloudPeerForSlot === 'function' ? getCloudPeerForSlot(slot) : null;
+        if (nearConnected || cloudPeer) {
+          const mountBody = cloudPeer ? { slot, cloudDeviceId: cloudPeer.cloudDeviceId } : { slot };
+          const driveRes = await api('/api/drive/mount', 'POST', mountBody);
+          if (!state.features) state.features = {};
+          state.features.drive = driveRes.drive;
+          state.drive = driveRes.drive;
+          const nextSlot = (driveRes.drive && driveRes.drive.slots && driveRes.drive.slots[slot]) || {};
+          renderHero();
+          renderCloudCard();
+          if (nextSlot.mounted) {
+            await api('/api/drive/open', 'POST', { slot });
+            return;
+          }
+          if (nextSlot.needsWebClientElevation) {
+            showToast('需要启用 Windows WebClient 服务才能在「此电脑」打开盘符', '管理员启用并挂载', () => heroVdfs(true, slot), 'warn', 8000);
+            return;
+          }
+        }
+        await api('/api/vdfs/open-folder', 'POST', { slot });
       } catch (err) {
         showErrorToast(`打开虚拟磁盘目录失败: ${err.message}`);
       }
@@ -873,8 +897,21 @@
         if (!state.features) state.features = {};
         state.features.cloud = res.cloud;
         state.cloud = res.cloud;
+        if (res.connections) state.connections = res.connections;
         renderCloudCard();
-        renderHero();
+        if (state.connections && typeof renderConnections === 'function') renderConnections(state.connections);
+        else renderHero();
+        const curSlot = (state.connections && state.connections.activeSlot) || 'phone';
+        const curConn = state.connections && state.connections[curSlot];
+        const curCloud = typeof getCloudPeerForSlot === 'function' ? getCloudPeerForSlot(curSlot) : null;
+        if ((!curConn || curConn.status !== 'connected') && !curCloud && typeof _getCloudPeerSlotMap === 'function') {
+          for (const [slotKey, peerObj] of _getCloudPeerSlotMap().entries()) {
+            if (peerObj && peerObj.cloudDeviceId === ((res.peer && res.peer.cloudDeviceId) || cloudDeviceId)) {
+              if (typeof switchActiveSlot === 'function') switchActiveSlot(slotKey, { skipFmLoad: true }).catch(() => {});
+              break;
+            }
+          }
+        }
         showToast(`跨网连接成功: ${isDemoMode() ? maskDeviceName(deviceName || cloudDeviceId, { isPad: deviceType === 'pad' }) : ((res.peer && res.peer.deviceName) || cloudDeviceId)}`, '', null, 'success');
       } catch (err) {
         showToast(`跨网连接失败: ${err.message}`);
@@ -895,15 +932,22 @@
         if (!state.features) state.features = {};
         state.features.cloud = res.cloud;
         state.cloud = res.cloud;
+        if (res.connections) state.connections = res.connections;
         renderCloudCard();
-        renderHero();
+        if (state.connections && typeof renderConnections === 'function') renderConnections(state.connections);
+        else renderHero();
         showToast('已断开跨网设备');
       } catch (err) {
         showToast(`断开跨网设备失败: ${err.message}`);
       }
     }
     async function mountCloudVdfs(cloudDeviceId, deviceType = 'phone', allowElevation = false) {
-      const slot = deviceType === 'pad' ? 'pad' : 'phone';
+      let slot = deviceType === 'pad' ? 'pad' : 'phone';
+      if (typeof _getCloudPeerSlotMap === 'function') {
+        for (const [k, p] of _getCloudPeerSlotMap().entries()) {
+          if (p && p.cloudDeviceId === cloudDeviceId) { slot = k; break; }
+        }
+      }
       try {
         const driveRes = await api('/api/drive/mount', 'POST', { slot, cloudDeviceId, allowElevation: Boolean(allowElevation) });
         if (!state.features) state.features = {};
@@ -916,16 +960,18 @@
             state.features.vdfs = res.vdfs;
             state.vdfs = res.vdfs;
             renderHero();
+            renderCloudCard();
           })
           .catch(() => {});
         renderHero();
+        renderCloudCard();
         if (nextDriveSlot.needsWebClientElevation) {
           showToast('需要启用 Windows WebClient 服务才能在「此电脑」显示盘符', '管理员启用并挂载', () => mountCloudVdfs(cloudDeviceId, deviceType, true), 'warn', 8000);
         } else if (nextDriveSlot.mounted) {
           const lbl = nextDriveSlot.driveLabel ? `${nextDriveSlot.driveLabel} · ` : '';
-          showToast(`跨网虚拟磁盘已挂载 (${lbl}${nextDriveSlot.driveLetter}\\)`, '打开磁盘', () => openVdfsFolder(), 'success');
+          showToast(`跨网虚拟磁盘已挂载 (${lbl}${nextDriveSlot.driveLetter}\\)`, '打开磁盘', () => openVdfsFolder(slot), 'success');
         } else {
-          showToast('跨网虚拟磁盘已挂载', '打开磁盘', () => openVdfsFolder(), 'success');
+          showToast('跨网虚拟磁盘已挂载', '打开磁盘', () => openVdfsFolder(slot), 'success');
         }
       } catch (err) {
         showToast(`跨网挂载虚拟磁盘失败: ${err.message}`);
@@ -3022,6 +3068,25 @@
       return `/api/fm/thumb?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&w=${w}`;
     }
 
+    function getAlbumThumbFallbackUrl(slot, item) {
+      if (!item || item._demoThumbUrl || item.source === 'cloud' || isCloudAlbumSlot(slot)) return '';
+      const p = getAlbumItemPath(item);
+      if (!p) return '';
+      return `/api/fm/download?slot=${encodeURIComponent(slot)}&path=${encodeURIComponent(p)}&inline=1`;
+    }
+
+    function handleAlbumThumbError(img) {
+      if (!img) return;
+      const tried = img.getAttribute('data-fb-tried') === '1';
+      const fallback = img.getAttribute('data-fallback-src') || '';
+      if (!tried && fallback) {
+        img.setAttribute('data-fb-tried', '1');
+        img.src = fallback;
+        return;
+      }
+      img.classList.add('is-broken');
+    }
+
     function updateAlbumActionButtons() {
       const slot = getAlbumTargetSlot();
       const isCloud = isCloudAlbumSlot(slot);
@@ -3205,7 +3270,9 @@
         const safeKey = escapeHtml(c.key).replace(/'/g, '&#39;');
         let coverHtml = '';
         if (c.cover) {
-          coverHtml = `<img class="album-folder-cover album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, c.cover, 360))}" loading="lazy" decoding="async" onload="this.classList.add('loaded')" alt="${escapeHtml(c.name)}" />`;
+          const fb = getAlbumThumbFallbackUrl(slot, c.cover);
+          const fbAttr = fb ? ` data-fallback-src="${escapeHtml(fb)}"` : '';
+          coverHtml = `<img class="album-folder-cover album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, c.cover, 360))}"${fbAttr} loading="lazy" decoding="async" onload="this.classList.add('loaded')" onerror="handleAlbumThumbError(this)" alt="${escapeHtml(c.name)}" />`;
         } else if (c.videoCover) {
           const vp = getAlbumItemPath(c.videoCover);
           const vKey = getAlbumVideoPosterKey(slot, vp);
@@ -3504,7 +3571,9 @@
               ? `<div class="album-video-poster-slot mini" data-video-poster-key="${escapeHtml(vKey)}" data-video-poster-variant="mini" data-video-poster-alt="${escapeHtml(name)}"><img class="album-thumb-mini album-media-img loaded" src="${cachedPoster}" alt="${escapeHtml(name)}" /></div>`
               : `<div class="album-video-poster-slot mini" data-video-poster-key="${escapeHtml(vKey)}" data-video-poster-slot="${escapeHtml(slot)}" data-video-poster-path="${escapeHtml(p)}" data-video-poster-url="${escapeHtml(vUrl)}" data-video-poster-w="160" data-video-poster-variant="mini" data-video-poster-alt="${escapeHtml(name)}"><div class="album-thumb-mini" style="display:flex;align-items:center;justify-content:center;background:#1e293b;color:#fff;font-size:10px;">▶ ${escapeHtml(ext)}</div></div>`;
           } else {
-            thumbHtml = `<img class="album-thumb-mini album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, item, 120))}" loading="lazy" decoding="async" onload="this.classList.add('loaded')" alt="${escapeHtml(name)}" />`;
+            const fb = getAlbumThumbFallbackUrl(slot, item);
+            const fbAttr = fb ? ` data-fallback-src="${escapeHtml(fb)}"` : '';
+            thumbHtml = `<img class="album-thumb-mini album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, item, 120))}"${fbAttr} loading="lazy" decoding="async" onload="this.classList.add('loaded')" onerror="handleAlbumThumbError(this)" alt="${escapeHtml(name)}" />`;
           }
           const isCloudItem = item.source === 'cloud' || isCloudAlbumSlot(slot);
           return `
@@ -3550,7 +3619,9 @@
               ? `<div class="album-video-poster-slot" data-video-poster-key="${escapeHtml(vKey)}" data-video-poster-variant="card" data-video-poster-alt="${escapeHtml(name)}"><img class="album-media-img loaded" src="${cachedPoster}" alt="${escapeHtml(name)}" /><span class="album-play">▶</span></div>`
               : `<div class="album-video-poster-slot" data-video-poster-key="${escapeHtml(vKey)}" data-video-poster-slot="${escapeHtml(slot)}" data-video-poster-path="${escapeHtml(p)}" data-video-poster-url="${escapeHtml(vUrl)}" data-video-poster-w="320" data-video-poster-variant="card" data-video-poster-alt="${escapeHtml(name)}"><div class="album-video-tile"><div class="v-play">▶</div><div class="v-ext">${escapeHtml(ext)}</div></div></div>`;
           } else {
-            mediaHtml = `<img class="album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, item, 320))}" loading="lazy" decoding="async" onload="this.classList.add('loaded')" alt="${escapeHtml(name)}" />`;
+            const fb = getAlbumThumbFallbackUrl(slot, item);
+            const fbAttr = fb ? ` data-fallback-src="${escapeHtml(fb)}"` : '';
+            mediaHtml = `<img class="album-media-img" src="${escapeHtml(getAlbumThumbUrl(slot, item, 320))}"${fbAttr} loading="lazy" decoding="async" onload="this.classList.add('loaded')" onerror="handleAlbumThumbError(this)" alt="${escapeHtml(name)}" />`;
           }
           const isCloudItem = item.source === 'cloud' || isCloudAlbumSlot(slot);
           return `

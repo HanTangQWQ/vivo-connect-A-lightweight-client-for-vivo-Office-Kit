@@ -3,6 +3,7 @@
 const EventEmitter = require('events');
 const dgram = require('dgram');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
@@ -456,57 +457,194 @@ function extractMdnsConnectServices(records, fallbackIp = '') {
   return out;
 }
 
-function getMdnsIpv4Interfaces(interfacesMap = null) {
+const KNOWN_NON_ADB_PORTS = new Set([
+  80, 443, 3230, 5678, 8080, 8443, 8902, 8903, 10191, 10380, 18266, 32233,
+]);
+
+function ipv4ToInt(ip) {
+  const s = String(ip || '').trim();
+  const m = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  let val = 0;
+  for (let i = 1; i <= 4; i += 1) {
+    const oct = Number(m[i]);
+    if (!Number.isInteger(oct) || oct < 0 || oct > 255) return null;
+    val = ((val << 8) | oct) >>> 0;
+  }
+  return val >>> 0;
+}
+
+function isSameIpv4Subnet(ipA, ipB, netmask = '255.255.255.0') {
+  const a = ipv4ToInt(ipA);
+  const b = ipv4ToInt(ipB);
+  const mask = ipv4ToInt(netmask);
+  if (a === null || b === null || mask === null || mask === 0) return false;
+  return ((a & mask) >>> 0) === ((b & mask) >>> 0);
+}
+
+function getMdnsIpv4InterfaceDetails(interfacesMap = null) {
   const seen = new Set();
-  const addrs = [];
+  const details = [];
   try {
     const map = interfacesMap && typeof interfacesMap === 'object' ? interfacesMap : os.networkInterfaces();
-    for (const list of Object.values(map || {})) {
+    for (const [name, list] of Object.entries(map || {})) {
       for (const a of list || []) {
         if (!a || a.family !== 'IPv4' || a.internal || !a.address) continue;
         const addr = String(a.address).trim();
-        if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(addr)) continue;
+        if (ipv4ToInt(addr) === null) continue;
         // Skip APIPA (169.254.x.x) and RFC 2544 / proxy TUN virtual NICs (198.18.x.x - 198.19.x.x)
         if (addr.startsWith('169.254.') || addr.startsWith('198.18.') || addr.startsWith('198.19.')) continue;
         if (seen.has(addr)) continue;
         seen.add(addr);
-        addrs.push(addr);
+        const rawMask = String(a.netmask || '').trim();
+        const netmask = ipv4ToInt(rawMask) !== null ? rawMask : '255.255.255.0';
+        details.push({ name: String(name || ''), address: addr, netmask });
       }
     }
   } catch (_) {}
-  return addrs;
+  return details;
+}
+
+function getMdnsIpv4Interfaces(interfacesMap = null) {
+  return getMdnsIpv4InterfaceDetails(interfacesMap).map((d) => d.address);
+}
+
+function _privateSubnetClass(ip) {
+  const s = String(ip || '').trim();
+  if (s.startsWith('192.168.')) return '192.168';
+  if (s.startsWith('10.')) return '10';
+  const m = s.match(/^172\.(\d{1,3})\./);
+  if (m) {
+    const second = Number(m[1]);
+    if (second >= 16 && second <= 31) return '172.16';
+  }
+  return '';
+}
+
+function classifyTargetSubnet(targetIp, interfacesMap = null) {
+  const cleanIp = String(targetIp || '').trim();
+  const details = getMdnsIpv4InterfaceDetails(interfacesMap);
+  const localIps = details.map((d) => d.address);
+  const valid = ipv4ToInt(cleanIp) !== null && !cleanIp.startsWith('127.') && cleanIp !== '0.0.0.0';
+  if (!valid) {
+    return {
+      targetIp: cleanIp,
+      valid: false,
+      sameSubnet: false,
+      crossSubnet: false,
+      localIps,
+      matchedLocalIp: '',
+      preferredLocalIp: '',
+    };
+  }
+  const matched = details.find((d) => isSameIpv4Subnet(cleanIp, d.address, d.netmask)) || null;
+  if (matched) {
+    return {
+      targetIp: cleanIp,
+      valid: true,
+      sameSubnet: true,
+      crossSubnet: false,
+      localIps,
+      matchedLocalIp: matched.address,
+      preferredLocalIp: matched.address,
+    };
+  }
+  const targetClass = _privateSubnetClass(cleanIp);
+  const sameClass = targetClass
+    ? details.find((d) => _privateSubnetClass(d.address) === targetClass)
+    : null;
+  const preferredLocalIp = (sameClass && sameClass.address) || (details[0] && details[0].address) || '';
+  return {
+    targetIp: cleanIp,
+    valid: true,
+    sameSubnet: false,
+    crossSubnet: localIps.length > 0,
+    localIps,
+    matchedLocalIp: '',
+    preferredLocalIp,
+  };
+}
+
+function _normalizeMdnsTargetIps(targetIps) {
+  if (!Array.isArray(targetIps)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of targetIps) {
+    const ip = String(raw || '').trim();
+    if (ipv4ToInt(ip) === null || ip.startsWith('127.') || ip === '0.0.0.0') continue;
+    if (seen.has(ip)) continue;
+    seen.add(ip);
+    out.push(ip);
+  }
+  return out;
 }
 
 function discoverMdnsConnectServicesUdp({
-  timeoutMs = 1200,
+  timeoutMs = 1600,
   service = '_adb-tls-connect._tcp.local',
+  targetIps = [],
 } = {}) {
   return new Promise((resolve) => {
     const found = new Map();
     const recordsBySender = new Map();
     const activeSockets = new Set();
+    const senderEntries = [];
+    const cleanTargets = _normalizeMdnsTargetIps(targetIps);
+    const ifaces = getMdnsIpv4InterfaceDetails();
     let settled = false;
-    let timer = null;
+    let finishTimer = null;
+    let burstTimer = null;
 
     const finish = () => {
       if (settled) return;
       settled = true;
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
+      if (finishTimer) {
+        clearTimeout(finishTimer);
+        finishTimer = null;
+      }
+      if (burstTimer) {
+        clearTimeout(burstTimer);
+        burstTimer = null;
       }
       for (const sock of activeSockets) {
         try { sock.close(); } catch (_) {}
       }
       activeSockets.clear();
+      senderEntries.length = 0;
       resolve(Array.from(found.values()));
+    };
+
+    const handlePacket = (msg, rinfo) => {
+      try {
+        const sender = (rinfo && rinfo.address) || '';
+        const recs = parseMdnsResponsePacket(msg);
+        if (!recs.length) return;
+        const prev = recordsBySender.get(sender) || [];
+        const merged = prev.concat(recs);
+        recordsBySender.set(sender, merged);
+        for (const svc of extractMdnsConnectServices(merged, sender)) {
+          found.set(svc.serial, svc);
+        }
+      } catch (_) {}
     };
 
     const qQu = buildMdnsPtrQuery(service, true);
     const qQm = buildMdnsPtrQuery(service, false);
 
-    const openForInterface = (addr, usePort5353) => {
-      if (settled) return;
+    const sendBurstOnEntry = (entry) => {
+      if (settled || !entry || !entry.sock || !entry.bound) return;
+      try { entry.sock.send(qQu, 5353, '224.0.0.251'); } catch (_) {}
+      try { entry.sock.send(qQm, 5353, '224.0.0.251'); } catch (_) {}
+      if (cleanTargets.length > 0 && entry.iface) {
+        for (const tip of cleanTargets) {
+          if (isSameIpv4Subnet(tip, entry.iface.address, entry.iface.netmask)) {
+            try { entry.sock.send(qQu, 5353, tip); } catch (_) {}
+          }
+        }
+      }
+    };
+
+    const openListener = () => {
       let sock;
       try {
         sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
@@ -514,75 +652,82 @@ function discoverMdnsConnectServicesUdp({
         return;
       }
       activeSockets.add(sock);
-      let bound = false;
-      let fellBack = false;
-
       sock.on('error', () => {
-        if (bound || settled) return;
         activeSockets.delete(sock);
         try { sock.close(); } catch (_) {}
-        if (usePort5353 && !fellBack) {
-          fellBack = true;
-          openForInterface(addr, false);
-        }
       });
-
-      sock.on('message', (msg, rinfo) => {
-        try {
-          const sender = (rinfo && rinfo.address) || '';
-          const recs = parseMdnsResponsePacket(msg);
-          if (!recs.length) return;
-          const prev = recordsBySender.get(sender) || [];
-          const merged = prev.concat(recs);
-          recordsBySender.set(sender, merged);
-          for (const svc of extractMdnsConnectServices(merged, sender)) {
-            found.set(svc.serial, svc);
-          }
-        } catch (_) {}
-      });
-
-      const bindOpts = addr
-        ? { port: usePort5353 ? 5353 : 0, address: addr }
-        : { port: usePort5353 ? 5353 : 0 };
+      sock.on('message', handlePacket);
       try {
-        sock.bind(bindOpts, () => {
+        sock.bind({ port: 5353, address: '0.0.0.0' }, () => {
           if (settled) return;
-          bound = true;
-          if (usePort5353) {
-            try {
-              if (addr) sock.addMembership('224.0.0.251', addr);
-              else sock.addMembership('224.0.0.251');
-            } catch (_) {}
-          }
-          if (addr) {
-            try { sock.setMulticastInterface(addr); } catch (_) {}
-          }
-          try { sock.send(qQu, 5353, '224.0.0.251'); } catch (_) {}
-          if (usePort5353) {
-            try { sock.send(qQm, 5353, '224.0.0.251'); } catch (_) {}
+          if (ifaces.length > 0) {
+            for (const iface of ifaces) {
+              try { sock.addMembership('224.0.0.251', iface.address); } catch (_) {}
+            }
+          } else {
+            try { sock.addMembership('224.0.0.251'); } catch (_) {}
           }
         });
       } catch (_) {
         activeSockets.delete(sock);
         try { sock.close(); } catch (_) {}
-        if (usePort5353 && !fellBack) {
-          fellBack = true;
-          openForInterface(addr, false);
-        }
       }
     };
 
-    const ifaces = getMdnsIpv4Interfaces();
+    const openSender = (iface) => {
+      let sock;
+      try {
+        sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      } catch (_) {
+        return;
+      }
+      activeSockets.add(sock);
+      const entry = { sock, iface, bound: false };
+      senderEntries.push(entry);
+      sock.on('error', () => {
+        activeSockets.delete(sock);
+        entry.bound = false;
+        try { sock.close(); } catch (_) {}
+      });
+      sock.on('message', handlePacket);
+      const bindOpts = iface ? { port: 0, address: iface.address } : { port: 0 };
+      try {
+        sock.bind(bindOpts, () => {
+          if (settled) return;
+          entry.bound = true;
+          if (iface && iface.address) {
+            try { sock.setMulticastInterface(iface.address); } catch (_) {}
+          }
+          sendBurstOnEntry(entry);
+        });
+      } catch (_) {
+        activeSockets.delete(sock);
+        try { sock.close(); } catch (_) {}
+      }
+    };
+
+    openListener();
     if (ifaces.length > 0) {
-      for (const addr of ifaces) {
-        openForInterface(addr, true);
+      for (const iface of ifaces) {
+        openSender(iface);
       }
     } else {
-      openForInterface('', true);
+      openSender(null);
     }
 
-    timer = setTimeout(finish, Math.max(200, Number(timeoutMs) || 1200));
-    if (typeof timer.unref === 'function') timer.unref();
+    const totalMs = Math.max(200, Number(timeoutMs) || 1600);
+    if (totalMs > 550) {
+      burstTimer = setTimeout(() => {
+        if (settled) return;
+        for (const entry of senderEntries) {
+          sendBurstOnEntry(entry);
+        }
+      }, 450);
+      if (typeof burstTimer.unref === 'function') burstTimer.unref();
+    }
+
+    finishTimer = setTimeout(finish, totalMs);
+    if (typeof finishTimer.unref === 'function') finishTimer.unref();
   });
 }
 
@@ -598,7 +743,8 @@ class MdnsAdbWatcher extends EventEmitter {
     this.emitCooldownMs = Math.max(0, Number(emitCooldownMs) || 0);
     this.cacheTtlMs = Math.max(1000, Number(cacheTtlMs) || 120000);
     this.onLog = typeof onLog === 'function' ? onLog : () => {};
-    this._sockets = []; // [{ addr, sock, bound }]
+    this._listener = null; // { sock, bound }
+    this._sockets = []; // [{ addr, netmask, sock, bound }]
     this._stopped = false;
     this._recordsBySender = new Map(); // senderIp -> { ts, records[] }
     this._known = new Map(); // serial -> { ...svc, lastSeenAt }
@@ -607,6 +753,10 @@ class MdnsAdbWatcher extends EventEmitter {
 
   _getIpv4Ifaces() {
     return getMdnsIpv4Interfaces();
+  }
+
+  _getIpv4IfaceDetails() {
+    return getMdnsIpv4InterfaceDetails();
   }
 
   _pruneKnown(now = Date.now()) {
@@ -632,7 +782,7 @@ class MdnsAdbWatcher extends EventEmitter {
       }
     }
     while (this._recordsBySender.size > 64) {
-      const oldestSender = this._recordsBySender.keys().next().value;
+      const oldestSender = this._recordsBySender.keys().value;
       if (oldestSender === undefined) break;
       this._recordsBySender.delete(oldestSender);
     }
@@ -728,33 +878,79 @@ class MdnsAdbWatcher extends EventEmitter {
   }
 
   start() {
-    if (this._sockets.length > 0) return true;
+    if (this._listener || this._sockets.length > 0) return true;
     this._stopped = false;
-    const ifaces = this._getIpv4Ifaces();
-    const targets = ifaces.length > 0 ? ifaces : [''];
+    const ifaceDetails = this._getIpv4IfaceDetails();
+    const targets = ifaceDetails.length > 0 ? ifaceDetails : [{ name: '', address: '', netmask: '255.255.255.0' }];
     let startedAny = false;
 
-    const openOnIface = (addr, usePort5353) => {
+    const openListener = () => {
       if (this._stopped) return false;
       let sock = null;
       try {
         sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
       } catch (err) {
-        this.onLog('warn', `mDNS 被动监听创建失败 (${addr || '0.0.0.0'}): ${err.message}`);
+        this.onLog('warn', `mDNS 组播监听创建失败 (0.0.0.0:5353): ${err.message}`);
         return false;
       }
-      const entry = { addr, sock, bound: false };
-      this._sockets.push(entry);
+      const entry = { sock, bound: false };
+      this._listener = entry;
 
       sock.on('error', (err) => {
         const code = err && err.code;
-        if (!entry.bound && usePort5353 && (code === 'EADDRINUSE' || code === 'EACCES')) {
-          this._sockets = this._sockets.filter((item) => item !== entry);
+        if (!entry.bound && (code === 'EADDRINUSE' || code === 'EACCES')) {
+          if (this._listener === entry) this._listener = null;
           try { sock.close(); } catch (_) {}
-          openOnIface(addr, false);
+          this.onLog('info', `mDNS 端口 5353 已被占用，将仅使用临时端口发送查询 (${code})`);
           return;
         }
-        this.onLog('warn', `mDNS 被动监听异常 (${addr || '0.0.0.0'}): ${err.message}`);
+        this.onLog('warn', `mDNS 组播监听异常 (0.0.0.0:5353): ${err.message}`);
+        if (!entry.bound) {
+          if (this._listener === entry) this._listener = null;
+          try { sock.close(); } catch (_) {}
+        }
+      });
+      sock.on('message', (msg, rinfo) => this._handleMessage(msg, rinfo));
+
+      try {
+        sock.bind({ port: 5353, address: '0.0.0.0' }, () => {
+          if (this._stopped || this._listener !== entry) return;
+          entry.bound = true;
+          if (ifaceDetails.length > 0) {
+            for (const iface of ifaceDetails) {
+              try { sock.addMembership('224.0.0.251', iface.address); } catch (_) {}
+            }
+          } else {
+            try { sock.addMembership('224.0.0.251'); } catch (_) {}
+          }
+          try { sock.unref(); } catch (_) {}
+        });
+        try { sock.unref(); } catch (_) {}
+        return true;
+      } catch (err) {
+        if (this._listener === entry) this._listener = null;
+        try { sock.close(); } catch (_) {}
+        this.onLog('warn', `mDNS 组播监听绑定失败 (0.0.0.0:5353): ${err.message}`);
+        return false;
+      }
+    };
+
+    const openSender = (iface) => {
+      if (this._stopped) return false;
+      const addr = iface && iface.address ? iface.address : '';
+      const netmask = iface && iface.netmask ? iface.netmask : '255.255.255.0';
+      let sock = null;
+      try {
+        sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      } catch (err) {
+        this.onLog('warn', `mDNS 查询套接字创建失败 (${addr || '0.0.0.0'}): ${err.message}`);
+        return false;
+      }
+      const entry = { addr, netmask, sock, bound: false };
+      this._sockets.push(entry);
+
+      sock.on('error', (err) => {
+        this.onLog('warn', `mDNS 查询套接字异常 (${addr || '0.0.0.0'}): ${err.message}`);
         if (!entry.bound) {
           this._sockets = this._sockets.filter((item) => item !== entry);
           try { sock.close(); } catch (_) {}
@@ -763,19 +959,10 @@ class MdnsAdbWatcher extends EventEmitter {
       sock.on('message', (msg, rinfo) => this._handleMessage(msg, rinfo));
 
       try {
-        const isWin = process.platform === 'win32';
-        const bindOpts = isWin && addr
-          ? { port: usePort5353 ? 5353 : 0, address: addr }
-          : { port: usePort5353 ? 5353 : 0 };
+        const bindOpts = addr ? { port: 0, address: addr } : { port: 0 };
         sock.bind(bindOpts, () => {
           if (this._stopped || entry.sock !== sock) return;
           entry.bound = true;
-          if (usePort5353) {
-            try {
-              if (addr) sock.addMembership('224.0.0.251', addr);
-              else sock.addMembership('224.0.0.251');
-            } catch (_) {}
-          }
           if (addr) {
             try { sock.setMulticastInterface(addr); } catch (_) {}
           }
@@ -787,37 +974,42 @@ class MdnsAdbWatcher extends EventEmitter {
       } catch (err) {
         this._sockets = this._sockets.filter((item) => item !== entry);
         try { sock.close(); } catch (_) {}
-        if (usePort5353) {
-          return openOnIface(addr, false);
-        }
-        this.onLog('warn', `mDNS 被动监听绑定失败 (${addr || '0.0.0.0'}): ${err.message}`);
+        this.onLog('warn', `mDNS 查询套接字绑定失败 (${addr || '0.0.0.0'}): ${err.message}`);
         return false;
       }
     };
 
-    for (const addr of targets) {
-      if (openOnIface(addr, true)) startedAny = true;
+    if (openListener()) startedAny = true;
+    for (const iface of targets) {
+      if (openSender(iface)) startedAny = true;
     }
-    return startedAny && this._sockets.length > 0;
+    return startedAny && (Boolean(this._listener) || this._sockets.length > 0);
   }
 
-  _sendQueryOnEntry(entry) {
+  _sendQueryOnEntry(entry, targetIps = []) {
     if (!entry || !entry.sock || !entry.bound) return false;
     try {
       const qQu = buildMdnsPtrQuery(this.service, true);
       const qQm = buildMdnsPtrQuery(this.service, false);
       entry.sock.send(qQu, 5353, '224.0.0.251');
       entry.sock.send(qQm, 5353, '224.0.0.251');
+      if (Array.isArray(targetIps) && targetIps.length > 0 && entry.addr) {
+        for (const tip of _normalizeMdnsTargetIps(targetIps)) {
+          if (isSameIpv4Subnet(tip, entry.addr, entry.netmask)) {
+            try { entry.sock.send(qQu, 5353, tip); } catch (_) {}
+          }
+        }
+      }
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  sendQuery() {
+  sendQuery(targetIps = []) {
     let sent = false;
     for (const entry of this._sockets) {
-      if (this._sendQueryOnEntry(entry)) sent = true;
+      if (this._sendQueryOnEntry(entry, targetIps)) sent = true;
     }
     return sent;
   }
@@ -843,6 +1035,14 @@ class MdnsAdbWatcher extends EventEmitter {
 
   stop() {
     this._stopped = true;
+    if (this._listener) {
+      const l = this._listener;
+      this._listener = null;
+      l.bound = false;
+      if (l.sock) {
+        try { l.sock.close(); } catch (_) {}
+      }
+    }
     const list = this._sockets;
     this._sockets = [];
     for (const entry of list) {
@@ -855,6 +1055,292 @@ class MdnsAdbWatcher extends EventEmitter {
     this._known.clear();
     this._lastEmitAt.clear();
   }
+}
+
+function buildAdbCnxnProbePacket() {
+  const A_CNXN = 0x4e584e43;
+  const payload = Buffer.from('host::features=stat_v2,cmd,shell_v2\0', 'ascii');
+  let checksum = 0;
+  for (let i = 0; i < payload.length; i += 1) {
+    checksum = (checksum + payload[i]) >>> 0;
+  }
+  const header = Buffer.alloc(24);
+  header.writeUInt32LE(A_CNXN, 0);
+  header.writeUInt32LE(0x01000001, 4);
+  header.writeUInt32LE(0x00100000, 8);
+  header.writeUInt32LE(payload.length, 12);
+  header.writeUInt32LE(checksum, 16);
+  header.writeUInt32LE((A_CNXN ^ 0xffffffff) >>> 0, 20);
+  return Buffer.concat([header, payload]);
+}
+
+function probeTcpPort(ip, port, { localAddress = '', timeoutMs = 350 } = {}) {
+  const cleanIp = String(ip || '').trim();
+  const portNum = Number(port);
+  if (ipv4ToInt(cleanIp) === null || !Number.isInteger(portNum) || portNum <= 0 || portNum > 65535) {
+    return Promise.resolve({ open: false, state: 'error', elapsedMs: 0, errorCode: 'EINVAL' });
+  }
+  const opts = { host: cleanIp, port: portNum };
+  if (localAddress && !cleanIp.startsWith('127.')) {
+    opts.localAddress = String(localAddress).trim();
+  }
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    let done = false;
+    let sock = null;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      if (sock) {
+        sock.removeAllListeners();
+        try { sock.destroy(); } catch (_) {}
+      }
+      resolve({ ...result, elapsedMs: Date.now() - startedAt });
+    };
+    try {
+      sock = net.createConnection(opts);
+    } catch (err) {
+      finish({ open: false, state: 'error', errorCode: (err && err.code) || 'ERROR' });
+      return;
+    }
+    sock.setTimeout(Math.max(80, Number(timeoutMs) || 350));
+    sock.once('connect', () => finish({ open: true, state: 'open', errorCode: '' }));
+    sock.once('timeout', () => finish({ open: false, state: 'timeout', errorCode: 'ETIMEDOUT' }));
+    sock.once('error', (err) => {
+      const code = (err && err.code) || 'ERROR';
+      if (code === 'ECONNREFUSED') {
+        finish({ open: false, state: 'refused', errorCode: code });
+      } else if (code === 'ETIMEDOUT') {
+        finish({ open: false, state: 'timeout', errorCode: code });
+      } else {
+        finish({ open: false, state: 'error', errorCode: code });
+      }
+    });
+  });
+}
+
+function verifyAdbProtocolBanner(ip, port, { localAddress = '', timeoutMs = 500 } = {}) {
+  const cleanIp = String(ip || '').trim();
+  const portNum = Number(port);
+  if (ipv4ToInt(cleanIp) === null || !Number.isInteger(portNum) || portNum <= 0 || portNum > 65535) {
+    return Promise.resolve({ open: false, isAdb: false, protocol: '' });
+  }
+  const opts = { host: cleanIp, port: portNum };
+  if (localAddress && !cleanIp.startsWith('127.')) {
+    opts.localAddress = String(localAddress).trim();
+  }
+  const probeBuf = buildAdbCnxnProbePacket();
+  return new Promise((resolve) => {
+    let done = false;
+    let connected = false;
+    let recv = Buffer.alloc(0);
+    let sock = null;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      if (sock) {
+        sock.removeAllListeners();
+        try { sock.destroy(); } catch (_) {}
+      }
+      resolve(result);
+    };
+    const inspectBanner = () => {
+      if (recv.length < 4) return false;
+      const tag = recv.subarray(0, 4).toString('ascii');
+      if (tag === 'STLS') {
+        finish({ open: true, isAdb: true, protocol: 'stls' });
+        return true;
+      }
+      if (tag === 'AUTH' || tag === 'CNXN') {
+        finish({ open: true, isAdb: true, protocol: 'adb' });
+        return true;
+      }
+      finish({ open: true, isAdb: false, protocol: 'unknown' });
+      return true;
+    };
+    try {
+      sock = net.createConnection(opts);
+    } catch (_) {
+      finish({ open: false, isAdb: false, protocol: '' });
+      return;
+    }
+    sock.setTimeout(Math.max(120, Number(timeoutMs) || 500));
+    sock.once('connect', () => {
+      connected = true;
+      try {
+        sock.write(probeBuf);
+      } catch (_) {
+        finish({ open: true, isAdb: false, protocol: 'unknown' });
+      }
+    });
+    sock.on('data', (chunk) => {
+      recv = recv.length ? Buffer.concat([recv, chunk]) : Buffer.from(chunk);
+      inspectBanner();
+    });
+    sock.once('timeout', () => {
+      finish(connected ? { open: true, isAdb: false, protocol: 'unknown' } : { open: false, isAdb: false, protocol: '' });
+    });
+    sock.once('end', () => {
+      if (!inspectBanner()) {
+        finish(connected ? { open: true, isAdb: false, protocol: 'unknown' } : { open: false, isAdb: false, protocol: '' });
+      }
+    });
+    sock.once('error', () => {
+      finish(connected ? { open: true, isAdb: false, protocol: 'unknown' } : { open: false, isAdb: false, protocol: '' });
+    });
+  });
+}
+
+async function probeKnownAdbPorts(ip, ports, { localAddress = '', timeoutMs = 450 } = {}) {
+  const cleanIp = String(ip || '').trim();
+  if (ipv4ToInt(cleanIp) === null || !Array.isArray(ports) || !ports.length) return [];
+  const effectiveLocal = localAddress || classifyTargetSubnet(cleanIp).preferredLocalIp;
+  const uniquePorts = [];
+  const seen = new Set();
+  for (const raw of ports) {
+    const p = Number(raw);
+    if (!Number.isInteger(p) || p <= 0 || p > 65535 || seen.has(p)) continue;
+    seen.add(p);
+    uniquePorts.push(p);
+  }
+  const checks = await Promise.all(
+    uniquePorts.map(async (p) => {
+      const res = await verifyAdbProtocolBanner(cleanIp, p, { localAddress: effectiveLocal, timeoutMs });
+      return res && res.isAdb ? { ip: cleanIp, port: p, serial: `${cleanIp}:${p}`, protocol: res.protocol } : null;
+    })
+  );
+  return checks.filter(Boolean);
+}
+
+async function detectTcpFirewallMode(ip, { localAddress = '', timeoutMs = 280, canaryPorts = [30001, 49998] } = {}) {
+  const cleanIp = String(ip || '').trim();
+  const effectiveLocal = localAddress || classifyTargetSubnet(cleanIp).preferredLocalIp;
+  const list = Array.isArray(canaryPorts) && canaryPorts.length >= 2 ? canaryPorts.slice(0, 2) : [30001, 49998];
+  const results = await Promise.all(
+    list.map((p) => probeTcpPort(cleanIp, p, { localAddress: effectiveLocal, timeoutMs }))
+  );
+  if (results.every((r) => r.open)) {
+    const banners = await Promise.all(
+      list.map((p) => verifyAdbProtocolBanner(cleanIp, p, { localAddress: effectiveLocal, timeoutMs: Math.max(350, timeoutMs) }))
+    );
+    if (banners.every((b) => !b.isAdb)) {
+      return { mode: 'proxy-tun-hijack', results };
+    }
+  }
+  if (results.some((r) => r.state === 'refused')) {
+    return { mode: 'fast-rst', results };
+  }
+  return { mode: 'drop', results };
+}
+
+async function discoverWirelessAdbPortsByTcpScan(ip, {
+  localAddress = '',
+  rangeStart = 30000,
+  rangeEnd = 49999,
+  priorityPorts = [],
+  concurrency = 0,
+  timeoutMs = 0,
+  maxResults = 2,
+  maxDurationMs = 26000,
+  verifyAdbBanner = true,
+  canaryPorts = [30001, 49998],
+} = {}) {
+  const startedAt = Date.now();
+  const cleanIp = String(ip || '').trim();
+  if (ipv4ToInt(cleanIp) === null) {
+    return { ports: [], firewallMode: 'invalid', scannedCount: 0, elapsedMs: 0, truncated: false };
+  }
+  const effectiveLocal = localAddress || classifyTargetSubnet(cleanIp).preferredLocalIp;
+  const fw = await detectTcpFirewallMode(cleanIp, {
+    localAddress: effectiveLocal,
+    timeoutMs: Math.max(150, Math.min(350, Number(timeoutMs) || 280)),
+    canaryPorts,
+  });
+  if (fw.mode === 'proxy-tun-hijack') {
+    return { ports: [], firewallMode: 'proxy-tun-hijack', scannedCount: 0, elapsedMs: Date.now() - startedAt, truncated: false };
+  }
+
+  const effConcurrency = Number(concurrency) > 0
+    ? Math.floor(Number(concurrency))
+    : fw.mode === 'fast-rst' ? 180 : 160;
+  const effTimeoutMs = Number(timeoutMs) > 0
+    ? Math.floor(Number(timeoutMs))
+    : fw.mode === 'fast-rst' ? 160 : 260;
+  const effMaxResults = Math.max(1, Math.floor(Number(maxResults) || 2));
+  const deadline = startedAt + Math.max(500, Number(maxDurationMs) || 26000);
+
+  const rStart = Math.max(1, Math.min(65535, Math.floor(Number(rangeStart) || 30000)));
+  const rEnd = Math.max(rStart, Math.min(65535, Math.floor(Number(rangeEnd) || 49999)));
+
+  const queue = [];
+  const seen = new Set();
+  const pushPort = (p) => {
+    const n = Math.floor(Number(p));
+    if (!Number.isInteger(n) || n < 1 || n > 65535) return;
+    if (KNOWN_NON_ADB_PORTS.has(n) || seen.has(n)) return;
+    seen.add(n);
+    queue.push(n);
+  };
+  if (Array.isArray(priorityPorts)) {
+    for (const p of priorityPorts) pushPort(p);
+  }
+  const highStart = Math.max(rStart, 32768);
+  for (let p = highStart; p <= rEnd; p += 1) pushPort(p);
+  for (let p = rStart; p < highStart; p += 1) pushPort(p);
+
+  const found = [];
+  let cursor = 0;
+  let scannedCount = 0;
+  let truncated = false;
+  let stopped = false;
+  const verifyTasks = [];
+
+  const worker = async () => {
+    while (!stopped && cursor < queue.length) {
+      if (Date.now() >= deadline) {
+        truncated = true;
+        stopped = true;
+        return;
+      }
+      const idx = cursor;
+      cursor += 1;
+      const portNum = queue[idx];
+      scannedCount += 1;
+      const res = await probeTcpPort(cleanIp, portNum, {
+        localAddress: effectiveLocal,
+        timeoutMs: effTimeoutMs,
+      });
+      if (!res.open || stopped) continue;
+      if (!verifyAdbBanner) {
+        found.push({ ip: cleanIp, port: portNum, serial: `${cleanIp}:${portNum}`, protocol: 'open' });
+        if (found.length >= effMaxResults) stopped = true;
+        continue;
+      }
+      const task = verifyAdbProtocolBanner(cleanIp, portNum, {
+        localAddress: effectiveLocal,
+        timeoutMs: Math.max(350, effTimeoutMs),
+      }).then((banner) => {
+        if (banner && banner.isAdb && found.length < effMaxResults) {
+          found.push({ ip: cleanIp, port: portNum, serial: `${cleanIp}:${portNum}`, protocol: banner.protocol });
+          if (found.length >= effMaxResults) stopped = true;
+        }
+      }).catch(() => {});
+      verifyTasks.push(task);
+    }
+  };
+
+  const workerCount = Math.max(1, Math.min(effConcurrency, queue.length || 1));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (verifyTasks.length > 0) {
+    await Promise.allSettled(verifyTasks);
+  }
+  return {
+    ports: found,
+    firewallMode: fw.mode,
+    scannedCount,
+    elapsedMs: Date.now() - startedAt,
+    truncated,
+  };
 }
 
 function parseBatteryOutput(stdout = '') {
@@ -877,7 +1363,65 @@ function parseBatteryOutput(stdout = '') {
     (wlMatch && wlMatch[1] === 'true') ||
     (statusMatch && Number(statusMatch[1]) === 2) ||
     false;
-  return { batteryLevel, batteryCharging };
+
+  let batteryChargingWatts = null;
+  if (batteryCharging) {
+    const normalizeWatts = (rawW) => {
+      const w = Number(rawW);
+      if (!Number.isFinite(w) || w < 0.5 || w > 300) return null;
+      return Math.round(w * 10) / 10;
+    };
+    const normalizeVoltV = (rawV) => {
+      const v = Number(rawV);
+      if (!Number.isFinite(v) || v <= 0) return 0;
+      if (v > 60000) return v / 1e6;
+      if (v >= 1000) return v / 1000;
+      return 0;
+    };
+    const normalizeCurrA = (rawI) => {
+      const a = Math.abs(Number(rawI));
+      if (!Number.isFinite(a) || a <= 0) return 0;
+      return a > 20000 ? a / 1e6 : a / 1000;
+    };
+
+    // 1. Real-time current_now * voltage
+    const curNowMatch = text.match(/\bcurrent[\s_]+now:\s*(-?\d+)/i);
+    const voltMatch = text.match(/\bvoltage:\s*(\d+)/i);
+    if (curNowMatch && voltMatch) {
+      const curA = normalizeCurrA(curNowMatch[1]);
+      const voltV = normalizeVoltV(voltMatch[1]);
+      if (curA > 0 && voltV > 0) {
+        batteryChargingWatts = normalizeWatts(curA * voltV);
+      }
+    }
+
+    // 2. vivo / iQOO native adapter power field
+    if (batteryChargingWatts === null) {
+      const adapterMatch = text.match(/\badapter[\s_]+power:\s*([\d.]+)/i);
+      if (adapterMatch) {
+        const rawP = Number(adapterMatch[1]);
+        if (Number.isFinite(rawP) && rawP > 0) {
+          const watts = rawP > 500000 ? rawP / 1e6 : rawP > 500 ? rawP / 1000 : rawP;
+          batteryChargingWatts = normalizeWatts(watts);
+        }
+      }
+    }
+
+    // 3. Standard Android Max charging current * Max charging voltage
+    if (batteryChargingWatts === null) {
+      const maxCurMatch = text.match(/\bMax\s+charging\s+current:\s*(\d+)/i);
+      const maxVoltMatch = text.match(/\bMax\s+charging\s+voltage:\s*(\d+)/i);
+      if (maxCurMatch && maxVoltMatch) {
+        const maxCurA = normalizeCurrA(maxCurMatch[1]);
+        const maxVoltV = normalizeVoltV(maxVoltMatch[1]);
+        if (maxCurA > 0 && maxVoltV > 0) {
+          batteryChargingWatts = normalizeWatts(maxCurA * maxVoltV);
+        }
+      }
+    }
+  }
+
+  return { batteryLevel, batteryCharging, batteryChargingWatts };
 }
 
 function _cleanSettingValue(raw) {
@@ -1037,6 +1581,29 @@ function parseContentQueryOutput(stdout, keys) {
   return rows;
 }
 
+const DAEMON_CONTROL_COMMANDS = new Set([
+  'devices',
+  'connect',
+  'disconnect',
+  'pair',
+  'reverse',
+  'forward',
+  'get-state',
+]);
+
+function isAdbTimeoutError(err) {
+  if (!err) return false;
+  if (err.killed || err.code === 'ETIMEDOUT') return true;
+  return /timed?\s*out/i.test(String(err.message || ''));
+}
+
+function isAdbDaemonError(err) {
+  if (!err) return false;
+  if (isAdbTimeoutError(err)) return true;
+  const text = `${err.message || ''}\n${err.stderr || ''}\n${err.stdout || ''}`;
+  return /cannot connect to daemon|daemon not running|protocol fault|adb server version|more than one|failed to start daemon/i.test(text);
+}
+
 /**
  * Manages USB Android device discovery, port forwarding, and AdbPortalService startup via bundled adb.exe.
  */
@@ -1050,6 +1617,49 @@ class AdbManager extends EventEmitter {
     this._deviceMetaCache = new Map();
     // serials currently being disconnected after going offline over wireless ADB
     this._cleaningOffline = new Set();
+    // daemon hang recovery tracking
+    this._consecutiveDaemonTimeouts = 0;
+    this._lastServerRestartAt = 0;
+    this._restartInFlight = null;
+  }
+
+  /**
+   * Restart a wedged or unresponsive adb daemon safely (deduplicated + cooldown).
+   * On Windows, falls back to taskkill /F /IM adb.exe only when kill-server hangs.
+   */
+  async restartServer({ forceKillOnHang = true, ignoreCooldown = false } = {}) {
+    if (this._restartInFlight) return this._restartInFlight;
+    const now = Date.now();
+    if (!ignoreCooldown && this._lastServerRestartAt && now - this._lastServerRestartAt < 8000) {
+      return { ok: false, skipped: true, reason: 'cooldown' };
+    }
+    this._lastServerRestartAt = now;
+    const task = (async () => {
+      try {
+        await this.runAdb(['kill-server'], 3000, 2 * 1024 * 1024, null, { _skipDaemonTrack: true });
+      } catch (killErr) {
+        if (forceKillOnHang && process.platform === 'win32' && isAdbTimeoutError(killErr)) {
+          await new Promise((resolve) => {
+            execFile('taskkill', ['/F', '/IM', 'adb.exe'], { timeout: 3000, windowsHide: true }, () => resolve());
+          });
+        }
+      }
+      try {
+        await this.runAdb(['start-server'], 8000, 2 * 1024 * 1024, null, { _skipDaemonTrack: true });
+        this._consecutiveDaemonTimeouts = 0;
+        this._deviceMetaCache.clear();
+        this.emit('daemon-restarted', { at: Date.now() });
+        return { ok: true };
+      } catch (startErr) {
+        return { ok: false, error: startErr && startErr.message ? startErr.message : String(startErr) };
+      }
+    })();
+    this._restartInFlight = task;
+    try {
+      return await task;
+    } finally {
+      this._restartInFlight = null;
+    }
   }
 
   /**
@@ -1111,18 +1721,31 @@ class AdbManager extends EventEmitter {
    * @param {number} [timeoutMs]
    * @returns {Promise<{stdout: string, stderr: string}>}
    */
-  runAdb(args, timeoutMs = 10000, maxBuffer = 2 * 1024 * 1024) {
+  runAdb(args, timeoutMs = 10000, maxBuffer = 2 * 1024 * 1024, extraEnv = null, opts = null) {
+    const skipTrack = Boolean(opts && opts._skipDaemonTrack);
+    const cmdName = Array.isArray(args) ? String(args[0] || '').trim().toLowerCase() : '';
+    const isDaemonCmd = DAEMON_CONTROL_COMMANDS.has(cmdName);
     return new Promise((resolve, reject) => {
+      const execOpts = { timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer };
+      if (extraEnv && typeof extraEnv === 'object') {
+        execOpts.env = { ...process.env, ...extraEnv };
+      }
       execFile(
         this.adbPath,
         args,
-        { timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer },
+        execOpts,
         (err, stdout, stderr) => {
           if (err) {
             err.stdout = stdout || '';
             err.stderr = stderr || '';
+            if (!skipTrack && isDaemonCmd && isAdbTimeoutError(err)) {
+              this._consecutiveDaemonTimeouts += 1;
+            }
             reject(err);
             return;
+          }
+          if (!skipTrack) {
+            this._consecutiveDaemonTimeouts = 0;
           }
           resolve({ stdout: stdout || '', stderr: stderr || '' });
         }
@@ -1212,7 +1835,21 @@ class AdbManager extends EventEmitter {
    * @returns {Promise<Array<object>>}
    */
   async listDevices({ quick = false } = {}) {
-    const { stdout } = await this.runAdb(['devices', '-l'], 8000);
+    let stdout = '';
+    try {
+      ({ stdout } = await this.runAdb(['devices', '-l'], 8000));
+    } catch (err) {
+      if (isAdbDaemonError(err)) {
+        const restarted = await this.restartServer({ forceKillOnHang: true });
+        if (restarted && restarted.ok) {
+          ({ stdout } = await this.runAdb(['devices', '-l'], 8000));
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
     const lines = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const rawDevices = [];
 
@@ -1653,9 +2290,9 @@ class AdbManager extends EventEmitter {
     if (!wlanIp && AdbManager.classifyTransport(targetSerial) === 'wireless') {
       wlanIp = targetSerial.split(':')[0];
     }
-    let { batteryLevel, batteryCharging } = parseBatteryOutput(batteryOut);
+    let { batteryLevel, batteryCharging, batteryChargingWatts } = parseBatteryOutput(batteryOut);
     if (batteryLevel === null) {
-      ({ batteryLevel, batteryCharging } = await this.getBatteryStatus(targetSerial));
+      ({ batteryLevel, batteryCharging, batteryChargingWatts } = await this.getBatteryStatus(targetSerial));
     }
 
     const formInfo = inferDeviceFormFactor({
@@ -1690,6 +2327,7 @@ class AdbManager extends EventEmitter {
       availableByte,
       batteryLevel,
       batteryCharging,
+      batteryChargingWatts: batteryChargingWatts ?? null,
       innerRoot: '/storage/emulated/0',
       mobileDeviceId: hardwareId || targetSerial,
       serial: targetSerial,
@@ -1878,6 +2516,15 @@ class AdbManager extends EventEmitter {
    * @param {number|string} port
    * @param {string} code
    */
+  async _isLocalDaemonResponsive(timeoutMs = 2000) {
+    try {
+      await this.runAdb(['devices'], timeoutMs, 256 * 1024, null, { _skipDaemonTrack: true });
+      return true;
+    } catch (err) {
+      return !isAdbDaemonError(err);
+    }
+  }
+
   async pairWireless(ip, port, code) {
     const cleanIp = String(ip || '').trim();
     const cleanPort = Number(port);
@@ -1885,7 +2532,23 @@ class AdbManager extends EventEmitter {
     if (!cleanIp || !cleanPort || !cleanCode) {
       throw new Error('请填写无线调试 IP、配对端口与 6 位配对码');
     }
-    const { stdout, stderr } = await this.runAdb(['pair', `${cleanIp}:${cleanPort}`, cleanCode], 15000);
+    const target = `${cleanIp}:${cleanPort}`;
+    let stdout = '';
+    let stderr = '';
+    try {
+      ({ stdout, stderr } = await this.runAdb(['pair', target, cleanCode], 15000));
+    } catch (err) {
+      if (isAdbDaemonError(err) && !(await this._isLocalDaemonResponsive())) {
+        await this.restartServer({ forceKillOnHang: true });
+        try {
+          ({ stdout, stderr } = await this.runAdb(['pair', target, cleanCode], 15000));
+        } catch (_) {
+          throw new Error(`ADB 后台服务无响应或配对超时 (${target})`);
+        }
+      } else {
+        throw err;
+      }
+    }
     const out = `${stdout}\n${stderr}`.trim();
     if (!/successfully paired/i.test(out)) {
       throw new Error(out || '无线 ADB 配对失败');
@@ -1905,7 +2568,26 @@ class AdbManager extends EventEmitter {
       throw new Error('请填写无线调试 IP 地址');
     }
     const target = `${cleanIp}:${cleanPort}`;
-    const { stdout, stderr } = await this.runAdb(['connect', target], 10000);
+    let stdout = '';
+    let stderr = '';
+    try {
+      ({ stdout, stderr } = await this.runAdb(['connect', target], 10000));
+    } catch (err) {
+      // Remote unreachable IP times out adb connect even when the local daemon is healthy;
+      // only restart adb.exe when a fast local `adb devices` probe also hangs/fails.
+      if (isAdbDaemonError(err) && !(await this._isLocalDaemonResponsive())) {
+        await this.restartServer({ forceKillOnHang: true });
+        try {
+          ({ stdout, stderr } = await this.runAdb(['connect', target], 10000));
+        } catch (_) {
+          throw new Error(`ADB 后台服务无响应或设备无线调试端口未开放 (${target})`);
+        }
+      } else if (isAdbTimeoutError(err)) {
+        throw new Error(`连接 ${target} 超时，请确认设备无线调试已开启且在同一局域网`);
+      } else {
+        throw err;
+      }
+    }
     const out = `${stdout}\n${stderr}`.trim();
     if (!/connected to|already connected/i.test(out)) {
       throw new Error(out || `无线 ADB 连接 ${target} 失败`);
@@ -2356,7 +3038,7 @@ class AdbManager extends EventEmitter {
 
   async getBatteryStatus(serial) {
     const target = String(serial || '').trim();
-    if (!target) return { batteryLevel: null, batteryCharging: false };
+    if (!target) return { batteryLevel: null, batteryCharging: false, batteryChargingWatts: null };
     const out = await this._safeShell(target, ['dumpsys', 'battery']);
     const parsed = parseBatteryOutput(out);
     if (parsed.batteryLevel !== null) return parsed;
@@ -2366,7 +3048,18 @@ class AdbManager extends EventEmitter {
     const batteryLevel = Math.max(0, Math.min(100, parseInt(capMatch[1], 10)));
     const statusRaw = String((await this._safeShell(target, ['cat', '/sys/class/power_supply/battery/status'])) || '').trim();
     const batteryCharging = /^(charging|full)$/i.test(statusRaw);
-    return { batteryLevel, batteryCharging };
+    return { batteryLevel, batteryCharging, batteryChargingWatts: null };
+  }
+
+  async getWlanIp(serial) {
+    const target = String(serial || '').trim();
+    if (!target) return '';
+    if (AdbManager.classifyTransport(target) === 'wireless') {
+      const idx = target.lastIndexOf(':');
+      if (idx > 0) return target.slice(0, idx).trim();
+    }
+    const routeOut = await this._safeShell(target, ['ip', 'route']);
+    return parseWlanIpOutput(routeOut) || '';
   }
 
   async getStylusStatus(serial) {
@@ -2388,18 +3081,20 @@ class AdbManager extends EventEmitter {
     return parseStylusOutput(out);
   }
 
-  async listMdnsConnectServices({ timeoutMs = 1200 } = {}) {
+  async listMdnsConnectServices({ timeoutMs = 1600, targetIps = [] } = {}) {
     try {
-      const { stdout } = await this.runAdb(['mdns', 'services'], 2000);
+      const { stdout } = await this.runAdb(['mdns', 'services'], 2000, undefined, {
+        ADB_MDNS_OPENSCREEN: '1',
+      });
       const parsed = parseAdbMdnsServices(stdout);
       if (parsed.length > 0) return parsed;
     } catch (_) {
       // Windows bundled adb_41 often lacks Bonjour; fall back to pure-Node UDP mDNS
     }
     if (typeof this._discoverMdnsUdp === 'function') {
-      return this._discoverMdnsUdp({ timeoutMs });
+      return this._discoverMdnsUdp({ timeoutMs, targetIps });
     }
-    return discoverMdnsConnectServicesUdp({ timeoutMs });
+    return discoverMdnsConnectServicesUdp({ timeoutMs, targetIps });
   }
 
   /**
@@ -2465,8 +3160,19 @@ module.exports = {
   buildMdnsPtrQuery,
   parseMdnsResponsePacket,
   extractMdnsConnectServices,
+  ipv4ToInt,
+  isSameIpv4Subnet,
+  getMdnsIpv4InterfaceDetails,
   getMdnsIpv4Interfaces,
+  classifyTargetSubnet,
   discoverMdnsConnectServicesUdp,
   MdnsAdbWatcher,
+  KNOWN_NON_ADB_PORTS,
+  buildAdbCnxnProbePacket,
+  probeTcpPort,
+  verifyAdbProtocolBanner,
+  probeKnownAdbPorts,
+  detectTcpFirewallMode,
+  discoverWirelessAdbPortsByTcpScan,
   parseContentQueryOutput,
 };

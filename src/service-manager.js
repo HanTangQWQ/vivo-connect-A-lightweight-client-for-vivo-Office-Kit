@@ -499,6 +499,7 @@ class VivoEsServiceManager {
       mode: this.mode,
       running: this.mode === 'bundled' || this.mode === 'external',
       bundledAvailable: Boolean(this.exePath && fs.existsSync(this.exePath)),
+      exePath: this.exePath || '',
       serviceInstalled: Boolean(this.serviceInstalled),
       serviceBinPathMissing: Boolean(this.serviceBinPathMissing),
       serviceBinPath: this.serviceBinPath || '',

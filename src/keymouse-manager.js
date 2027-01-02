@@ -92,6 +92,8 @@ class KeyMouseManager extends EventEmitter {
     vdfsManager = null,
     exePath = '',
     configPath = '',
+    sessionKey = '',
+    sessionIv = '',
     getPrimaryScreenSize = null,
     isMirrorRunning = null,
     stopMirrorForSlot = null,
@@ -106,6 +108,8 @@ class KeyMouseManager extends EventEmitter {
     this.clipboardSync = clipboardSync;
     this.accountManager = accountManager;
     this.vdfsManager = vdfsManager;
+    this._sessionKey = sessionKey ? String(sessionKey) : '';
+    this._sessionIv = sessionIv ? String(sessionIv) : '';
     this._customExePath = Boolean(exePath);
     this.exePath = exePath || KeyMouseManager.resolveExePath();
     this.configPath = configPath || KeyMouseManager.defaultConfigPath();
@@ -145,6 +149,9 @@ class KeyMouseManager extends EventEmitter {
     const candidates = [
       process.resourcesPath ? path.join(process.resourcesPath, 'vivorelay', 'vivorelay.exe') : '',
       path.resolve(__dirname, '..', 'vendor', 'vivorelay', 'vivorelay.exe'),
+      'E:\\vivo\\pcsuite\\vivorelay\\vivorelay.exe',
+      'C:\\Program Files\\vivo\\pcsuite\\vivorelay\\vivorelay.exe',
+      'C:\\Program Files (x86)\\vivo\\pcsuite\\vivorelay\\vivorelay.exe',
       path.resolve(__dirname, '..', '..', 'pcsuite', 'vivorelay', 'vivorelay.exe'),
     ].filter(Boolean);
     for (const candidate of candidates) {
@@ -179,6 +186,8 @@ class KeyMouseManager extends EventEmitter {
         active: false,
         opening: false,
         supported: true,
+        superClipboardActive: false,
+        superClipboardSupported: true,
         shadowReady: false,
         relayConnected: false,
         bizAppConnected: false,
@@ -211,8 +220,8 @@ class KeyMouseManager extends EventEmitter {
     }
     if (!this._initData) {
       this._initData = {
-        key: createRandomStr(32),
-        iv: createRandomStr(16),
+        key: this._sessionKey || createRandomStr(32),
+        iv: this._sessionIv || createRandomStr(16),
         pcDeviceId: resolveOfficialPcDeviceId().slice(0, 6),
         deviceName: os.hostname() || 'PC',
         nickName: acct.nickName || '',
@@ -547,6 +556,9 @@ class KeyMouseManager extends EventEmitter {
       if (slot) {
         const st = this._ensureSlotState(slot);
         st.relayConnected = isConnected;
+        if (!isConnected && !st.active) {
+          st.shadowReady = false;
+        }
         const conn = this.connectors && this.connectors[slot];
         if (conn && conn.status === 'connected') {
           try {
@@ -868,6 +880,7 @@ class KeyMouseManager extends EventEmitter {
         }
       } else if (copy.appName === 'super_clipboard') {
         copy.port = isUsb ? basePort + 3 : copy.port;
+        st.superClipboardSupported = copy.isSupported !== false;
       }
       return copy;
     });
@@ -978,6 +991,7 @@ class KeyMouseManager extends EventEmitter {
 
     st.active = false;
     st.opening = false;
+    st.superClipboardActive = false;
     st.shadowReady = false;
     st.relayConnected = false;
     st.bizAppConnected = false;
@@ -1320,6 +1334,96 @@ class KeyMouseManager extends EventEmitter {
     }
   }
 
+  async setSuperClipboardEnabled(slot = 'phone', enabled = true, { ipcPort = 9199, forceHandshake = false } = {}) {
+    const targetSlot = String(slot || '').trim() || 'phone';
+    const next = Boolean(enabled);
+    const conn = this.connectors && this.connectors[targetSlot];
+    if (!conn || conn.status !== 'connected') {
+      throw new Error('请先连接手机或平板后再切换超级剪贴板');
+    }
+    if (conn.mode === 'adb' || conn.mode === 'demo' || (conn.deviceInfo && conn.deviceInfo.isDemoDevice)) {
+      throw new Error('当前连接模式不支持官方超级剪贴板 (8904)，将使用通用图文通道');
+    }
+
+    const st = this._ensureSlotState(targetSlot);
+    if (next) {
+      if ((!this.exePath || !fs.existsSync(this.exePath)) && !(this._wsPeer && this._wsPeer.open)) {
+        throw new Error('未检测到 vivorelay.exe 组件，将使用通用图文剪贴板通道');
+      }
+      await this.ensureProcessStarted({ ipcPort });
+      if (this.vdfsManager && typeof this.vdfsManager.ensureProcessesReady === 'function') {
+        await this.vdfsManager.ensureProcessesReady({ timeoutMs: 5000 }).catch((err) => {
+          this._log('info', `超级剪贴板按需拉起 VDFS 失败，继续仅使用基础剪贴板: ${err.message || err}`);
+        });
+      }
+      if (!st.shadowReady || forceHandshake) {
+        st.shadowReady = false;
+        const shadowPromise = this._waitShadowReady(targetSlot, 12000);
+        this.sendShadowStartup(targetSlot, conn);
+        await shadowPromise;
+      }
+      const mobileId = st.appMobileDeviceId;
+      if (!mobileId) {
+        throw new Error('设备未返回 appMobileDeviceId，无法开启超级剪贴板');
+      }
+      this._sendMsg('bizAction', { mobileDeviceId: mobileId, clipboard: { action: 'open' } }, mobileId);
+      st.superClipboardActive = true;
+      if (st.bizAppConnected) {
+        st.relayConnected = true;
+        if (this.clipboardSync && typeof this.clipboardSync.setRelayConnected === 'function') {
+          this.clipboardSync.setRelayConnected(targetSlot, true);
+        }
+        try {
+          conn.sendWsMessage('RELAY_CONNECT_STATUS:1');
+        } catch (_) {}
+      }
+      this._log('info', `${targetSlot} 已请求开启官方超级剪贴板 (8904)`);
+      this._emitState();
+      return {
+        ok: true,
+        active: true,
+        relayConnected: Boolean(st.relayConnected),
+        status: this.getStatus(),
+      };
+    }
+
+    const mobileId = st.appMobileDeviceId;
+    st.superClipboardActive = false;
+    const clipSt = this.clipboardSync && typeof this.clipboardSync.getStatus === 'function'
+      ? this.clipboardSync.getStatus()
+      : null;
+    const clipSlots = (clipSt && clipSt.slots) || {};
+    const otherNeedsGlobalListener = Object.entries(this.slots).some(([otherSlot, otherSt]) => {
+      if (otherSlot === targetSlot || !otherSt) return false;
+      const otherConn = this.connectors && this.connectors[otherSlot];
+      if (!otherConn || otherConn.status !== 'connected') return false;
+      if (otherSt.superClipboardActive) return true;
+      return Boolean(otherSt.relayConnected && clipSlots[otherSlot] && clipSlots[otherSlot].enabled);
+    });
+    if (mobileId && this._wsPeer && this._wsPeer.open && !otherNeedsGlobalListener) {
+      this._sendMsg('bizAction', { mobileDeviceId: mobileId, clipboard: { action: 'close' } }, mobileId);
+    }
+    if (!st.active) {
+      st.relayConnected = false;
+    }
+    if (this.clipboardSync && typeof this.clipboardSync.setRelayConnected === 'function') {
+      this.clipboardSync.setRelayConnected(targetSlot, false);
+    }
+    this._log(
+      'info',
+      otherNeedsGlobalListener
+        ? `${targetSlot} 已关闭超级剪贴板 (保留全局监听供其他在线设备使用)`
+        : `${targetSlot} 已关闭官方超级剪贴板 (8904)`
+    );
+    this._emitState();
+    return {
+      ok: true,
+      active: false,
+      relayConnected: Boolean(st.relayConnected),
+      status: this.getStatus(),
+    };
+  }
+
   async stop(slot = 'all') {
     const target = String(slot || '').trim() || 'all';
     const targetSlots =
@@ -1343,10 +1447,12 @@ class KeyMouseManager extends EventEmitter {
       }
       st.active = false;
       st.opening = false;
-      st.relayConnected = false;
       st.pendingDialog = null;
-      if (this.clipboardSync && typeof this.clipboardSync.setRelayConnected === 'function') {
-        this.clipboardSync.setRelayConnected(s, false);
+      if (!st.superClipboardActive) {
+        st.relayConnected = false;
+        if (this.clipboardSync && typeof this.clipboardSync.setRelayConnected === 'function') {
+          this.clipboardSync.setRelayConnected(s, false);
+        }
       }
       this._log('info', `${s} 键鼠协同已关闭`);
     }
@@ -1418,6 +1524,8 @@ class KeyMouseManager extends EventEmitter {
         active: Boolean(cur.active),
         opening: Boolean(cur.opening),
         supported: cur.supported !== false,
+        superClipboardActive: Boolean(cur.superClipboardActive),
+        superClipboardSupported: cur.superClipboardSupported !== false,
         shadowReady: Boolean(cur.shadowReady),
         relayConnected: Boolean(cur.relayConnected),
         bizAppConnected: Boolean(cur.bizAppConnected),

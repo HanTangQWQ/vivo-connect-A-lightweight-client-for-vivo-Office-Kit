@@ -31,6 +31,9 @@ const {
   SavedDevicesStore,
   ScrcpyAudioParser,
   ScrcpyMirrorSession,
+  computeEffectiveScrcpyBitRate,
+  buildScrcpyHighFpsCodecOptions,
+  MAX_WEB10381_MIRROR_FPS,
   ScrcpyVideoParser,
   ScreenMirrorManager,
   SimpleWebSocket,
@@ -77,6 +80,7 @@ const {
   encodeScrcpyTouch,
   extractAdtsPayload,
   extractAnnexBPayload,
+  extractMirrorAdtsPayload,
   extractH264Nalus,
   extractNotePlainText,
   extractTarResponseStream,
@@ -773,7 +777,7 @@ async function testPeriodicRerenderPreservesTouchGlowNodes() {
   assert.strictEqual(clipBoxEl.__innerHtmlWrites, clipWritesAfterFirst, 'clipboardDeviceRows must not rewrite innerHTML on state updates');
   assert.strictEqual(clipBoxEl.children[0], clip0, 'phone .switch-row node identity must be preserved');
   assert.strictEqual(clipBoxEl.children[1], clip1, 'pad .switch-row node identity must be preserved');
-  assert.strictEqual(clip0.querySelector('.sw-sub').textContent, '已开启 (同步) · 同步 5 次');
+  assert.strictEqual(clip0.querySelector('.sw-sub').textContent, '已开启 (10380 图文同步) · 同步 5 次');
   assert.strictEqual(clip1.querySelector('input[type="checkbox"]').checked, true);
 
   // 4. featureDeviceRows reuses .feature-row nodes and performs zero writes on unchanged state
@@ -1016,52 +1020,22 @@ async function testCameraPreviewWindowAndAutoPreviewPref() {
     corruptMgr.updateConfig({ videoOrientation: 0 });
     assert.strictEqual(fs.readFileSync(corruptPcsuiteCfgPath, 'utf8'), '{bad json');
 
-    // 8. Preview aspect ratio controls & pure layout math
-    for (const needle of [
-      'id="camAspectSeg"',
-      'id="camAspectFitSeg"',
-      'id="camAspectScaleRange"',
-      'function setCameraPreviewAspect(',
-      'function computeCameraPreviewBoxLayout(',
-    ]) {
-      assert.ok(indexHtml.includes(needle), `index.html missing aspect ratio hook: ${needle}`);
+    // 8. Preview aspect ratio controls removed (default object-fit: contain preserves native ratio)
+    const camJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '05-relay-camera-peripherals.js'), 'utf8');
+    const removedHooks = [
+      'camAspectSeg',
+      'camAspectFitSeg',
+      'camAspectScaleRange',
+      'btnCamWinAspect',
+      'camAspectPopover',
+      'setCameraPreviewAspect',
+      'computeCameraPreviewBoxLayout',
+    ];
+    for (const needle of removedHooks) {
+      assert.ok(!indexHtml.includes(needle), `index.html should not contain removed aspect hook: ${needle}`);
+      assert.ok(!camJs.includes(needle), `05-relay-camera-peripherals.js should not contain removed aspect hook: ${needle}`);
+      assert.ok(!htmlRes.text.includes(needle), `camera-preview.html should not contain removed aspect hook: ${needle}`);
     }
-    for (const needle of [
-      'id="btnCamWinAspect"',
-      'id="camAspectPopover"',
-      'function setCameraPreviewAspect(',
-      'function computeCameraPreviewBoxLayout(',
-    ]) {
-      assert.ok(htmlRes.text.includes(needle), `camera-preview.html missing aspect ratio hook: ${needle}`);
-    }
-    const aspectCtx = vm.createContext({});
-    vm.runInContext(
-      [
-        extractFn(htmlRes.text, 'normalizeCameraPreviewAspect'),
-        extractFn(htmlRes.text, 'computeCameraPreviewBoxLayout'),
-      ].join('\n'),
-      aspectCtx
-    );
-    assert.deepStrictEqual(
-      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 600, aspect: 'auto', fit: 'cover', ratioScale: 100 }) },
-      { width: '100%', height: '100%', objectFit: 'contain', transform: '' }
-    );
-    assert.deepStrictEqual(
-      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 600, aspect: '16:9', fit: 'fill', ratioScale: 120 }) },
-      { width: '800px', height: '450px', objectFit: 'fill', transform: 'scaleX(1.20)' }
-    );
-    assert.deepStrictEqual(
-      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 450, aspect: '4:3', fit: 'cover', ratioScale: 100 }) },
-      { width: '600px', height: '450px', objectFit: 'cover', transform: '' }
-    );
-    assert.deepStrictEqual(
-      { ...aspectCtx.computeCameraPreviewBoxLayout({ boxW: 800, boxH: 450, aspect: 'fill-box', fit: 'cover', ratioScale: 100 }) },
-      { width: '100%', height: '100%', objectFit: 'cover', transform: '' }
-    );
-    assert.deepStrictEqual(
-      { ...aspectCtx.normalizeCameraPreviewAspect({ aspect: 'bad', fit: 'weird', ratioScale: 999 }) },
-      { aspect: 'auto', fit: 'cover', ratioScale: 160 }
-    );
   } finally {
     await appNative.callbackServer.stop();
     if (typeof appNative.server.closeAllConnections === 'function') appNative.server.closeAllConnections();
@@ -3494,8 +3468,8 @@ async function testRemotePcOption2ServiceIpcAndApi() {
   assert.ok(PROPRIETARY_RESOURCE_DIRS.includes('vivoControl'), 'pack-release must exclude vivoControl in nobin builds');
   const { generateInnoScript } = require('../../scripts/pack-installer');
   const issOut = generateInnoScript({
-    appVersion: '1.3.6',
-    tag: 'v1.3.6',
+    appVersion: '1.3.7',
+    tag: 'v1.3.7',
     sourceDir: 'C:\\tmp\\app',
     outputDir: 'C:\\tmp\\out',
     outputBaseName: 'test-setup',
@@ -3859,7 +3833,7 @@ async function testOfficialPcsuiteUninstallAndNobinDiagnostics() {
 
     // 5. Release script and README contain uninstall official pcsuite guidance
     const setupScript = buildSetupComponentsScript();
-    const readmeText = buildReleaseReadmeText('v1.3.6');
+    const readmeText = buildReleaseReadmeText('v1.3.7');
     assert.ok(setupScript.includes('卸载官方 vivo 办公套件注意事项'));
     assert.ok(setupScript.includes('管理员授权启动（设为自启）'));
     assert.ok(readmeText.includes('卸载官方套件注意事项'));
@@ -4150,7 +4124,7 @@ async function testMdnsRebootAutoReconnectAndHardwareIdMatch() {
     assert.strictEqual(rRebind.slot, 'phone');
     assert.strictEqual(app.adbBindings.get('phone').wirelessSerial, '192.168.10.233:45555');
 
-    // 3d. 10380 connected with NO mDNS broadcast emits wireless-adb-hint once (kind: not-found)
+    // 3d. 10380 connected with NO mDNS broadcast emits wireless-adb-hint capped at MAX_WIRELESS_ADB_NOT_FOUND_HINTS (2)
     liveDevices = [];
     app.adbBindings.delete('phone');
     app.adbManager.connectWireless = async () => { throw new Error('ECONNREFUSED'); };
@@ -4159,8 +4133,28 @@ async function testMdnsRebootAutoReconnectAndHardwareIdMatch() {
     await new Promise((r) => setTimeout(r, 80));
     const hintCount = (sseRaw.match(/event:\s*wireless-adb-hint/g) || []).length;
     assert.strictEqual(hintCount, 1, 'wireless-adb-hint must be emitted once per connection session');
+    assert.strictEqual(app.appPrefs.get().wirelessAdbNotFoundHintCount, 1);
 
-    // 3d-2. When mDNS DOES discover a port but connectWireless fails (TLS unpaired), emit unpaired hint
+    // 3d-1. Reconnect emits 2nd time, then 3rd+ reconnect must be silently muted while persisted count stays at 2
+    app.clearWirelessAdbHintsForSlot?.('phone');
+    // Simulate disconnect/reconnect clearing session hints
+    phoneConn.status = 'disconnected';
+    phoneConn.emit('state', phoneConn.getSnapshot());
+    phoneConn.status = 'connected';
+    await app.autoConnectWirelessAdbForSlot('phone', phoneConn, { force: false, bypassThrottle: true });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.strictEqual((sseRaw.match(/event:\s*wireless-adb-hint/g) || []).length, 2, '2nd not-found reconnect must still emit');
+    assert.strictEqual(app.appPrefs.get().wirelessAdbNotFoundHintCount, 2);
+
+    phoneConn.status = 'disconnected';
+    phoneConn.emit('state', phoneConn.getSnapshot());
+    phoneConn.status = 'connected';
+    await app.autoConnectWirelessAdbForSlot('phone', phoneConn, { force: false, bypassThrottle: true });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.strictEqual((sseRaw.match(/event:\s*wireless-adb-hint/g) || []).length, 2, '3rd not-found reconnect must be suppressed');
+    assert.strictEqual(app.appPrefs.get().wirelessAdbNotFoundHintCount, 2);
+
+    // 3d-2. When mDNS DOES discover a port but connectWireless fails (TLS unpaired), emit unpaired hint even after not-found cap
     sseRaw = '';
     app.adbManager.listMdnsConnectServices = async () => [
       {
@@ -4177,6 +4171,27 @@ async function testMdnsRebootAutoReconnectAndHardwareIdMatch() {
     assert.ok(sseRaw.includes('"kind":"unpaired"'), 'Must emit unpaired hint when mDNS port exists but TLS handshake fails');
     assert.ok(sseRaw.includes('配对码'), 'Unpaired hint must instruct user to pair with pairing code');
     assert.ok(!sseRaw.includes('未发现无线调试端口'), 'Must NOT falsely say not found when mDNS discovered a port');
+
+    // 3d-3. Toggling autoWirelessAdb false -> true resets wirelessAdbNotFoundHintCount back to 0
+    await new Promise((resolve) => {
+      const data = Buffer.from(JSON.stringify({ autoWirelessAdb: false }));
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: '/api/app/prefs', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': data.length } },
+        (res) => { res.resume(); res.on('end', resolve); }
+      );
+      req.write(data);
+      req.end();
+    });
+    await new Promise((resolve) => {
+      const data = Buffer.from(JSON.stringify({ autoWirelessAdb: true }));
+      const req = http.request(
+        { hostname: '127.0.0.1', port, path: '/api/app/prefs', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': data.length } },
+        (res) => { res.resume(); res.on('end', resolve); }
+      );
+      req.write(data);
+      req.end();
+    });
+    assert.strictEqual(app.appPrefs.get().wirelessAdbNotFoundHintCount, 0, 'Re-enabling autoWirelessAdb must reset not-found hint count');
 
     // 3e. Guard: autoConnectSuspended blocks passive mDNS reconnect
     await new Promise((resolve) => {
@@ -4585,8 +4600,8 @@ async function testCodeReviewBatch2SecurityFixes() {
     assert.ok(setupPs.includes('-LiteralPath $src'));
     assert.ok(setupPs.includes('winmemorycleaner.exe'));
     const iss = generateInnoScript({
-      appVersion: '1.3.6\r\nEvilDirective=1',
-      tag: 'v1.3.6',
+      appVersion: '1.3.7\r\nEvilDirective=1',
+      tag: 'v1.3.7',
       sourceDir: tmpDir,
       outputDir: tmpDir,
       outputBaseName: 'test',
@@ -5529,6 +5544,8 @@ async function testP3MonolithSplitArchitecture() {
     '04-notes-calendar-recorder.js',
     '05-relay-camera-peripherals.js',
     '06-search-and-music-island.js',
+    '07-festival-theme.js',
+    '08-extras-and-cache.js',
   ];
   const combined = [];
   for (const jf of jsFiles) {
@@ -5573,6 +5590,2348 @@ async function testP3MonolithSplitArchitecture() {
   }
 }
 
+async function testWebCodecs10381AudioProtocolAndPlayback() {
+  const { AppPrefsStore, MAX_WIRELESS_ADB_NOT_FOUND_HINTS, normalizeWirelessAdbNotFoundHintCount } = require('../../src/app-prefs');
+
+  // 0. AppPrefsStore hint count clamping & persistence
+  assert.strictEqual(MAX_WIRELESS_ADB_NOT_FOUND_HINTS, 2);
+  assert.strictEqual(normalizeWirelessAdbNotFoundHintCount(-5), 0);
+  assert.strictEqual(normalizeWirelessAdbNotFoundHintCount(999), 100);
+  assert.strictEqual(normalizeWirelessAdbNotFoundHintCount('bad', 1), 1);
+
+  const buildAdtsFrame = (rawLen = 8, crcAbsent = true, freqIdx = 3, chCfg = 2) => {
+    const headerLen = crcAbsent ? 7 : 9;
+    const totalLen = headerLen + rawLen;
+    const hdr = Buffer.alloc(headerLen, 0xaa);
+    hdr[0] = 0xff;
+    hdr[1] = crcAbsent ? 0xf1 : 0xf0;
+    hdr[2] = (1 << 6) | ((freqIdx & 0x0f) << 2) | ((chCfg >> 2) & 0x01);
+    hdr[3] = ((chCfg & 0x03) << 6) | ((totalLen >> 11) & 0x03);
+    hdr[4] = (totalLen >> 3) & 0xff;
+    hdr[5] = ((totalLen & 0x07) << 5) | 0x1f;
+    hdr[6] = 0xfc;
+    return Buffer.concat([hdr, Buffer.alloc(rawLen, 0x55)]);
+  };
+
+  // 1. extractMirrorAdtsPayload: single ADTS, multi-frame ADTS, raw ADTS, and H.264 Annex-B rejection
+  const hdr16 = Buffer.concat([Buffer.from('FRAME:', 'latin1'), Buffer.from('000001a25b12a1720018', 'hex')]);
+  const adts1 = buildAdtsFrame(10, true, 3, 2);
+  const adts2 = buildAdtsFrame(6, false, 4, 2);
+  const adtsPkt = Buffer.concat([hdr16, adts1]);
+  const multiAdtsPkt = Buffer.concat([hdr16, adts1, adts2]);
+  assert.deepStrictEqual(extractMirrorAdtsPayload(adtsPkt), adts1);
+  assert.deepStrictEqual(extractMirrorAdtsPayload(multiAdtsPkt), Buffer.concat([adts1, adts2]));
+  assert.deepStrictEqual(extractMirrorAdtsPayload(adts1), adts1);
+
+  const videoPkt = Buffer.concat([hdr16, Buffer.from('00000001674d0033', 'hex')]);
+  assert.strictEqual(extractMirrorAdtsPayload(videoPkt), null, 'H.264 packet with 2026 timestamp must return null');
+
+  // 2. WebMirrorManager 10381 SCREEN_START, demux, PC_MIRROR_CONFIG toggle, reconfigure & subwindow
+  const wm = new WebMirrorManager();
+  const sentVideo = [];
+  const sentCtrl = [];
+  const wsMap = {};
+  const viewerFrames = [];
+  const makeFakeWs = (sentArr, key) => {
+    const em = new EventEmitter();
+    em.readyState = 1;
+    em.protocol = 'v1.hc.vivo.com.cn';
+    em.send = (msg) => sentArr.push(String(msg));
+    em.close = () => {
+      em.readyState = 3;
+      em.emit('close', { code: 1000, reason: 'closed' });
+    };
+    wsMap[key] = em;
+    return em;
+  };
+  wm._waitForAuthority = async () => true;
+  wm._connectDeviceWsWithFallback = async ({ path: wsPath }) => {
+    if (wsPath === '/mirror/screen' || wsPath === '/mirror/app_screens') {
+      return { ws: makeFakeWs(sentVideo, wsPath), scheme: 'ws', url: `ws://mock${wsPath}` };
+    }
+    return { ws: makeFakeWs(sentCtrl, wsPath), scheme: 'ws', url: 'ws://mock/mirror/control' };
+  };
+  const fakeConnector = {
+    status: 'connected',
+    mode: 'wifi',
+    getSnapshot: () => ({
+      ip: '192.168.1.2',
+      mirrorPort: 10381,
+      token: 'tok',
+      deviceInfo: { deviceType: 'phone', mobileDeviceName: 'vivo X', widthPixels: 1260, heightPixels: 2800 },
+    }),
+  };
+
+  // Start with audioOutput='pc' -> SCREEN_START no_audio:false (boolean)
+  await wm.start(fakeConnector, { slot: 'phone', quality: 2, fps: 60, audioOutput: 'pc' });
+  const startPc = JSON.parse(sentVideo[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(startPc.no_audio, false, 'SCREEN_START must send boolean no_audio:false for PC audio');
+
+  const sess = wm.sessions.get('phone');
+  sess.sessionId = 42;
+  sess.viewers.add({
+    destroyed: false,
+    writable: true,
+    write: (buf) => viewerFrames.push(buf),
+    end: () => {},
+  });
+
+  // Incoming FRAME:+ADTS packet broadcasts pktType=3 and does NOT increment video frameCount
+  wsMap['/mirror/screen'].emit('message', adtsPkt);
+  assert.strictEqual(sess.frameCount, 0, 'ADTS audio packet must not be fed to video pipeline');
+  const audioFrames = viewerFrames.filter((b) => b[0] === 0x82 && b[2] === 3);
+  assert.strictEqual(audioFrames.length, 1, 'Expected 1 binary pktType=3 ADTS frame');
+  assert.deepStrictEqual(audioFrames[0].subarray(3), adts1);
+
+  // Runtime toggle -> phone via setAudioOutput sends exact PC_MIRROR_CONFIG with NO stream_reset
+  viewerFrames.length = 0;
+  await wm.setAudioOutput('phone', 'phone');
+  assert.strictEqual(sentCtrl[0], 'PC_MIRROR_CONFIG:{"sessionId":42,"no_audio":"true","update_place":"no_audio"}');
+  assert.strictEqual(wm.getStatus().slots.phone.audioOutput, 'phone');
+  assert.ok(!viewerFrames.some((b) => b.toString('utf8').includes('"type":"stream_reset"')), 'audio toggle must not trigger stream_reset');
+
+  // When audioOutput='phone', incoming ADTS packets are dropped
+  viewerFrames.length = 0;
+  wsMap['/mirror/screen'].emit('message', adtsPkt);
+  assert.strictEqual(viewerFrames.length, 0, 'ADTS must be dropped when audioOutput=phone');
+
+  // Audio-only reconfigure switches back to PC without reconnect
+  sentVideo.length = 0;
+  viewerFrames.length = 0;
+  await wm.reconfigure('phone', { quality: 2, fps: 60, audioOutput: 'pc' });
+  assert.strictEqual(sentVideo.length, 0, 'audio-only reconfigure must not restart /mirror/screen');
+  assert.strictEqual(sentCtrl[1], 'PC_MIRROR_CONFIG:{"sessionId":42,"no_audio":"false","update_place":"no_audio"}');
+  assert.ok(!viewerFrames.some((b) => b.toString('utf8').includes('"type":"stream_reset"')));
+
+  // setScreenOff preserves audioOutput='pc'
+  sentVideo.length = 0;
+  await wm.setScreenOff('phone', true);
+  const screenOffStart = JSON.parse(sentVideo[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(screenOffStart.no_audio, false, 'setScreenOff must preserve audioOutput=pc');
+
+  // Sub-window keeps no_audio:true and rejects setAudioOutput
+  sentVideo.length = 0;
+  const subInfo = await wm.openSubWindow('phone', { packageName: 'com.example.app', appName: '示例' });
+  const subStart = JSON.parse(sentVideo[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(subStart.no_audio, true, '10381 subwindow must keep no_audio:true');
+  await assert.rejects(() => wm.setAudioOutput(subInfo.slot, 'pc'), /子窗口/);
+  wm.stop('all');
+
+  // 3. HTTP POST /api/mirror/audio-output end-to-end
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-audio-10381-test-'));
+  const prefsPath = path.join(tmpDir, 'app-prefs.json');
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: prefsPath,
+    savedDevicesPath: path.join(tmpDir, 'saved.json'),
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const reqJson = (method, reqPath, bodyObj) => new Promise((resolve, reject) => {
+    const body = JSON.stringify(bodyObj);
+    const r = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ statusCode: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    r.on('error', reject);
+    r.end(body);
+  });
+  try {
+    const ctrlSent = [];
+    app.webMirror.sessions.set('phone', {
+      slot: 'phone',
+      running: true,
+      source: '10381',
+      quality: 2,
+      targetFps: 60,
+      sessionId: 9,
+      screenOff: false,
+      screenOffMode: '',
+      screenPrivacy: false,
+      audioOutput: 'phone',
+      deviceName: 'vivo X',
+      width: 1260,
+      height: 2800,
+      codec: 'avc1.42e01f',
+      controlWs: makeFakeWs(ctrlSent, 'http-ctrl'),
+      viewers: new Set(),
+    });
+    const resPc = await reqJson('POST', '/api/mirror/audio-output', { slot: 'phone', audioOutput: 'pc' });
+    assert.strictEqual(resPc.statusCode, 200);
+    assert.strictEqual(resPc.data.ok, true);
+    assert.strictEqual(resPc.data.audioOutput, 'pc');
+    assert.strictEqual(ctrlSent[0], 'PC_MIRROR_CONFIG:{"sessionId":9,"no_audio":"false","update_place":"no_audio"}');
+    const resPhone = await reqJson('POST', '/api/mirror/audio-output', { slot: 'phone', audioOutput: 'phone' });
+    assert.strictEqual(resPhone.data.audioOutput, 'phone');
+    assert.strictEqual(ctrlSent[1], 'PC_MIRROR_CONFIG:{"sessionId":9,"no_audio":"true","update_place":"no_audio"}');
+    app.webMirror.sessions.delete('phone');
+
+    // Verify AppPrefsStore persists count across instances
+    const pStore = new AppPrefsStore({ configPath: prefsPath });
+    pStore.update({ wirelessAdbNotFoundHintCount: 2 });
+    assert.strictEqual(new AppPrefsStore({ configPath: prefsPath }).get().wirelessAdbNotFoundHintCount, 2);
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. public/mirror.html & electron/main.js structure guards
+  const mirrorHtml = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'mirror.html'), 'utf8');
+  assert.ok(mirrorHtml.includes('function parseAdtsHeader('));
+  assert.ok(mirrorHtml.includes('function playAdtsAudioChunk('));
+  assert.ok(mirrorHtml.includes('new AudioDecoder('));
+  assert.ok(mirrorHtml.includes('pktType === 3'));
+  assert.ok(mirrorHtml.includes('audioOutputSelect.disabled = Boolean(isSubWindow)'));
+  assert.ok(!mirrorHtml.includes('仅 ADB 低延迟投屏支持切换电脑播放'));
+
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes("appendSwitch('autoplay-policy', 'no-user-gesture-required')"));
+}
+
+async function testMirrorFpsAdbHighRefreshAndWeb10381Lock() {
+  // 1. Helper functions for ADB scrcpy high-FPS encoding
+  assert.strictEqual(MAX_WEB10381_MIRROR_FPS, 60);
+  assert.strictEqual(buildScrcpyHighFpsCodecOptions(30), '');
+  assert.strictEqual(buildScrcpyHighFpsCodecOptions(60), '');
+  assert.strictEqual(buildScrcpyHighFpsCodecOptions(90), 'frame-rate:int=90,operating-rate:int=90');
+  assert.strictEqual(buildScrcpyHighFpsCodecOptions(120), 'frame-rate:int=120,operating-rate:int=120');
+  assert.strictEqual(computeEffectiveScrcpyBitRate(12000000, 60), 12000000);
+  assert.strictEqual(computeEffectiveScrcpyBitRate(12000000, 90), 13800000);
+  assert.strictEqual(computeEffectiveScrcpyBitRate(12000000, 120), 15000000);
+  assert.strictEqual(computeEffectiveScrcpyBitRate(16000000, 120), 20000000);
+  assert.strictEqual(computeEffectiveScrcpyBitRate(24000000, 120), 24000000);
+
+  // 2. WebMirrorManager 10381 clamps fps > 60 to 60 and warns on reconfigure without reconnecting
+  const wm = new WebMirrorManager();
+  const sentVideo = [];
+  const viewerMsgs = [];
+  const makeFakeWs = (arr) => {
+    const em = new EventEmitter();
+    em.readyState = 1;
+    em.protocol = 'v1.hc.vivo.com.cn';
+    em.send = (m) => arr.push(String(m));
+    em.close = () => { em.readyState = 3; em.emit('close', { code: 1000, reason: 'closed' }); };
+    return em;
+  };
+  wm._waitForAuthority = async () => true;
+  wm._connectDeviceWsWithFallback = async ({ path: p }) => ({
+    ws: makeFakeWs(p === '/mirror/screen' ? sentVideo : []),
+    scheme: 'ws',
+    url: `ws://mock${p}`,
+  });
+  const fakeConn = {
+    status: 'connected',
+    mode: 'wifi',
+    getSnapshot: () => ({
+      ip: '192.168.1.9',
+      mirrorPort: 10381,
+      token: 't',
+      deviceInfo: { deviceType: 'phone', mobileDeviceName: 'vivo Test', widthPixels: 1260, heightPixels: 2800 },
+    }),
+  };
+  await wm.start(fakeConn, { slot: 'phone', quality: 2, fps: 120 });
+  const startJson = JSON.parse(sentVideo[0].slice('SCREEN_START:'.length));
+  assert.strictEqual(startJson.refresh_rate, 60, '10381 SCREEN_START must clamp refresh_rate to 60');
+  assert.strictEqual(wm.getStatus().slots.phone.targetFps, 60);
+
+  const sess = wm.sessions.get('phone');
+  sess.viewers.add({ destroyed: false, writable: true, write: (b) => viewerMsgs.push(b.toString('utf8')), end: () => {} });
+  sentVideo.length = 0;
+  await wm.reconfigure('phone', { quality: 2, fps: 120 });
+  assert.strictEqual(sentVideo.length, 0, '10381 reconfigure requesting 120fps when already at 60fps must not reconnect');
+  assert.ok(viewerMsgs.some((m) => m.includes('"type":"notice"') && m.includes('60 FPS')));
+  wm.stop('all');
+
+  // 3. 10381 -> ADB auto-fallback preserves original requested 120 FPS
+  let fallbackAdbFps = 0;
+  const wmFallback = new WebMirrorManager();
+  wmFallback._waitForAuthority = async () => true;
+  wmFallback._connectDeviceWsWithFallback = async () => { throw new Error('ECONNREFUSED'); };
+  wmFallback._startAdbSession = async (opts) => {
+    fallbackAdbFps = opts.fps;
+    return { running: true, slots: {} };
+  };
+  const fakeAdbMgr = {
+    listDevices: async () => [{ serial: '192.168.1.9:5555', state: 'device', deviceType: 'phone' }],
+    findMatchingDevice: (devs) => devs[0],
+  };
+  await wmFallback.start(fakeConn, { slot: 'phone', quality: 2, fps: 120, adbManager: fakeAdbMgr });
+  assert.strictEqual(fallbackAdbFps, 120, 'ADB fallback must keep requested 120 FPS');
+
+  // 4. ScrcpyMirrorSession fallback when encoder rejects high-fps video_codec_options
+  const sc = new ScrcpyMirrorSession({
+    adbManager: { adbPath: 'adb', runAdb: async () => ({ stdout: '' }) },
+    serial: 'mock:5555',
+    fps: 120,
+    adbBitRate: 16000000,
+  });
+  let launchCount = 0;
+  const seenSkipFlags = [];
+  sc._teardownTransportAndWait = async () => {};
+  sc._launchServerAndConnect = async () => {
+    launchCount += 1;
+    seenSkipFlags.push(sc._skipHighFpsCodecOptions);
+    if (launchCount === 1) throw new Error('codec option rejected');
+  };
+  await sc.start();
+  assert.strictEqual(launchCount, 2, 'ScrcpyMirrorSession must retry once without high-fps codec options');
+  assert.deepStrictEqual(seenSkipFlags, [false, true]);
+  assert.strictEqual(sc._skipHighFpsCodecOptions, true);
+  sc.stop();
+
+  // 5. Verify ScrcpyMirrorSession wires bitrate scaling and high-fps codec options into serverArgs
+  const scrcpySrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'scrcpy-mirror.js'), 'utf8');
+  assert.ok(scrcpySrc.includes('computeEffectiveScrcpyBitRate(this.adbBitRate, this.fps)'));
+  assert.ok(scrcpySrc.includes('buildScrcpyHighFpsCodecOptions(this.fps)'));
+  assert.ok(scrcpySrc.includes('video_codec_options=${highFpsCodecOpts}'));
+
+  // 6. UI structure guards in mirror.html & home bundle
+  const mirrorHtml = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'mirror.html'), 'utf8');
+  assert.ok(mirrorHtml.includes('id="fpsLimitHint"'));
+  assert.ok(mirrorHtml.includes('function syncFpsOptionsUi()'));
+  assert.ok(mirrorHtml.includes('(仅 ADB)'));
+
+  const indexBundle = readFrontendBundle();
+  assert.ok(indexBundle.includes('function syncMirrorFpsUi('));
+  assert.ok(indexBundle.includes('WebCodecs (10381) 最高支持 60 FPS'));
+}
+
+async function testExtClientNavigationAndWgcCapturerGuards() {
+  const { isAllowedExtClientPageRequest } = require('../../src/server');
+
+  // 1. Unit checks for isAllowedExtClientPageRequest
+  assert.strictEqual(
+    isAllowedExtClientPageRequest(
+      { method: 'GET', headers: { host: '127.0.0.1:18380', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } },
+      '/ext-client.html'
+    ),
+    true,
+    'Android Intent navigation to /ext-client.html must be allowed'
+  );
+  assert.strictEqual(
+    isAllowedExtClientPageRequest(
+      { method: 'GET', headers: { host: '127.0.0.1:18380', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors' } },
+      '/icon.svg'
+    ),
+    true
+  );
+  assert.strictEqual(
+    isAllowedExtClientPageRequest(
+      { method: 'GET', headers: { host: 'evil.example:18380', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } },
+      '/ext-client.html'
+    ),
+    false,
+    'Evil Host must remain rejected'
+  );
+  assert.strictEqual(
+    isAllowedExtClientPageRequest(
+      { method: 'GET', headers: { host: '127.0.0.1:18380', origin: 'https://evil.example', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } },
+      '/ext-client.html'
+    ),
+    false,
+    'Explicit Origin header must remain rejected'
+  );
+  assert.strictEqual(
+    isAllowedExtClientPageRequest(
+      { method: 'POST', headers: { host: '127.0.0.1:18380', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' } },
+      '/ext-client.html'
+    ),
+    false,
+    'Non-GET requests must remain rejected'
+  );
+  assert.strictEqual(
+    isAllowedExtClientPageRequest(
+      { method: 'GET', headers: { host: '127.0.0.1:18380', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'cors' } },
+      '/api/status'
+    ),
+    false,
+    '/api/* cross-site requests must remain rejected'
+  );
+
+  // 2. HTTP integration check against createAppServer({ requireApiAuth: true })
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-ext-nav-'));
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: path.join(tmpDir, 'prefs.json'),
+    savedDevicesPath: path.join(tmpDir, 'saved.json'),
+    enableMdnsWatcher: false,
+    requireApiAuth: true,
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const sendRawHttp = (rawReq) => new Promise((resolve, reject) => {
+    const s = net.connect(port, '127.0.0.1', () => s.write(rawReq));
+    let out = '';
+    s.on('data', (c) => { out += c.toString('utf8'); });
+    s.on('end', () => resolve(out));
+    s.on('error', reject);
+  });
+  try {
+    const extOk = await sendRawHttp(
+      `GET /ext-client.html?slot=phone HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\nConnection: close\r\n\r\n`
+    );
+    assert.ok(extOk.startsWith('HTTP/1.1 200'), `Expected 200 for Android Intent /ext-client.html, got: ${extOk.slice(0, 60)}`);
+    assert.ok(/set-cookie:\s*vivo_session=/i.test(extOk), 'Expected session cookie on /ext-client.html');
+
+    const apiBlocked = await sendRawHttp(
+      `GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nConnection: close\r\n\r\n`
+    );
+    assert.ok(apiBlocked.startsWith('HTTP/1.1 403'), `Expected 403 for cross-site /api/status, got: ${apiBlocked.slice(0, 60)}`);
+  } finally {
+    await app.callbackServer.stop();
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. Structure guards for Electron WGC workaround & ext-capture.html fallback
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', '..', 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes('AllowWgcScreenCapturer'));
+  assert.ok(mainJs.includes('AllowWgcWindowCapturer'));
+
+  const extCaptureHtml = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'ext-capture.html'), 'utf8');
+  assert.ok(extCaptureHtml.includes("encW * encH > 2073600 ? 'avc1.420033' : 'avc1.42002a'"));
+  assert.ok(extCaptureHtml.includes('prefer-software'));
+  assert.ok(extCaptureHtml.includes('startJpegFallback'));
+}
+
+async function testFestivalThemePrefsDetectionAndRendering() {
+  const {
+    AppPrefsStore,
+    VALID_FESTIVAL_THEMES,
+    normalizeFestivalThemeOverride,
+  } = require('../../src/app-prefs');
+  const fest = require('../../public/js/07-festival-theme');
+
+  // 1. AppPrefsStore defaults, persistence, and allowlist normalization
+  assert.ok(VALID_FESTIVAL_THEMES.has('auto'));
+  assert.ok(VALID_FESTIVAL_THEMES.has('spring'));
+  assert.ok(VALID_FESTIVAL_THEMES.has('halloween'));
+  assert.strictEqual(normalizeFestivalThemeOverride('SPRING'), 'spring');
+  assert.strictEqual(normalizeFestivalThemeOverride('not-a-festival', 'auto'), 'auto');
+  assert.strictEqual(normalizeFestivalThemeOverride('', 'spring'), 'spring');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-fest-prefs-'));
+  try {
+    const cfgPath = path.join(tmpDir, 'app-prefs.json');
+    const store = new AppPrefsStore({ configPath: cfgPath });
+    assert.strictEqual(store.get().festivalThemeEnabled, true);
+    assert.strictEqual(store.get().festivalThemeOverride, 'auto');
+
+    store.update({ festivalThemeEnabled: false, festivalThemeOverride: 'halloween' });
+    const reloaded = new AppPrefsStore({ configPath: cfgPath });
+    assert.strictEqual(reloaded.get().festivalThemeEnabled, false);
+    assert.strictEqual(reloaded.get().festivalThemeOverride, 'halloween');
+
+    reloaded.update({ festivalThemeOverride: 'invalid-xyz' });
+    assert.strictEqual(reloaded.get().festivalThemeOverride, 'halloween');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. Festival date detection (Gregorian + Chinese Lunar)
+  assert.strictEqual(fest.detectFestivalForDate('2027-01-01')?.id, 'newyear');
+  assert.strictEqual(fest.detectFestivalForDate('2026-02-14')?.id, 'valentine');
+  assert.strictEqual(fest.detectFestivalForDate('2026-02-16')?.id, 'spring', '除夕 should match spring');
+  assert.strictEqual(fest.detectFestivalForDate('2026-02-17')?.id, 'spring', '正月初一 should match spring');
+  assert.strictEqual(fest.detectFestivalForDate('2026-02-17')?.reason, '农历正月初一（春节）', 'should format lunar day with Chinese numeral');
+  assert.strictEqual(fest.detectFestivalForDate('2026-03-03')?.id, 'lantern', '正月十五 should match lantern');
+  assert.strictEqual(fest.detectFestivalForDate('2026-06-19')?.id, 'dragonboat', '五月初五 should match dragonboat');
+  assert.strictEqual(fest.detectFestivalForDate('2026-08-19')?.id, 'valentine', '七月初七 should match valentine');
+  assert.strictEqual(fest.detectFestivalForDate('2026-09-25')?.id, 'midautumn', '八月十五 should match midautumn');
+  assert.strictEqual(fest.detectFestivalForDate('2026-10-01')?.id, 'national');
+  assert.strictEqual(fest.detectFestivalForDate('2026-10-31')?.id, 'halloween');
+  assert.strictEqual(fest.detectFestivalForDate('2026-12-25')?.id, 'christmas');
+  assert.strictEqual(fest.detectFestivalForDate('2026-04-15'), null, 'ordinary date should not match festival');
+
+  // 3. Resolution precedence: disabled > date-test > preview > auto
+  assert.deepStrictEqual(
+    fest.resolveEffectiveFestival({ enabled: false, override: 'spring', date: '2027-01-01' }).active,
+    false
+  );
+  const simRes = fest.resolveEffectiveFestival({
+    enabled: true,
+    override: 'halloween',
+    date: '2026-04-15',
+    simulatedDate: '2026-02-17',
+  });
+  assert.strictEqual(simRes.mode, 'date-test');
+  assert.strictEqual(simRes.id, 'spring');
+  const prevRes = fest.resolveEffectiveFestival({
+    enabled: true,
+    override: 'midautumn',
+    date: '2026-04-15',
+  });
+  assert.strictEqual(prevRes.mode, 'preview');
+  assert.strictEqual(prevRes.id, 'midautumn');
+  const autoRes = fest.resolveEffectiveFestival({
+    enabled: true,
+    override: 'auto',
+    date: '2027-01-01',
+  });
+  assert.strictEqual(autoRes.mode, 'auto');
+  assert.strictEqual(autoRes.id, 'newyear');
+
+  // 4. SVG decoration rendering for all 9 festivals
+  assert.strictEqual(fest.FESTIVAL_ORDER.length, 9);
+  for (const id of fest.FESTIVAL_ORDER) {
+    const html = fest.renderFestivalDecorHtml(id);
+    assert.ok(html.includes('<svg'), `festival ${id} should render SVG elements`);
+    assert.ok(html.includes('festival-top-wash'), `festival ${id} should include top wash`);
+    assert.ok(html.includes('festival-hang-row'), `festival ${id} should include hang row`);
+    assert.ok(html.includes('slot-l1') && html.includes('slot-r1'), `festival ${id} should include flank slots`);
+  }
+  const springHtml = fest.renderFestivalDecorHtml('spring');
+  assert.ok(springHtml.includes('福'), 'spring festival should render 福');
+  assert.ok(springHtml.includes('fest-sp-l2'), 'spring festival should render firecrackers');
+  const hwHtml = fest.renderFestivalDecorHtml('halloween');
+  assert.ok(hwHtml.includes('fest-hw-l1'), 'halloween should render pumpkin');
+  assert.ok(hwHtml.includes('#1e1b4b') && hwHtml.includes('#f8fafc'), 'halloween should render bat and ghost');
+  assert.strictEqual(fest.renderFestivalDecorHtml('unknown-fest'), '');
+
+  // 5. HTML/CSS structure guards
+  const idxHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+  assert.ok(idxHtml.includes('id="festivalThemeLayer"'));
+  assert.ok(idxHtml.includes('id="festivalThemeEnabledCheck"'));
+  assert.ok(idxHtml.includes('id="festivalThemeGrid"'));
+  assert.ok(idxHtml.includes('id="festivalTestDateInput"'));
+  assert.ok(idxHtml.includes('src="/js/07-festival-theme.js"'));
+
+  const appCss = fs.readFileSync(path.join(ROOT_DIR, 'public', 'css', 'app.css'), 'utf8');
+  assert.ok(appCss.includes('body.note-standalone .festival-theme-layer'));
+  assert.ok(appCss.includes('@media (prefers-reduced-motion: no-preference)'));
+  assert.ok(appCss.includes(':root[data-reduce-motion="1"] .festival-hang-swing'));
+  assert.ok(appCss.includes('.festival-theme-layer'));
+  const chipBlockMatch = appCss.match(/button\.festival-chip,\s*\.festival-chip\s*\{([\s\S]*?)\}/);
+  assert.ok(chipBlockMatch, 'expected button.festival-chip override block');
+  assert.ok(chipBlockMatch[1].includes('height: auto;'));
+  assert.ok(chipBlockMatch[1].includes('white-space: normal;'));
+  const tmIdx = idxHtml.indexOf('data-settings-subgroup="titlebar-music"');
+  const festIdx = idxHtml.indexOf('data-settings-subgroup="festival"');
+  assert.ok(tmIdx > 0 && festIdx > tmIdx, 'festival subgroup should sit at the bottom of appearance settings after titlebar-music');
+}
+
+async function testCloudDevicesVirtualDriveThumbStylusAndUiFixes() {
+  const vm = require('vm');
+  const { FileManagerClient } = require('../../src/file-manager');
+  const { buildComponentHealthSummary } = require('../../src/server-http-utils');
+
+  // 1. fileManager.fetchImageBuffer over :10380 HTTP must resolve safeRemotePath properly
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+  let requestedUrl = '';
+  const mockPhone = http.createServer((req, res) => {
+    requestedUrl = req.url || '';
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': fakeJpeg.length });
+    res.end(fakeJpeg);
+  });
+  await listenWithRetry(mockPhone, 0);
+  try {
+    const fmPort = mockPhone.address().port;
+    const fm = new FileManagerClient();
+    const got = await fm.fetchImageBuffer(
+      {
+        status: 'connected',
+        mode: 'lan',
+        scheme: 'http',
+        ip: '127.0.0.1',
+        port: fmPort,
+        token: 'tok-123',
+        deviceInfo: { innerRoot: '/storage/emulated/0' },
+      },
+      '/DCIM/Camera/test.jpg'
+    );
+    assert.deepStrictEqual(got, fakeJpeg, 'fetchImageBuffer over 10380 must return exact image bytes');
+    assert.ok(requestedUrl.includes('/download/down_files?path='), 'must call /download/down_files');
+    assert.ok(requestedUrl.includes(encodeURIComponent('/storage/emulated/0/DCIM/Camera/test.jpg')));
+  } finally {
+    await new Promise((r) => mockPhone.close(r));
+  }
+
+  // 2. POST /api/vdfs/open-folder must prefer mounted WebDAV drive letter over VDFS temp dir
+  let openedDriveSlot = '';
+  let openedVdfsFolderSlot = '';
+  const app = createAppServer({ callbackPort: 0 });
+  app.webdavDrive.getStatus = () => ({
+    running: true,
+    slots: {
+      phone: { mounted: true, driveLetter: 'V:', mountPath: 'V:\\' },
+    },
+  });
+  app.webdavDrive.openDrive = (slot) => {
+    openedDriveSlot = slot;
+    return 'V:\\';
+  };
+  app.vdfsManager.openMountFolder = (slot) => {
+    openedVdfsFolderSlot = slot;
+    return 'C:\\Users\\test\\AppData\\Roaming\\pcsuite\\VDFS';
+  };
+  const port = await listenWithRetry(app.server, 0);
+  try {
+    const res = await new Promise((resolve, reject) => {
+      const payload = JSON.stringify({ slot: 'phone' });
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/vdfs/open-folder',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+      }, (r) => {
+        let body = '';
+        r.on('data', (c) => (body += c.toString('utf8')));
+        r.on('end', () => resolve({ status: r.statusCode, data: JSON.parse(body) }));
+      });
+      req.on('error', reject);
+      req.end(payload);
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.data.mode, 'webdav');
+    assert.strictEqual(res.data.path, 'V:\\');
+    assert.strictEqual(openedDriveSlot, 'phone');
+    assert.strictEqual(openedVdfsFolderSlot, '');
+  } finally {
+    app.adbManager.disconnectAllWireless = async () => ({ ok: true, disconnected: [], failed: [] });
+    await app.dispose({ stopServiceManager: false });
+  }
+
+  // 3. Frontend cloud device visibility: local phone + cloud pad must both be visible
+  const js02 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '02-connections-and-devices.js'), 'utf8');
+  const extractFnLocal = (src, name) => {
+    const start = src.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `missing function ${name}`);
+    let brace = src.indexOf('{', start);
+    let depth = 0;
+    for (let i = brace; i < src.length; i += 1) {
+      if (src[i] === '{') depth += 1;
+      else if (src[i] === '}') {
+        depth -= 1;
+        if (depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unclosed function ${name}`);
+  };
+  const cloudCtx = {
+    state: {
+      connections: {
+        activeSlot: 'phone',
+        devices: [
+          { slot: 'phone', baseType: 'phone', status: 'connected', deviceInfo: { mobileDeviceId: 'm-phone-1' } },
+          { slot: 'pad', baseType: 'pad', status: 'disconnected', deviceInfo: {} },
+        ],
+      },
+      cloud: {
+        peers: [
+          { cloudDeviceId: 'c-pad-1', mobileDeviceId: 'm-pad-1', deviceType: 'pad', deviceName: 'iQOO Pad5 Pro', status: 'connected' },
+        ],
+      },
+    },
+    isPadSlot: (s) => String(s || '').toLowerCase().startsWith('pad'),
+  };
+  vm.createContext(cloudCtx);
+  vm.runInContext(
+    [
+      extractFnLocal(js02, 'getAllDeviceEntries'),
+      extractFnLocal(js02, '_isCloudPeerPad'),
+      extractFnLocal(js02, '_getCloudPeerSlotMap'),
+      extractFnLocal(js02, 'getCloudPeerForSlot'),
+      extractFnLocal(js02, 'getVisibleDeviceSlots'),
+    ].join('\n'),
+    cloudCtx
+  );
+  const vis = cloudCtx.getVisibleDeviceSlots();
+  assert.deepStrictEqual(vis.map((x) => x.slot), ['phone', 'pad'], 'cloud pad must stay visible alongside connected phone');
+  assert.strictEqual(cloudCtx.getCloudPeerForSlot('pad')?.cloudDeviceId, 'c-pad-1');
+  assert.strictEqual(cloudCtx.getCloudPeerForSlot('phone'), null);
+
+  // 4. Stylus nav button carries data-page="stylus" matching earbuds highlight behavior
+  const js05 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '05-relay-camera-peripherals.js'), 'utf8');
+  assert.ok(js05.includes('data-page="stylus" data-stylus-slot='), 'renderNavStylusList must set data-page="stylus"');
+
+  // 5. Component health detail modal & paths + Update modal test button
+  const ch = buildComponentHealthSummary({
+    serviceStatus: { bundledAvailable: true, exePath: 'C:\\res\\vivoesService_x64.exe' },
+    adbPath: 'C:\\res\\adb.exe',
+    screenMirrorExePath: 'C:\\res\\vivoScreen.exe',
+    existsSyncFn: () => true,
+  });
+  assert.strictEqual(ch.components.vivoesService.path, 'C:\\res\\vivoesService_x64.exe');
+  assert.strictEqual(ch.components.adb.path, 'C:\\res\\adb.exe');
+  assert.strictEqual(ch.components.vivoScreen.path, 'C:\\res\\vivoScreen.exe');
+
+  const idxHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+  assert.ok(idxHtml.includes('id="btnShowComponentHealthDetail"'));
+  assert.ok(idxHtml.includes('id="componentHealthModal"'));
+  assert.ok(idxHtml.includes('id="btnTestAppUpdate"'));
+  assert.ok(idxHtml.includes('onclick="testAppUpdateModal()"'));
+
+  const js01 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '01-core-state-and-settings.js'), 'utf8');
+  assert.ok(js01.includes('function testAppUpdateModal('));
+
+  const js03 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '03-shell-and-files.js'), 'utf8');
+  assert.ok(js03.includes('function handleAlbumThumbError('));
+  assert.ok(js03.includes('onerror="handleAlbumThumbError(this)"'));
+  assert.ok(js03.includes('renderConnections(state.connections)'));
+
+  // 6. .log-box must be excluded from touch-glow pseudo borders and wallpaper border rules
+  const js06 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '06-search-and-music-island.js'), 'utf8');
+  assert.ok(!js06.includes("'.log-box'"), 'TOUCH_GLOW_SELECTOR must not include .log-box');
+  const appCss = fs.readFileSync(path.join(ROOT_DIR, 'public', 'css', 'app.css'), 'utf8');
+  assert.ok(!appCss.includes('.rec-summary-panel, .log-box'), 'touch-glow CSS must not include .log-box');
+  assert.ok(!appCss.includes(':root[data-has-wallpaper="1"] .log-box,'), 'wallpaper border CSS must not group .log-box');
+  assert.ok(appCss.includes('.album-media-img.is-broken'), 'broken album thumb CSS rule must exist');
+
+  // 7. Code-review regression guards
+  const { VivoEsServiceManager } = require('../../src/service-manager');
+  const svcMgr = new VivoEsServiceManager('C:\\mock\\vivoesService_x64.exe');
+  assert.strictEqual(svcMgr.getStatus().exePath, 'C:\\mock\\vivoesService_x64.exe');
+  const chFromBin = buildComponentHealthSummary({
+    serviceStatus: { bundledAvailable: false, serviceBinPath: 'C:\\legacy\\vivoesService_x64.exe' },
+    existsSyncFn: () => false,
+  });
+  assert.strictEqual(chFromBin.components.vivoesService.path, 'C:\\legacy\\vivoesService_x64.exe');
+
+  assert.ok(js03.includes('async function heroVdfs(allowElevation = false, targetSlot = \'\')'));
+  assert.ok(js03.includes('heroVdfs(true, slot)'));
+  assert.ok(!js03.includes('heroVdfs(true)'));
+  assert.ok(js03.includes('if (res.connections) state.connections = res.connections;'));
+
+  const mediaRoutes = fs.readFileSync(path.join(ROOT_DIR, 'src', 'routes', 'media-and-mirror-routes.js'), 'utf8');
+  assert.ok(/broadcastConnections,/.test(mediaRoutes), 'media-and-mirror-routes must destructure broadcastConnections');
+  assert.ok(mediaRoutes.includes('connections: getConnectionsPayload()'));
+
+  const { WebDavDriveManager } = require('../../src/webdav-drive');
+  const dav2 = new WebDavDriveManager({
+    connectors: {
+      phone: { status: 'connected', deviceInfo: { mobileDeviceId: 'm-phone-a' } },
+      'phone-2': { status: 'disconnected', deviceInfo: {} },
+    },
+    cloudManager: {
+      peers: new Map([
+        ['c-a', { cloudDeviceId: 'c-a', mobileDeviceId: 'm-phone-a', deviceType: 'phone', status: 'connected' }],
+        ['c-b', { cloudDeviceId: 'c-b', mobileDeviceId: 'm-phone-b', deviceType: 'phone', status: 'connected' }],
+      ]),
+    },
+  });
+  assert.strictEqual(dav2._findCloudPeerForSlot('phone-2')?.cloudDeviceId, 'c-b', 'phone-2 must resolve to cloud-only phone B');
+
+  const extCap = fs.readFileSync(path.join(ROOT_DIR, 'public', 'ext-capture.html'), 'utf8');
+  assert.ok(extCap.includes('cap.reader.cancel()'));
+  assert.ok(extCap.includes('cap.video.pause()'));
+  assert.ok(extCap.includes('let inFlight = false;'));
+  assert.ok(extCap.includes('ws.bufferedAmount > 2 * 1024 * 1024'));
+
+  const mirrorHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'mirror.html'), 'utf8');
+  assert.ok(mirrorHtml.includes('ensureAudioContext(info.sampleRate)'));
+  assert.ok(mirrorHtml.includes('`mp4a.40.${info.profile || 2}`'));
+  const webMirrorSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'web-mirror.js'), 'utf8');
+  assert.strictEqual((webMirrorSrc.match(/update_place: 'no_audio'/g) || []).length, 3, 'dead duplicate audio_output branch in _handleControlCmd must be removed');
+
+  const js07 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '07-festival-theme.js'), 'utf8');
+  assert.ok(js07.includes('function _isFestivalStandaloneNoteWindow()'));
+  assert.ok(js07.includes('async function testFestivalByDateInput()'));
+  assert.ok(js07.includes('await setFestivalThemeEnabled(true)'));
+}
+
+async function testMdnsSubnetDetectionUnicastAndTcpPortProbe() {
+  const net = require('net');
+  const {
+    ipv4ToInt,
+    isSameIpv4Subnet,
+    getMdnsIpv4InterfaceDetails,
+    getMdnsIpv4Interfaces,
+    classifyTargetSubnet,
+    buildAdbCnxnProbePacket,
+    verifyAdbProtocolBanner,
+    probeKnownAdbPorts,
+    discoverWirelessAdbPortsByTcpScan,
+  } = require('../../src/adb-manager');
+
+  const fakeIfaces = {
+    Meta: [{ family: 'IPv4', internal: false, address: '198.18.0.1', netmask: '255.255.255.252' }],
+    Apipa: [{ family: 'IPv4', internal: false, address: '169.254.10.2', netmask: '255.255.0.0' }],
+    Loopback: [{ family: 'IPv4', internal: true, address: '127.0.0.1', netmask: '255.0.0.0' }],
+    Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.6.219', netmask: '255.255.255.0' }],
+    Corp: [{ family: 'IPv4', internal: false, address: '10.23.221.61', netmask: '255.255.255.0' }],
+  };
+
+  assert.strictEqual(ipv4ToInt('192.168.6.219'), 0xc0a806db);
+  assert.strictEqual(ipv4ToInt('999.0.0.1'), null);
+  assert.strictEqual(isSameIpv4Subnet('192.168.6.219', '192.168.6.88', '255.255.255.0'), true);
+  assert.strictEqual(isSameIpv4Subnet('192.168.6.219', '192.168.5.4', '255.255.255.0'), false);
+
+  const details = getMdnsIpv4InterfaceDetails(fakeIfaces);
+  assert.deepStrictEqual(details.map((d) => d.address), ['192.168.6.219', '10.23.221.61']);
+  assert.deepStrictEqual(getMdnsIpv4Interfaces(fakeIfaces), ['192.168.6.219', '10.23.221.61']);
+
+  const cross = classifyTargetSubnet('192.168.5.4', fakeIfaces);
+  assert.strictEqual(cross.valid, true);
+  assert.strictEqual(cross.crossSubnet, true);
+  assert.strictEqual(cross.sameSubnet, false);
+  assert.strictEqual(cross.preferredLocalIp, '192.168.6.219');
+
+  const same = classifyTargetSubnet('192.168.6.88', fakeIfaces);
+  assert.strictEqual(same.sameSubnet, true);
+  assert.strictEqual(same.crossSubnet, false);
+  assert.strictEqual(same.matchedLocalIp, '192.168.6.219');
+
+  const loopback = classifyTargetSubnet('127.0.0.1', fakeIfaces);
+  assert.strictEqual(loopback.valid, false);
+  assert.strictEqual(loopback.preferredLocalIp, '');
+
+  const cnxnPkt = buildAdbCnxnProbePacket();
+  assert.ok(cnxnPkt.length > 24);
+  assert.strictEqual(cnxnPkt.subarray(0, 4).toString('ascii'), 'CNXN');
+  assert.strictEqual(cnxnPkt.readUInt32LE(20), (cnxnPkt.readUInt32LE(0) ^ 0xffffffff) >>> 0);
+
+  const startMockServer = (replyTag) => new Promise((resolve, reject) => {
+    const srv = net.createServer((sock) => {
+      sock.once('data', () => {
+        if (replyTag === 'HTTP') {
+          sock.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        } else {
+          const resp = Buffer.alloc(24);
+          resp.write(replyTag, 0, 'ascii');
+          sock.write(resp);
+        }
+      });
+      sock.on('error', () => {});
+    });
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => resolve({ server: srv, port: srv.address().port }));
+  });
+
+  const stlsSrv = await startMockServer('STLS');
+  const authSrv = await startMockServer('AUTH');
+  const httpSrv = await startMockServer('HTTP');
+  try {
+    const bStls = await verifyAdbProtocolBanner('127.0.0.1', stlsSrv.port, { timeoutMs: 400 });
+    assert.deepStrictEqual(bStls, { open: true, isAdb: true, protocol: 'stls' });
+
+    const bAuth = await verifyAdbProtocolBanner('127.0.0.1', authSrv.port, { timeoutMs: 400 });
+    assert.deepStrictEqual(bAuth, { open: true, isAdb: true, protocol: 'adb' });
+
+    const bHttp = await verifyAdbProtocolBanner('127.0.0.1', httpSrv.port, { timeoutMs: 400 });
+    assert.strictEqual(bHttp.open, true);
+    assert.strictEqual(bHttp.isAdb, false);
+
+    const knownHits = await probeKnownAdbPorts('127.0.0.1', [stlsSrv.port, httpSrv.port], { timeoutMs: 400 });
+    assert.strictEqual(knownHits.length, 1);
+    assert.strictEqual(knownHits[0].port, stlsSrv.port);
+    assert.strictEqual(knownHits[0].protocol, 'stls');
+
+    const minPort = Math.min(stlsSrv.port, httpSrv.port);
+    const maxPort = Math.max(stlsSrv.port, httpSrv.port);
+    const scanRes = await discoverWirelessAdbPortsByTcpScan('127.0.0.1', {
+      rangeStart: minPort,
+      rangeEnd: maxPort,
+      priorityPorts: [httpSrv.port],
+      concurrency: 16,
+      timeoutMs: 250,
+      maxResults: 2,
+      verifyAdbBanner: true,
+      canaryPorts: [1, 2],
+    });
+    assert.ok(scanRes.ports.some((p) => p.port === stlsSrv.port && p.protocol === 'stls'));
+    assert.ok(!scanRes.ports.some((p) => p.port === httpSrv.port));
+
+    // Server /api/adb/mdns integration: online wireless devices + diagnostic + deepScan helper
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-mdns-diag-'));
+    const app = createAppServer({
+      callbackPort: 0,
+      appPrefsPath: path.join(tmpDir, 'prefs.json'),
+      savedDevicesPath: path.join(tmpDir, 'saved.json'),
+      enableMdnsWatcher: false,
+    });
+    app.adbManager.listMdnsConnectServices = async () => [];
+    app.applyAdbDevices([
+      {
+        serial: '192.168.5.28:5555',
+        state: 'device',
+        transport: 'wireless',
+        hardwareId: 'HW_PAD_1',
+        deviceType: 'pad',
+        model: 'iQOO Pad5 Pro',
+      },
+    ]);
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const apiPort = app.server.address().port;
+    try {
+      const mdnsResp = await new Promise((resolve, reject) => {
+        http.get(`http://127.0.0.1:${apiPort}/api/adb/mdns?ip=192.168.5.28`, (resp) => {
+          let raw = '';
+          resp.on('data', (c) => { raw += c; });
+          resp.on('end', () => resolve({ status: resp.statusCode, data: JSON.parse(raw) }));
+        }).on('error', reject);
+      });
+      assert.strictEqual(mdnsResp.status, 200);
+      assert.strictEqual(mdnsResp.data.ok, true);
+      assert.ok(mdnsResp.data.services.some((s) => s.serial === '192.168.5.28:5555' && s.source === 'online'));
+      assert.strictEqual(mdnsResp.data.diagnostic.targetIp, '192.168.5.28');
+      assert.strictEqual(mdnsResp.data.diagnostic.matchedCount, 1);
+
+      const deepRes = await app.discoverWirelessAdbWithDiagnostics({
+        targetIp: '127.0.0.1',
+        deepScan: true,
+        scanOptions: {
+          rangeStart: stlsSrv.port,
+          rangeEnd: stlsSrv.port,
+          priorityPorts: [stlsSrv.port],
+          concurrency: 4,
+          timeoutMs: 250,
+          maxResults: 1,
+          canaryPorts: [1, 2],
+        },
+      });
+      assert.ok(deepRes.services.some((s) => s.port === stlsSrv.port && s.source === 'tcp-scan'));
+      assert.strictEqual(deepRes.diagnostic.matchedCount, 1);
+    } finally {
+      app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } finally {
+    await new Promise((r) => stlsSrv.server.close(r));
+    await new Promise((r) => authSrv.server.close(r));
+    await new Promise((r) => httpSrv.server.close(r));
+  }
+
+  // Static UI guards
+  const idxHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+  assert.ok(idxHtml.includes('id="btnDeepScanAdbPort"'));
+  assert.ok(idxHtml.includes('discoverWirelessAdbPorts({ deepScan: true })'));
+  const js02 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '02-connections-and-devices.js'), 'utf8');
+  assert.ok(js02.includes('diagnostic.crossSubnet'));
+  assert.ok(js02.includes('deepScan'));
+  assert.ok(js02.includes('立即连接'));
+}
+
+async function testConnectDiagnosticsBatteryWattsRelaySubwindowAndSettingsGroups() {
+  const { parseBatteryOutput } = require('../../src/adb-manager');
+  const { TaskRelayManager, evaluateRelaySuppression, normalizeKeywordMuteList } = require('../../src/task-relay');
+
+  // 1. Charging wattage parsing
+  const dischg = parseBatteryOutput('level: 55\nscale: 100\nstatus: 3\nAC powered: false\nUSB powered: false\nadapter power: 44\n');
+  assert.deepStrictEqual(dischg, { batteryLevel: 55, batteryCharging: false, batteryChargingWatts: null });
+
+  const vivoAdapter = parseBatteryOutput('level: 68\nscale: 100\nstatus: 2\nAC powered: true\nadapter power: 44\n');
+  assert.deepStrictEqual(vivoAdapter, { batteryLevel: 68, batteryCharging: true, batteryChargingWatts: 44 });
+
+  const realTime = parseBatteryOutput('level: 40\nscale: 100\nstatus: 2\nUSB powered: true\nvoltage: 4200\ncurrent now: -2500000\n');
+  assert.deepStrictEqual(realTime, { batteryLevel: 40, batteryCharging: true, batteryChargingWatts: 10.5 });
+
+  const stdMax = parseBatteryOutput('level: 20\nscale: 100\nstatus: 2\nAC powered: true\nMax charging current: 5000000\nMax charging voltage: 9000000\n');
+  assert.deepStrictEqual(stdMax, { batteryLevel: 20, batteryCharging: true, batteryChargingWatts: 45 });
+
+  // 2. TaskRelay keyword mute + 24h verify-code vault + history cap + getNotificationRecord
+  assert.deepStrictEqual(normalizeKeywordMuteList([' 广告 ', '广告', '', '推广']), ['广告', '推广']);
+  const supRes = evaluateRelaySuppression(
+    { notify: true, keywordMuteList: ['推广'] },
+    { type: 'notification', appName: '商城', title: '限时推广', content: '点击领取' }
+  );
+  assert.strictEqual(supRes.suppressed, true);
+  assert.strictEqual(supRes.reason, 'keyword-mute');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-4feat-'));
+  try {
+    const mockPhoneConn = new EventEmitter();
+    mockPhoneConn.status = 'connected';
+    mockPhoneConn.mode = 'lan';
+    mockPhoneConn.ip = '192.168.5.4';
+    mockPhoneConn.port = 10380;
+    mockPhoneConn.deviceInfo = { mobileDeviceName: 'vivo X300 Pro', deviceType: 'phone' };
+    mockPhoneConn.sendWsMessage = () => {};
+
+    const relay = new TaskRelayManager({
+      configPath: path.join(tmpDir, 'relay.json'),
+      connectors: { phone: mockPhoneConn },
+      writeText: () => true,
+    });
+    relay.updateConfig({ keywordMuteList: ['广告'] });
+    // Muted keyword notification must be dropped
+    await relay._handleNotification('phone', mockPhoneConn, {
+      appName: '测试应用',
+      packageName: 'com.test.ad',
+      title: '精选广告',
+      content: '促销',
+      isTest: true,
+    });
+    assert.strictEqual(relay.history.length, 0);
+
+    // Allowed notification + verify code vault
+    relay._handleVerifyCode('phone', mockPhoneConn, { smsCode: '654321', smsSign: 'vivo账号', isTest: true });
+    assert.strictEqual(relay.getStatus().verifyCodes.length, 1);
+    assert.strictEqual(relay.getStatus().verifyCodes[0].smsCode, '654321');
+    // Stale >24h code pruned
+    relay.verifyCodeVault.push({
+      id: 'old_sms',
+      slot: 'phone',
+      smsCode: '111111',
+      smsSign: '旧',
+      time: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+    });
+    assert.strictEqual(relay.getStatus().verifyCodes.length, 1);
+
+    // History cap > 60 (up to 200)
+    for (let i = 0; i < 75; i += 1) {
+      relay._addHistory({ id: `n_${i}`, type: 'notification', slot: 'phone', packageName: 'com.tencent.mm', appName: '微信', title: `t${i}`, content: `c${i}`, time: new Date().toISOString() });
+    }
+    assert.strictEqual(relay.history.length, 76);
+    assert.ok(relay.getNotificationRecord('n_10'));
+
+    // Delete verify code removes from both history and vault
+    const codeId = relay.getStatus().verifyCodes[0].id;
+    relay.deleteHistoryItem(codeId);
+    assert.strictEqual(relay.getStatus().verifyCodes.length, 0);
+    relay.clearHistory();
+    assert.strictEqual(relay.history.length, 0);
+    assert.strictEqual(relay.getStatus().verifyCodes.length, 0);
+    relay.stop();
+
+    // 3. Server integration: /api/connect/diagnose, /api/connect/adb-wake-direct, /api/relay/notification/open-subwindow
+    const openedWindows = [];
+    const app = createAppServer({
+      callbackPort: 0,
+      appPrefsPath: path.join(tmpDir, 'prefs.json'),
+      savedDevicesPath: path.join(tmpDir, 'saved.json'),
+      relayConfigPath: path.join(tmpDir, 'srv-relay.json'),
+      enableMdnsWatcher: false,
+      onOpenMirrorWindow: (info) => openedWindows.push(info),
+    });
+    app.adbManager.listDevices = async () => [];
+    app.vivoesBridge.queryAdapter = async () => ({
+      available: false,
+      serviceReachable: true,
+      authError: 'invalid-hmac',
+    });
+
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const port = app.server.address().port;
+    const reqJson = (method, urlPath, body) => new Promise((resolve, reject) => {
+      const data = body ? Buffer.from(JSON.stringify(body)) : null;
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: urlPath,
+        method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {},
+      }, (resp) => {
+        let raw = '';
+        resp.on('data', (c) => { raw += c; });
+        resp.on('end', () => resolve({ status: resp.statusCode, data: JSON.parse(raw) }));
+      });
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+
+    try {
+      const diag = await reqJson('POST', '/api/connect/diagnose', { targetIp: '' });
+      assert.strictEqual(diag.status, 200);
+      assert.strictEqual(diag.data.ok, true);
+      assert.strictEqual(diag.data.actions.canRestartVivoes, true);
+      assert.strictEqual(diag.data.actions.canAdbWakeDirect, false);
+      const ids = diag.data.checks.map((c) => c.id);
+      assert.ok(ids.includes('network') && ids.includes('vivoes') && ids.includes('adbAssist') && ids.includes('target'));
+
+      const wakeFail = await reqJson('POST', '/api/connect/adb-wake-direct', {});
+      assert.strictEqual(wakeFail.status, 400);
+      assert.strictEqual(wakeFail.data.ok, false);
+
+      // Stub online ADB device and verify adb-wake-direct connects & binds
+      app.adbManager.listDevices = async () => [{
+        serial: '192.168.5.4:38535',
+        state: 'device',
+        transport: 'wireless',
+        hardwareId: 'HW_DIAG_1',
+        deviceType: 'phone',
+        isVivoBrand: true,
+        pcsuiteInstalled: true,
+        model: 'vivo X300 Pro',
+      }];
+      app.adbManager.queryDeviceInfo = async (serial) => ({
+        serial,
+        hardwareId: 'HW_DIAG_1',
+        deviceType: 'phone',
+        mobileDeviceName: 'vivo X300 Pro',
+        wlanIp: '192.168.5.4',
+        batteryLevel: 72,
+        batteryCharging: true,
+        batteryChargingWatts: 55,
+      });
+      const phoneConn = app.connectors.phone;
+      phoneConn.connect = async (opts) => {
+        phoneConn.status = 'connected';
+        phoneConn.mode = opts.mode;
+        phoneConn.serial = opts.serial;
+        phoneConn.hardwareId = 'HW_DIAG_1';
+        phoneConn.ip = '127.0.0.1';
+        phoneConn.port = 10380;
+        phoneConn.deviceType = 'phone';
+        phoneConn.deviceInfo = {
+          mobileDeviceName: 'vivo X300 Pro',
+          deviceType: 'phone',
+          hardwareId: 'HW_DIAG_1',
+          batteryLevel: 72,
+          batteryCharging: true,
+          batteryChargingWatts: 55,
+        };
+        return phoneConn.getSnapshot();
+      };
+      const wakeOk = await reqJson('POST', '/api/connect/adb-wake-direct', {});
+      assert.strictEqual(wakeOk.status, 200);
+      assert.strictEqual(wakeOk.data.ok, true);
+      assert.strictEqual(wakeOk.data.serial, '192.168.5.4:38535');
+
+      // Test /api/relay/notification/open-subwindow auto-starts host mirror & opens app sub-window
+      let hostStarted = false;
+      app.webMirror.start = async () => {
+        hostStarted = true;
+        app.webMirror.sessions.set('phone', { slot: 'phone', running: true, source: 'adb', viewers: new Set() });
+      };
+      app.webMirror.openSubWindow = async (_slot, opts) => ({
+        ok: true,
+        slot: 'phone::app::1',
+        parentSlot: 'phone',
+        source: 'adb',
+        packageName: opts.packageName,
+        appName: opts.appName,
+        winId: '101',
+      });
+      const subRes = await reqJson('POST', '/api/relay/notification/open-subwindow', {
+        slot: 'phone',
+        packageName: 'com.tencent.mm',
+        appName: '微信',
+      });
+      assert.strictEqual(subRes.status, 200);
+      assert.strictEqual(subRes.data.mode, 'subwindow');
+      assert.strictEqual(hostStarted, true);
+      assert.ok(openedWindows.some((w) => w.isSubWindow && w.slot === 'phone::app::1'));
+    } finally {
+      app.callbackServer.stop();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await new Promise((r) => app.server.close(r));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. Static UI guards (battery watts, diagnostics card, verify vault, no direct reply, settings subgroups)
+  const js01 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '01-core-state-and-settings.js'), 'utf8');
+  assert.ok(js01.includes('batteryChargingWatts'));
+  assert.ok(js01.includes('wattsText'));
+
+  const idxHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+  assert.ok(idxHtml.includes('id="btnRunConnectDiag"'));
+  assert.ok(idxHtml.includes('id="connectDiagCard"'));
+  assert.ok(idxHtml.includes('id="relayVerifyVaultCard"'));
+  assert.ok(idxHtml.includes('id="relayHistorySearch"'));
+  assert.ok(idxHtml.includes('id="relayGroupByAppBtn"'));
+  assert.ok(idxHtml.includes('id="relayKeywordMuteInput"'));
+  assert.ok(!idxHtml.includes('directReply'), 'Must not include direct reply controls');
+
+  const js05 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '05-relay-camera-peripherals.js'), 'utf8');
+  assert.ok(js05.includes('relayOpenNotificationSubWindow'));
+  assert.ok(js05.includes('小窗打开'));
+  assert.ok(!js05.includes('directReply'));
+
+  const relayPopup = fs.readFileSync(path.join(ROOT_DIR, 'public', 'relay-popup.html'), 'utf8');
+  assert.ok(relayPopup.includes('/api/relay/notification/open-subwindow'));
+  assert.ok(relayPopup.includes('小窗打开'));
+
+  const subGroups = idxHtml.match(/data-settings-subgroup="[^"]+"/g) || [];
+  assert.ok(subGroups.length >= 16, `Expected >=16 settings subgroups, got ${subGroups.length}`);
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'public', 'css', 'app.css'), 'utf8');
+  assert.ok(css.includes('.settings-subgroup') && css.includes('.settings-subgroup-title'));
+}
+
+async function testClipboardImageSyncAndSuperClipboard() {
+  const http = require('http');
+  const { ClipboardSyncManager, computeImageHash } = require('../../src/clipboard-sync');
+  const { KeyMouseManager } = require('../../src/keymouse-manager');
+  const { createAppServer, listenWithRetry } = require('../../src/server');
+  const { WebSocketServer } = require('../../src/ws-client');
+
+  const png1 = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082', 'hex');
+  const png2 = Buffer.concat([png1, Buffer.from([1, 2, 3, 4])]);
+  const png3 = Buffer.concat([png1, Buffer.from([9, 8, 7, 6])]);
+
+  // 1. Unit test ClipboardSyncManager auto-polling, dedup, rich-text guard, oversize guard, and incoming relay
+  let pcText = '';
+  let pcImg = null;
+  let lastWrittenImg = null;
+  const pushedToPhone = [];
+  const pushedToPad = [];
+
+  const mgr = new ClipboardSyncManager({
+    connectors: {
+      phone: { status: 'connected', mode: 'lan', sendWsMessage: () => {} },
+      pad: { status: 'connected', mode: 'lan', sendWsMessage: () => {} },
+    },
+    readText: () => pcText,
+    writeText: (t) => { pcText = t; return true; },
+    readImage: (lastHash) => {
+      if (!pcImg) return null;
+      const hash = computeImageHash(pcImg);
+      if (lastHash && lastHash === hash) return { unchanged: true, hash, width: 100, height: 80 };
+      return { buffer: pcImg, mimeType: 'image/png', width: 100, height: 80, hash };
+    },
+    writeImage: (buf) => {
+      lastWrittenImg = Buffer.from(buf);
+      pcImg = Buffer.from(buf);
+      return true;
+    },
+    pushImageToSlot: async (slot, _conn, imgObj) => {
+      const target = slot === 'pad' ? pushedToPad : pushedToPhone;
+      target.push(imgObj);
+      return { ok: true, fileName: imgObj.fileName, savedPath: `/Pictures/vivo-connect/${imgObj.fileName}` };
+    },
+    imageSyncEnabled: true,
+    maxImageBytes: 64 * 1024,
+    pollIntervalMs: 60000,
+  });
+
+  try {
+    mgr.setSlotEnabled('phone', true);
+    // Rich text guard: when plain text exists, image must NOT be auto-pushed
+    pcText = 'hello from word';
+    pcImg = png1;
+    mgr._pollPcClipboard();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(pushedToPhone.length, 0, 'Must not auto-push bitmap when plain text is present');
+
+    // Plain text cleared -> image auto-pushed once, deduped on next poll
+    pcText = '';
+    mgr._pollPcClipboard();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(pushedToPhone.length, 1, 'Expected auto-push of PC clipboard image');
+    mgr._pollPcClipboard();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(pushedToPhone.length, 1, 'Same image hash must not push twice');
+
+    // Oversize guard
+    pcImg = Buffer.alloc(70 * 1024, 0xaa);
+    mgr._pollPcClipboard();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(pushedToPhone.length, 1, 'Oversize image must be skipped');
+
+    // pushNow auto-selects image when text is empty
+    pcImg = png2;
+    const pushRes = await mgr.pushNow('phone');
+    assert.strictEqual(pushRes.kind, 'image');
+    assert.deepStrictEqual(pushRes.pushedSlots, ['phone']);
+    assert.ok(pushRes.imageId && mgr.getImage(pushRes.imageId));
+
+    // Incoming device image writes PC clipboard, relays to enabled pad, suppresses echo
+    mgr.setSlotEnabled('pad', true);
+    const applied = await mgr.applyIncomingDeviceImage('phone', {
+      buffer: png3,
+      mimeType: 'image/png',
+      width: 320,
+      height: 240,
+      fileName: 'shot.png',
+      source: 'picture-relay',
+    });
+    assert.strictEqual(applied, true);
+    assert.ok(lastWrittenImg && lastWrittenImg.equals(png3));
+    assert.strictEqual(pushedToPad.length, 1, 'Expected incoming phone image relayed to pad');
+    const prevPhoneCount = pushedToPhone.length;
+    mgr._pollPcClipboard();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(pushedToPhone.length, prevPhoneCount, 'Must not echo incoming image back to phone');
+
+    // relayConnected yields auto image sync
+    mgr.setRelayConnected('phone', true);
+    assert.strictEqual(mgr.shouldAutoSyncIncomingImage('phone'), false);
+    mgr.setRelayConnected('phone', false);
+    assert.strictEqual(mgr.shouldAutoSyncIncomingImage('phone'), true);
+
+    // copyHistoryImageToPc works and suppresses echo
+    lastWrittenImg = null;
+    const copyRes = mgr.copyHistoryImageToPc(pushRes.imageId);
+    assert.strictEqual(copyRes.ok, true);
+    assert.ok(lastWrittenImg && lastWrittenImg.equals(png2));
+
+    // Per-device image sync toggle: phone ON, pad OFF -> only phone receives auto-pushed image
+    mgr.setSlotImageEnabled('phone', true);
+    mgr.setSlotImageEnabled('pad', false);
+    assert.strictEqual(mgr.isSlotImageEnabled('phone'), true);
+    assert.strictEqual(mgr.isSlotImageEnabled('pad'), false);
+    assert.strictEqual(mgr.shouldAutoSyncIncomingImage('phone'), true);
+    assert.strictEqual(mgr.shouldAutoSyncIncomingImage('pad'), false);
+    const phoneBefore = pushedToPhone.length;
+    const padBefore = pushedToPad.length;
+    pcText = '';
+    pcImg = Buffer.concat([png1, Buffer.from([7, 7, 7, 7])]);
+    mgr._pollPcClipboard();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(pushedToPhone.length, phoneBefore + 1, 'Phone with imageEnabled=true should receive image');
+    assert.strictEqual(pushedToPad.length, padBefore, 'Pad with imageEnabled=false must NOT receive image');
+    mgr.setSlotImageEnabled('pad', true);
+  } finally {
+    mgr.stop();
+  }
+
+  // 2. HTTP routes + TaskRelay _handlePicture auto-sync + KeyMouse super_clipboard flow
+  let pcClipText = '';
+  let pcClipImg = null;
+  const uploadedFiles = [];
+  const app = createAppServer({
+    callbackPort: 0,
+    pictureThumbDelayMs: 0,
+    clipboardAdapter: {
+      readText: () => pcClipText,
+      writeText: (t) => { pcClipText = t; return true; },
+      readImage: () => (pcClipImg ? { buffer: pcClipImg, mimeType: 'image/png', width: 1, height: 1, hash: computeImageHash(pcClipImg) } : null),
+      writeImage: (buf) => { pcClipImg = Buffer.from(buf); return true; },
+    },
+  });
+  const port = await listenWithRetry(app.server, 0);
+  const reqJson = (method, reqPath, bodyObj = null) => new Promise((resolve, reject) => {
+    const raw = bodyObj ? JSON.stringify(bodyObj) : '';
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method,
+      headers: raw ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw) } : {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        const ct = String(res.headers['content-type'] || '');
+        resolve({
+          statusCode: res.statusCode,
+          contentType: ct,
+          buffer: buf,
+          data: ct.includes('json') ? JSON.parse(buf.toString('utf8')) : null,
+        });
+      });
+    });
+    req.on('error', reject);
+    if (raw) req.write(raw);
+    req.end();
+  });
+
+  // Mock 10380 HTTP server for TaskRelay _handlePicture download
+  const mock10380 = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'image/png' });
+    res.end(png1);
+  });
+  const mock10380Port = await new Promise((resolve) => mock10380.listen(0, '127.0.0.1', () => resolve(mock10380.address().port)));
+  const origUpload = app.fileManager.uploadFilesWithProgress.bind(app.fileManager);
+  app.fileManager.uploadFilesWithProgress = async (conn, opts) => {
+    uploadedFiles.push(...(opts.files || []));
+    return { statusCode: 200, data: { source: 'mock' } };
+  };
+
+  try {
+    const phoneConn = app.registry.get('phone');
+    phoneConn.status = 'connected';
+    phoneConn.mode = 'lan';
+    phoneConn.ip = '127.0.0.1';
+    phoneConn.port = mock10380Port;
+    phoneConn.scheme = 'http';
+    phoneConn.sendWsMessage = () => true;
+
+    app.clipboardSync.setSlotEnabled('phone', true);
+
+    // POST /api/clipboard/config toggles imageSyncEnabled and persists to prefs
+    const cfgOff = await reqJson('POST', '/api/clipboard/config', { imageSyncEnabled: false });
+    assert.strictEqual(cfgOff.statusCode, 200);
+    assert.strictEqual(cfgOff.data.clipboard.imageSyncEnabled, false);
+    assert.strictEqual(app.appPrefs.get().clipboardImageSync, false);
+    const cfgOn = await reqJson('POST', '/api/clipboard/config', { imageSyncEnabled: true });
+    assert.strictEqual(cfgOn.data.clipboard.imageSyncEnabled, true);
+    assert.strictEqual(app.appPrefs.get().clipboardImageSync, true);
+
+    // Per-slot image sync toggle via API persists into clipboardImageSyncSlots
+    const cfgPadOff = await reqJson('POST', '/api/clipboard/config', { slot: 'pad', imageEnabled: false });
+    assert.strictEqual(cfgPadOff.statusCode, 200);
+    assert.strictEqual(cfgPadOff.data.clipboard.slots.pad.imageEnabled, false);
+    assert.strictEqual(cfgPadOff.data.clipboard.slots.phone.imageEnabled, true);
+    assert.strictEqual(app.appPrefs.get().clipboardImageSyncSlots.pad, false);
+
+    // Verify UI uses popup modal for clipboard history instead of inline list in clipboardCard
+    const idxHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+    assert.ok(idxHtml.includes('id="btnClipboardHistory"'), 'Expected clipboard history button in card header');
+    assert.ok(idxHtml.includes('id="clipboardHistoryModal"'), 'Expected clipboard history popup modal');
+    const cardStart = idxHtml.indexOf('id="clipboardCard"');
+    const cardEnd = idxHtml.indexOf('</div>\n        </div>', cardStart);
+    assert.ok(cardStart >= 0);
+    const modalStart = idxHtml.indexOf('id="clipboardHistoryModal"');
+    const histListPos = idxHtml.indexOf('id="clipboardHistoryList"');
+    assert.ok(histListPos > modalStart, 'clipboardHistoryList must live inside clipboardHistoryModal');
+    assert.ok(!idxHtml.includes('id="btnSendClipboardImage"'), 'Send image button must be removed in favor of drag-and-drop');
+    assert.ok(!idxHtml.includes('id="clipImageFileInput"'), 'Hidden image file input must be removed');
+    const js02 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '02-connections-and-devices.js'), 'utf8');
+    assert.ok(js02.includes('canUseSuperClipboardNet'), 'Must check subnet/USB before enabling 8904 super clipboard');
+    assert.ok(js02.includes('btn-downgrade-clip') && js02.includes('降级 10380'), 'Must provide downgrade-to-10380 button');
+    assert.ok(js02.includes('initClipboardDragAndDrop') && js02.includes('clip-drop-active') && js02.includes('clip-card-drop-active'), 'Must support drag-and-drop image push to single device or all');
+
+    // POST /api/clipboard/push-image with dataUrl (preserving dimensions)
+    const dataUrl = `data:image/png;base64,${png2.toString('base64')}`;
+    const pushImgRes = await reqJson('POST', '/api/clipboard/push-image', { slot: 'phone', dataUrl, fileName: 'demo.png', width: 640, height: 480 });
+    assert.strictEqual(pushImgRes.statusCode, 200);
+    assert.strictEqual(pushImgRes.data.ok, true);
+    assert.strictEqual(pushImgRes.data.kind, 'image');
+    assert.strictEqual(pushImgRes.data.width, 640);
+    assert.strictEqual(pushImgRes.data.height, 480);
+    assert.strictEqual(uploadedFiles.length, 1);
+    assert.strictEqual(uploadedFiles[0].fileName, 'demo.png');
+
+    // POST /api/clipboard/push-image with cached id repushes directly and preserves width/height/fileName
+    const repushRes = await reqJson('POST', '/api/clipboard/push-image', { slot: 'phone', id: pushImgRes.data.imageId });
+    assert.strictEqual(repushRes.statusCode, 200);
+    assert.strictEqual(repushRes.data.ok, true);
+    assert.strictEqual(repushRes.data.width, 640);
+    assert.strictEqual(repushRes.data.height, 480);
+    assert.strictEqual(repushRes.data.fileName, 'demo.png');
+    assert.strictEqual(uploadedFiles.length, 2);
+
+    const repushMissing = await reqJson('POST', '/api/clipboard/push-image', { slot: 'phone', id: 'cimg_nonexistent' });
+    assert.strictEqual(repushMissing.statusCode, 404);
+
+    // GET /api/clipboard/image/:id returns raw image bytes
+    const getImgRes = await reqJson('GET', `/api/clipboard/image/${encodeURIComponent(pushImgRes.data.imageId)}`);
+    assert.strictEqual(getImgRes.statusCode, 200);
+    assert.ok(getImgRes.contentType.includes('image/png'));
+    assert.ok(getImgRes.buffer.equals(png2));
+
+    // POST /api/clipboard/copy-image writes back to PC clipboard
+    pcClipImg = null;
+    const copyImgRes = await reqJson('POST', '/api/clipboard/copy-image', { id: pushImgRes.data.imageId });
+    assert.strictEqual(copyImgRes.statusCode, 200);
+    assert.ok(pcClipImg && pcClipImg.equals(png2));
+
+    // TaskRelay _handlePicture auto-syncs device screenshot to PC clipboard
+    pcClipImg = null;
+    await app.taskRelay._handlePicture('phone', phoneConn, {
+      path: '/storage/emulated/0/Pictures/Screenshots/auto_clip.png',
+      type: 1,
+      width: 1080,
+      height: 2400,
+      size: png1.length,
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(pcClipImg && pcClipImg.equals(png1), 'TaskRelay _handlePicture should auto-sync image to PC clipboard');
+
+    // Reject unsupported dataUrl mime
+    const badMimeRes = await reqJson('POST', '/api/clipboard/push-image', {
+      slot: 'phone',
+      dataUrl: `data:text/plain;base64,${Buffer.from('hi').toString('base64')}`,
+    });
+    assert.strictEqual(badMimeRes.statusCode, 400);
+
+    // 3. KeyMouseManager.setSuperClipboardEnabled independent of anywhere_control (+ VDFS ensure & forceHandshake)
+    const sentMsgs = [];
+    const sentWs10380 = [];
+    let vdfsEnsureCalls = 0;
+    const mockPeer = { open: true, sendText: (m) => sentMsgs.push(m) };
+    const km = new KeyMouseManager({
+      connectors: {
+        phone: {
+          status: 'connected',
+          mode: 'lan',
+          ip: '127.0.0.1',
+          port: 10380,
+          deviceInfo: { mobileDeviceName: 'TestPhone', mobileDeviceId: 'sc_phone_1' },
+          sendWsMessage: (m) => { sentWs10380.push(m); return true; },
+        },
+      },
+      clipboardSync: app.clipboardSync,
+      vdfsManager: {
+        ensureProcessesReady: async () => {
+          vdfsEnsureCalls += 1;
+          return { ok: true, clientConnected: true, serverConnected: true };
+        },
+      },
+      exePath: __filename,
+    });
+    km._wsPeer = mockPeer;
+    km.slots.phone = {
+      active: false,
+      opening: false,
+      supported: false,
+      superClipboardActive: false,
+      superClipboardSupported: true,
+      shadowReady: true,
+      relayConnected: false,
+      bizAppConnected: false,
+      appMobileDeviceId: 'sc_phone_1',
+      pendingDialog: null,
+    };
+    const openRes = await km.setSuperClipboardEnabled('phone', true);
+    assert.strictEqual(openRes.ok, true);
+    assert.strictEqual(openRes.active, true);
+    assert.strictEqual(vdfsEnsureCalls, 1, 'setSuperClipboardEnabled must invoke vdfsManager.ensureProcessesReady');
+    assert.ok(sentMsgs.some((m) => m.includes('"name":"bizAction"') && m.includes('clipboard') && m.includes('open')));
+
+    // Watchdog timeout (isConnected=false while inactive) resets shadowReady so next open re-handshakes
+    km._handleIncomingEvent('on_relay_connect_status', JSON.stringify({ isConnected: false, mobileDeviceId: 'sc_phone_1' }));
+    assert.strictEqual(km.slots.phone.shadowReady, false, 'on_relay_connect_status false must reset shadowReady when inactive');
+
+    // forceHandshake re-sends SHADOW_LIKE:startup even if shadowReady was true
+    km.slots.phone.shadowReady = true;
+    sentWs10380.length = 0;
+    const forcePromise = km.setSuperClipboardEnabled('phone', true, { forceHandshake: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(sentWs10380.some((m) => m.startsWith('SHADOW_LIKE:') && m.includes('"type":"startup"')), 'forceHandshake must resend SHADOW_LIKE:startup');
+    const waiter = km._shadowWaiters.get('phone');
+    if (waiter) {
+      km._shadowWaiters.delete('phone');
+      waiter.resolve(true);
+    }
+    const forceRes = await forcePromise;
+    assert.strictEqual(forceRes.ok, true);
+    assert.strictEqual(vdfsEnsureCalls, 2);
+
+    // Simulate relayConnected then close super clipboard
+    km.slots.phone.relayConnected = true;
+    app.clipboardSync.setRelayConnected('phone', true);
+    const closeRes = await km.setSuperClipboardEnabled('phone', false);
+    assert.strictEqual(closeRes.ok, true);
+    assert.strictEqual(closeRes.active, false);
+    assert.strictEqual(app.clipboardSync.isRelayConnected('phone'), false);
+    assert.ok(sentMsgs.some((m) => m.includes('"name":"bizAction"') && m.includes('clipboard') && m.includes('close')));
+
+    // Re-enabling super clipboard when bizAppConnected=true immediately restores relayConnected
+    km.slots.phone.bizAppConnected = true;
+    km.slots.phone.shadowReady = true;
+    const reopenRes = await km.setSuperClipboardEnabled('phone', true);
+    assert.strictEqual(reopenRes.ok, true);
+    assert.strictEqual(km.slots.phone.relayConnected, true);
+    assert.strictEqual(app.clipboardSync.isRelayConnected('phone'), true);
+    km.slots.phone.bizAppConnected = false;
+    await km.setSuperClipboardEnabled('phone', false);
+
+    // Stopping keyMouse while superClipboardActive is true must keep relayConnected
+    km.slots.phone.active = true;
+    km.slots.phone.superClipboardActive = true;
+    km.slots.phone.relayConnected = true;
+    app.clipboardSync.setRelayConnected('phone', true);
+    const stopPromise = km.stop('phone');
+    await new Promise((r) => setTimeout(r, 20));
+    km._handleIncomingEvent('bizActionResult', JSON.stringify({ mobileDeviceId: 'sc_phone_1', keyMouseCooperationInService: false }));
+    await stopPromise;
+    assert.strictEqual(km.slots.phone.active, false);
+    assert.strictEqual(km.slots.phone.relayConnected, true, 'Must preserve relayConnected while superClipboardActive is true');
+    assert.strictEqual(app.clipboardSync.isRelayConnected('phone'), true);
+    app.clipboardSync.setRelayConnected('phone', false);
+
+    // 4. Dual-device superClipboardActive: closing pad must NOT send global clipboard:close while phone is active
+    km.connectors.pad = {
+      status: 'connected',
+      mode: 'lan',
+      ip: '127.0.0.1',
+      port: 10380,
+      deviceInfo: { mobileDeviceName: 'TestPad', mobileDeviceId: 'sc_pad_1' },
+      sendWsMessage: () => true,
+    };
+    km.slots.pad = {
+      active: false,
+      opening: false,
+      supported: true,
+      superClipboardActive: true,
+      superClipboardSupported: true,
+      shadowReady: true,
+      relayConnected: false,
+      bizAppConnected: false,
+      appMobileDeviceId: 'sc_pad_1',
+      pendingDialog: null,
+    };
+    km.slots.phone.active = false;
+    km.slots.phone.superClipboardActive = true;
+    km.slots.phone.relayConnected = true;
+    sentMsgs.length = 0;
+    const hasCloseClipboard = () => sentMsgs.some((m) => {
+      if (!m.startsWith('msg:')) return false;
+      const outer = JSON.parse(m.slice(4));
+      if (outer.name !== 'bizAction') return false;
+      const inner = JSON.parse(outer.payload || '{}');
+      return Boolean(inner.clipboard && inner.clipboard.action === 'close');
+    });
+    await km.setSuperClipboardEnabled('pad', false);
+    assert.strictEqual(km.slots.pad.superClipboardActive, false);
+    assert.strictEqual(hasCloseClipboard(), false, 'Must NOT send global clipboard:close while phone superClipboardActive is true');
+    await km.setSuperClipboardEnabled('phone', false);
+    assert.strictEqual(hasCloseClipboard(), true, 'Must send global clipboard:close once last device disables super clipboard');
+
+    // 5. createAppServer shares identical session key/iv between KeyMouseManager and VdfsManager
+    const kmInit = app.keyMouse._ensureInitData();
+    const vdfsInit = app.vdfsManager._buildStartupParameters();
+    assert.strictEqual(kmInit.key, vdfsInit.key, 'KeyMouseManager and VdfsManager must share identical session key');
+    assert.strictEqual(kmInit.iv, vdfsInit.iv, 'KeyMouseManager and VdfsManager must share identical session iv');
+
+    // 6. Manual pushNow image override works even when relayConnected is true (auto-poll still skips)
+    app.clipboardSync.setRelayConnected('phone', true);
+    const beforeManual = uploadedFiles.length;
+    pcClipText = '';
+    pcClipImg = png3;
+    app.clipboardSync._pollPcClipboard();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(uploadedFiles.length, beforeManual, 'Auto-poll must still skip relayConnected slot');
+    const manualRelayRes = await app.clipboardSync.pushNow('phone', '', { imageBuffer: png3, mimeType: 'image/png', fileName: 'manual_relay.png' });
+    assert.strictEqual(manualRelayRes.kind, 'image');
+    assert.deepStrictEqual(manualRelayRes.pushedSlots, ['phone']);
+    assert.strictEqual(uploadedFiles.length, beforeManual + 1, 'Manual pushNow must penetrate relayConnected');
+    app.clipboardSync.setRelayConnected('phone', false);
+
+    // 7. CallbackServer 9199 forward: point-to-point routing & serviceList broadcast without error listeners
+    const { PcsuiteCallbackServer } = require('../../src/callback-server');
+    const { SimpleWebSocket } = require('../../src/ws-client');
+    const fwdCb = new PcsuiteCallbackServer({ port: 0 });
+    await fwdCb.start();
+    let wsKm = null;
+    let wsVdfs = null;
+    try {
+      const kmRecv = [];
+      const vdfsRecv = [];
+      wsKm = new SimpleWebSocket(`ws://127.0.0.1:${fwdCb.port}/keyboardMouseCoordination?hashId=keyboardMouseCoordination`, ['ipc']);
+      wsVdfs = new SimpleWebSocket(`ws://127.0.0.1:${fwdCb.port}/vdfsClient?hashId=vdfsClient`, ['ipc']);
+      wsKm.on('message', (m) => kmRecv.push(m));
+      wsVdfs.on('message', (m) => vdfsRecv.push(m));
+      await Promise.all([
+        new Promise((resolve, reject) => { wsKm.once('open', resolve); wsKm.once('error', reject); }),
+        new Promise((resolve, reject) => { wsVdfs.once('open', resolve); wsVdfs.once('error', reject); }),
+      ]);
+      await new Promise((r) => setTimeout(r, 40));
+      assert.ok(kmRecv.some((m) => m.includes('serviceList') && m.includes('vdfsclient$-$vdfsClient')), 'Expected serviceList broadcast with vdfsClient');
+      const regPkt = `forward:${JSON.stringify({
+        from: 'keyboardMouseCoordination$-$keyboardMouseCoordination',
+        to: ['vdfsClient$-$vdfsClient'],
+        payload: JSON.stringify({ moduleName: 'vivoRelay', type: 'on_pc_vdfs_module_function_registration' }),
+      })}`;
+      wsKm.send(regPkt);
+      await new Promise((r) => setTimeout(r, 40));
+      assert.ok(vdfsRecv.some((m) => m.includes('on_pc_vdfs_module_function_registration')), 'Expected forward: routed to vdfsClient');
+      const ackPkt = `forward:${JSON.stringify({
+        from: 'vdfsClient$-$vdfsClient',
+        to: ['keyboardMouseCoordination$-$keyboardMouseCoordination'],
+        payload: JSON.stringify({ registeredName: ['vivoRelay_drag', 'vivoRelay_paste'], registrationSuccessful: true }),
+      })}`;
+      wsVdfs.send(ackPkt);
+      await new Promise((r) => setTimeout(r, 40));
+      assert.ok(kmRecv.some((m) => m.includes('vivoRelay_paste')), 'Expected forward: reply routed to keyboardMouseCoordination');
+      for (const p of fwdCb._wsPeers) {
+        assert.strictEqual(p.listenerCount('error'), 0, 'CallbackServer forward bus must not attach error listener to peers');
+      }
+    } finally {
+      if (wsKm) wsKm.close();
+      if (wsVdfs) wsVdfs.close();
+      await fwdCb.stop();
+    }
+  } finally {
+    app.fileManager.uploadFilesWithProgress = origUpload;
+    app.taskRelay.stop();
+    app.clipboardSync.stop();
+    await new Promise((r) => mock10380.close(r));
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+  }
+}
+
+async function testExtrasSidebarReverseAudioAndCacheManager() {
+  const { ReverseAudioManager } = require('../../src/reverse-audio');
+  const { CacheManager } = require('../../src/cache-manager');
+  const { isAllowedExtClientPageRequest } = require('../../src/server-http-utils');
+
+  // 1. UI markup assertions: sidebar rename, 其他 -> 其他功能 hub/detail, reverse audio, storage cache UI
+  const rawHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+  assert.ok(!rawHtml.includes('更多云服务'), 'sidebar must rename 更多云服务 to 云服务');
+  assert.ok(rawHtml.includes('data-sidebar-group="cloud">云服务<'));
+  assert.ok(rawHtml.includes('data-sidebar-group-wrap="other"'));
+  assert.ok(rawHtml.includes('data-page="extras"'));
+  assert.ok(rawHtml.includes('id="page-extras"'));
+  assert.ok(rawHtml.includes('id="extrasHomeView"'));
+  assert.ok(rawHtml.includes('id="extrasDetailView"'));
+  assert.ok(rawHtml.includes('data-extras-cat="reverse-audio"'));
+  assert.ok(rawHtml.includes('data-settings-subgroup="storage-cache"'));
+  assert.ok(rawHtml.includes('id="autoCleanCacheOnExitCheck"'));
+  assert.ok(rawHtml.includes('id="autoCleanCacheMaxAgeSelect"'));
+  assert.ok(rawHtml.includes('id="autoCleanCacheMaxSizeSelect"'));
+  assert.ok(rawHtml.includes('src="/js/08-extras-and-cache.js"'));
+  assert.ok(rawHtml.includes('id="reverseAudioVolumeSlider"'));
+  assert.ok(rawHtml.includes('id="btnReverseAudioMute"'));
+  assert.ok(fs.existsSync(path.join(ROOT_DIR, 'public', 'audio-client.html')));
+  const js08 = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', '08-extras-and-cache.js'), 'utf8');
+  assert.ok(js08.includes('autoGainControl: false'));
+  assert.ok(js08.includes('noiseSuppression: false'));
+  assert.ok(js08.includes('echoCancellation: false'));
+  assert.ok(js08.includes("contentHint = 'music'"));
+  assert.ok(js08.includes('AudioWorkletProcessor'));
+  assert.ok(js08.includes('state.usbDevices'));
+  assert.ok(!js08.includes('state.adbDevices'), 'must not reference nonexistent state.adbDevices');
+  const audioClientHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'audio-client.html'), 'utf8');
+  assert.ok(audioClientHtml.includes("type: 'control'"));
+  assert.ok(audioClientHtml.includes('ReverseAudioRingProcessor'));
+
+  // 2. isAllowedExtClientPageRequest allows /audio-client.html over loopback
+  assert.strictEqual(
+    isAllowedExtClientPageRequest({ method: 'GET', headers: { host: '127.0.0.1:18380', 'sec-fetch-mode': 'navigate' } }, '/audio-client.html'),
+    true
+  );
+
+  // 3. ReverseAudioManager ephemeral LAN server auth, WS config & binary PCM fan-out
+  const ra = new ReverseAudioManager();
+  const wsConnect = (port, urlPath) => new Promise((resolve, reject) => {
+    const key = crypto.randomBytes(16).toString('base64');
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: urlPath,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Key': key,
+        'Sec-WebSocket-Version': '13',
+      },
+    });
+    req.on('upgrade', (res, socket, head) => resolve({ status: 101, res, socket, head }));
+    req.on('response', (res) => {
+      res.resume();
+      resolve({ status: res.statusCode });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const makeMaskedBinaryFrame = (payload) => {
+    const mask = Buffer.from([0x11, 0x22, 0x33, 0x44]);
+    const header = Buffer.from([0x82, 0x80 | payload.length]);
+    const masked = Buffer.from(payload);
+    for (let i = 0; i < masked.length; i += 1) masked[i] ^= mask[i & 3];
+    return Buffer.concat([header, mask, masked]);
+  };
+  const makeMaskedTextFrame = (text) => {
+    const payload = Buffer.from(text, 'utf8');
+    const mask = Buffer.from([0x55, 0x66, 0x77, 0x88]);
+    const header = Buffer.from([0x81, 0x80 | payload.length]);
+    const masked = Buffer.from(payload);
+    for (let i = 0; i < masked.length; i += 1) masked[i] ^= mask[i & 3];
+    return Buffer.concat([header, mask, masked]);
+  };
+  const decodeServerFrame = (buf) => {
+    if (buf.length < 2) return null;
+    const opcode = buf[0] & 0x0f;
+    let len = buf[1] & 0x7f;
+    let off = 2;
+    if (len === 126) {
+      if (buf.length < 4) return null;
+      len = buf.readUInt16BE(2);
+      off = 4;
+    }
+    if (buf.length < off + len) return null;
+    return { opcode, payload: buf.subarray(off, off + len), rest: buf.subarray(off + len) };
+  };
+
+  try {
+    const st = await ra.start({
+      mainPort: 18380,
+      localIps: ['192.168.1.50'],
+      sampleRate: 48000,
+      channels: 2,
+      bufferMs: 80,
+      source: 'tone',
+      enableLan: true,
+    });
+    assert.strictEqual(st.running, true);
+    assert.ok(st.lanPort > 0 && st.token.length >= 16);
+    assert.ok(st.qrDataUrl.startsWith('data:image/png;base64,'));
+
+    // Reject missing / wrong token on LAN HTTP
+    const httpGet = (port, urlPath) => new Promise((resolve, reject) => {
+      http.get({ hostname: '127.0.0.1', port, path: urlPath }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c.toString('utf8')));
+        res.on('end', () => resolve({ status: res.statusCode, body }));
+      }).on('error', reject);
+    });
+    assert.strictEqual((await httpGet(st.lanPort, '/audio-client.html')).status, 403);
+    assert.strictEqual((await httpGet(st.lanPort, '/audio-client.html?token=bad')).status, 403);
+    const okPage = await httpGet(st.lanPort, `/audio-client.html?token=${st.token}`);
+    assert.strictEqual(okPage.status, 200);
+    assert.ok(okPage.body.includes('反向音频流'));
+
+    // Reject invalid token on WS listen
+    const badWs = await wsConnect(st.lanPort, '/api/reverse-audio/listen?token=bad');
+    assert.strictEqual(badWs.status, 403);
+
+    // Valid listener receives JSON config frame and fanned-out PCM frame
+    const listener = await wsConnect(st.lanPort, `/api/reverse-audio/listen?token=${st.token}`);
+    assert.strictEqual(listener.status, 101);
+    const received = [];
+    let acc = listener.head && listener.head.length ? Buffer.from(listener.head) : Buffer.alloc(0);
+    const gotFrames = new Promise((resolve) => {
+      const check = () => {
+        while (true) {
+          const f = decodeServerFrame(acc);
+          if (!f) break;
+          acc = f.rest;
+          received.push(f);
+        }
+        if (received.length >= 2) resolve();
+      };
+      listener.socket.on('data', (c) => {
+        acc = Buffer.concat([acc, c]);
+        check();
+      });
+      check();
+    });
+
+    // Simulate masked ingest client pushing a 16-byte PCM chunk over handleIngestUpgrade
+    const samplePcm = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    const mockIngestReq = { url: `/api/reverse-audio/ingest?token=${st.token}`, headers: { 'sec-websocket-key': crypto.randomBytes(16).toString('base64') } };
+    const ingestSock = new EventEmitter();
+    ingestSock.destroyed = false;
+    ingestSock.write = () => true;
+    ingestSock.end = () => { ingestSock.destroyed = true; };
+    ingestSock.destroy = () => { ingestSock.destroyed = true; };
+    ra.handleIngestUpgrade(mockIngestReq, ingestSock, Buffer.alloc(0));
+    ingestSock.emit('data', makeMaskedBinaryFrame(samplePcm));
+
+    await gotFrames;
+    assert.strictEqual(received[0].opcode, 0x01);
+    const cfg = JSON.parse(received[0].payload.toString('utf8'));
+    assert.strictEqual(cfg.type, 'config');
+    assert.strictEqual(cfg.sampleRate, 48000);
+    assert.strictEqual(received[1].opcode, 0x02);
+    assert.deepStrictEqual(received[1].payload, samplePcm);
+
+    // Bidirectional phone -> server -> listener/PC control sync
+    const gotControlAck = new Promise((resolve) => {
+      const check = () => {
+        if (received.length >= 3) resolve();
+      };
+      listener.socket.on('data', check);
+      check();
+    });
+    listener.socket.write(makeMaskedTextFrame(JSON.stringify({
+      type: 'control',
+      bufferMs: 160,
+      volume: 65,
+      muted: true,
+    })));
+    await gotControlAck;
+    const syncedStatus = ra.getStatus();
+    assert.strictEqual(syncedStatus.bufferMs, 160);
+    assert.strictEqual(syncedStatus.clientVolume, 65);
+    assert.strictEqual(syncedStatus.clientMuted, true);
+    const ackCfg = JSON.parse(received[2].payload.toString('utf8'));
+    assert.strictEqual(ackCfg.type, 'config');
+    assert.strictEqual(ackCfg.bufferMs, 160);
+    assert.strictEqual(ackCfg.volume, 65);
+    assert.strictEqual(ackCfg.muted, true);
+
+    listener.socket.destroy();
+    const stopped = await ra.stop();
+    assert.strictEqual(stopped.running, false);
+    assert.strictEqual(stopped.lanPort, 0);
+  } finally {
+    await ra.stop();
+  }
+
+  // 4. CacheManager safety, age filter, size trim, memory + electron HTTP cache hook
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-cache-test-'));
+  const openCacheDir = path.join(tmpRoot, 'open-cache');
+  const dragOutRoot = path.join(tmpRoot, 'drag-out');
+  const fakeTmp = path.join(tmpRoot, 'tmp');
+  const userDataDir = path.join(tmpRoot, 'data');
+  fs.mkdirSync(openCacheDir, { recursive: true });
+  fs.mkdirSync(dragOutRoot, { recursive: true });
+  fs.mkdirSync(fakeTmp, { recursive: true });
+  fs.mkdirSync(userDataDir, { recursive: true });
+  try {
+    const prefsFile = path.join(userDataDir, 'app-prefs.json');
+    const accountFile = path.join(userDataDir, 'account.json');
+    fs.writeFileSync(prefsFile, '{"ok":true}', 'utf8');
+    fs.writeFileSync(accountFile, '{"token":"keep"}', 'utf8');
+
+    const oldFile = path.join(openCacheDir, 'old.bin');
+    const newFile = path.join(dragOutRoot, 'new.bin');
+    const tmpLogDir = path.join(fakeTmp, 'vivo-connect-logs');
+    fs.mkdirSync(tmpLogDir, { recursive: true });
+    const tmpLog = path.join(tmpLogDir, 'app.log');
+    const unrelatedTmp = path.join(fakeTmp, 'someone-else.tmp');
+    fs.writeFileSync(oldFile, Buffer.alloc(1024, 1));
+    fs.writeFileSync(newFile, Buffer.alloc(2048, 2));
+    fs.writeFileSync(tmpLog, Buffer.alloc(512, 3));
+    fs.writeFileSync(unrelatedTmp, Buffer.alloc(256, 4));
+    const tenDaysAgo = (Date.now() - 10 * 86400 * 1000) / 1000;
+    fs.utimesSync(oldFile, tenDaysAgo, tenDaysAgo);
+
+    const thumbMap = new Map([['k1', { buf: Buffer.alloc(300) }]]);
+    let electronClearCalls = 0;
+    const cm = new CacheManager({
+      openCacheDir,
+      dragOutRoot,
+      tmpDir: fakeTmp,
+      thumbCache: thumbMap,
+      onClearElectronCache: async () => { electronClearCalls += 1; },
+    });
+
+    const statsBefore = cm.getStats();
+    assert.strictEqual(statsBefore.categories.openCache.bytes, 1024);
+    assert.strictEqual(statsBefore.categories.dragOut.bytes, 2048);
+    assert.strictEqual(statsBefore.categories.tempArtifacts.bytes, 512);
+    assert.strictEqual(statsBefore.categories.memoryCache.bytes, 300);
+
+    // Age-based clean deletes only >7d oldFile
+    await cm.clear({ maxAgeDays: 7, includeElectronCache: false });
+    assert.strictEqual(fs.existsSync(oldFile), false);
+    assert.strictEqual(fs.existsSync(newFile), true);
+    assert.strictEqual(electronClearCalls, 0);
+
+    // Size-based trim deletes oldest file first when exceeding maxSizeMb
+    const bigOld = path.join(openCacheDir, 'big-old.bin');
+    const bigNew = path.join(openCacheDir, 'big-new.bin');
+    fs.writeFileSync(bigOld, Buffer.alloc(600 * 1024, 5));
+    fs.writeFileSync(bigNew, Buffer.alloc(600 * 1024, 6));
+    const twoDaysAgo = (Date.now() - 2 * 86400 * 1000) / 1000;
+    fs.utimesSync(bigOld, twoDaysAgo, twoDaysAgo);
+    await cm.clear({ maxSizeMb: 1, includeElectronCache: false });
+    assert.strictEqual(fs.existsSync(bigOld), false);
+    assert.strictEqual(fs.existsSync(bigNew), true);
+
+    // Manual full clean clears remaining caches + thumbCache + calls Electron clearCache hook
+    const fullRes = await cm.clear({ includeElectronCache: true });
+    assert.strictEqual(fullRes.ok, true);
+    assert.strictEqual(fullRes.electronCacheCleared, true);
+    assert.strictEqual(electronClearCalls, 1);
+    assert.strictEqual(fs.existsSync(newFile), false);
+    assert.strictEqual(fs.existsSync(bigNew), false);
+    assert.strictEqual(fs.existsSync(tmpLog), false);
+    assert.strictEqual(thumbMap.size, 0);
+
+    // Never touch unrelated temp files or user data files
+    assert.strictEqual(fs.existsSync(unrelatedTmp), true);
+    assert.strictEqual(fs.existsSync(prefsFile), true);
+    assert.strictEqual(fs.existsSync(accountFile), true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 5. Main server routes integration (/api/reverse-audio/*, /api/cache/*, /api/app/prefs)
+  const appTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-srv-extras-'));
+  const app = createAppServer({
+    callbackPort: 0,
+    appPrefsPath: path.join(appTmp, 'app-prefs.json'),
+    openCacheDir: path.join(appTmp, 'open-cache'),
+    dragOutRoot: path.join(appTmp, 'drag-out'),
+    disableAutoCacheClean: true,
+  });
+  const srvPort = await listenWithRetry(app.server, 0);
+  const reqJson = (method, urlPath, body) => new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: srvPort,
+      path: urlPath,
+      method,
+      headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+  try {
+    const raSt = await reqJson('GET', '/api/reverse-audio/status');
+    assert.strictEqual(raSt.status, 200);
+    assert.strictEqual(raSt.data.status.running, false);
+    const raStart = await reqJson('POST', '/api/reverse-audio/start', { source: 'tone', enableLan: false });
+    assert.strictEqual(raStart.status, 200);
+    assert.strictEqual(raStart.data.status.running, true);
+    const raCfg = await reqJson('POST', '/api/reverse-audio/config', { bufferMs: 40, volume: 82, muted: true });
+    assert.strictEqual(raCfg.status, 200);
+    assert.strictEqual(raCfg.data.status.bufferMs, 40);
+    assert.strictEqual(raCfg.data.status.clientVolume, 82);
+    assert.strictEqual(raCfg.data.status.clientMuted, true);
+    const raStop = await reqJson('POST', '/api/reverse-audio/stop', {});
+    assert.strictEqual(raStop.status, 200);
+    assert.strictEqual(raStop.data.status.running, false);
+
+    const cacheSt = await reqJson('GET', '/api/cache/status');
+    assert.strictEqual(cacheSt.status, 200);
+    assert.strictEqual(cacheSt.data.ok, true);
+    const cacheClr = await reqJson('POST', '/api/cache/clear', { includeElectronCache: false });
+    assert.strictEqual(cacheClr.status, 200);
+    assert.strictEqual(cacheClr.data.ok, true);
+
+    const pRes = await reqJson('POST', '/api/app/prefs', {
+      autoCleanCacheOnExit: true,
+      autoCleanCacheMaxAgeDays: 14,
+      autoCleanCacheMaxSizeMb: 200,
+    });
+    assert.strictEqual(pRes.status, 200);
+    assert.strictEqual(pRes.data.prefs.autoCleanCacheOnExit, true);
+    assert.strictEqual(pRes.data.prefs.autoCleanCacheMaxAgeDays, 14);
+    assert.strictEqual(pRes.data.prefs.autoCleanCacheMaxSizeMb, 200);
+  } finally {
+    await app.dispose({ closeServer: true, stopServiceManager: false });
+    fs.rmSync(appTmp, { recursive: true, force: true });
+  }
+}
+
+async function testAdbDaemonRecoveryAndPcMusicCoverFix() {
+  const { ReverseAudioManager } = require('../../src/reverse-audio');
+  const { CacheManager } = require('../../src/cache-manager');
+  const { isReverseAudioReceiverTrack } = require('../../src/adb-music');
+
+  // 1. pc-music.js uses AsStreamForRead reflection and never calls COM GetInputStreamAt directly
+  const pcMusicSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'pc-music.js'), 'utf8');
+  assert.ok(pcMusicSrc.includes("GetMethod('AsStreamForRead'"));
+  assert.ok(!pcMusicSrc.includes('.GetInputStreamAt('));
+
+  // 2. audio-client.html clears mediaSession instead of publishing a fake track
+  const audioClientHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'audio-client.html'), 'utf8');
+  assert.ok(!audioClientHtml.includes('new MediaMetadata('));
+  assert.ok(audioClientHtml.includes('navigator.mediaSession.metadata = null'));
+
+  // 3. AdbManager.listDevices() & connectWireless() restart daemon once and retry on timeout
+  {
+    const mgr = new AdbManager('adb');
+    let restartCalls = 0;
+    let devCalls = 0;
+    let connCalls = 0;
+    let daemonWedged = true;
+    mgr.restartServer = async () => {
+      restartCalls += 1;
+      daemonWedged = false;
+      return { ok: true };
+    };
+    mgr.runAdb = async (args) => {
+      if (args[0] === 'devices') {
+        devCalls += 1;
+        if (daemonWedged) {
+          const err = new Error('Command timed out');
+          err.killed = true;
+          throw err;
+        }
+        return { stdout: 'List of devices attached\n192.168.1.9:5555\tdevice product:p model:m\n', stderr: '' };
+      }
+      if (args[0] === 'connect') {
+        connCalls += 1;
+        if (connCalls === 1) {
+          daemonWedged = true;
+          const err = new Error('Command timed out');
+          err.killed = true;
+          throw err;
+        }
+        return { stdout: 'connected to 192.168.1.9:5555\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const devs = await mgr.listDevices({ quick: true });
+    assert.strictEqual(devs.length, 1);
+    assert.strictEqual(restartCalls, 1);
+    const conn = await mgr.connectWireless('192.168.1.9', 5555);
+    assert.strictEqual(conn.ok, true);
+    assert.strictEqual(restartCalls, 2);
+
+    // Remote timeout with healthy local daemon must NOT restart adb.exe
+    let healthyConnCalls = 0;
+    mgr.runAdb = async (args) => {
+      if (args[0] === 'devices') return { stdout: 'List of devices attached\n', stderr: '' };
+      if (args[0] === 'connect') {
+        healthyConnCalls += 1;
+        const err = new Error('Command timed out');
+        err.killed = true;
+        throw err;
+      }
+      return { stdout: '', stderr: '' };
+    };
+    await assert.rejects(() => mgr.connectWireless('192.168.1.99', 5555), /超时/);
+    assert.strictEqual(restartCalls, 2, 'healthy local daemon must not be restarted on remote IP timeout');
+    assert.strictEqual(healthyConnCalls, 1);
+  }
+
+  // 4. ReverseAudioManager.openOnDevice single-quotes query URL for Android sh
+  {
+    const ra = new ReverseAudioManager();
+    const calls = [];
+    const mockAdb = {
+      runAdb: async (args) => {
+        calls.push(args);
+        return { stdout: '', stderr: '' };
+      },
+    };
+    await ra.start({ mainPort: 18380, enableLan: false });
+    try {
+      await ra.openOnDevice('192.168.6.215:38381', { adbManager: mockAdb });
+      const amCall = calls.find((a) => a.includes('am'));
+      assert.ok(amCall, 'am start must be called');
+      const dIdx = amCall.indexOf('-d');
+      assert.ok(dIdx > 0 && amCall[dIdx + 1].startsWith("'http://127.0.0.1:18380/audio-client.html?token="));
+      assert.ok(amCall[dIdx + 1].endsWith("'"));
+    } finally {
+      await ra.stop();
+    }
+  }
+
+  // 5. AdbMusicMonitor ignores reverse-audio receiver MediaSession and prioritizes pc:local when preferPcMusic is true
+  {
+    assert.strictEqual(isReverseAudioReceiverTrack({ trackName: '电脑音频实时串流', artistName: 'vivo 轻连', albumName: '' }), true);
+    assert.strictEqual(isReverseAudioReceiverTrack({ trackName: 'http://127.0.0.1:18380/audio-client.html?token=abc', artistName: '', albumName: '' }), true);
+    assert.strictEqual(isReverseAudioReceiverTrack({ trackName: '零れる光の波紋', artistName: 'VISUAL ARTS / Key', albumName: '' }), false);
+
+    const probed = [];
+    const mockAdb = {
+      runAdb: async (args) => {
+        if (args.includes('shell')) {
+          probed.push(args[1]);
+          return {
+            stdout: 'package=com.android.chrome\nstate=PlaybackState {state=PLAYING(3), position=1000, updated=1}\nmetadata: size=2, description=电脑音频实时串流, vivo 轻连, null\n',
+            stderr: '',
+          };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    };
+    const mockPc = {
+      isSupported: () => true,
+      poll: async () => {
+        probed.push('pc:local');
+        return {
+          ok: true,
+          hasTrack: true,
+          isPlaying: true,
+          sourceAppId: 'cloudmusic.exe',
+          trackName: 'Test Song',
+          artistName: 'Test Artist',
+          positionMs: 1000,
+          durationMs: 100000,
+        };
+      },
+      stop: () => {},
+    };
+    const mon = new AdbMusicMonitor({
+      adbManager: mockAdb,
+      getTargetSerials: () => ['phone-1', 'pc:local'],
+      preferPcMusic: () => true,
+      pcMusicProvider: mockPc,
+    });
+    const st = await mon.pollOnce();
+    assert.strictEqual(st.serial, 'pc:local');
+    assert.strictEqual(probed[0], 'pc:local', 'pc:local must be polled first when preferPcMusic is true');
+
+    // Without preferPcMusic, reverse-audio browser MediaSession on phone must be ignored
+    const mon2 = new AdbMusicMonitor({
+      adbManager: mockAdb,
+      getTargetSerials: () => ['phone-1'],
+    });
+    const st2 = await mon2.pollOnce();
+    assert.strictEqual(st2.hasTrack, false);
+  }
+
+  // 6. CacheManager protects active process SMTC worker script while cleaning stale PID script
+  {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-smtc-protect-'));
+    try {
+      const activeFile = path.join(tmpDir, `vivo-pc-music-smtc-${process.pid}-aaaa1111.ps1`);
+      const staleFile = path.join(tmpDir, 'vivo-pc-music-smtc-999999-bbbb2222.ps1');
+      fs.writeFileSync(activeFile, '# active', 'utf8');
+      fs.writeFileSync(staleFile, '# stale', 'utf8');
+      const cm = new CacheManager({ tmpDir });
+      await cm.clear({ includeElectronCache: false });
+      assert.strictEqual(fs.existsSync(activeFile), true, 'active process SMTC script must be preserved');
+      assert.strictEqual(fs.existsSync(staleFile), false, 'stale SMTC script must be cleaned');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+}
+
+async function testNativeWindowsProcessLoopbackHelper() {
+  const { ReverseAudioManager } = require('../../src/reverse-audio');
+
+  // 1. Source, build script & compiled helper exist; UI has process loopback controls
+  assert.ok(fs.existsSync(path.join(ROOT_DIR, 'scripts', 'audio-helper', 'VivoAudioLoopbackHelper.cs')));
+  assert.ok(fs.existsSync(path.join(ROOT_DIR, 'scripts', 'build-audio-helper.js')));
+  const helperExe = path.join(ROOT_DIR, 'vendor', 'audio', 'vivo-audio-loopback-helper.exe');
+  assert.ok(fs.existsSync(helperExe), 'compiled vivo-audio-loopback-helper.exe must exist');
+  const html = readFrontendBundle();
+  assert.ok(html.includes('value="wasapi-system"'));
+  assert.ok(html.includes('value="wasapi-process"'));
+  assert.ok(html.includes('id="reverseAudioProcessRow"'));
+  assert.ok(html.includes('id="reverseAudioProcessSelect"'));
+  assert.ok(html.includes('reverse-audio-vu'));
+
+  // 2. Native capture framing, VU event emission & clean stdin stop using mock child process
+  {
+    const fakeProc = new EventEmitter();
+    fakeProc.stdout = new EventEmitter();
+    fakeProc.stderr = new EventEmitter();
+    const stdinWrites = [];
+    fakeProc.stdin = {
+      destroyed: false,
+      write: (d) => { stdinWrites.push(String(d)); return true; },
+      end: () => { fakeProc.stdin.destroyed = true; },
+    };
+    fakeProc.killed = false;
+    fakeProc.kill = () => { fakeProc.killed = true; fakeProc.emit('exit', 0); };
+
+    const spawnArgs = [];
+    const ra = new ReverseAudioManager({
+      helperPath: helperExe,
+      spawnImpl: (_cmd, args) => {
+        spawnArgs.push(...args);
+        setTimeout(() => {
+          fakeProc.stderr.emit('data', Buffer.from('{"type":"ready","mode":"process","pid":4242,"sampleRate":48000,"channels":2}\n'));
+        }, 10);
+        return fakeProc;
+      },
+    });
+    const vuEvents = [];
+    ra.on('vu', (v) => vuEvents.push(v));
+    const st = await ra.start({
+      source: 'wasapi-process',
+      targetPid: 4242,
+      targetProcessName: '网易云音乐',
+      sampleRate: 48000,
+      channels: 2,
+      enableLan: false,
+    });
+    assert.strictEqual(st.running, true);
+    assert.strictEqual(st.nativeCapture, true);
+    assert.strictEqual(st.targetPid, 4242);
+    assert.strictEqual(st.targetProcessName, '网易云音乐');
+    assert.ok(spawnArgs.includes('--mode=process'));
+    assert.ok(spawnArgs.includes('--pid=4242'));
+
+    // Emit exact 20ms PCM chunk (3840 bytes @ 48kHz stereo 16-bit) & VU line
+    fakeProc.stdout.emit('data', Buffer.alloc(3840, 7));
+    fakeProc.stderr.emit('data', Buffer.from('{"type":"vu","peak":0.42}\n'));
+    assert.strictEqual(ra.getStatus().stats.framesSent, 1);
+    assert.strictEqual(ra.getStatus().stats.bytesSent, 3840);
+    assert.strictEqual(vuEvents.length, 1);
+    assert.strictEqual(vuEvents[0].peak, 0.42);
+
+    const stopped = await ra.stop();
+    assert.strictEqual(stopped.running, false);
+    assert.strictEqual(stopped.nativeCapture, false);
+    assert.ok(stdinWrites.some((s) => s.includes('stop')));
+    fakeProc.emit('exit', 0);
+  }
+
+  // 3. Live Windows session enumeration & /api/reverse-audio/sessions route
+  if (process.platform === 'win32') {
+    const app = createAppServer({ callbackPort: 0, disableAutoCacheClean: true });
+    const port = await listenWithRetry(app.server, 0);
+    try {
+      const liveSessions = await app.reverseAudio.listAudioSessions();
+      assert.strictEqual(liveSessions.ok, true);
+      assert.strictEqual(typeof liveSessions.processLoopbackSupported, 'boolean');
+      assert.ok(Array.isArray(liveSessions.sessions));
+
+      const httpRes = await new Promise((resolve, reject) => {
+        http.get({ hostname: '127.0.0.1', port, path: '/api/reverse-audio/sessions' }, (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+        }).on('error', reject);
+      });
+      assert.strictEqual(httpRes.status, 200);
+      assert.strictEqual(httpRes.data.ok, true);
+      assert.ok(Array.isArray(httpRes.data.sessions));
+    } finally {
+      await app.dispose({ closeServer: true, stopServiceManager: false });
+    }
+  }
+}
+
+async function testPcMusicLocalNeteaseCacheAndCloudSearchFix() {
+  const { lookupLocalNeteaseTrack } = require('../../src/pc-music');
+
+  // 1. Local NetEase webdata history + lyric file resolves songId & bilingual lyrics offline
+  const fakeLocalAppData = fs.mkdtempSync(path.join(os.tmpdir(), 'vivo-ncm-local-'));
+  try {
+    const fileDir = path.join(fakeLocalAppData, 'NetEase', 'CloudMusic', 'webdata', 'file');
+    const lyrDir = path.join(fakeLocalAppData, 'NetEase', 'CloudMusic', 'webdata', 'lyric');
+    fs.mkdirSync(fileDir, { recursive: true });
+    fs.mkdirSync(lyrDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(fileDir, 'history'),
+      JSON.stringify([
+        {
+          track: {
+            id: 1311346849,
+            name: '夜奏花',
+            artists: [{ name: 'YURiKA' }, { name: 'VISUAL ARTS / Key' }],
+            album: { name: 'Summer Pockets OST' },
+            duration: 352960,
+          },
+        },
+      ]),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(lyrDir, '1311346849'),
+      JSON.stringify({
+        lrc: { lyric: '[00:01.344]夜空を見上げて\n' },
+        tlyric: { lyric: '[00:01.344]仰望夜空\n' },
+      }),
+      'utf8'
+    );
+    const hit = lookupLocalNeteaseTrack({
+      trackName: '夜奏花',
+      artistName: 'YURiKA / VISUAL ARTS / Key',
+      durationMs: 352000,
+      localAppData: fakeLocalAppData,
+    });
+    assert.ok(hit, 'local NetEase cache should match track');
+    assert.strictEqual(hit.songId, '1311346849');
+    assert.strictEqual(hit.localLyricHit, true);
+    assert.ok(hit.mainLrc.includes('夜空を見上げて'));
+    assert.ok(hit.transLrc.includes('仰望夜空'));
+  } finally {
+    fs.rmSync(fakeLocalAppData, { recursive: true, force: true });
+  }
+
+  // 2. _lookupNeteaseSong uses POST /api/cloudsearch/pc (ar/al/dt) even when search/get/web returns code=405
+  const seenUrls = [];
+  const mon = new AdbMusicMonitor({
+    fetchImpl: async (url, opts) => {
+      seenUrls.push({ url, method: (opts && opts.method) || 'GET' });
+      if (url.includes('/api/cloudsearch/pc')) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 200,
+            result: {
+              songs: [
+                {
+                  id: 1311346849,
+                  name: '夜奏花',
+                  ar: [{ name: 'YURiKA' }, { name: 'VISUAL ARTS / Key' }],
+                  al: { name: 'Summer Pockets OST', picUrl: 'https://example.com/p.jpg' },
+                  dt: 352960,
+                },
+              ],
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ code: 405, result: {} }) };
+    },
+  });
+  const song = await mon._lookupNeteaseSong('夜奏花', 'YURiKA / VISUAL ARTS / Key', 352000, '');
+  assert.ok(song && String(song.id) === '1311346849');
+  assert.strictEqual(song.duration, 352960);
+  assert.strictEqual(song.album.name, 'Summer Pockets OST');
+  assert.strictEqual(seenUrls[0].method, 'POST');
+  assert.ok(seenUrls[0].url.includes('/api/cloudsearch/pc'));
+}
+
 const tests = [
   ['testFmTableActionAndCheckboxColumns', testFmTableActionAndCheckboxColumns],
   ['testRenameModalAndOfficialProtocol', testRenameModalAndOfficialProtocol],
@@ -5591,12 +7950,24 @@ const tests = [
   ['testServiceEarlyExitAndQrCloudFallback', testServiceEarlyExitAndQrCloudFallback],
   ['testOfficialPcsuiteUninstallAndNobinDiagnostics', testOfficialPcsuiteUninstallAndNobinDiagnostics],
   ['testMdnsRebootAutoReconnectAndHardwareIdMatch', testMdnsRebootAutoReconnectAndHardwareIdMatch],
+  ['testMdnsSubnetDetectionUnicastAndTcpPortProbe', testMdnsSubnetDetectionUnicastAndTcpPortProbe],
+  ['testConnectDiagnosticsBatteryWattsRelaySubwindowAndSettingsGroups', testConnectDiagnosticsBatteryWattsRelaySubwindowAndSettingsGroups],
+  ['testWebCodecs10381AudioProtocolAndPlayback', testWebCodecs10381AudioProtocolAndPlayback],
+  ['testMirrorFpsAdbHighRefreshAndWeb10381Lock', testMirrorFpsAdbHighRefreshAndWeb10381Lock],
+  ['testExtClientNavigationAndWgcCapturerGuards', testExtClientNavigationAndWgcCapturerGuards],
   ['testCodeReviewBatch1Fixes', testCodeReviewBatch1Fixes],
   ['testCodeReviewBatch2SecurityFixes', testCodeReviewBatch2SecurityFixes],
   ['testCodeReviewBatch3StabilityAndLeaks', testCodeReviewBatch3StabilityAndLeaks],
   ['testCodeReviewBatch4PolishFixes', testCodeReviewBatch4PolishFixes],
   ['testCodeReviewBatch5P3PerfAndWorklet', testCodeReviewBatch5P3PerfAndWorklet],
   ['testRemotePcOfficialSettingsParity', testRemotePcOfficialSettingsParity],
+  ['testFestivalThemePrefsDetectionAndRendering', testFestivalThemePrefsDetectionAndRendering],
+  ['testCloudDevicesVirtualDriveThumbStylusAndUiFixes', testCloudDevicesVirtualDriveThumbStylusAndUiFixes],
+  ['testClipboardImageSyncAndSuperClipboard', testClipboardImageSyncAndSuperClipboard],
+  ['testExtrasSidebarReverseAudioAndCacheManager', testExtrasSidebarReverseAudioAndCacheManager],
+  ['testAdbDaemonRecoveryAndPcMusicCoverFix', testAdbDaemonRecoveryAndPcMusicCoverFix],
+  ['testNativeWindowsProcessLoopbackHelper', testNativeWindowsProcessLoopbackHelper],
+  ['testPcMusicLocalNeteaseCacheAndCloudSearchFix', testPcMusicLocalNeteaseCacheAndCloudSearchFix],
   ['testP3MonolithSplitArchitecture', testP3MonolithSplitArchitecture],
 ];
 

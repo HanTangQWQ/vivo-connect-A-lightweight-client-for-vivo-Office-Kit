@@ -1633,6 +1633,7 @@ class FileManagerClient {
   }
 
   async _fetchSingleFileBuffer10380(connector, filePath, { maxBytes = 0, timeoutMs = 120000 } = {}) {
+    const safeRemotePath = resolvePhysicalDir(filePath, this._getInnerRoot(connector));
     const lib = connector.scheme === 'https' ? https : http;
     const targetPath = `/download/down_files?path=${encodeURIComponent(safeRemotePath)}&newToken=${encodeURIComponent(connector.token || '')}`;
     const reqOpts = {

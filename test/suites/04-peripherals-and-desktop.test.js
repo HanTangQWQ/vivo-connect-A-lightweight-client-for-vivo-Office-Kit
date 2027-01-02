@@ -1757,7 +1757,7 @@ async function testCloudServicesWebviewAndSsoFlow() {
     assert.ok(mainJs.includes("ipcMain.handle('cloud-webview-download'"));
     assert.ok(mainPreload.includes('vivoCloudWebview'));
     for (const marker of [
-      '更多云服务',
+      'data-sidebar-group="cloud">云服务<',
       'data-cloud-service="clouddisk"',
       'data-cloud-service="findphone"',
       'id="page-cloud-service"',
@@ -2078,7 +2078,7 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
     const idxToolsLabel = indexHtml.indexOf('data-sidebar-group="tools"');
     const idxCloudLabel = indexHtml.indexOf('data-sidebar-group="cloud"');
     assert.ok(idxNotesNav > 0 && idxDocsNav > idxNotesNav, 'docs nav must appear directly below notes');
-    assert.ok(idxToolsLabel > 0 && idxCloudLabel > idxToolsLabel, '更多云服务 must appear below 工具');
+    assert.ok(idxToolsLabel > 0 && idxCloudLabel > idxToolsLabel, '云服务 must appear below 工具');
     assert.ok(indexHtml.includes('id="navRemotePcBtn"') && indexHtml.includes('onclick="launchVivoRemotePc()"'));
     assert.ok(indexHtml.includes('id="page-docs"'));
     assert.ok(indexHtml.includes('cloud-svc-active'));
@@ -2154,7 +2154,8 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
         apps: ['docs', 'connect', 'notes', 'recorder'],
       },
     });
-    assert.deepStrictEqual(customOrder.groups, ['cloud', 'tools', 'apps', 'devices']);
+    assert.deepStrictEqual(customOrder.groups, ['cloud', 'tools', 'apps', 'devices', 'other']);
+    assert.deepStrictEqual(customOrder.items.other, ['extras']);
     assert.deepStrictEqual(customOrder.items.apps, ['docs', 'notes', 'recorder', 'album', 'calendar']);
     assert.ok(!customOrder.items.apps.includes('connect'), 'cross-group item must be stripped');
     // Pre-stylus saved tools order places stylus right after earbuds and keeps logs last
@@ -2168,7 +2169,8 @@ async function testDocsRemotePcSidebarUpdateAndStorage() {
     );
     store.update({ sidebarOrder: customOrder });
     const reloadedOrder = new AppPrefsStore({ configPath: prefsPath }).get().sidebarOrder;
-    assert.deepStrictEqual(reloadedOrder.groups, ['cloud', 'tools', 'apps', 'devices']);
+    assert.deepStrictEqual(reloadedOrder.groups, ['cloud', 'tools', 'apps', 'devices', 'other']);
+    assert.deepStrictEqual(reloadedOrder.items.other, ['extras']);
     assert.deepStrictEqual(reloadedOrder.items.apps, ['docs', 'notes', 'recorder', 'album', 'calendar']);
 
     // v1 persisted prefs with legacy-bugged [..., 'logs', 'stylus'] migrates to [..., 'earbuds', 'stylus', 'logs'] and persists v2
@@ -2979,7 +2981,7 @@ async function testTrayBatteryAlertsRelayAnimAndCloudTranscript() {
     return 'Current Battery Service state:\n  AC powered: false\n  USB powered: true\n  level: 64\n  scale: 100\n  status: 2\n';
   };
   const bat = await adb.getBatteryStatus('SER123');
-  assert.deepStrictEqual(bat, { batteryLevel: 64, batteryCharging: true });
+  assert.deepStrictEqual(bat, { batteryLevel: 64, batteryCharging: true, batteryChargingWatts: null });
 
   // 5. Cloud recording transcript formatting
   const formatted = formatCloudTranscriptData(
@@ -3056,7 +3058,7 @@ async function testWirelessAdbBatteryReadingAndCleanup() {
     return '';
   };
   const sysfsBat = await adb.getBatteryStatus('192.168.1.10:5555');
-  assert.deepStrictEqual(sysfsBat, { batteryLevel: 58, batteryCharging: true });
+  assert.deepStrictEqual(sysfsBat, { batteryLevel: 58, batteryCharging: true, batteryChargingWatts: null });
 
   // 3. queryDeviceInfo falls back to getBatteryStatus when batched batteryBlock is empty
   const adb2 = new AdbManager();
@@ -6068,8 +6070,8 @@ async function testAppIconAssetsSplashAndPackaging() {
 
   const { generateInnoScript } = require('../../scripts/pack-installer');
   const issWithIcon = generateInnoScript({
-    appVersion: '1.3.6',
-    tag: 'v1.3.6',
+    appVersion: '1.3.7',
+    tag: 'v1.3.7',
     sourceDir: 'C:\\src',
     outputDir: 'C:\\out',
     outputBaseName: 'setup',

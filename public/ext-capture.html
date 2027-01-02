@@ -20,6 +20,15 @@
         cap.stopped = true;
         captures.delete(s);
         if (cap.timer) clearInterval(cap.timer);
+        if (cap.reader) {
+          try { cap.reader.cancel().catch(() => {}); } catch (_) {}
+          cap.reader = null;
+        }
+        if (cap.video) {
+          try { cap.video.pause(); } catch (_) {}
+          try { cap.video.srcObject = null; } catch (_) {}
+          cap.video = null;
+        }
         if (cap.encoder) {
           try { cap.encoder.close(); } catch (_) {}
         }
@@ -63,7 +72,7 @@
       const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${wsProto}//${location.host}/api/extscreen/ingest?slot=${encodeURIComponent(cleanSlot)}`);
       ws.binaryType = 'arraybuffer';
-      const cap = { stream, ws, encoder: null, timer: null, stopped: false, seq: mySeq };
+      const cap = { stream, ws, encoder: null, reader: null, video: null, timer: null, stopped: false, seq: mySeq };
       captures.set(cleanSlot, cap);
 
       await new Promise((resolve, reject) => {
@@ -91,33 +100,120 @@
       const encW = Math.max(320, Math.min(maxW, Number(settings.width) || maxW)) & ~1;
       const encH = Math.max(240, Math.min(maxH, Number(settings.height) || maxH)) & ~1;
 
+      const startJpegFallback = async () => {
+        if (cap.stopped || cap.jpegFallbackStarted) return;
+        cap.jpegFallbackStarted = true;
+        if (cap.reader) {
+          try { cap.reader.cancel().catch(() => {}); } catch (_) {}
+          cap.reader = null;
+        }
+        if (cap.encoder) {
+          try { if (cap.encoder.state !== 'closed') cap.encoder.close(); } catch (_) {}
+          cap.encoder = null;
+        }
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        video.muted = true;
+        cap.video = video;
+        await video.play();
+        if (cap.stopped || ws.readyState !== 1) {
+          try { video.pause(); video.srcObject = null; } catch (_) {}
+          if (cap.video === video) cap.video = null;
+          return;
+        }
+        const cvs = document.createElement('canvas');
+        cvs.width = encW;
+        cvs.height = encH;
+        const ctx2d = cvs.getContext('2d');
+        let inFlight = false;
+        cap.timer = setInterval(() => {
+          if (cap.stopped || ws.readyState !== 1 || inFlight) return;
+          if (ws.bufferedAmount > 2 * 1024 * 1024) return;
+          inFlight = true;
+          ctx2d.drawImage(video, 0, 0, encW, encH);
+          cvs.toBlob((blob) => {
+            if (!blob || cap.stopped || ws.readyState !== 1) {
+              inFlight = false;
+              return;
+            }
+            blob.arrayBuffer().then((ab) => {
+              if (cap.stopped || ws.readyState !== 1) return;
+              const out = new Uint8Array(1 + ab.byteLength);
+              out[0] = 3;
+              out.set(new Uint8Array(ab), 1);
+              ws.send(out);
+            }).catch(() => {}).finally(() => {
+              inFlight = false;
+            });
+          }, 'image/jpeg', 0.8);
+        }, Math.round(1000 / Math.min(30, targetFps)));
+      };
+
       if (typeof VideoEncoder !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined') {
-        const codec = 'avc1.42002a';
+        const codec = encW * encH > 2073600 ? 'avc1.420033' : 'avc1.42002a';
+        let forceKey = true;
+        let hwPref = 'prefer-hardware';
+        let retriedSoftware = false;
+
+        const createAndConfigureEncoder = (pref) => {
+          const enc = new VideoEncoder({
+            output(chunk) {
+              if (cap.stopped || ws.readyState !== 1) return;
+              const buf = new Uint8Array(1 + chunk.byteLength);
+              buf[0] = chunk.type === 'key' ? 1 : 0;
+              chunk.copyTo(buf.subarray(1));
+              ws.send(buf);
+            },
+            error(err) {
+              console.warn('[ext-capture] VideoEncoder error:', pref, err);
+              if (cap.stopped) return;
+              if (pref === 'prefer-hardware' && !retriedSoftware) {
+                retriedSoftware = true;
+                hwPref = 'prefer-software';
+                try {
+                  cap.encoder = createAndConfigureEncoder('prefer-software');
+                  forceKey = true;
+                  return;
+                } catch (swErr) {
+                  console.warn('[ext-capture] software VideoEncoder configure failed:', swErr);
+                }
+              }
+              startJpegFallback().catch(() => {});
+            },
+          });
+          enc.configure({
+            codec,
+            width: encW,
+            height: encH,
+            bitrate: targetBitrate,
+            framerate: targetFps,
+            avc: { format: 'annexb' },
+            latencyMode: 'realtime',
+            hardwareAcceleration: pref,
+          });
+          return enc;
+        };
+
         ws.send(JSON.stringify({ type: 'config', codec, width: encW, height: encH, sourceName: String(sourceName || '桌面扩展屏') }));
-        const encoder = new VideoEncoder({
-          output(chunk) {
-            if (cap.stopped || ws.readyState !== 1) return;
-            const buf = new Uint8Array(1 + chunk.byteLength);
-            buf[0] = chunk.type === 'key' ? 1 : 0;
-            chunk.copyTo(buf.subarray(1));
-            ws.send(buf);
-          },
-          error() {},
-        });
-        encoder.configure({
-          codec,
-          width: encW,
-          height: encH,
-          bitrate: targetBitrate,
-          framerate: targetFps,
-          avc: { format: 'annexb' },
-          latencyMode: 'realtime',
-        });
-        cap.encoder = encoder;
+        try {
+          cap.encoder = createAndConfigureEncoder(hwPref);
+        } catch (hwErr) {
+          console.warn('[ext-capture] hardware VideoEncoder configure failed, retrying software:', hwErr);
+          retriedSoftware = true;
+          hwPref = 'prefer-software';
+          try {
+            cap.encoder = createAndConfigureEncoder('prefer-software');
+          } catch (swErr) {
+            console.warn('[ext-capture] software VideoEncoder unavailable, falling back to JPEG:', swErr);
+            await startJpegFallback();
+            return;
+          }
+        }
+
         const processor = new MediaStreamTrackProcessor({ track });
         const reader = processor.readable.getReader();
+        cap.reader = reader;
         let frameIdx = 0;
-        let forceKey = true;
         ws.onmessage = (ev) => {
           if (typeof ev.data === 'string') {
             try {
@@ -127,42 +223,38 @@
           }
         };
         (async () => {
-          while (!cap.stopped) {
+          while (!cap.stopped && !cap.jpegFallbackStarted) {
             const { value: frame, done } = await reader.read();
             if (done || !frame) break;
-            if (cap.stopped) { frame.close(); break; }
-            if (encoder.encodeQueueSize <= 3) {
+            if (cap.stopped || cap.jpegFallbackStarted) { frame.close(); break; }
+            const enc = cap.encoder;
+            if (enc && enc.state === 'configured' && enc.encodeQueueSize <= 3) {
               const isKey = forceKey || (frameIdx % (targetFps * 2) === 0);
               forceKey = false;
-              encoder.encode(frame, { keyFrame: isKey });
-              frameIdx += 1;
+              try {
+                enc.encode(frame, { keyFrame: isKey });
+                frameIdx += 1;
+              } catch (encErr) {
+                console.warn('[ext-capture] encode failed:', encErr);
+                frame.close();
+                if (!retriedSoftware && hwPref === 'prefer-hardware') {
+                  retriedSoftware = true;
+                  hwPref = 'prefer-software';
+                  try {
+                    cap.encoder = createAndConfigureEncoder('prefer-software');
+                    forceKey = true;
+                    continue;
+                  } catch (_) {}
+                }
+                await startJpegFallback().catch(() => {});
+                break;
+              }
             }
             frame.close();
           }
         })().catch(() => {});
       } else {
-        const video = document.createElement('video');
-        video.srcObject = stream;
-        video.muted = true;
-        await video.play();
-        const cvs = document.createElement('canvas');
-        cvs.width = encW;
-        cvs.height = encH;
-        const ctx2d = cvs.getContext('2d');
-        cap.timer = setInterval(() => {
-          if (cap.stopped || ws.readyState !== 1) return;
-          ctx2d.drawImage(video, 0, 0, encW, encH);
-          cvs.toBlob((blob) => {
-            if (!blob || cap.stopped || ws.readyState !== 1) return;
-            blob.arrayBuffer().then((ab) => {
-              if (cap.stopped || ws.readyState !== 1) return;
-              const out = new Uint8Array(1 + ab.byteLength);
-              out[0] = 3;
-              out.set(new Uint8Array(ab), 1);
-              ws.send(out);
-            }).catch(() => {});
-          }, 'image/jpeg', 0.8);
-        }, Math.round(1000 / Math.min(30, targetFps)));
+        await startJpegFallback();
       }
     }
 

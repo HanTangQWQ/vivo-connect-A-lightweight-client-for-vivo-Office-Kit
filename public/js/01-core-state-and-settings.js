@@ -103,6 +103,7 @@
           suppressNotifyWhileMirroring: true,
           appFilterMode: 'blacklist',
           appFilterList: [],
+          keywordMuteList: [],
           dndEnabled: false,
           dndScheduleEnabled: false,
           dndStart: '23:00',
@@ -112,9 +113,12 @@
         },
         activeCalls: {},
         history: [],
+        verifyCodes: [],
         seenApps: [],
         dndActive: false,
         filter: 'all',
+        search: '',
+        groupByApp: false,
         browserCards: [],
       },
     };
@@ -365,12 +369,15 @@
       const lvl = d.batteryLevel;
       const hasNumeric = typeof lvl === 'number' && Number.isFinite(lvl);
       const charging = d.batteryCharging === true || d.charging === true;
+      const rawWatts = d.batteryChargingWatts;
+      const hasWatts = charging && typeof rawWatts === 'number' && Number.isFinite(rawWatts) && rawWatts > 0;
+      const wattsText = hasWatts ? (Number.isInteger(rawWatts) ? `${rawWatts}W` : `${rawWatts.toFixed(1)}W`) : '';
       const isLowFlag = d.isLowBattery === true || d.isLowBattery === 1;
       badgeEl.style.display = 'inline-flex';
       if (hasNumeric) {
         const pct = Math.max(0, Math.min(100, Math.round(lvl)));
         badgeEl.className = pct <= 20 && !charging ? 'badge warn' : 'badge';
-        badgeEl.textContent = `电量: ${pct}%${charging ? ' ⚡' : ''}`;
+        badgeEl.textContent = `电量: ${pct}%${charging ? (wattsText ? ` ⚡ ${wattsText}` : ' ⚡') : ''}`;
       } else if (isLowFlag) {
         badgeEl.className = 'badge warn';
         badgeEl.textContent = '电量: 低电量';
@@ -403,6 +410,7 @@
         d0.deviceType,
         d0.batteryLevel,
         d0.batteryCharging,
+        d0.batteryChargingWatts,
         d0.isLowBattery,
         d0.availableByte,
         d0.totalByte,
@@ -1683,6 +1691,7 @@
       clouddisk: true,
       findphone: true,
       remotepc: true,
+      extras: true,
     };
 
     function getEffectiveSidebarVisible() {
@@ -1718,6 +1727,7 @@
       apps: ['notes', 'docs', 'album', 'calendar', 'recorder'],
       tools: ['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs'],
       cloud: ['clouddisk', 'findphone', 'remotepc'],
+      other: ['extras'],
     };
 
     function applySidebarVisibility() {
@@ -1826,12 +1836,13 @@
 
     const SIDEBAR_ORDER_VERSION = 2;
     var DEFAULT_SIDEBAR_ORDER = {
-      groups: ['devices', 'apps', 'tools', 'cloud'],
+      groups: ['devices', 'apps', 'tools', 'cloud', 'other'],
       items: {
         devices: ['devices'],
         apps: ['notes', 'docs', 'album', 'calendar', 'recorder'],
         tools: ['connect', 'relay', 'camera', 'earbuds', 'stylus', 'logs'],
         cloud: ['clouddisk', 'findphone', 'remotepc'],
+        other: ['extras'],
       },
     };
     var _sidebarDnDBound = false;
@@ -2630,11 +2641,38 @@
       const body = document.getElementById('appUpdateModalBody');
       if (!modal || !body || !res) return;
       _pendingUpdateReleaseUrl = String(res.releaseUrl || (state.appInfo && state.appInfo.repoUrl + '/releases') || '');
+      const testBadge = res.isTest ? ' <span class="tag warn" style="vertical-align:middle; margin-left:6px;">测试预览</span>' : '';
       const notesHtml = res.notes
         ? `<div class="hint" style="margin:10px 0 0; padding:10px 12px; border-radius:10px; background:var(--md-surface-low); white-space:pre-wrap; max-height:180px; overflow-y:auto;">${escapeHtml(res.notes)}</div>`
         : '';
-      body.innerHTML = `<div style="font-weight:700; color:var(--md-ok); font-size:15px;">发现新版本 v${escapeHtml(res.latestVersion)}</div><div class="hint" style="margin:4px 0 0;">当前版本：v${escapeHtml(res.currentVersion)} · 最新版本：v${escapeHtml(res.latestVersion)}</div>${notesHtml}`;
+      body.innerHTML = `<div style="font-weight:700; color:var(--md-ok); font-size:15px;">发现新版本 v${escapeHtml(res.latestVersion)}${testBadge}</div><div class="hint" style="margin:4px 0 0;">当前版本：v${escapeHtml(res.currentVersion)} · 最新版本：v${escapeHtml(res.latestVersion)}</div>${notesHtml}`;
       openModalEl(modal);
+    }
+    function testAppUpdateModal() {
+      const cur = String((state.appInfo && state.appInfo.version) || '1.3.7').replace(/^v/i, '');
+      const parts = cur.split('.').map((n) => parseInt(n, 10));
+      const next = parts.length === 3 && parts.every(Number.isFinite)
+        ? `${parts[0]}.${parts[1]}.${parts[2] + 1}`
+        : `${cur}.1`;
+      const mockRes = {
+        ok: true,
+        hasUpdate: true,
+        isTest: true,
+        currentVersion: cur,
+        latestVersion: next,
+        releaseUrl: (state.appInfo && state.appInfo.repoUrl ? `${state.appInfo.repoUrl}/releases` : 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit/releases'),
+        notes: [
+          '• [测试示例] 修复跨网设备展示与虚拟磁盘盘符打开体验',
+          '• [测试示例] 新增官方组件完整度详情弹窗与节日顶部装饰',
+          '• [测试示例] 优化相册缩略图加载、手写笔侧边栏高亮与日志界面视觉',
+        ].join('\n'),
+      };
+      const box = document.getElementById('updateCheckResult');
+      if (box) {
+        box.className = 'update-box show';
+        box.innerHTML = `<div style="color:var(--md-ok); font-weight:700;">发现新版本 v${escapeHtml(mockRes.latestVersion)}（当前 v${escapeHtml(mockRes.currentVersion)}） <span class="tag warn">测试预览</span></div><div class="hint" style="margin:6px 0 8px; white-space:pre-wrap; max-height:140px; overflow-y:auto;">${escapeHtml(mockRes.notes)}</div><div class="row" style="margin-top:8px; gap:8px;"><button type="button" class="sm primary" data-safe-action="open-external" data-url="${escapeHtml(mockRes.releaseUrl)}">前往 GitHub 下载</button></div>`;
+      }
+      openAppUpdateModal(mockRes);
     }
     function closeAppUpdateModal() {
       closeModalEl('appUpdateModal');
@@ -2699,7 +2737,7 @@
     state.canToggleGpuAcceleration = Boolean(window.vivoWin);
     state.gpuDisabledAtLaunch = false;
     state.appInfo = {
-      version: '1.3.6',
+      version: '1.3.7',
       author: 'HanTangQWQ',
       authorUrl: 'https://github.com/HanTangQWQ',
       repoUrl: 'https://github.com/HanTangQWQ/vivo-connect-A-lightweight-client-for-vivo-Office-Kit',
@@ -2717,6 +2755,8 @@
       animationsEnabled: localStorage.getItem('vivo_animations_enabled') !== '0',
       touchGlowEnabled: localStorage.getItem('vivo_touch_glow_enabled') !== '0',
       gpuAccelerationDisabled: false,
+      festivalThemeEnabled: localStorage.getItem('vivo_festival_theme_enabled') !== '0',
+      festivalThemeOverride: localStorage.getItem('vivo_festival_theme_override') || 'auto',
       demoMode: localStorage.getItem('vivo_demo_mode') === '1',
       sidebarVisible: { ...DEFAULT_SIDEBAR_VISIBLE },
       sidebarOrder: normalizeSidebarOrderClient(DEFAULT_SIDEBAR_ORDER),
@@ -2825,6 +2865,15 @@
           ? Boolean(prefs.mainWindowAlwaysOnTop)
           : Boolean(state.appPrefs && state.appPrefs.mainWindowAlwaysOnTop),
         largeFileWarnEnabled: prefs.largeFileWarnEnabled !== false,
+        autoCleanCacheOnExit: prefs.autoCleanCacheOnExit !== undefined
+          ? Boolean(prefs.autoCleanCacheOnExit)
+          : Boolean(state.appPrefs && state.appPrefs.autoCleanCacheOnExit),
+        autoCleanCacheMaxAgeDays: [0, 1, 3, 7, 14, 30].includes(Number(prefs.autoCleanCacheMaxAgeDays))
+          ? Number(prefs.autoCleanCacheMaxAgeDays)
+          : (state.appPrefs && [0, 1, 3, 7, 14, 30].includes(Number(state.appPrefs.autoCleanCacheMaxAgeDays)) ? Number(state.appPrefs.autoCleanCacheMaxAgeDays) : 7),
+        autoCleanCacheMaxSizeMb: [0, 200, 500, 1024, 2048].includes(Number(prefs.autoCleanCacheMaxSizeMb))
+          ? Number(prefs.autoCleanCacheMaxSizeMb)
+          : (state.appPrefs && [0, 200, 500, 1024, 2048].includes(Number(state.appPrefs.autoCleanCacheMaxSizeMb)) ? Number(state.appPrefs.autoCleanCacheMaxSizeMb) : 500),
         autoCheckUpdate: prefs.autoCheckUpdate !== false,
         onboardingCompleted: prefs.onboardingCompleted !== undefined
           ? Boolean(prefs.onboardingCompleted)
@@ -2833,9 +2882,17 @@
         autoLaunchMinimized: prefs.autoLaunchMinimized !== undefined ? Boolean(prefs.autoLaunchMinimized) : Boolean(state.appPrefs && state.appPrefs.autoLaunchMinimized),
         autoWirelessAdb: prefs.autoWirelessAdb !== undefined ? Boolean(prefs.autoWirelessAdb) : (state.appPrefs ? state.appPrefs.autoWirelessAdb !== false : true),
         autoClipboardSync: prefs.autoClipboardSync !== undefined ? Boolean(prefs.autoClipboardSync) : (state.appPrefs ? state.appPrefs.autoClipboardSync !== false : true),
+        clipboardImageSync: prefs.clipboardImageSync !== undefined ? Boolean(prefs.clipboardImageSync) : (state.appPrefs ? state.appPrefs.clipboardImageSync !== false : true),
+        clipboardImageSyncSlots: prefs.clipboardImageSyncSlots && typeof prefs.clipboardImageSyncSlots === 'object'
+          ? { ...prefs.clipboardImageSyncSlots }
+          : (state.appPrefs && state.appPrefs.clipboardImageSyncSlots ? { ...state.appPrefs.clipboardImageSyncSlots } : {}),
         animationsEnabled: prefs.animationsEnabled !== undefined ? Boolean(prefs.animationsEnabled) : (state.appPrefs ? state.appPrefs.animationsEnabled !== false : true),
         touchGlowEnabled: prefs.touchGlowEnabled !== undefined ? Boolean(prefs.touchGlowEnabled) : (state.appPrefs ? state.appPrefs.touchGlowEnabled !== false : true),
         gpuAccelerationDisabled: prefs.gpuAccelerationDisabled !== undefined ? Boolean(prefs.gpuAccelerationDisabled) : Boolean(state.appPrefs && state.appPrefs.gpuAccelerationDisabled),
+        festivalThemeEnabled: prefs.festivalThemeEnabled !== undefined ? Boolean(prefs.festivalThemeEnabled) : (state.appPrefs ? state.appPrefs.festivalThemeEnabled !== false : true),
+        festivalThemeOverride: typeof prefs.festivalThemeOverride === 'string' && prefs.festivalThemeOverride.trim()
+          ? prefs.festivalThemeOverride.trim().toLowerCase()
+          : ((state.appPrefs && state.appPrefs.festivalThemeOverride) || 'auto'),
         musicAccentMode: prefs.musicAccentMode === 'app' || prefs.musicAccentMode === 'cover'
           ? prefs.musicAccentMode
           : ((state.appPrefs && state.appPrefs.musicAccentMode) || 'cover'),
@@ -2952,6 +3009,7 @@
       const devEngEl = document.getElementById('mirrorEngineSelect');
       const devEngChanged = Boolean(devEngEl && devEngEl.value !== defEng);
       if (devEngEl) devEngEl.value = defEng;
+      if (typeof syncMirrorFpsUi === 'function') syncMirrorFpsUi({ notify: false });
       const devQualEl = document.getElementById('mirrorQualitySelect');
       if (devQualEl) devQualEl.value = defQual;
       try {
@@ -2971,6 +3029,12 @@
       if (typeof syncMainWindowAlwaysOnTopUi === 'function') syncMainWindowAlwaysOnTopUi(Boolean(state.appPrefs.mainWindowAlwaysOnTop));
       const warnChk = document.getElementById('largeFileWarnCheck');
       if (warnChk) warnChk.checked = state.appPrefs.largeFileWarnEnabled !== false;
+      const cacheExitChk = document.getElementById('autoCleanCacheOnExitCheck');
+      if (cacheExitChk) cacheExitChk.checked = Boolean(state.appPrefs.autoCleanCacheOnExit);
+      const cacheAgeSel = document.getElementById('autoCleanCacheMaxAgeSelect');
+      if (cacheAgeSel) cacheAgeSel.value = String(state.appPrefs.autoCleanCacheMaxAgeDays ?? 7);
+      const cacheSizeSel = document.getElementById('autoCleanCacheMaxSizeSelect');
+      if (cacheSizeSel) cacheSizeSel.value = String(state.appPrefs.autoCleanCacheMaxSizeMb ?? 500);
       const autoUpdChk = document.getElementById('autoCheckUpdateCheck');
       if (autoUpdChk) autoUpdChk.checked = state.appPrefs.autoCheckUpdate !== false;
       if (state.appPrefs.onboardingCompleted) {
@@ -2991,6 +3055,9 @@
       if (autoClipChk) {
         autoClipChk.checked = state.appPrefs.autoClipboardSync !== false;
       }
+      const clipImgOn = state.appPrefs.clipboardImageSync !== false;
+      const clipImgSettingChk = document.getElementById('clipImageSyncSettingCheck');
+      if (clipImgSettingChk) clipImgSettingChk.checked = clipImgOn;
       try {
         localStorage.setItem('vivo_auto_clip', state.appPrefs.autoClipboardSync !== false ? '1' : '0');
       } catch (_) {}
@@ -3065,6 +3132,7 @@
         }
       }
       if (typeof applyPerformanceUi === 'function') applyPerformanceUi(state.appPrefs);
+      if (typeof applyFestivalThemeUi === 'function') applyFestivalThemeUi(state.appPrefs);
       const miAccentSel = document.getElementById('musicAccentModeSelect');
       if (miAccentSel) miAccentSel.value = state.appPrefs.musicAccentMode || 'cover';
       const miPillTextSel = document.getElementById('musicPillTextModeSelect');
@@ -3697,12 +3765,13 @@
       const next = ['web', 'adb', 'native'].includes(engine) ? engine : 'web';
       const devEl = document.getElementById('mirrorEngineSelect');
       if (devEl) devEl.value = next;
+      if (typeof syncMirrorFpsUi === 'function') syncMirrorFpsUi({ notify: false });
       try { localStorage.setItem('vivo_mirror_engine', next); } catch (_) {}
       try {
         await updateAppPrefs({ defaultMirrorEngine: next });
         if (typeof renderFeatureButtons === 'function') renderFeatureButtons();
         if (typeof renderHero === 'function') renderHero();
-        const labelMap = { web: 'WebCodecs (10381)', adb: 'ADB 低延迟', native: '原生 vivoScreen' };
+        const labelMap = { web: 'WebCodecs (10381)', adb: 'ADB Scrcpy', native: '原生 vivoScreen' };
         showToast(`默认投屏方式已设为：${labelMap[next] || next}`);
       } catch (err) {
         showToast(`保存失败: ${err.message}`);
@@ -3745,7 +3814,7 @@
         state.appInfo = { ...state.appInfo, ...info };
         if (info.prefs) applyAppPrefs(info.prefs);
       }
-      const ver = `v${String(state.appInfo.version || '1.3.6').replace(/^v/i, '')}`;
+      const ver = `v${String(state.appInfo.version || '1.3.7').replace(/^v/i, '')}`;
       const b1 = document.getElementById('aboutVersionBadge');
       const b2 = document.getElementById('settingsTopVerBadge');
       if (b1) b1.textContent = ver;
@@ -4024,6 +4093,9 @@
       });
       if (titleEl) titleEl.textContent = meta.title;
       if (subEl) subEl.textContent = meta.sub;
+      if (catId === 'storage' && typeof loadCacheStatus === 'function') {
+        loadCacheStatus().catch(() => {});
+      }
       if (animate) _playSettingsViewAnim(detailView, 'settings-anim-forward');
       const mainEl = document.querySelector('main.main');
       if (mainEl && typeof mainEl.scrollTop === 'number') mainEl.scrollTop = 0;
@@ -4046,11 +4118,13 @@
       const srcMap = { manual: '手动取色', wallpaper: '壁纸取色', music: '音乐封面取色', windows: 'Windows 强调色' };
       const src = srcMap[p.accentSource || localStorage.getItem('vivo_accent_source') || 'manual'] || '手动取色';
       const wpText = p.wallpaperEnabled ? ' · 壁纸开启' : '';
+      const festTag = typeof getFestivalSummaryTag === 'function' ? getFestivalSummaryTag(p) : '';
+      const festText = festTag ? ` · ${festTag}` : '';
       const setTxt = (id, txt) => {
         const el = document.getElementById(id);
         if (el) el.textContent = txt;
       };
-      setTxt('settingsSummaryAppearance', `${theme} · ${src}${wpText}`);
+      setTxt('settingsSummaryAppearance', `${theme} · ${src}${wpText}${festText}`);
       const animTxt = p.animationsEnabled !== false ? '动画开启' : '动画关闭';
       const glowTxt = p.touchGlowEnabled !== false ? '光效开启' : '光效关闭';
       const gpuTxt = p.gpuAccelerationDisabled ? ' · GPU 已禁用' : '';
@@ -4075,14 +4149,17 @@
       setTxt('settingsSummaryPcmode', `${pmAudio} · ${pmFileMap[pmFileEl ? pmFileEl.value : '0'] || '每次询问'}`);
       const recv = state.receiveConfig;
       const dataCfg = state.dataDirConfig;
+      const cacheSuffix = (state.cacheStatus && Number.isFinite(Number(state.cacheStatus.totalBytes)))
+        ? ` · 缓存 ${formatBytes(state.cacheStatus.totalBytes) === '-' ? '0 B' : formatBytes(state.cacheStatus.totalBytes)}`
+        : '';
       if (dataCfg && dataCfg.configuredDir) {
         const dBase = String(dataCfg.configuredDir).split(/[\\/]/).filter(Boolean).pop() || dataCfg.configuredDir;
-        setTxt('settingsSummaryStorage', `${dataCfg.source === 'custom' ? '自定义' : '安装目录'} · ${dBase}${dataCfg.needsRestart ? ' (待重启)' : ''}`);
+        setTxt('settingsSummaryStorage', `${dataCfg.source === 'custom' ? '自定义' : '安装目录'} · ${dBase}${dataCfg.needsRestart ? ' (待重启)' : ''}${cacheSuffix}`);
       } else if (recv && recv.saveDir) {
         const base = String(recv.saveDir).split(/[\\/]/).filter(Boolean).pop() || recv.saveDir;
-        setTxt('settingsSummaryStorage', `${recv.source === 'custom' ? '自定义' : '默认'} · ${base}`);
+        setTxt('settingsSummaryStorage', `${recv.source === 'custom' ? '自定义' : '默认'} · ${base}${cacheSuffix}`);
       }
-      const ver = (state.appInfo && state.appInfo.version) || document.getElementById('aboutVersionBadge')?.textContent || 'v1.3.6';
+      const ver = (state.appInfo && state.appInfo.version) || document.getElementById('aboutVersionBadge')?.textContent || 'v1.3.7';
       const demo = p.demoMode ? ' · 演示模式' : '';
       setTxt('settingsSummaryAbout', `${String(ver).startsWith('v') ? ver : 'v' + ver}${demo}`);
     }
@@ -4106,6 +4183,7 @@
       syncPcModeSettingsUi();
       loadReceiveConfig().catch(() => {});
       loadDataDirConfig().catch(() => {});
+      if (typeof loadCacheStatus === 'function') loadCacheStatus().catch(() => {});
       loadAppInfo().catch(() => {});
       if (catId && SETTINGS_CATEGORIES[catId]) {
         openSettingsCategory(catId, { animate: true });

@@ -76,7 +76,8 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType=WindowsRuntime]
 $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType=WindowsRuntime]
-$null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.IInputStream, Windows.Storage.Streams, ContentType=WindowsRuntime]
+$asStreamForRead = [System.IO.WindowsRuntimeStreamExtensions].GetMethod('AsStreamForRead', [type[]]@([Windows.Storage.Streams.IInputStream]))
 
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
   $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
@@ -258,23 +259,37 @@ while ($true) {
       $tKey = ($appId.ToLowerInvariant() + '|' + $title.ToLowerInvariant() + '|' + $artist.ToLowerInvariant())
       $forceThumb = [bool]$req.force
       $thumbB64 = ''
-      if (($forceThumb -or $tKey -ne $lastThumbKey) -and $mp -and $mp.Thumbnail) {
+      if (($forceThumb -or $tKey -ne $lastThumbKey) -and $mp -and $mp.Thumbnail -and $null -ne $asStreamForRead) {
+        $rtStream = $null
+        $netStream = $null
+        $ms = $null
         try {
-          $stream = AwaitOp ($mp.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
-          $sz = [uint64]$stream.Size
-          if ($sz -gt 16 -and $sz -le 1572864) {
-            $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
-            $loaded = AwaitOp ($reader.LoadAsync([uint32]$sz)) ([uint32])
-            if ($loaded -gt 0) {
-              $bytes = [byte[]]::new($loaded)
-              $reader.ReadBytes($bytes)
+          $rtStream = AwaitOp ($mp.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
+          $netStream = $asStreamForRead.Invoke($null, @($rtStream))
+          if ($null -ne $netStream) {
+            $ms = [System.IO.MemoryStream]::new()
+            $buf = [byte[]]::new(32768)
+            $total = 0
+            $limit = 1572864
+            while ($total -lt $limit) {
+              $read = $netStream.Read($buf, 0, [Math]::Min($buf.Length, $limit - $total))
+              if ($read -le 0) { break }
+              $ms.Write($buf, 0, $read)
+              $total += $read
+            }
+            $bytes = $ms.ToArray()
+            if ($bytes.Length -gt 16 -and $bytes.Length -le $limit) {
               $thumbB64 = [Convert]::ToBase64String($bytes)
               $lastThumbKey = $tKey
             }
-            $reader.Dispose()
           }
-          $stream.Dispose()
-        } catch {}
+        } catch {} finally {
+          if ($null -ne $ms) { try { $ms.Dispose() } catch {} }
+          if ($null -ne $netStream) { try { $netStream.Dispose() } catch {} }
+          if ($null -ne $rtStream) {
+            try { [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($rtStream) | Out-Null } catch {}
+          }
+        }
       }
 
       EmitJson @{
@@ -651,10 +666,124 @@ class WindowsPcMusicProvider {
   }
 }
 
+const _neteaseHistoryCache = {
+  path: '',
+  mtimeMs: 0,
+  entries: [],
+};
+
+function _readNeteaseHistoryEntries(historyPath) {
+  try {
+    const st = fs.statSync(historyPath);
+    if (
+      _neteaseHistoryCache.path === historyPath
+      && _neteaseHistoryCache.mtimeMs === st.mtimeMs
+      && _neteaseHistoryCache.entries.length > 0
+    ) {
+      return _neteaseHistoryCache.entries;
+    }
+    const raw = fs.readFileSync(historyPath, 'utf8');
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    const entries = [];
+    const limit = Math.min(30, arr.length);
+    for (let i = 0; i < limit; i += 1) {
+      const item = arr[i];
+      const track = item && item.track && typeof item.track === 'object' ? item.track : item;
+      if (!track || !track.id || !track.name) continue;
+      const artists = Array.isArray(track.artists || track.ar)
+        ? (track.artists || track.ar).map((a) => String((a && a.name) || '').trim()).filter(Boolean)
+        : [];
+      const album = track.album || track.al || {};
+      entries.push({
+        id: String(track.id),
+        name: String(track.name).trim(),
+        artists,
+        albumName: String(album.name || '').trim(),
+        durationMs: Math.round(Number(track.duration || track.dt || 0)),
+      });
+    }
+    _neteaseHistoryCache.path = historyPath;
+    _neteaseHistoryCache.mtimeMs = st.mtimeMs;
+    _neteaseHistoryCache.entries = entries;
+    return entries;
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * Resolve the currently playing NetEase Cloud Music track against its local PC webdata cache
+ * (`%LOCALAPPDATA%\NetEase\CloudMusic\webdata\file\history` and `webdata\lyric\<id>`).
+ */
+function lookupLocalNeteaseTrack({
+  trackName = '',
+  artistName = '',
+  durationMs = 0,
+  localAppData = process.env.LOCALAPPDATA || '',
+} = {}) {
+  const title = String(trackName || '').trim();
+  if (!title || !localAppData) return null;
+  const webdataDir = path.join(localAppData, 'NetEase', 'CloudMusic', 'webdata');
+  const historyPath = path.join(webdataDir, 'file', 'history');
+  const entries = _readNeteaseHistoryEntries(historyPath);
+  if (!entries.length) return null;
+
+  const tLow = title.toLowerCase();
+  const aLow = String(artistName || '').trim().toLowerCase();
+  const primaryArtist = aLow.split(/\s*[\/、,&，]\s*/)[0].trim();
+  const targetDur = Number(durationMs) || 0;
+
+  let best = null;
+  let bestScore = 0;
+  for (const e of entries) {
+    const eTitleLow = e.name.toLowerCase();
+    let score = 0;
+    if (eTitleLow === tLow) score += 10;
+    else if (eTitleLow.includes(tLow) || tLow.includes(eTitleLow)) score += 4;
+    else continue;
+
+    const eArtistsJoined = e.artists.join(' ').toLowerCase();
+    if (primaryArtist && eArtistsJoined.includes(primaryArtist)) score += 6;
+    if (aLow && eArtistsJoined && e.artists.some((ar) => aLow.includes(ar.toLowerCase()))) score += 3;
+    if (targetDur > 0 && e.durationMs > 0) {
+      const diff = Math.abs(e.durationMs - targetDur);
+      if (diff <= 4000) score += 5;
+      else if (diff <= 12000) score += 2;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = e;
+    }
+  }
+  if (!best || bestScore < 10) return null;
+
+  let mainLrc = '';
+  let transLrc = '';
+  const lyricPath = path.join(webdataDir, 'lyric', best.id);
+  try {
+    if (fs.existsSync(lyricPath)) {
+      const lyrJson = JSON.parse(fs.readFileSync(lyricPath, 'utf8'));
+      mainLrc = String((lyrJson && lyrJson.lrc && lyrJson.lrc.lyric) || '').trim();
+      transLrc = String((lyrJson && lyrJson.tlyric && lyrJson.tlyric.lyric) || '').trim();
+    }
+  } catch (_) {}
+
+  return {
+    songId: best.id,
+    albumName: best.albumName,
+    durationMs: best.durationMs,
+    mainLrc,
+    transLrc,
+    localLyricHit: Boolean(mainLrc),
+  };
+}
+
 module.exports = {
   PC_LOCAL_SERIAL,
   PC_MUSIC_APP_NAMES,
   resolvePcAppDisplayName,
   parsePcMusicResponseLine,
+  lookupLocalNeteaseTrack,
   WindowsPcMusicProvider,
 };

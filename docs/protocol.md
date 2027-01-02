@@ -96,6 +96,14 @@
      - 投屏中实时切换 `/mirror/control`：`PC_MIRROR_CONFIG:{"screenPrivacy":"true"|"false","sessionId":<sid>}`（JSON **字符串** `"true"`/`"false"`，`sessionId` 为整数）；
      - 原生 `vivoScreen.exe` 启动参数：`screenPrivacy:1` / `screenPrivacy:0`；
      - 仅 OriginOS `:10381` 引擎原生支持图层过滤（不改动手机本机显示），ADB `scrcpy` 通道直接镜像 `display_id=0` 不具备该能力。
+   - **投屏电脑音频播放（`:10381` AAC-ADTS 复用流 + WebCodecs `AudioDecoder`）**：反汇编 `pcsuite` v7.2.1 `VivoCastSDK.dll`（`0x10022323..0x10022463`、`0x100273a6..0x100273c6`、`0x10025b99..0x10025bfd`）、`KeyMouse.dll`（`KeyMouse::ProcessAudioEvent`，`0x10017400..0x10017605`）与 `AudioDecoder.dll` 确认：
+     - **复用通道**：音频帧直接复用既有 `/mirror/screen` WebSocket（无独立音频 WS 路径）；
+     - **帧格式**：`"FRAME:"`（6B）+ 8 字节时间戳 + 2 字节元数据 = 16 字节包头，其后紧跟 AAC-ADTS 帧（`0xFF 0xF0..0xF9`，如 `0xFF 0xF9` / `0xFF 0xF1`）；视频帧在偏移 16 处为 H.264 Annex-B 起始码 `00 00 00 01`（服务端必须**先**识别 ADTS 再解析 H.264，避免把音频包误送视频解码器）；
+     - **初始握手 `/mirror/screen` `SCREEN_START:{...}`**：`"no_audio": false`（电脑播放）或 `true`（手机播放），为 JSON **布尔值**；应用子窗口 `/mirror/app_screens` 保持 `no_audio: true` 防重复发声；
+     - **投屏中实时切换 `/mirror/control`**：`PC_MIRROR_CONFIG:{"sessionId":<sid>,"no_audio":"false"|"true","update_place":"no_audio"}`（注意 `"no_audio"` 为 JSON **字符串** `"false"`/`"true"`，且必须附带 `"update_place":"no_audio"`，可无缝切换无需重建视频流）；
+     - **浏览器/Electron 解码播放**：代理以二进制帧类型 `pktType = 3` 下发 ADTS 载荷，`mirror.html` 使用 WebCodecs `AudioDecoder`（`mp4a.40.2` + 2 字节 AudioSpecificConfig）解码为 PCM 并经 `AudioContext` 调度播放（Electron 启动时附加 `autoplay-policy=no-user-gesture-required` 确保预选电脑音频即开即响）。
+   - **投屏帧率边界（`:10381` 锁 60 FPS vs ADB `scrcpy` 高刷 90/120 FPS）**：反汇编 `VivoCastSDK.dll`（`0x10027564`：`push 0x3c`）确认官方 `:10381` 写死 `refresh_rate: 60` 且无动态帧率控制指令，故 WebCodecs `:10381` 在前后端统一锁定为 `30/60 FPS` 并禁用 `90/120` 选项给出提示；ADB `scrcpy-server` v5.0.1（`SurfaceEncoder.createFormat` 硬编码 `frame-rate=60`）通过补充 `video_codec_options=frame-rate:int=<fps>,operating-rate:int=<fps>` 及按帧率提升码率（90 FPS ×1.15 / 120 FPS ×1.25，失败自动回退）支持高刷，实测 vivo `V2502DA`（Android 17，`c2.mtk.avc.encoder`）无线 ADB 达 **126 FPS（2K `1152×2560`, 20 Mbps）** / **89 FPS（1080P `864×1920`, 16 Mbps）**。
+   - **无线调试未发现弹窗次数上限**：`app-prefs.json` 持久化 `wirelessAdbNotFoundHintCount`（上限 `MAX_WIRELESS_ADB_NOT_FOUND_HINTS = 2`）；`not-found` 弹窗累计提示 2 次后自动静音（仅写静默日志），不影响 `unpaired` 配对提示；一旦无线 ADB 成功连接或用户手动重开 `autoWirelessAdb` 开关即清零重置。
    - **手机向电脑发送文件（`FILE_TRANS_TAG:` / `SHARE_TRANS_FILE:`）完整闭环**：手机通过 `10380` WS 推送文件元数据数组后，PC 端依次执行 `POST /pc_file_manager/download_info?id=<uuid>` 与 `GET /pc_file_manager/download?id=<uuid>` 流式接收并解包 USTAR/PAX TAR；**落盘完成后必须通过 `10380` WS 回传同 `id` 的 `TRANS_FILE_SUCCESS:{"successCount":N,"id":"<uuid>"}`**（失败则回传 `TRANS_FILE_FAIL:`），否则手机端进度会一直卡在 `99%`。
    - **云端业务接口与连续互通**：
      - **原子笔记**：`https://psuite.vivo.com.cn/vbusiness/*`（无 `/note-api` 前缀）；盾加密需使用正式环境 `5224` 公钥头（`keyVersion: 1`，而非测试环境 `5222`）；笔记记录中 `deleted === 1` 为正常有效笔记（`0` 为回收站，`-1` 为彻底删除）；`/note/getContent/v2` 返回纯 HTML 字符串，需与列表缓存合并标题等元数据。
@@ -236,7 +244,7 @@
 | `vivo-connect-v1/src/ssdp-scanner.js` | 原生 UDP `239.255.255.250:2200` 多网卡 `vivo_connect` SSDP 广播扫描 |
 | `vivo-connect-v1/src/adb-manager.js` | USB ADB 与无线 ADB 管理（设备枚举、端口转发、无线连接/配对、离线无线设备自动清理、**纯 Node.js UDP 组播 mDNS 动态端口发现**、mDNS 传输识别与 `sysfs` 电量兜底读取） |
 | `vivo-connect-v1/src/adb-evdev-grab.js` | 纯 JS 生成 DEX `EvdevGrab` 工具（ADB 硬件熄屏期间屏蔽物理触控防误触与实体电源键唤醒） |
-| `vivo-connect-v1/src/web-mirror.js` | 网页/Electron 内嵌低延迟投屏调度器（统一协调 `10381` 与 `scrcpy-server` 引擎、画质/FPS、H.264 WS 推流、触控/按键注入、多应用子窗） |
+| `vivo-connect-v1/src/web-mirror.js` | 网页/Electron 内嵌低延迟投屏调度器（统一协调 `10381` 与 `scrcpy-server` 引擎、画质/FPS、H.264 视频与 AAC-ADTS/PCM 音频 WS 推流、触控/按键注入、投屏隐私保护与音频输出实时切换、多应用子窗） |
 | `vivo-connect-v1/src/scrcpy-mirror.js` | `scrcpy-server` v5.0.1 会话驱动（Annex-B H.264 解析、触控/按键/文本输入、OLED/LCD 兼容硬件熄屏与背光恢复、多应用 `new_display`） |
 | `vivo-connect-v1/src/adb-mirror.js` | ADB `screenrecord` 备选投屏流切分与唤醒恢复逻辑 |
 | `vivo-connect-v1/src/screen-mirror.js` | 原生 `vivoScreen.exe` 投屏封装与独立进程控制 |

@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
@@ -43,6 +44,13 @@ const startupAppPrefsPath = dataPaths.appPrefsPath;
 const gpuDisabledAtLaunch = readStartupGpuDisabled(startupAppPrefsPath);
 if (gpuDisabledAtLaunch) {
   app.disableHardwareAcceleration();
+}
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch(
+    'disable-features',
+    'AllowWgcScreenCapturer,AllowWgcScreenZeroHz,AllowWgcWindowCapturer,AllowWgcWindowZeroHz'
+  );
 }
 
 let mainWindow = null;
@@ -1992,7 +2000,7 @@ ipcMain.on('mirror-topbar-action', (event, action) => {
     win.close();
     return;
   }
-  if (act === 'toggle-more' || act === 'toggle-app-win') {
+  if (act === 'toggle-more' || act === 'toggle-app-win' || act === 'open-app-win-menu') {
     win.focus();
   }
   win.webContents.send('mirror-topbar-action', act);
@@ -2606,6 +2614,7 @@ app.whenReady().then(async () => {
       configPath: dataPaths.stylusConfigPath,
     },
     getFocusedMirrorSlot,
+    enableAutoSuperClipboard: true,
     onMirrorStylusAction: dispatchMirrorStylusAction,
     onStylusOverlayChange: syncStylusOverlayWindow,
     onStylusImuDelta: handleStylusImuDelta,
@@ -2614,6 +2623,41 @@ app.whenReady().then(async () => {
       writeText: (text) => {
         clipboard.writeText(String(text || ''));
         return true;
+      },
+      readImage: (lastHash = '') => {
+        try {
+          const formats = typeof clipboard.availableFormats === 'function'
+            ? clipboard.availableFormats()
+            : [];
+          const hasImgFormat = Array.isArray(formats)
+            && formats.some((f) => String(f || '').toLowerCase().startsWith('image/'));
+          if (!hasImgFormat) return null;
+          const img = clipboard.readImage();
+          if (!img || img.isEmpty()) return null;
+          const sz = typeof img.getSize === 'function' ? img.getSize() : { width: 0, height: 0 };
+          const width = Number(sz && sz.width) || 0;
+          const height = Number(sz && sz.height) || 0;
+          const bitmap = typeof img.toBitmap === 'function' ? img.toBitmap() : null;
+          const hash = crypto
+            .createHash('sha256')
+            .update(`${width}x${height}:`)
+            .update(Buffer.isBuffer(bitmap) ? bitmap : img.toPNG())
+            .digest('hex');
+          if (lastHash && hash === lastHash) {
+            return { unchanged: true, hash, width, height };
+          }
+          const png = img.toPNG();
+          if (!Buffer.isBuffer(png) || png.length === 0) return null;
+          return {
+            buffer: png,
+            mimeType: 'image/png',
+            width,
+            height,
+            hash,
+          };
+        } catch (_) {
+          return null;
+        }
       },
       writeImage: (buf) => {
         if (!Buffer.isBuffer(buf) || buf.length === 0) return false;
@@ -2709,6 +2753,14 @@ app.whenReady().then(async () => {
       ]);
       return { ok: true };
     },
+    onClearElectronCache: async () => {
+      await Promise.allSettled([
+        session.defaultSession.clearCache(),
+        session.fromPartition('persist:vivo-cloud').clearCache(),
+        session.fromPartition('persist:vivo-login').clearCache(),
+      ]);
+      return true;
+    },
     remotePcOptions: {
       openPathFn: async (exePath) => {
         const target = String(exePath || '').trim();
@@ -2757,6 +2809,26 @@ app.whenReady().then(async () => {
     }
     callback(false);
   });
+
+  if (typeof session.defaultSession.setDisplayMediaRequestHandler === 'function') {
+    session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+      try {
+        const frameUrl = request && request.frame ? request.frame.url : '';
+        if (!isLocalUiOrigin(frameUrl, port)) {
+          callback({});
+          return;
+        }
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        if (!sources || !sources.length) {
+          callback({});
+          return;
+        }
+        callback({ video: sources[0], audio: 'loopback' });
+      } catch (_) {
+        callback({});
+      }
+    });
+  }
 
   const workArea = (() => {
     try {
@@ -2969,6 +3041,12 @@ app.on('before-quit', async (event) => {
       await safeStep(() => { if (runtime.webMirror) runtime.webMirror.stop('all'); }, 800);
       await safeStep(() => { if (runtime.webExtScreen) runtime.webExtScreen.stop('all'); }, 800);
       await safeStep(() => { if (runtime.extTouchInput) runtime.extTouchInput.stop(); }, 800);
+      await safeStep(() => { if (runtime.reverseAudio) return runtime.reverseAudio.stop(); }, 800);
+      await safeStep(() => {
+        if (runtime.cacheManager && currentAppPrefs && currentAppPrefs.autoCleanCacheOnExit) {
+          return runtime.cacheManager.clear({ includeElectronCache: true });
+        }
+      }, 1500);
       await safeStep(() => closeExtCaptureWindow(), 500);
       await safeStep(() => { if (runtime.adbTaskRelay) runtime.adbTaskRelay.stopAll(); }, 800);
       await safeStep(() => { if (runtime.adbClipboard) runtime.adbClipboard.stopAll(); }, 800);

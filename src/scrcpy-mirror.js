@@ -63,6 +63,19 @@ function classifyScrcpyError(output = '', brand = '') {
  * Locate bundled scrcpy-server.jar (env override -> packaged resources/adb -> vendor/adb).
  * @returns {string|null}
  */
+function computeEffectiveScrcpyBitRate(baseBitRate, fps = 60) {
+  const base = Number(baseBitRate) || 12000000;
+  const f = Number(fps) || 60;
+  if (f >= 120) return Math.min(24000000, Math.round(base * 1.25));
+  if (f >= 90) return Math.min(20000000, Math.round(base * 1.15));
+  return base;
+}
+
+function buildScrcpyHighFpsCodecOptions(fps = 60) {
+  const f = Number(fps) || 60;
+  return f > 60 ? `frame-rate:int=${f},operating-rate:int=${f}` : '';
+}
+
 function resolveScrcpyServerPath() {
   if (process.env.VIVO_SCRCPY_SERVER_PATH && fs.existsSync(process.env.VIVO_SCRCPY_SERVER_PATH)) {
     return process.env.VIVO_SCRCPY_SERVER_PATH;
@@ -593,6 +606,7 @@ class ScrcpyMirrorSession {
     this.brand = String(brand || '').trim().toLowerCase();
     this.sdkVer = Number.isFinite(Number(sdkVer)) && Number(sdkVer) > 0 ? Number(sdkVer) : null;
     this._notifiedCodes = new Set();
+    this._skipHighFpsCodecOptions = false;
     this._screenOffMode = this.screenOff ? 'scrcpy-power-off' : '';
     this._savedDisplayState = null;
     this._captureDisplayPromise = null;
@@ -779,6 +793,8 @@ class ScrcpyMirrorSession {
       forwardAudioToPc = false;
       this.onLog('warn', `Android ${this.sdkVer <= 29 ? '10 及以下' : '低版本'} (SDK ${this.sdkVer}) 不支持 ADB 音频转发，已自动切换为设备端播放`);
     }
+    const effectiveBitRate = computeEffectiveScrcpyBitRate(this.adbBitRate, this.fps);
+    const highFpsCodecOpts = !this._skipHighFpsCodecOptions ? buildScrcpyHighFpsCodecOptions(this.fps) : '';
     const serverArgs = [
       '-s',
       this.serial,
@@ -796,8 +812,9 @@ class ScrcpyMirrorSession {
         : ['audio=false']),
       'video_codec=h264',
       `max_size=${this.adbMaxSize}`,
-      `video_bit_rate=${this.adbBitRate}`,
+      `video_bit_rate=${effectiveBitRate}`,
       `max_fps=${this.fps}`,
+      ...(highFpsCodecOpts ? [`video_codec_options=${highFpsCodecOpts}`] : []),
       'tunnel_forward=true',
       'control=true',
       ...(this.newDisplay
@@ -818,7 +835,10 @@ class ScrcpyMirrorSession {
       'send_frame_meta=true',
     ];
 
-    this.onLog('info', `启动 scrcpy v${SCRCPY_VERSION} 内核 (${this.slot}): ${this.serial} [max=${this.adbMaxSize}, ${this.fps}FPS]`);
+    this.onLog(
+      'info',
+      `启动 scrcpy v${SCRCPY_VERSION} 内核 (${this.slot}): ${this.serial} [max=${this.adbMaxSize}, ${this.fps}FPS, ${Math.round(effectiveBitRate / 1000000)}Mbps${highFpsCodecOpts ? ', high-fps-codec' : ''}]`
+    );
     const stderrChunks = [];
     let stderrBytes = 0;
     const MAX_STDERR_BYTES = 8192;
@@ -1263,10 +1283,29 @@ class ScrcpyMirrorSession {
     }
   }
 
+  async _launchWithCodecFallback() {
+    try {
+      await this._launchServerAndConnect();
+    } catch (err) {
+      if (this.running && this.fps > 60 && !this._skipHighFpsCodecOptions) {
+        this.onLog(
+          'warn',
+          `设备编码器不支持 high-fps video_codec_options (${err.message})，自动降级为仅 max_fps=${this.fps} 重试...`
+        );
+        this._skipHighFpsCodecOptions = true;
+        await this._teardownTransportAndWait({ waitExitMs: 500, settleMs: 200 });
+        if (!this.running) throw err;
+        await this._launchServerAndConnect();
+        return;
+      }
+      throw err;
+    }
+  }
+
   async start() {
     this.running = true;
     try {
-      await this._launchServerAndConnect();
+      await this._launchWithCodecFallback();
     } catch (err) {
       this._teardownTransport();
       this.running = false;
@@ -1349,6 +1388,7 @@ class ScrcpyMirrorSession {
     if (adbBitRate) this.adbBitRate = Number(adbBitRate);
     if (fps) this.fps = Number(fps);
     if (audioOutput !== undefined) this.audioOutput = audioOutput === 'pc' ? 'pc' : 'phone';
+    this._skipHighFpsCodecOptions = false;
     if (!this.running) return;
     this._reconfiguring = true;
     await this._teardownTransportAndWait({ waitExitMs: 600, settleMs: 260 });
@@ -1357,7 +1397,7 @@ class ScrcpyMirrorSession {
       return;
     }
     try {
-      await this._launchServerAndConnect();
+      await this._launchWithCodecFallback();
       if (
         this.running &&
         this.audioOutput === 'pc' &&
@@ -1367,7 +1407,7 @@ class ScrcpyMirrorSession {
         this.onLog('info', `检测到切换参数后音频通道被旧进程占用，正在重试恢复电脑音频 (${this.slot})...`);
         await this._teardownTransportAndWait({ waitExitMs: 600, settleMs: 450 });
         if (this.running) {
-          await this._launchServerAndConnect();
+          await this._launchWithCodecFallback();
         }
       }
     } finally {
@@ -1605,6 +1645,8 @@ class ScrcpyMirrorSession {
 module.exports = {
   SCRCPY_VERSION,
   resolveScrcpyServerPath,
+  computeEffectiveScrcpyBitRate,
+  buildScrcpyHighFpsCodecOptions,
   classifyScrcpyError,
   encodeScrcpyKeycode,
   encodeScrcpyText,

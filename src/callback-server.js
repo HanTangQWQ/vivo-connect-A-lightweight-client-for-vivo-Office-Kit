@@ -297,6 +297,104 @@ class PcsuiteCallbackServer extends EventEmitter {
     this.bindError = '';
     this._wsSockets = new Set();
     this._wsPeers = new Set();
+    this._serviceListTimer = null;
+  }
+
+  _getPeerModuleKey(peer) {
+    if (!peer) return null;
+    const pathName = String(peer.pathname || '').replace(/^\/+/, '').trim();
+    const rawHash = String(peer.hashId || '').trim();
+    const moduleName = pathName || rawHash;
+    if (!moduleName) return null;
+    const hashId = rawHash || moduleName;
+    return {
+      moduleName,
+      hashId,
+      descriptor: `${moduleName.toLowerCase()}$-$${hashId}`,
+    };
+  }
+
+  _getAllServiceList() {
+    const out = [];
+    const seen = new Set();
+    for (const peer of this._wsPeers) {
+      if (!peer || !peer.open) continue;
+      const meta = this._getPeerModuleKey(peer);
+      if (!meta || seen.has(meta.descriptor)) continue;
+      seen.add(meta.descriptor);
+      out.push(meta.descriptor);
+    }
+    return out;
+  }
+
+  _broadcastServiceList() {
+    const list = this._getAllServiceList();
+    const packet = {
+      from: 'system$-$system',
+      to: [],
+      payload: JSON.stringify({ type: 'serviceList', data: list }),
+    };
+    const raw = `forward:${JSON.stringify(packet)}`;
+    for (const peer of this._wsPeers) {
+      if (peer && peer.open) {
+        try {
+          peer.sendText(raw);
+        } catch (_) {}
+      }
+    }
+  }
+
+  _scheduleServiceListBroadcast() {
+    if (this._serviceListTimer) return;
+    this._serviceListTimer = setImmediate(() => {
+      this._serviceListTimer = null;
+      if (!this.listening) return;
+      this._broadcastServiceList();
+    });
+  }
+
+  _routeForwardMessage(senderPeer, rawText) {
+    if (typeof rawText !== 'string' || !rawText.startsWith('forward:')) return false;
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText.slice('forward:'.length));
+    } catch (_) {
+      return false;
+    }
+    const toList = parsed && parsed.to;
+    if (Array.isArray(toList) && toList.length > 0) {
+      const delivered = new Set();
+      for (const target of toList) {
+        const [modRaw = '', hashRaw = ''] = String(target || '').split('$-$');
+        const targetMod = modRaw.trim().toUpperCase();
+        const targetHash = hashRaw.trim();
+        if (!targetMod) continue;
+        for (const peer of this._wsPeers) {
+          if (!peer || !peer.open || peer === senderPeer || delivered.has(peer)) continue;
+          const meta = this._getPeerModuleKey(peer);
+          if (!meta) continue;
+          if (meta.moduleName.toUpperCase() !== targetMod) continue;
+          if (targetHash && meta.hashId !== targetHash && meta.hashId.toUpperCase() !== targetHash.toUpperCase()) {
+            continue;
+          }
+          delivered.add(peer);
+          try {
+            peer.sendText(rawText);
+          } catch (_) {}
+        }
+      }
+      return true;
+    }
+    if (toList === undefined || (Array.isArray(toList) && toList.length === 0)) {
+      for (const peer of this._wsPeers) {
+        if (!peer || !peer.open || peer === senderPeer) continue;
+        try {
+          peer.sendText(rawText);
+        } catch (_) {}
+      }
+      return true;
+    }
+    return false;
   }
 
   _getAllConnectors() {
@@ -730,13 +828,20 @@ class PcsuiteCallbackServer extends EventEmitter {
         });
         this._wsPeers.add(peer);
         this._log('info', `WS IPC 已连接: ${req.url || '/'}`);
+        peer.on('message', (msg) => {
+          if (typeof msg === 'string' && msg.startsWith('forward:')) {
+            this._routeForwardMessage(peer, msg);
+          }
+        });
         const cleanup = () => {
           this._wsSockets.delete(socket);
           this._wsPeers.delete(peer);
+          this._scheduleServiceListBroadcast();
         };
         socket.once('close', cleanup);
         socket.once('error', cleanup);
         this.emit('ws-connect', peer);
+        this._scheduleServiceListBroadcast();
       });
 
       srv.once('error', (err) => {
@@ -763,6 +868,10 @@ class PcsuiteCallbackServer extends EventEmitter {
   stop() {
     return new Promise((resolve) => {
       this.listening = false;
+      if (this._serviceListTimer) {
+        clearImmediate(this._serviceListTimer);
+        this._serviceListTimer = null;
+      }
       for (const peer of this._wsPeers) {
         try {
           peer.close(1000);
